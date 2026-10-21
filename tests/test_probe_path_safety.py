@@ -15,8 +15,10 @@ from __future__ import annotations
 
 import contextlib
 import os
+import shutil
 import subprocess
 import sys
+import uuid
 from pathlib import Path
 
 import pytest
@@ -262,9 +264,9 @@ def test_absent_child_under_subtree_is_created_and_kept() -> None:
     """
     subtree = probe.probe_subtree_root()
     subtree.mkdir(parents=True, exist_ok=True)
-    target = subtree / "run-explicit-new"
-    if target.exists() or target.is_symlink():
-        pytest.skip("目标名已被占用，跳过")
+    # 名字带 uuid：即使同会话内有残留或并发执行，也不会互相争用而走到 skip
+    # （skip 会让这条证据凭空消失，见第四轮复验对「固定共享路径」的结论）。
+    target = subtree / f"run-explicit-new-{uuid.uuid4().hex[:8]}"
     try:
         report = run_probe(target)
         assert report.passed
@@ -314,15 +316,25 @@ def test_absent_subtree_is_created_for_explicit_target(
 # ---------------------------------------------------------------------------
 
 
-def test_remove_probe_dir_rejects_non_whitelisted_path() -> None:
+def test_remove_probe_dir_rejects_non_whitelisted_path(tmp_path: Path) -> None:
     """带合法 marker + 当前用户所有者的**非白名单**目录也不得被删除。
 
     旧实现在 `remove_probe_dir` 里只校验 marker 与所有者，因此任何这样的目录
     都会被递归 `icacls /T` + `rmtree`（第三轮复验实测 `tmp/acc3-remove-neg`）。
     现在必须与 `run_probe` 走同一套白名单校验，且**不动**该目录。
+
+    目录位置：本用例此前用固定的 `PROJECT_ROOT/tmp/acc4-remove-neg`，两个并发
+    pytest 进程共用同一路径，会互相删除对方的 marker/sentinel（第四轮复验
+    §B.2 实测 1/20 ~ 3/15 失败）。改用 `tmp_path`：它随会话唯一 basetemp 变化
+    （PID+uuid），既保持「项目内、白名单外、同所有者、带合法标记」这一被测语义，
+    又天然按进程隔离且无需手工清理。
     """
-    outside = PROJECT_ROOT / "tmp" / "acc4-remove-neg"
+    outside = tmp_path / "acc4-remove-neg"
     outside.mkdir(parents=True, exist_ok=True)
+    # 前置条件：确实是「白名单外」，否则本用例测的就不是白名单拒绝了。
+    assert probe.probe_subtree_root() not in outside.parents
+    assert outside.parent != probe.probe_subtree_root()
+
     marker = outside / PROBE_MARKER_NAME
     marker.write_text(
         f'{{"magic": "halcon-m0-probe", "run_id": "{outside.name}"}}', encoding="utf-8"
@@ -333,11 +345,10 @@ def test_remove_probe_dir_rejects_non_whitelisted_path() -> None:
             remove_probe_dir(outside)
         assert sentinel.is_file(), "非白名单目录被删除/清空（应当拒绝且不动）"
         assert marker.is_file()
+        assert outside.is_dir()
     finally:
-        marker.unlink(missing_ok=True)
-        sentinel.unlink(missing_ok=True)
-        with contextlib.suppress(OSError):
-            outside.rmdir()
+        # 未发生 ACL 变更，可直接递归清理；ignore_errors 保证 finally 不再抛。
+        shutil.rmtree(outside, ignore_errors=True)
 
 
 @pytest.mark.parametrize(

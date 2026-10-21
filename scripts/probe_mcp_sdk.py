@@ -15,7 +15,9 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import shutil
 import sys
+import uuid
 from pathlib import Path
 
 from mcp import ClientSession
@@ -69,9 +71,19 @@ async def _run_client(workspace: Path) -> dict[str, object]:
 
 
 def main() -> int:
-    workspace = Path(__file__).resolve().parent.parent / "tmp" / "mcp-probe"
+    # 每次运行用唯一子目录：并发跑本探针（或并发 check.sh）时，两个进程不会
+    # 争用同一个 probe_server.py（一个在写、另一个的子进程在读）。
+    workspace = (
+        Path(__file__).resolve().parent.parent
+        / "tmp"
+        / "mcp-probe"
+        / f"run-{os.getpid()}-{uuid.uuid4().hex[:8]}"
+    )
     workspace.mkdir(parents=True, exist_ok=True)
-    result = asyncio.run(_run_client(workspace))
+    try:
+        result = asyncio.run(_run_client(workspace))
+    finally:
+        shutil.rmtree(workspace, ignore_errors=True)
     print(json.dumps(result, ensure_ascii=False, indent=2))
 
     ok = (

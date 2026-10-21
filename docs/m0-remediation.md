@@ -618,3 +618,105 @@ round 3: A rc=0 79 passed | B rc=0 79 passed
 未改动：`uv.lock`、`src/**` 其它模块、`packaging/**`、其它 `docs/*`；
 未创建 Windows 账户、未修改系统权限、未触碰 `F:\Halcon24\...` 或 C 盘目录。
 **双账户跨用户 ACL 仍为 UNVERIFIED**，G0 判定不变，不由本轮自行升级。
+
+---
+
+## 9. 第五轮修复（2026-10-22）：测试固定共享路径导致的并发假红
+
+- 基线：`ee4aec7`（第四轮）。触发来源：第四轮独立复验
+  `tmp/m0-acceptance-round4.md`，唯一阻断项 **B′**：并发执行
+  `bash scripts/check.sh` 会随机 `CHECKS FAILED`（实测 3/12 进程失败）。
+- 定性：**只假红、不漏检**；`remove_probe_dir` 的安全不变量未受影响，
+  第四轮的 `probe.py` 改动不回滚。
+
+### 9.1 缺陷
+
+`tests/test_probe_path_safety.py::test_remove_probe_dir_rejects_non_whitelisted_path`
+使用**固定共享目录** `PROJECT_ROOT/tmp/acc4-remove-neg`：
+
+```python
+outside = PROJECT_ROOT / "tmp" / "acc4-remove-neg"   # 进程间共享
+outside.mkdir(parents=True, exist_ok=True)
+marker.write_text(...); sentinel = _make_sentinel(outside)
+...
+finally:
+    marker.unlink(missing_ok=True); sentinel.unlink(missing_ok=True); outside.rmdir()
+```
+
+第四轮的「会话唯一 basetemp」只覆盖 `tmp_path`/`tempfile`，**覆盖不到模块常量
+`PROJECT_ROOT`**。两个并发 pytest 进程因此共用同一目录：A 在 `finally` 删除时，
+B 正在写 marker/sentinel，于是出现 `assert marker.is_file()` / `assert sentinel.is_file()`
+失败，或 `PermissionError` 在 `finally` 再次抛出。
+
+### 9.2 修复
+
+| 位置 | 改动 | 说明 |
+| --- | --- | --- |
+| `tests/test_probe_path_safety.py` | `outside` 改为 `tmp_path / "acc4-remove-neg"` | `tmp_path` 随会话唯一 basetemp（PID+uuid）变化，天然按进程隔离；**仍位于项目 `D:\Halcon MCP` 内**，保持「白名单外、同所有者、带合法 marker」的被测语义 |
+| 同上 | 增加前置断言 `probe_subtree_root() not in outside.parents` | 防止改动后用例变成「测白名单内路径」，弱化被测语义 |
+| 同上 | 保留 `assert sentinel.is_file()` / `assert marker.is_file()` / `assert outside.is_dir()` | **未弱化任何白名单拒绝与哨兵完整性断言**，并补了「目录仍在」 |
+| 同上 | 清理改为 `shutil.rmtree(outside, ignore_errors=True)` | 避免 `finally` 内 `PermissionError` 二次抛出（该路径从未被 ACL 修改，可安全递归删除） |
+| 同上 | `test_absent_child_under_subtree_is_created_and_kept` 的目标名加 `uuid4()[:8]` 后缀 | 原实现「名字被占用就 skip」，并发时会让这条证据静默消失；现在永不 skip |
+| `scripts/probe_mcp_sdk.py` | 工作目录改为 `tmp/mcp-probe/run-<pid>-<uuid>/`，退出时删除 | 原固定 `tmp/mcp-probe/probe_server.py`：并发两个 MCP stdio 探针会互相覆盖脚本（实测 3 进程并发虽通过，但存在写-读竞态），现已结构性消除 |
+| `tests/test_pytest_isolation.py` | 新增 2 项结构回归（见 9.3） | 防止同类固定共享写入路径再次出现 |
+
+验证「未被修弱」：把目录换到 `tmp_path` 后，白名单拒绝仍然生效（`ProbePathError`），
+哨兵与 marker 在拒绝后**都存在**；`remove_probe_dir` 的 `_validate_probe_target`
+首行校验保持不变。
+
+### 9.3 同类固定共享路径的复查结论
+
+| 位置 | 用法 | 结论 |
+| --- | --- | --- |
+| `tests/test_probe_path_safety.py:57/62/347/351` | `PROJECT_ROOT / "tmp"`、`tmp/acl-probe` 作为**被拒绝目标** | **只读**（`remove_probe_dir`/`run_probe` 直接抛错），不写，无竞态风险，保留 |
+| `tests/test_probe_path_safety.py` 的 `run-*` 名字 | 均在会话沙箱 `SESSION_TMP/probe-sandbox/tmp/m0-probe` 内 | 第四轮 `isolate_probe_root` 已按会话隔离；本次再加 uuid 后缀消除同会话内残留争用 |
+| `tests/test_lock_sync.py` 的副本 | 建在 `workdir`（= `tmp_path`） | 已隔离 |
+| `tests/test_security_probe.py` / `test_sqlite_*` 的 `workdir` | 同上 | 已隔离 |
+| `tests/test_pytest_isolation.py` 的 sandbox | 用 `tmp_path` | 已隔离 |
+| `scripts/probe_mcp_sdk.py` | 原固定 `tmp/mcp-probe` | **已修复**（见 9.2） |
+| `scripts/check.sh` 的 `acl-probe` | 探针自建 `run-<时间>-<uuid>` 唯一目录 | 已唯一；实测并发 2 进程 × 3 轮均 `cleanup=removed`、无残留 |
+
+为把这类问题变成**可自动发现**的回归，`tests/test_pytest_isolation.py` 新增：
+
+- `test_no_fixed_shared_write_paths_in_tests`：扫描全部 `tests/test_*.py`，
+  对「由 `PROJECT_ROOT / "tmp" / ...` 派生的变量（含二次派生）执行
+  `mkdir/write_text/write_bytes/touch/rmtree/unlink`」报错；
+- `test_scanner_detects_known_regression`：扫描器**自身的正例**——用一份最小样本
+  确认它确实能抓到旧写法（同时不误报只读断言），避免扫描器永远返回空而假绿。
+
+### 9.4 验证记录（2026-10-22，本机）
+
+按第四轮复验 §G.4 建议的并发口径执行（不再以单轮串行结案）：
+
+| # | 命令 | 结果 |
+| --- | --- | --- |
+| 1 | **2 × `bash scripts/check.sh` 连续 3 轮** | 6/6 进程全部 `ALL CHECKS PASSED`、rc=0；每轮各自 `pytest 83 passed` |
+| 2 | 2 × `pytest tests/test_probe_path_safety.py` 连续 5 轮 | 10/10 进程 `34 passed`、rc=0 |
+| 3 | 3 × `pytest tests/test_probe_path_safety.py` 连续 5 轮 | 15/15 进程 `34 passed`、rc=0（第四轮该形态失败率 3/15） |
+| 4 | 3 × `python scripts/probe_mcp_sdk.py` 并发 | 3/3 `MCP_SDK_STDIO_PROBE: PASS`，`tmp/mcp-probe` 运行后为空 |
+| 5 | 2 × `python -m halcon_mcp.security.probe` 连续 3 轮 | 6/6 12 项全 PASS、`cleanup=removed`，`tmp/m0-probe` 为空 |
+| 6 | `bash scripts/check.sh`（串行） | **ALL CHECKS PASSED**，rc=0；`deps / ruff / mypy / gate-self-test 8 / pytest 83 / acl-probe / mcp-sdk / cli` |
+| 7 | `pytest -q`（全量） | **91 passed** |
+| 8 | 缺 uv（去 PATH + `HALCON_MCP_UV_DISCOVERY=off`） | `CHECKS FAILED`、rc=1；`[FAIL] deps / [FAIL] pytest`，ruff/mypy 仍 PASS |
+| 9 | 冻结探针 | `FROZEN_STDIO_PROBE: PASS` |
+| 10 | 残留 | `tmp/m0-probe`、`tmp/pytest`、`.cache/pytest-basetemp`、`tmp/mcp-probe` 均为 0 项 |
+| 11 | 项目外 | 未创建账户、未改系统 ACL；C 盘 `%TEMP%\pytest-*` 未产生 |
+
+**用例数演进**：第三轮 68 → 第四轮 89 → 第五轮 **91**
+（+2 固定共享路径扫描与扫描器自测；门禁内部运行 83 项，91 − 8）。
+
+### 9.5 本轮受影响文件
+
+| 文件 | 类型 | 说明 |
+| --- | --- | --- |
+| `tests/test_probe_path_safety.py` | 修改 | 非白名单目录改用 `tmp_path`；`run-explicit-new` 加 uuid 后缀；清理改 `rmtree(ignore_errors=True)` |
+| `tests/test_pytest_isolation.py` | 修改 | 新增固定共享写入路径扫描 + 扫描器自测 |
+| `scripts/probe_mcp_sdk.py` | 修改 | 工作目录按 PID+uuid 唯一并在退出时删除 |
+| `docs/m0-remediation.md` | 修改 | 本节（§9）增量说明，保留 §1–§8 全部历史 |
+| `docs/m0-report.md` | 修改 | 用例数订正为「门禁内层 83 / 全量 91」 |
+
+未改动：`src/halcon_mcp/security/probe.py`（第四轮安全逻辑保持不变）、`pyproject.toml`、
+`uv.lock`、`scripts/check.sh`、`scripts/env.sh`、其它 `docs/*`。
+未创建/修改 Windows 账户与系统 ACL，未触碰 `F:\Halcon24\...`、C 盘目录或 Agent 配置，
+**未做任何远端推送**。双账户跨用户 ACL 与 TOCTOU 窗口仍为 **UNVERIFIED**，
+本轮不自评 M0 通过，不进入 M1。

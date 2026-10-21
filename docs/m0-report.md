@@ -94,6 +94,14 @@ PASS，`ALL CHECKS PASSED`；`acl-probe` 改为无参数调用（自建唯一目
 > （上文的 58 是第二轮补丁时的历史数字，保留不改）。同日实测
 > `bash scripts/check.sh` → `ALL CHECKS PASSED`，两个并发 pytest 各 79 passed。
 > 详见 [m0-remediation.md](m0-remediation.md) §8。
+>
+> **第五轮修复（2026-10-22）**：第四轮复验发现测试里仍有固定共享路径
+> （`PROJECT_ROOT/tmp/acc4-remove-neg`），并发 `check.sh` 会随机 `CHECKS FAILED`
+> （只假红、不漏检）。已改用会话唯一的 `tmp_path`、为 MCP stdio 探针加
+> PID+uuid 工作目录，并新增「固定共享写入路径」扫描回归。
+> **当前用例数：全量 91 项，门禁内层 83 项**；2 × `check.sh` 连续 3 轮、
+> 2 ×/3 × 探针套件连续 5 轮并发全部通过。安全逻辑未改动，
+> 详见 [m0-remediation.md](m0-remediation.md) §9。
 
 ### 2.3 分项命令
 

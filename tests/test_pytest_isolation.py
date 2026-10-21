@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import tomllib
 from pathlib import Path
@@ -167,6 +168,74 @@ def test_concurrent_sessions_do_not_delete_each_other(tmp_path: Path) -> None:
     assert len(basetemps) == 2, f"两个并发会话使用了相同的 basetemp: {basetemps}"
     tmps = {str(root[0]) for root in roots if root is not None}
     assert len(tmps) == 2, f"两个并发会话使用了相同的临时根: {tmps}"
+
+
+WRITE_MARKERS = ("mkdir", "write_text", "write_bytes", "touch", "rmtree", "unlink")
+
+
+_ASSIGN = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$")
+
+
+def _fixed_shared_write_offenders(path: Path) -> list[str]:
+    """返回某个测试文件里「固定共享路径 + 写操作」的违规行。
+
+    真实回归是跨行的（`outside = PROJECT_ROOT / "tmp" / "acc4-remove-neg"` 之后
+    才 `outside.mkdir(...)`），所以这里做最小数据流跟踪：记住由
+    `PROJECT_ROOT / "tmp" / ...` 派生的变量名（含 `marker = outside / NAME`
+    这样的二次派生），再对这些变量上的写操作报警。
+    """
+    offenders: list[str] = []
+    tainted: set[str] = set()
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        code = line.split("#", 1)[0]
+        match = _ASSIGN.match(code)
+        if match:
+            name, rhs = match.groups()
+            derived = 'PROJECT_ROOT' in rhs and '"tmp"' in rhs
+            if derived or any(f"{parent}" in rhs for parent in tainted):
+                tainted.add(name)
+            continue
+        if any(marker in code for marker in WRITE_MARKERS):
+            used = [name for name in tainted if re.search(rf"\b{name}\b", code)]
+            if used:
+                offenders.append(f"{path.name}:{number}: {line.strip()}")
+    return offenders
+
+
+def test_no_fixed_shared_write_paths_in_tests() -> None:
+    """结构回归：测试不得写死 `PROJECT_ROOT/tmp/<固定名>` 之类的进程间共享路径。
+
+    第四轮复验 §B.2 的阻断项就是这种写法：`test_probe_path_safety.py` 用固定的
+    `PROJECT_ROOT/tmp/acc4-remove-neg`，两个并发 pytest 互相删除对方的
+    marker/sentinel。会话唯一 basetemp 只覆盖 `tmp_path`，覆盖不到模块常量。
+
+    扫描规则：允许引用 `PROJECT_ROOT / "tmp"` 仅用于**只读断言**（如白名单拒绝
+    列表、路径归属检查），但一旦同一行出现写操作（`mkdir`/`write_text` 等）即失败。
+    """
+    offenders: list[str] = []
+    for path in sorted((PROJECT_ROOT / "tests").glob("test_*.py")):
+        offenders.extend(_fixed_shared_write_offenders(path))
+    assert not offenders, (
+        "测试里出现了固定共享写入路径（并发会话会互相破坏），"
+        "请改用 tmp_path 或带 PID/uuid 的唯一名称:\n" + "\n".join(offenders)
+    )
+
+
+def test_scanner_detects_known_regression(tmp_path: Path) -> None:
+    """扫描器自身的正例：确保它不是永远返回空而假绿。"""
+    sample = tmp_path / "test_sample.py"
+    sample.write_text(
+        'PROJECT_ROOT = Path(".")\n'
+        'outside = PROJECT_ROOT / "tmp" / "acc4-remove-neg"\n'
+        "outside.mkdir(parents=True, exist_ok=True)\n"
+        'target = PROJECT_ROOT / "tmp" / "acl-probe"  # 只读断言，不算违规\n',
+        encoding="utf-8",
+    )
+    offenders = _fixed_shared_write_offenders(sample)
+    assert len(offenders) == 1, offenders
+    assert "outside.mkdir" in offenders[0]
+    # 只读断言那一行不得被误报。
+    assert "acl-probe" not in offenders[0]
 
 
 def test_running_from_other_cwd_keeps_roots_in_project(tmp_path: Path) -> None:
