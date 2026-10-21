@@ -230,6 +230,7 @@ test_sqlite_readonly_acl.py 3
 - 唯一一次「项目外路径」出现在测试中：`test_rejects_external_absolute_path_without_creating_anything` 用**不存在的** `C:\halcon-m0-probe-should-not-exist` 作为「应被拒绝的外部路径」样本，并断言它**仍不存在**——没有创建、没有删除、没有改 ACL。
 - junction 测试全部在 `D:\Halcon MCP\tmp\m0-probe\` 内创建，用 `mklink /J`，用 `rd` 删除链接本身（不跟随目标）。
 - **历史事实保持**：M0 第一轮曾在 `C:\Users\asus\AppData\Local\pip\cache\` 写入约 63 KB（根因：未 source `env.sh` 就运行 `python -m pip index versions mcp`），已在 `docs/m0-report.md` §5 如实记录，本轮**不修改、不淡化**该段历史。
+- 说明：`tmp/uv-*.lock` 是 uv 在 `TEMP`（已指向项目 `tmp/`）下创建的进程锁文件，uv 退出后不会自行删除。它们全部落在项目内，不属于越界写入；不影响安全结论，由 `tmp/` 的整体清理一并处理。
 - 本轮新增的自动化断言（`tests/test_env_isolation.py`）把「看似项目内」升级为「真实落盘在项目内」：真实创建临时文件并检查物理路径、调用 `uv cache dir` 检查 uv 缓存位置、并验证导出值是 Windows 绝对路径（`X:\...`）而非 MSYS 路径（`/d/...`）。
 
 ---
