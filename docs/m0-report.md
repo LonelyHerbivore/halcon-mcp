@@ -369,3 +369,59 @@ ACL 模型本身未发现需要推翻单根目录方案的反证，因此**不�
 **本轮不宣称 G0 通过，不进入 M1。** 双账户验收需用户提供/授权两个既有标准用户，
 并按 [g0-cross-user-verification.md](g0-cross-user-verification.md) §4 执行；
 工具产出的 `VERIFIED` 也只覆盖其所列检查项，最终 G0 结论仍由独立验收与主 Agent 判定。
+
+---
+
+## 10. 阶段状态补充（2026-10-22，第七轮）：G0 工具审查缺陷已整改，判定仍 UNVERIFIED
+
+本节只**追加**状态，不改写 §1–§9 的任何历史结论与证据。
+
+### 10.1 触发事件
+
+独立审查 `tmp/m0-g0-cross-user-review.md` 对第六轮交付的跨账户工具给出 **FAIL**，
+两项 P0：`evaluate` 可用伪造 JSON 或本账户自身结果输出**假绿**；
+真实双账户下跨用户检查因「枚举 `users` 根但无 ListDirectory」而**恒不可达**。
+另有 P1（架构/身份/证据可信度）与 P2（空转测试、阶段顺序）若干。
+
+### 10.2 本轮整改
+
+| 关键改动 | 效果 |
+| --- | --- |
+| `as-user` 结论上限 = `UNVERIFIED` | 单账户会话不可能再输出 `VERIFIED` / 退出码 0 |
+| `evaluate` 校验**本账户**结果（摘要/字段/覆盖/无 FAIL） | 本账户实测失败时不可能被忽略 |
+| 对端结果校验：摘要重算 + 16 项必需覆盖 + 跨用户项存在 | 1 条伪造 pass 无法通过 |
+| 跨用户探测改为**已知 SID 直访**，不枚举 `users` 根 | 真实双账户下可真实执行，且不放宽任何 ACL |
+| 仅 `ERROR_ACCESS_DENIED(5)` 算拒绝；errno 回退 | 缺文件/路径错误不再冒充权限拒绝 |
+| 账号级管理员判定（`TokenLinkedToken`），不可判定即 fail closed | 「管理员未提权」不再被当标准用户 |
+| `prepare --admin-owned`（默认拒绝、需提权） | 可模拟 Per-Machine 安装根；默认模式显式声明能力边界 |
+| `prepare` 终态写入顺序修正 + marker 单文件授权 | ACL 失败不再留下「自称 prepared」的残骸 |
+
+### 10.3 本机实测（单账户，当前用户 `asus`）
+
+| # | 命令 | 结果 |
+| --- | --- | --- |
+| 1 | `pytest tests/test_g0_cross_user.py -q` | **76 passed**（上一轮 42） |
+| 2 | `pytest -q`（全量） | **167 passed**（上一轮 133） |
+| 3 | `python scripts/g0_cross_user.py prepare` | **拒绝**（当前账户属于 Administrators），退出码 3 |
+| 4 | `... prepare --allow-admin-account` | `verdict=unverified`（`sandbox_evidence_eligible` NOT-RUN），退出码 2 |
+| 5 | `... as-user --role A` | `verdict=failed`（身份项 FAIL）＋ 跨用户项 NOT-RUN |
+| 6 | `... evaluate` | `own_result_integrity` PASS、`own_result_no_failed_checks` FAIL → `failed` |
+| 7 | `... cleanup` | `removed=true`、`restored_acl_entries=8`，无残留 |
+| 8 | `bash scripts/check.sh` | **ALL CHECKS PASSED**（pytest 159；acl-probe 12 项全 PASS） |
+
+### 10.4 G0 判定：**不变，仍为 UNVERIFIED**
+
+| G0 条件 | 状态 |
+| --- | --- |
+| 普通用户可读取公共库 | 已验证（单账户） |
+| 无法修改程序/库 | 已验证（单账户，且仅限「未主动改 DACL」的 IO 层面） |
+| 无法越权访问其他用户运行目录 | **UNVERIFIED**（工具已可在双账户下真实执行，但尚未在两个真实标准用户下运行） |
+| 单根目录 ACL 模型可行性 | 最小可行（单账户） |
+
+**能力边界不变**：默认沙箱由普通用户拥有（owner 保留 `WRITE_DAC`），
+因此 `shared_*_denied` 只证明「不主动改 DACL 时的普通 IO 隔离」。
+要覆盖 Per-Machine 安装模型（安装根归管理员），需用户**明确授权**后运行
+`prepare --admin-owned`（提权，仅改本项目沙箱 ACL，不用 `/T`）。
+
+本轮未创建账户、未用 `runas`、未提权、未改真实系统 ACL、未触碰项目外目录或
+`F:\Halcon24\...`。**不宣称 G0 通过，不进入 M1。**

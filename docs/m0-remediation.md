@@ -720,3 +720,85 @@ B 正在写 marker/sentinel，于是出现 `assert marker.is_file()` / `assert s
 未创建/修改 Windows 账户与系统 ACL，未触碰 `F:\Halcon24\...`、C 盘目录或 Agent 配置，
 **未做任何远端推送**。双账户跨用户 ACL 与 TOCTOU 窗口仍为 **UNVERIFIED**，
 本轮不自评 M0 通过，不进入 M1。
+
+---
+
+## 10. 第六轮整改（2026-10-22）：G0 跨账户工具独立审查缺陷闭环
+
+- 基线：`09c5c5f`（第五轮 + G0 工具首版）。触发来源：独立审查报告
+  `tmp/m0-g0-cross-user-review.md`（只审不改），总判定 **FAIL**，
+  阻断项为 C（可输出假绿）与 D（真实双账户跨用户检查不可达）。
+- 定性：**验证工具本身的判定逻辑不可信**，而非产品代码缺陷。修复范围严格限制在
+  开发期验收工具（`cross_user.py` / `scripts/g0_cross_user.py` / 其测试与文档）。
+
+### 10.1 缺陷与修复对照
+
+| # | 审查项 | 缺陷 | 修复 |
+| --- | --- | --- | --- |
+| 1 | C / P0 | `evaluate` 从不读取本账户结果的 `checks`/`sid`/`sandbox_id`/`role`；`result_sha256` 写入但从不校验 → 本账户实测 FAIL 时仍可 `VERIFIED` | 新增 `_own_payload_checks`：重算摘要、校验 stage/sandbox_id/sid/role/elevated/provenance、必需项覆盖、无 FAIL、除跨用户项外无 NOT-RUN |
+| 2 | 追加-3 / P0 | 单账户 `as-user` 全 PASS 即可 `verified`、退出码 0 | `run_as_user` 结论恒有上限：`_cap_single_session_verdict` 把 `VERIFIED` 降为 `UNVERIFIED`，只有 `evaluate` 可能 `VERIFIED` |
+| 3 | D / 追加-1 / P0 | `_peer_private_dirs` 用 `iterdir()` 枚举 `users` 根，但 ACL 只有 `Users:(WD,AD,X)`（无 ListDirectory）→ 真实双账户恒 NOT_RUN | 删除枚举函数，改用**已知对端 SID** 直访 `users/<peer_sid>`（`manifest.creator_sid` / 对端结果 `sid`）；`lstat` 失败区分 `absent`/`denied`/`undetermined` |
+| 4 | 追加-2 / P1 | 任何失败都算「拒绝」：`FileNotFoundError` 被计为 PASS；`winerror` 在 py3.12 上常为 `None` | 新增 `AccessAttempt` + `_winerror_of`（winerror 缺失时按 errno 回退）；**只有 `ERROR_ACCESS_DENIED(5)` 算拒绝**，缺文件/路径错误 → NOT_RUN（跨用户）或 FAIL（共享区布局错误），其它 → NOT_RUN |
+| 5 | 追加-4 / P1 | 对端结果可手改；`peer_checks_all_pass` 接受 1 条伪造 pass；无来源标注 | 严格 `_load_result`（缺 `result_sha256`/sid/sandbox_id/role 即不可用）；新增 `peer_result_integrity`、`peer_result_covers_required_checks`（16 项）、`peer_cross_user_checks_present`；对端结果一律标注 `operator-transcribed` 并在 notes 披露信任边界；提供了文件但解析失败 → FAIL（不再是 UNVERIFIED） |
+| 6 | 追加-5 / P1 | 沙箱由普通用户 A 拥有，owner 保留 `WRITE_DAC` → 与 Per-Machine 安装模型不等价 | 明确区分 `ownership_model`（`standard-user-owned` / `admin-owned`）；新增 `prepare --admin-owned`（**默认关闭、需提权、需用户授权**，用 `/setowner` + `/grant:r`，**不用 `/T`**）模拟 Per-Machine；默认模式在 prepare/as-user 报告中固定输出 `capability-boundary` 说明 |
+| 7 | 追加-6 / P1 | `CheckTokenMembership` 只看过滤令牌 → 管理员账户（未提权）被判为标准用户 | 新增 `IdentityInfo`：令牌级 + `TokenLinkedToken(19)` 账号级；取不到链接令牌 → fail closed；`identity_is_standard_user` detail 记录两者与探针方式 |
+| 8 | E.1 / P2 | 「不泄漏他人日志」测试是空转（走 NOT_RUN，读取从未发生） | 改为直接驱动 `_peer_access_checks`：目录可读时**真实读取成功** → 断言 FAIL，且 detail 不含密钥串 |
+| 9 | E.2 / P2 | `prepare` 在 ACL 收紧**之前**写 `stage=prepared` | 改为 `preparing` → ACL 成功 → `_finalize_stage("prepared")`；失败路径恢复所有者控制后回收目录。新增 `_finalize_stage`：只对 **marker 单文件**恢复所有者/系统/管理员权限（不放宽任何共享业务路径），否则 ACL 收紧后连所有者都写不了 marker |
+| 10 | E.3 / P3 | 库层 `prepare_sandbox` 不校验标准用户（只在 CLI） | 校验移入库函数；CLI 仅做提前拒绝与提示 |
+| 11 | P3 | marker 缺 `st_nlink == 1` 检查 | `_read_marker` 增加硬链接检查 |
+
+附带加固（同源）：
+
+- 管理员账户演练必须显式 `--allow-admin-account`；沙箱写入
+  `non_evidential_reason`，prepare/as-user/evaluate 均输出
+  `sandbox_evidence_eligible = NOT-RUN`，**整条链路永不 VERIFIED**；
+- `as-user --export <项目内绝对路径>`：生成与原件逐字节相同的副本供对方 evaluate；
+  拒绝相对路径、项目外路径与沙箱内路径（不写 C 盘、不越权写共享区）。
+
+### 10.2 判定语义（当前实现）
+
+| 场景 | 结论 |
+| --- | --- |
+| 单账户 `as-user` 全 PASS | `UNVERIFIED`（上限，绝不会 `VERIFIED`） |
+| 本账户是管理员账号（含未提权） | `as-user` → `FAILED`；`prepare` → 拒绝（退出码 3） |
+| 缺对端结果（未提供文件） | `UNVERIFIED` |
+| 提供对端文件但结构残缺/摘要不符 | `FAILED`（坏输入，不退回 UNVERIFIED） |
+| 对端结果只含 1 条 pass / 缺跨用户项 | `FAILED` |
+| 对端目录不存在 | 跨用户项 `NOT_RUN` → `UNVERIFIED` |
+| 对端目录存在但日志文件缺失 | `NOT_RUN`（不是权限证据） |
+| A 真实读取/写入 B 的私有目录成功 | `FAILED`（隔离失效） |
+| 两侧证据齐全 + A 侧真实 AccessDenied | `VERIFIED`（但仍不自行签 G0 PASS） |
+
+### 10.3 本机实测（2026-10-22，当前用户 `asus`，账号属于 Administrators）
+
+| # | 命令 | 结果 |
+| --- | --- | --- |
+| 1 | `identity_info()` | `elevated=False token_admin=False account_admin=True probe=linked-token` → `is_standard_user=False` |
+| 2 | `python scripts/g0_cross_user.py prepare` | **拒绝**，`[refuse] ... --allow-admin-account ...`，退出码 **3** |
+| 3 | `... prepare --allow-admin-account` | 3 PASS + 1 NOT-RUN（`sandbox_evidence_eligible`），`verdict=unverified`，退出码 2 |
+| 4 | `... as-user --role A` | 15 PASS / 1 FAIL（`identity_is_standard_user`）/ 3 NOT-RUN，`verdict=failed`，退出码 1 |
+| 5 | `... evaluate` | `own_result_integrity` PASS、`own_result_no_failed_checks` FAIL、`peer_result_present` NOT-RUN → `verdict=failed` |
+| 6 | `... cleanup` | `removed=true`、`restored_acl_entries=8`，无残留 |
+| 7 | `pytest tests/test_g0_cross_user.py -q` | **76 passed** |
+| 8 | `pytest -q`（全量） | **167 passed** |
+| 9 | `bash scripts/check.sh` | **ALL CHECKS PASSED**（deps/ruff/mypy/gate-self-test 8/pytest 159/acl-probe 12/mcp-sdk/cli） |
+
+**用例数演进**：第五轮 91 → 本轮 **167**（G0 工具测试 42 → 76）。
+
+### 10.4 本轮受影响文件
+
+| 文件 | 说明 |
+| --- | --- |
+| `src/halcon_mcp/security/cross_user.py` | 身份（账号级）、`AccessAttempt`、非枚举跨用户探测、prepare 阶段顺序与 `admin_owned`、evaluate 双侧校验、provenance |
+| `scripts/g0_cross_user.py` | `prepare --admin-owned` / `--allow-admin-account`、`as-user --export` |
+| `tests/test_g0_cross_user.py` | 42 → 76 项；新增假绿/伪造/坏输入/身份/枚举禁止/非证据沙箱等回归 |
+| `docs/g0-cross-user-verification.md` | 能力边界（§1.2）、身份判定（§1.1）、非枚举说明、准确转写步骤与信任边界披露 |
+| `docs/m0-remediation.md` | 本节（§10），保留 §1–§9 |
+| `docs/m0-report.md` | §10 增量状态，保留 §1–§9 |
+
+未改动：`src/halcon_mcp/security/probe.py`（ACL 模型与探针安全逻辑不变）、
+`pyproject.toml`、`uv.lock`、`scripts/check.sh`、`scripts/env.sh`。
+
+未创建账户、未使用 `runas`、未提权、未修改任何真实系统 ACL、未触碰
+`F:\Halcon24\...`、C 盘目录或项目外路径、未启用后台任务、未做远端推送。
+**G0 双账户跨用户仍为 UNVERIFIED**，本轮不自评 M0 通过，不进入 M1。

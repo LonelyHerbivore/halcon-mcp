@@ -42,7 +42,7 @@ from halcon_mcp.security.cross_user import (
     run_as_user,
     validate_sandbox,
 )
-from halcon_mcp.security.probe import PROBE_MARKER_NAME, ProbePathError
+from halcon_mcp.security.probe import PROBE_MARKER_NAME, ProbeError, ProbePathError
 
 pytestmark = pytest.mark.skipif(sys.platform != "win32", reason="仅 Windows")
 
@@ -74,26 +74,97 @@ def _make_writable(root: Path) -> None:
     probe._restore_owner_control(root)
 
 
+def _sandbox_id(root: Path) -> str:
+    return json.loads((root / PROBE_MARKER_NAME).read_text(encoding="utf-8"))["sandbox_id"]
+
+
+def _base_user_checks(*, peer_status: str = "not-run") -> list[dict[str, str]]:
+    """构造「覆盖全部必需检查项」的合成结果条目。
+
+    仅用于单测 evaluate 的**结构校验**逻辑；它不代表任何真实账户的证据。
+    """
+    checks = [
+        {"name": name, "status": "pass", "expected": "synthetic", "detail": "synthetic"}
+        for name in cross_user.REQUIRED_USER_CHECKS
+    ]
+    for prefix in cross_user.REQUIRED_PEER_CHECK_PREFIXES:
+        checks.append(
+            {
+                "name": f"{prefix}[000000]",
+                "status": peer_status,
+                "expected": "synthetic",
+                "detail": "synthetic",
+            }
+        )
+    return checks
+
+
+def _result_payload(
+    root: Path,
+    *,
+    role: str,
+    sid: str,
+    checks: list[dict[str, str]],
+    **overrides: object,
+) -> dict[str, object]:
+    payload: dict[str, object] = {
+        "stage": "as-user",
+        "verdict": "unverified",
+        "role": role,
+        "sid": sid,
+        "user": "synthetic-test",
+        "elevated": False,
+        "sandbox": str(root),
+        "sandbox_id": _sandbox_id(root),
+        "checks": checks,
+        "notes": [],
+        "result_path": "",
+        "evidence_provenance": cross_user.PROVENANCE_LOCAL,
+    }
+    explicit_digest = overrides.pop("result_sha256", None)
+    payload.update(overrides)
+    payload["result_sha256"] = explicit_digest or cross_user._result_digest(payload)
+    return payload
+
+
+def _write_own_result(
+    root: Path, *, checks: list[dict[str, str]] | None = None, **overrides: object
+) -> Path:
+    """在**自己的**私有目录写入一份合成 as-user 结果（单测 evaluate 用）。
+
+    这是本机唯一的可写位置；用例只校验 evaluate 的聚合与结构校验逻辑，
+    不声称该结果是真实账户证据。
+    """
+    own_sid = probe.current_user_sid()
+    private = probe.create_private_dir(root / "users", own_sid)
+    payload = _result_payload(
+        root,
+        role=str(overrides.pop("role", "A")),
+        sid=str(overrides.pop("sid", own_sid)),
+        checks=checks if checks is not None else _base_user_checks(),
+        **overrides,
+    )
+    target = private / RESULT_NAME
+    target.write_text(json.dumps(payload), encoding="utf-8")
+    return target
+
+
 def _write_peer_result(
     root: Path, target_dir: Path, *, sid: str, role: str = "B", **overrides: object
 ) -> Path:
     """把「人工转写的对端结果」写到可写目录（tmp_path），而不是沙箱内。
 
-    沙箱 prepare 后共享区对普通用户只读，这正是被测行为；对端结果属于
-    「人工转写」，应放在测试自己的临时目录。
+    默认构造一份**覆盖全部必需检查项**的合成结果，以便单独验证某个防伪/覆盖度
+    分支；需要验证「手写 1 条 pass」时显式传 ``checks=[...]``。
     """
-    payload = {
-        "stage": "as-user",
-        "verdict": "verified",
-        "role": role,
-        "sid": sid,
-        "sandbox_id": json.loads((root / PROBE_MARKER_NAME).read_text(encoding="utf-8"))[
-            "sandbox_id"
-        ],
-        "elevated": False,
-        "checks": [{"name": "identity_is_standard_user", "status": "pass"}],
-    }
-    payload.update(overrides)
+    checks = overrides.pop("checks", None)
+    payload = _result_payload(
+        root,
+        role=role,
+        sid=sid,
+        checks=checks if checks is not None else _base_user_checks(peer_status="pass"),
+        **overrides,
+    )
     target_dir.mkdir(parents=True, exist_ok=True)
     target = target_dir / "peer-result.json"
     target.write_text(json.dumps(payload), encoding="utf-8")
@@ -102,7 +173,9 @@ def _write_peer_result(
 
 @pytest.fixture()
 def prepared() -> Path:
-    root, report = prepare_sandbox(_sandbox_path())
+    # 本机账户属于 Administrators（UAC 过滤令牌非管理员），因此只能做本机流程
+    # 演练：显式请求 allow_admin_account，沙箱会被标记为非证据，结论恒 UNVERIFIED。
+    root, report = prepare_sandbox(_sandbox_path(), allow_admin_account=True)
     assert report.verdict is Verdict.UNVERIFIED
     try:
         yield root
@@ -223,22 +296,186 @@ def test_validate_sandbox_rejects_symlinked_marker(prepared: Path) -> None:
         marker.write_text(data, encoding="utf-8")
 
 
+def test_validate_sandbox_rejects_hardlinked_marker(prepared: Path) -> None:
+    """marker 有多个硬链接时拒绝：校验的文件可能不是实际写入的那份。"""
+    _make_writable(prepared)
+    marker = prepared / PROBE_MARKER_NAME
+    twin = prepared / "marker-twin.json"
+    try:
+        os.link(marker, twin)
+    except OSError:  # pragma: no cover - 非 NTFS/权限限制
+        pytest.skip("本机无法创建硬链接")
+    try:
+        with pytest.raises(ProbePathError, match="hard links"):
+            validate_sandbox(prepared, require_owner=False)
+    finally:
+        twin.unlink(missing_ok=True)
+
+
 def test_prepare_refuses_existing_path(prepared: Path) -> None:
     with pytest.raises(ProbePathError, match="refusing to reuse"):
-        prepare_sandbox(prepared)
+        prepare_sandbox(prepared, allow_admin_account=True)
+
+
+def _fake_identity(*, elevated: bool, account_admin: bool | None) -> cross_user.IdentityInfo:
+    return cross_user.IdentityInfo(
+        elevated=elevated,
+        token_in_administrators=False,
+        account_in_administrators=account_admin,
+        account_probe="test-double",
+    )
+
+
+def test_prepare_refuses_admin_account_at_library_level(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """库函数本身也必须校验账号级身份（不能只靠 CLI 兜底，P3 E.3）。"""
+    monkeypatch.setattr(
+        cross_user, "identity_info", lambda: _fake_identity(elevated=False, account_admin=True)
+    )
+    with pytest.raises(ProbePathError, match="standard user account"):
+        prepare_sandbox(_sandbox_path())
+
+
+def test_prepare_fails_closed_when_account_membership_unknown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """查不出账号组成员身份时按「非标准用户」处理（fail closed）。"""
+    monkeypatch.setattr(
+        cross_user, "identity_info", lambda: _fake_identity(elevated=False, account_admin=None)
+    )
+    with pytest.raises(ProbePathError, match="standard user account"):
+        prepare_sandbox(_sandbox_path())
+
+
+def test_prepare_admin_owned_requires_elevation(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        cross_user, "identity_info", lambda: _fake_identity(elevated=False, account_admin=True)
+    )
+    with pytest.raises(ProbePathError, match="requires an elevated session"):
+        prepare_sandbox(_sandbox_path(), admin_owned=True)
+
+
+def test_prepare_marks_admin_drill_as_non_evidential(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """显式允许的管理员演练：可以跑，但沙箱永久标记为非证据。"""
+    monkeypatch.setattr(
+        cross_user, "identity_info", lambda: _fake_identity(elevated=False, account_admin=True)
+    )
+    root, report = prepare_sandbox(_sandbox_path(), allow_admin_account=True)
+    try:
+        manifest = json.loads((root / cross_user.MANIFEST_NAME).read_text(encoding="utf-8"))
+        assert manifest["non_evidential_reason"]
+        assert report.verdict is Verdict.UNVERIFIED
+        eligible = {c.name: c for c in report.checks}["sandbox_evidence_eligible"]
+        assert eligible.status is Status.NOT_RUN
+        as_user_report, _ = run_as_user(root, role="A")
+        names = {c.name: c for c in as_user_report.checks}
+        assert names["sandbox_evidence_eligible"].status is Status.NOT_RUN
+        assert as_user_report.verdict is not Verdict.VERIFIED
+    finally:
+        cleanup_sandbox(root, force=True)
+
+
+def test_prepare_failure_does_not_leave_terminal_stage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ACL 收紧失败时不得留下「自称 prepared」的残骸（P2 E.2）。"""
+    stages: list[str] = []
+    original_write = cross_user._write_marker
+    original_update = cross_user._update_stage
+
+    def record_write(root: Path, *, sandbox_id: str, stage: str) -> None:
+        stages.append(stage)
+        original_write(root, sandbox_id=sandbox_id, stage=stage)
+
+    def record_update(root: Path, stage: str) -> None:
+        stages.append(stage)
+        original_update(root, stage)
+
+    def failing_acl(_root: Path) -> None:
+        raise ProbeError("synthetic ACL failure")
+
+    monkeypatch.setattr(cross_user, "_write_marker", record_write)
+    monkeypatch.setattr(cross_user, "_update_stage", record_update)
+    monkeypatch.setattr(probe, "_grant_users_read_only", failing_acl)
+    target = _sandbox_path()
+    with pytest.raises(ProbeError):
+        prepare_sandbox(target, allow_admin_account=True)
+    assert "prepared" not in stages, "ACL 失败前不得写入终态阶段"
+    assert not os.path.lexists(target), "失败的 prepare 必须回收自建目录"
+
+
+def test_may_act_as_owner_rules(monkeypatch: pytest.MonkeyPatch) -> None:
+    """admin-owned 沙箱只有提权会话才能代表所有者执行 evaluate/cleanup。"""
+    own = probe.current_user_sid()
+    assert cross_user._may_act_as_owner(own) is True
+
+    monkeypatch.setattr(probe, "current_user_sid", lambda: "S-1-5-21-0-0-0-9999")
+    monkeypatch.setattr(probe, "is_elevated", lambda: False)
+    assert cross_user._may_act_as_owner(cross_user._ADMINS_SID) is False
+    monkeypatch.setattr(probe, "is_elevated", lambda: True)
+    assert cross_user._may_act_as_owner(cross_user._ADMINS_SID) is True
+    assert cross_user._may_act_as_owner("S-1-5-21-111-222-333-4444") is False
+
+
+def test_finalize_stage_records_owner_sid(prepared: Path) -> None:
+    """admin-owned 交接后 marker 必须记录 Administrators，否则后续校验会误判伪造。"""
+    import contextlib
+
+    path = prepared / PROBE_MARKER_NAME
+    original = path.read_text(encoding="utf-8")
+    try:
+        with contextlib.suppress(PermissionError):
+            cross_user._update_stage(prepared, "prepared", owner_sid=cross_user._ADMINS_SID)
+            data = json.loads(path.read_text(encoding="utf-8"))
+            assert data["user_sid"] == cross_user._ADMINS_SID
+            assert data["stage"] == "prepared"
+    finally:
+        with contextlib.suppress(PermissionError):
+            path.write_text(original, encoding="utf-8")
+
+
+def test_cli_export_writes_only_inside_project(prepared: Path, tmp_path: Path) -> None:
+    """--export 只允许项目根内的绝对路径，且不能写回沙箱。"""
+    g0_cross_user = _load_cli()
+    _, result_path = run_as_user(prepared, role="A")
+    assert result_path is not None
+
+    exported = g0_cross_user._export_result(result_path, str(tmp_path / "peer-copy.json"))
+    assert exported.read_bytes() == result_path.read_bytes()
+
+    for bad in ("relative/path.json", "C:/Windows/Temp/peer.json", str(prepared / "peer.json")):
+        with pytest.raises(ProbePathError):
+            g0_cross_user._export_result(result_path, bad)
+
+
+def test_cli_as_user_can_export(prepared: Path, tmp_path: Path) -> None:
+    g0_cross_user = _load_cli()
+    target = tmp_path / "exported.json"
+    args = g0_cross_user.build_parser().parse_args(
+        ["as-user", "--sandbox", str(prepared), "--role", "A", "--export", str(target)]
+    )
+    code = g0_cross_user._cmd_as_user(args)
+    assert code in (g0_cross_user.EXIT_OK, g0_cross_user.EXIT_FAIL, g0_cross_user.EXIT_UNVERIFIED)
+    assert target.is_file()
+    payload = json.loads(target.read_text(encoding="utf-8"))
+    assert payload["result_sha256"] == cross_user._result_digest(payload)
 
 
 def test_prepare_requires_standard_user(monkeypatch: pytest.MonkeyPatch) -> None:
-    """提权会话必须拒绝 prepare（G0 要验证的是普通用户）。"""
+    """管理员账户未显式授权时，CLI 必须在创建任何目录前拒绝。"""
     g0_cross_user = _load_cli()
-
-    monkeypatch.setattr(cross_user, "is_standard_user", lambda: False)
+    monkeypatch.setattr(
+        cross_user, "identity_info", lambda: _fake_identity(elevated=False, account_admin=True)
+    )
     args = g0_cross_user.build_parser().parse_args(["prepare"])
     try:
         assert g0_cross_user._cmd_prepare(args) == g0_cross_user.EXIT_USAGE
     finally:
         for leftover in probe.probe_subtree_root().glob(f"{SANDBOX_PREFIX}*"):
-            cleanup_sandbox(leftover)
+            cleanup_sandbox(leftover, force=True)
 
 
 # ---------------------------------------------------------------------------
@@ -246,16 +483,26 @@ def test_prepare_requires_standard_user(monkeypatch: pytest.MonkeyPatch) -> None
 # ---------------------------------------------------------------------------
 
 
-def test_as_user_reports_not_run_without_peer(prepared: Path) -> None:
+def test_as_user_never_claims_verified(prepared: Path) -> None:
+    """单会话即使全部 PASS 也只能到 UNVERIFIED；本机账户是管理员时则为 FAILED。"""
     report, result_path = run_as_user(prepared, role="A")
-    names = {check.name: check for check in report.checks}
-    assert names["private_dir_other_read_denied"].status is Status.NOT_RUN
-    assert names["private_dir_other_write_denied"].status is Status.NOT_RUN
-    assert report.verdict is Verdict.UNVERIFIED, "缺第二用户时绝不能是 VERIFIED"
+    assert report.verdict is not Verdict.VERIFIED
     assert result_path is not None and result_path.is_file()
     payload = json.loads(result_path.read_text(encoding="utf-8"))
     assert payload["sid"] == probe.current_user_sid()
-    assert payload["sandbox_id"]
+    assert payload["sandbox_id"] == _sandbox_id(prepared)
+    assert payload["evidence_provenance"] == cross_user.PROVENANCE_LOCAL
+    assert payload["result_sha256"] == cross_user._result_digest(payload)
+
+
+def test_as_user_identity_check_uses_account_level_not_filtered_token(prepared: Path) -> None:
+    """身份检查必须反映**账号级**结论，而不是只看 UAC 过滤令牌。"""
+    report, _ = run_as_user(prepared, role="A")
+    identity = cross_user.identity_info()
+    check = {c.name: c for c in report.checks}["identity_is_standard_user"]
+    assert check.status is (Status.PASS if identity.is_standard_user else Status.FAIL)
+    assert "account_admin=" in check.detail
+    assert report.elevated is False
 
 
 def test_as_user_denies_shared_writes_and_allows_reads(prepared: Path) -> None:
@@ -276,7 +523,10 @@ def test_as_user_denies_shared_writes_and_allows_reads(prepared: Path) -> None:
         "sqlite_readonly_no_sidecar_write",
     ):
         assert names[name].status is Status.PASS, name
-    assert not report.notes or "peer-not-run" in " ".join(report.notes)
+        if name.endswith("_denied"):
+            assert "(5)" in names[name].detail, names[name].detail  # 真实 ERROR_ACCESS_DENIED
+    assert names["private_dir_other_read_denied"].status is Status.NOT_RUN
+    assert names["private_dir_other_write_denied"].status is Status.NOT_RUN
 
 
 def test_as_user_rejects_bad_role(prepared: Path) -> None:
@@ -285,50 +535,104 @@ def test_as_user_rejects_bad_role(prepared: Path) -> None:
 
 
 def test_as_user_detail_never_leaks_peer_content(prepared: Path) -> None:
-    """构造一个「另一用户」目录，确认拒绝读取时 detail 不含文件内容。"""
+    """对端目录存在但不可读时，detail 只回报错误类型，不含文件内容。"""
     peer_sid = "S-1-5-21-0-0-0-9999"
     peer_dir = prepared / "users" / peer_sid
     peer_dir.mkdir()
     (peer_dir / "logs").mkdir()
     secret = "TOP-SECRET-CONTENT-MUST-NOT-APPEAR"
-    (peer_dir / "logs" / cross_user.LOG_NAME).write_text(secret, encoding="utf-8")
-    # 用当前用户 SID 伪造「对端」需要真实所有者匹配；这里把目录名改成当前 SID
-    # 以外的值但所有者仍是当前用户，_peer_private_dirs 会因所有者不符而忽略它。
-    report, _ = run_as_user(prepared, role="A")
-    rendered = json.dumps([check.__dict__ for check in report.checks], ensure_ascii=False)
+    log = peer_dir / "logs" / cross_user.LOG_NAME
+    log.write_text(secret, encoding="utf-8")
+    # 该目录是本用户创建的（真实隔离需要第二个账户），因此读取会**成功**，
+    # 恰好验证「读取成功 ⇒ 跨用户检查 FAIL」以及 detail 不回显内容。
+    checks = cross_user._peer_access_checks(prepared, peer_sid)
+    rendered = json.dumps([c.__dict__ for c in checks], ensure_ascii=False)
     assert secret not in rendered
+    read_check = {c.name: c for c in checks}[f"private_dir_other_read_denied[{peer_sid[-6:]}]"]
+    assert read_check.status is Status.FAIL
 
 
-def test_peer_dirs_ignore_name_owner_mismatch(prepared: Path) -> None:
-    """目录名是别人 SID、但所有者是当前用户 → 不是可信对端证据，应被忽略。"""
-    fake = prepared / "users" / "S-1-5-21-0-0-0-9999"
-    fake.mkdir()
-    assert cross_user._peer_private_dirs(prepared, probe.current_user_sid()) == []
+# ---------------------------------------------------------------------------
+# 跨用户探测：不枚举 users 根，只用已知 SID 直访
+# ---------------------------------------------------------------------------
 
 
-def test_peer_dirs_accept_real_other_owner(prepared: Path) -> None:
-    """真实场景下的对端识别：目录名 == 所有者 SID 且 != 自己。这里用本机另一个 SID。
-
-    本机只有当前用户可写，因此用一个「名称与所有者都等于当前 SID」的目录验证
-    反面，再用 monkeypatch 模拟 file_owner_sid 返回另一个值验证正面路径。
-    """
+def test_known_peer_sids_skips_self_and_invalid() -> None:
     own = probe.current_user_sid()
+    found, source = cross_user._known_peer_sids(
+        [
+            ("peer-result.sid", own),
+            ("manifest.creator_sid", "not-a-sid"),
+            ("manifest.creator_sid", "S-1-5-21-111-222-333-4444"),
+        ],
+        own,
+    )
+    assert found == ["S-1-5-21-111-222-333-4444"]
+    assert source == "manifest.creator_sid"
+
+
+def test_peer_access_uses_direct_path_without_listing_users_root(
+    prepared: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """users 根没有 ListDirectory：探测不得依赖枚举（真实 ACL 下枚举会失败）。"""
     peer_sid = "S-1-5-21-111-222-333-4444"
-    peer_dir = prepared / "users" / peer_sid
-    peer_dir.mkdir()
-    original = cross_user.probe.file_owner_sid
+    (prepared / "users" / peer_sid).mkdir()
 
-    def fake_owner(path: Path) -> str:
-        if Path(path) == peer_dir:
-            return peer_sid
-        return original(path)
+    def forbidden_listdir(self: Path) -> object:  # pragma: no cover - 不应被调用
+        raise AssertionError(f"must not enumerate {self}")
 
-    cross_user.probe.file_owner_sid = fake_owner
-    try:
-        found = cross_user._peer_private_dirs(prepared, own)
-    finally:
-        cross_user.probe.file_owner_sid = original
-    assert [(sid, path) for sid, path in found] == [(peer_sid, peer_dir)]
+    monkeypatch.setattr(Path, "iterdir", forbidden_listdir)
+    checks = cross_user._peer_access_checks(prepared, peer_sid)
+    assert len(checks) == 2
+
+
+def test_peer_access_absent_dir_is_not_run(prepared: Path) -> None:
+    peer_sid = "S-1-5-21-111-222-333-4444"
+    checks = cross_user._peer_access_checks(prepared, peer_sid)
+    assert {c.status for c in checks} == {Status.NOT_RUN}
+    assert all("不存在" in c.detail for c in checks)
+
+
+def test_peer_access_missing_log_is_not_permission_evidence(prepared: Path) -> None:
+    """对端目录存在但日志文件缺失 → 不是权限拒绝证据（P1 追加-2）。"""
+    peer_sid = "S-1-5-21-111-222-333-4444"
+    (prepared / "users" / peer_sid).mkdir()
+    checks = {c.name: c for c in cross_user._peer_access_checks(prepared, peer_sid)}
+    read_check = checks[f"private_dir_other_read_denied[{peer_sid[-6:]}]"]
+    assert read_check.status is Status.NOT_RUN
+    assert "不是权限证据" in read_check.detail
+
+
+@pytest.mark.parametrize(
+    ("attempt", "peer_expected", "shared_expected"),
+    [
+        # 真实拒绝：两侧都算通过。
+        (cross_user.AccessAttempt(False, 5, "AccessDenied"), Status.PASS, Status.PASS),
+        # 成功写入/读取：隔离失效，两侧都是 FAIL。
+        (cross_user.AccessAttempt(True, None, "succeeded"), Status.FAIL, Status.FAIL),
+        # 缺文件/路径错误：不是权限证据（对端仅 NOT_RUN；共享区属布局错误 → FAIL）。
+        (cross_user.AccessAttempt(False, 2, "FileNotFound"), Status.NOT_RUN, Status.FAIL),
+        (cross_user.AccessAttempt(False, 3, "PathNotFound"), Status.NOT_RUN, Status.FAIL),
+        # 其它错误（共享冲突等）：不可判定，绝不能算拒绝。
+        (cross_user.AccessAttempt(False, 32, "SharingViolation"), Status.NOT_RUN, Status.NOT_RUN),
+    ],
+)
+def test_access_attempt_status_mapping(attempt, peer_expected, shared_expected) -> None:
+    assert cross_user._peer_attempt_status(attempt) is peer_expected
+    assert cross_user._denied_status(attempt) is shared_expected
+
+
+def test_winerror_falls_back_to_errno() -> None:
+    """Python 3.12 的 OSError 常常没有 winerror；必须按 errno 回退。"""
+    import errno as errno_module
+
+    assert cross_user._winerror_of(OSError(errno_module.ENOENT, "gone")) == 2
+    assert cross_user._winerror_of(OSError(errno_module.EACCES, "denied")) == 5
+    assert cross_user._winerror_of(OSError(errno_module.EINVAL, "bad name")) == 123
+    unknown = OSError(9999, "unknown")
+    assert cross_user._winerror_of(unknown) is None
+    unknown_attempt = cross_user.AccessAttempt(False, cross_user._winerror_of(unknown), "x")
+    assert unknown_attempt.undetermined and not unknown_attempt.denied
 
 
 # ---------------------------------------------------------------------------
@@ -336,67 +640,196 @@ def test_peer_dirs_accept_real_other_owner(prepared: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
+PEER_SID = "S-1-5-21-111-222-333-4444"
+
+
+def _names(report) -> dict[str, Check]:
+    return {check.name: check for check in report.checks}
+
+
 def test_evaluate_without_peer_is_unverified(prepared: Path) -> None:
-    run_as_user(prepared, role="A")
+    _write_own_result(prepared)
     report = evaluate_sandbox(prepared, peer_result=None)
     assert report.verdict is Verdict.UNVERIFIED
     assert any(check.name == "peer_result_present" for check in report.checks)
 
 
+def test_evaluate_without_own_result_is_unverified(prepared: Path) -> None:
+    report = evaluate_sandbox(prepared, peer_result=None)
+    assert report.verdict is Verdict.UNVERIFIED
+    assert _names(report)["own_result_present"].status is Status.NOT_RUN
+
+
+def test_evaluate_corrupt_own_result_is_failed(prepared: Path) -> None:
+    """文件存在但结构残缺 → 坏输入，判 FAILED（不能退回 UNVERIFIED）。"""
+    private = probe.create_private_dir(prepared / "users", probe.current_user_sid())
+    (private / RESULT_NAME).write_text('{"checks": []}', encoding="utf-8")
+    report = evaluate_sandbox(prepared, peer_result=None)
+    assert report.verdict is Verdict.FAILED
+    assert _names(report)["own_result_present"].status is Status.FAIL
+
+
 def test_evaluate_rejects_peer_with_same_sid(prepared: Path, tmp_path: Path) -> None:
-    run_as_user(prepared, role="A")
+    _write_own_result(prepared)
     peer = _write_peer_result(prepared, tmp_path, sid=probe.current_user_sid())
     report = evaluate_sandbox(prepared, peer_result=peer)
     assert report.verdict is Verdict.FAILED
-    names = {check.name: check for check in report.checks}
-    assert names["peer_sid_differs_from_own"].status is Status.FAIL
+    assert _names(report)["peer_sid_differs_from_own"].status is Status.FAIL
 
 
 def test_evaluate_rejects_peer_from_other_sandbox(prepared: Path, tmp_path: Path) -> None:
-    run_as_user(prepared, role="A")
-    peer = _write_peer_result(prepared, tmp_path, sid="S-1-5-21-111-222-333-4444")
+    _write_own_result(prepared)
+    peer = _write_peer_result(prepared, tmp_path, sid=PEER_SID)
     data = json.loads(peer.read_text(encoding="utf-8"))
     data["sandbox_id"] = "different-sandbox"
+    data["result_sha256"] = cross_user._result_digest(data)  # 摘要自洽，只留沙箱不符
     peer.write_text(json.dumps(data), encoding="utf-8")
     report = evaluate_sandbox(prepared, peer_result=peer)
     assert report.verdict is Verdict.FAILED
-    names = {check.name: check for check in report.checks}
+    names = _names(report)
     assert names["peer_sandbox_id_matches"].status is Status.FAIL
+    assert names["peer_result_integrity"].status is Status.PASS
 
 
 def test_evaluate_rejects_elevated_peer(prepared: Path, tmp_path: Path) -> None:
-    run_as_user(prepared, role="A")
-    peer = _write_peer_result(prepared, tmp_path, sid="S-1-5-21-111-222-333-4444", elevated=True)
-    report = evaluate_sandbox(prepared, peer_result=peer)
-    assert report.verdict is Verdict.FAILED
+    _write_own_result(prepared)
+    peer = _write_peer_result(prepared, tmp_path, sid=PEER_SID, elevated=True)
+    assert evaluate_sandbox(prepared, peer_result=peer).verdict is Verdict.FAILED
 
 
 def test_evaluate_rejects_peer_with_failed_check(prepared: Path, tmp_path: Path) -> None:
-    run_as_user(prepared, role="A")
-    peer = _write_peer_result(
-        prepared,
-        tmp_path,
-        sid="S-1-5-21-111-222-333-4444",
-        checks=[{"name": "x", "status": "fail"}],
-    )
+    _write_own_result(prepared)
+    checks = _base_user_checks(peer_status="pass")
+    checks[0] = {**checks[0], "status": "fail"}
+    peer = _write_peer_result(prepared, tmp_path, sid=PEER_SID, checks=checks)
     report = evaluate_sandbox(prepared, peer_result=peer)
     assert report.verdict is Verdict.FAILED
+    assert _names(report)["peer_checks_all_pass"].status is Status.FAIL
 
 
 def test_evaluate_rejects_wrong_peer_role(prepared: Path, tmp_path: Path) -> None:
-    run_as_user(prepared, role="A")
-    peer = _write_peer_result(prepared, tmp_path, sid="S-1-5-21-111-222-333-4444", role="A")
+    _write_own_result(prepared)
+    peer = _write_peer_result(prepared, tmp_path, sid=PEER_SID, role="A")
+    assert evaluate_sandbox(prepared, peer_result=peer).verdict is Verdict.FAILED
+
+
+# ---- P0 追加：伪造/残缺输入不得产出假绿 ----
+
+
+def test_evaluate_rejects_single_item_forged_peer(prepared: Path, tmp_path: Path) -> None:
+    """只含 1 条 pass 的手抄 JSON 必须 FAILED（P1 追加-4）。"""
+    _write_own_result(prepared)
+    peer = _write_peer_result(
+        prepared,
+        tmp_path,
+        sid=PEER_SID,
+        checks=[{"name": "identity_is_standard_user", "status": "pass"}],
+    )
     report = evaluate_sandbox(prepared, peer_result=peer)
     assert report.verdict is Verdict.FAILED
+    names = _names(report)
+    assert names["peer_result_covers_required_checks"].status is Status.FAIL
+    assert names["peer_cross_user_checks_present"].status is Status.FAIL
 
 
-def test_evaluate_never_verifies_without_real_cross_user_evidence(prepared: Path, tmp_path: Path) -> None:
-    """即使对端 JSON 全部合规，没有真实跨用户目录时仍不得 VERIFIED。"""
-    run_as_user(prepared, role="A")
-    peer = _write_peer_result(prepared, tmp_path, sid="S-1-5-21-111-222-333-4444")
+def test_evaluate_rejects_peer_with_tampered_digest(prepared: Path, tmp_path: Path) -> None:
+    _write_own_result(prepared)
+    peer = _write_peer_result(prepared, tmp_path, sid=PEER_SID)
+    data = json.loads(peer.read_text(encoding="utf-8"))
+    data["checks"][0]["status"] = "pass"
+    data["notes"] = ["tampered after signing"]  # 改了内容但没重算摘要
+    peer.write_text(json.dumps(data), encoding="utf-8")
+    report = evaluate_sandbox(prepared, peer_result=peer)
+    assert report.verdict is Verdict.FAILED
+    assert _names(report)["peer_result_integrity"].status is Status.FAIL
+
+
+def test_evaluate_rejects_peer_without_digest(prepared: Path, tmp_path: Path) -> None:
+    _write_own_result(prepared)
+    peer = _write_peer_result(prepared, tmp_path, sid=PEER_SID)
+    data = json.loads(peer.read_text(encoding="utf-8"))
+    data.pop("result_sha256")
+    peer.write_text(json.dumps(data), encoding="utf-8")
+    report = evaluate_sandbox(prepared, peer_result=peer)
+    assert report.verdict is Verdict.FAILED
+    assert _names(report)["peer_result_present"].status is Status.FAIL
+
+
+def test_evaluate_reads_own_result_checks_not_just_presence(prepared: Path) -> None:
+    """本账户自己的结果里有 FAIL 时必须 FAILED（P0-1 的复现条件）。"""
+    checks = _base_user_checks(peer_status="pass")
+    checks[0] = {**checks[0], "status": "fail"}
+    _write_own_result(prepared, checks=checks)
+    report = evaluate_sandbox(prepared, peer_result=None)
+    assert report.verdict is Verdict.FAILED
+    assert _names(report)["own_result_no_failed_checks"].status is Status.FAIL
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "check_name"),
+    [
+        ("sid", "S-1-5-21-0-0-0-9999", "own_result_fields_match"),
+        ("sandbox_id", "another-sandbox", "own_result_fields_match"),
+        ("role", "B", "own_result_fields_match"),
+        ("elevated", True, "own_result_fields_match"),
+        ("stage", "evaluate", "own_result_fields_match"),
+    ],
+)
+def test_evaluate_rejects_tampered_own_result(
+    prepared: Path, field: str, value: object, check_name: str
+) -> None:
+    _write_own_result(prepared, **{field: value})
+    report = evaluate_sandbox(prepared, peer_result=None)
+    assert report.verdict is Verdict.FAILED
+    assert _names(report)[check_name].status is Status.FAIL
+
+
+def test_evaluate_rejects_own_result_with_bad_digest(prepared: Path) -> None:
+    path = _write_own_result(prepared)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["checks"][0]["status"] = "fail"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    report = evaluate_sandbox(prepared, peer_result=None)
+    assert report.verdict is Verdict.FAILED
+    assert _names(report)["own_result_integrity"].status is Status.FAIL
+
+
+def test_evaluate_rejects_incomplete_own_result(prepared: Path) -> None:
+    _write_own_result(prepared, checks=[{"name": "x", "status": "pass"}])
+    report = evaluate_sandbox(prepared, peer_result=None)
+    assert report.verdict is Verdict.FAILED
+    assert _names(report)["own_result_covers_required_checks"].status is Status.FAIL
+
+
+def test_evaluate_marks_peer_evidence_as_transcribed(prepared: Path, tmp_path: Path) -> None:
+    """对端结果必须被标注为「操作者转写」，不得冒充本机会话证据。"""
+    _write_own_result(prepared)
+    peer = _write_peer_result(prepared, tmp_path, sid=PEER_SID)
+    report = evaluate_sandbox(prepared, peer_result=peer)
+    assert any(
+        cross_user.PROVENANCE_TRANSCRIBED in note for note in report.notes
+    ), report.notes
+
+
+def test_evaluate_never_verifies_without_real_cross_user_evidence(
+    prepared: Path, tmp_path: Path
+) -> None:
+    """即使对端 JSON 全部合规、自己的结果也合规，没有真实跨用户拒绝仍不得 VERIFIED。"""
+    _write_own_result(prepared)
+    peer = _write_peer_result(prepared, tmp_path, sid=PEER_SID)
+    report = evaluate_sandbox(prepared, peer_result=peer)
+    assert report.verdict is Verdict.UNVERIFIED
+    names = _names(report)
+    assert names[f"cross_user_private_read_denied[{PEER_SID[-6:]}]"].status is Status.NOT_RUN
+
+
+def test_evaluate_non_evidential_sandbox_cannot_verify(prepared: Path, tmp_path: Path) -> None:
+    """本机演练沙箱（管理员账户准备）永远不能 VERIFIED。"""
+    _write_own_result(prepared)
+    peer = _write_peer_result(prepared, tmp_path, sid=PEER_SID)
     report = evaluate_sandbox(prepared, peer_result=peer)
     assert report.verdict is not Verdict.VERIFIED
-    assert report.verdict is Verdict.UNVERIFIED
+    assert _names(report)["sandbox_evidence_eligible"].status is Status.NOT_RUN
 
 
 def test_aggregate_verdict_semantics() -> None:

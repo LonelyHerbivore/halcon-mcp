@@ -1,10 +1,44 @@
 """G0 跨账户 ACL 实操验证工具（分阶段：prepare / as-user / evaluate / cleanup）。
 
-定位与边界
-----------
-本模块只**准备并采集证据**，不能自行宣称 M0 的 G0 通过。真实结论必须来自
-「两个真实 Windows 标准用户各自登录会话」的实际允许/拒绝观测；只要没有两份
-不同 SID 的 as-user 结果，判定就固定为 ``UNVERIFIED``。
+定位与边界（**先读这一段**）
+---------------------------
+本模块只**准备并采集证据**，不能自行宣称 M0 的 G0 通过。判定规则：
+
+- 单个 ``as-user`` 会话的结论上限是 ``UNVERIFIED``——它只能证明「本账户当前的
+  允许/拒绝行为」，缺少第二个真实账户的证据，永远不会输出 ``VERIFIED``；
+- 只有 ``evaluate``（在沙箱所有者会话中）在同时具备**本账户结果**与**对端结果**、
+  且两侧全部检查通过时，才可能给出 ``VERIFIED``；
+- 任一 ``FAIL`` 一律 ``FAILED``；缺任何证据一律 ``UNVERIFIED``。
+
+**能力边界（不可省略）**：``prepare`` 由当前普通用户创建并拥有沙箱根。Windows 的
+对象**所有者保留 WRITE_DAC**，因此该用户随时可以自授权限再篡改 ``app/``、
+``data/`` 等共享区（本仓库审查中已实测复现）。所以本工具的 ``shared_*_denied``
+只证明「**不主动改 DACL 时**的普通 IO 被拒」，**不等于**最终 Per-Machine 安装模型
+（安装根由管理员拥有、普通用户仅 RX）下的威胁模型。二者必须分开陈述；后者需要
+管理员准备沙箱（``prepare --admin-owned``，默认拒绝执行），见
+``docs/g0-cross-user-verification.md``。
+
+跨用户检查如何在不放宽 ACL 的前提下真实执行
+------------------------------------------
+``users/`` 根只授予 ``Users:(WD,AD,X)``，**没有 ListDirectory**。因此本工具
+**不依赖枚举**发现对端目录，而是使用「对方自己产出的 SID」：
+
+- B 侧：``g0-manifest.json`` 的 ``creator_sid``（A 在 prepare 时写入）；
+- A 侧（evaluate）：对端结果里的 ``sid``（B 在自己会话里写入）。
+
+据此直接打开 ``users/<peer_sid>/logs/g0-user.log`` 与 ``users/<peer_sid>/`` 做
+读/写尝试。父目录的 ``TRAVERSE`` 足以解析路径，子目录 ACL 只授予其所有者，
+因此得到的是**真实 AccessDenied**。为避免把「文件不存在」「路径写错」误判为
+「权限拒绝」，只有 ``ERROR_ACCESS_DENIED`` 才算拒绝；``FileNotFoundError`` 记为
+``NOT_RUN``（对端尚未完成 as-user）或 ``FAIL``（目录在、日志不在）。
+
+管理员账户与 UAC 过滤令牌
+-------------------------
+Windows 会为管理员账户发放**过滤令牌**，该令牌本身不属于启用的 Administrators。
+只看 ``CheckTokenMembership``（令牌级）会把「管理员账户未提权」误判为标准用户。
+本模块改用 ``TokenLinkedToken`` 判定**账号级**身份；无法判定时 fail closed。
+另外，用管理员账户演练时必须在 ``prepare`` 显式传 ``allow_admin_account=True``，
+沙箱会被写入 ``non_evidential_reason``，整条链路（含 ``evaluate``）永不 ``VERIFIED``。
 
 安全约束（与 ``probe.py`` 完全一致的不变量）：
 
@@ -19,16 +53,19 @@
 - 共享区只放合成 stub 与独立 SQLite（``probe.build_knowledge_db``），
   不含任何 HALCON 官方商业内容。
 
-结果收集
---------
+结果收集与信任边界
+------------------
 ``as-user`` 把结果写进 ``users/<自己的 SID>/g0-result.json``（该目录 ACL 只授予
-本人），因此另一个普通用户读不到；同时把短摘要与 SHA-256 打印到终端，由人工复制。
-``evaluate`` 只接受人工转写的对端结果，并强制校验「SID 不同 + sandbox_id 相同 +
-共享文件哈希未变」，把人工转写标记为 attested，不当作机器直接验证。
+本人），因此另一个普通用户读不到；终端只打印不含内容与路径的短摘要供人工转写。
+``evaluate`` 接受的是**人工转写的对端结果**（输出里标注
+``evidence_provenance="operator-transcribed"``），会重算 ``result_sha256`` 并校验
+SID / sandbox_id / 角色 / 提权 / 必需检查项覆盖，但**无法**在密码学上证明转写
+未被编辑——这是本工具公开的信任边界。
 """
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -52,6 +89,7 @@ from halcon_mcp.security.probe import (
 )
 
 SANDBOX_PREFIX = "g0-cross-"
+_ADMINS_SID = "S-1-5-32-544"  # BUILTIN\Administrators（admin-owned 模式的根所有者）
 MANIFEST_NAME = "g0-manifest.json"
 RESULT_NAME = "g0-result.json"
 LOG_NAME = "g0-user.log"
@@ -60,6 +98,40 @@ STUB_BYTES = b"MZ g0 cross-user verification stub; synthetic, not a real binary\
 
 # 允许清理的 marker 阶段：出现 "preparing" 说明 prepare 中途失败，默认拒绝清理。
 TERMINAL_STAGES = ("prepared", "evaluated", "failed")
+
+# Win32 错误码：只有真正的「拒绝访问」才算权限拒绝证据。
+ERROR_ACCESS_DENIED = 5
+ERROR_FILE_NOT_FOUND = 2
+ERROR_PATH_NOT_FOUND = 3
+ERROR_INVALID_NAME = 123
+
+# 每个 as-user 会话**必须**产出的检查项。evaluate 会据此校验对端结果的覆盖度，
+# 防止一份「只含 1 条 pass」的手写 JSON 通过校验。
+REQUIRED_USER_CHECKS = (
+    "identity_is_standard_user",
+    "sandbox_marker_intact",
+    "shared_read_app_binary",
+    "shared_read_config",
+    "shared_read_knowledge_db",
+    "shared_write_app_denied",
+    "shared_modify_exe_denied",
+    "shared_modify_config_denied",
+    "shared_modify_db_denied",
+    "shared_create_new_db_denied",
+    "sqlite_fts5_readonly_query",
+    "sqlite_readonly_no_sidecar_write",
+    "private_dir_create_own",
+    "private_write_own_log",
+    "private_dir_owner_matches",
+    "shared_hashes_match_manifest",
+)
+# 前缀匹配：至少要有 1 条「对端读/写被拒」的真实证据。
+REQUIRED_PEER_CHECK_PREFIXES = (
+    "private_dir_other_read_denied",
+    "private_dir_other_write_denied",
+)
+PROVENANCE_LOCAL = "machine-local-session"
+PROVENANCE_TRANSCRIBED = "operator-transcribed"
 
 
 class Status(StrEnum):
@@ -106,6 +178,8 @@ class StageReport:
     notes: list[str] = field(default_factory=list)
     role: str = ""
     result_path: str = ""
+    # 证据来源：本会话实测（machine-local-session）还是操作者转写（operator-transcribed）。
+    evidence_provenance: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         payload: dict[str, Any] = {
@@ -120,6 +194,7 @@ class StageReport:
             "checks": [asdict(check) for check in self.checks],
             "notes": self.notes,
             "result_path": self.result_path,
+            "evidence_provenance": self.evidence_provenance,
         }
         return payload
 
@@ -167,6 +242,18 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _result_digest(payload: dict[str, Any]) -> str:
+    """结果文件的规范化摘要（排除 ``result_sha256`` 自身）。
+
+    这是一个**完整性/自洽性**校验：能发现手改后忘记重算、或复制时的截断，
+    但**不能**证明内容真实——对端结果仍是操作者转写的 attested 证据。
+    """
+    core = {k: v for k, v in payload.items() if k != "result_sha256"}
+    return hashlib.sha256(
+        json.dumps(core, ensure_ascii=False, sort_keys=True).encode("utf-8")
+    ).hexdigest()
+
+
 def _read_marker(root: Path) -> dict[str, Any]:
     """读取并校验沙箱 marker（magic / run_id / 普通文件 / 非重解析点）。"""
     marker = root / PROBE_MARKER_NAME
@@ -178,6 +265,9 @@ def _read_marker(root: Path) -> dict[str, Any]:
         raise ProbePathError(f"refusing reparse-point marker: {marker}")
     if not stat.S_ISREG(st.st_mode):
         raise ProbePathError(f"refusing non-regular marker: {marker}")
+    if st.st_nlink != 1:
+        # 硬链接可让「校验的 marker」与「后续写入的 marker」不是同一份内容。
+        raise ProbePathError(f"refusing marker with {st.st_nlink} hard links: {marker}")
     try:
         data = json.loads(marker.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
@@ -221,9 +311,21 @@ def validate_sandbox(path: Path, *, require_owner: bool) -> Path:
         raise ProbePathError(
             f"refusing sandbox whose marker owner {declared} != actual owner {owner}"
         )
-    if require_owner and owner.upper() != probe.current_user_sid().upper():
+    if require_owner and not _may_act_as_owner(owner):
         raise ProbePathError(f"only the sandbox owner may perform this stage: {target}")
     return target
+
+
+def _may_act_as_owner(owner_sid: str) -> bool:
+    """判断当前会话能否以「所有者」身份执行所有权校验类阶段。
+
+    ``admin-owned`` 沙箱的根属于 `BUILTIN\\Administrators`：此时只有**提权**会话
+    才能代表所有者执行 evaluate / cleanup；未提权的普通用户（哪怕账号在管理员组）
+    一律拒绝。
+    """
+    if owner_sid.upper() == probe.current_user_sid().upper():
+        return True
+    return owner_sid.upper() == _ADMINS_SID and probe.is_elevated()
 
 
 def _default_sandbox() -> Path:
@@ -231,11 +333,19 @@ def _default_sandbox() -> Path:
     return probe.probe_subtree_root() / f"{SANDBOX_PREFIX}{stamp}-{uuid.uuid4().hex[:8]}"
 
 
-def _write_marker(root: Path, *, sandbox_id: str, stage: str) -> None:
+def _write_marker(
+    root: Path, *, sandbox_id: str, stage: str, owner_sid: str | None = None
+) -> None:
+    """写 marker。
+
+    ``owner_sid`` 是**目录最终所有者**：默认是当前用户；``admin_owned`` 模式下
+    根会被移交给 Administrators，此时必须记录 ``S-1-5-32-544``，否则后续阶段的
+    所有者校验会把合法沙箱判成伪造。
+    """
     payload = {
         "magic": PROBE_MARKER_MAGIC,
         "run_id": root.name,
-        "user_sid": probe.current_user_sid(),
+        "user_sid": owner_sid or probe.current_user_sid(),
         "created_at": datetime.now(UTC).isoformat(),
         "note": "Created by halcon_mcp.security.cross_user; safe to delete only by its owner.",
         "stage": stage,
@@ -246,13 +356,36 @@ def _write_marker(root: Path, *, sandbox_id: str, stage: str) -> None:
     )
 
 
-def _update_stage(root: Path, stage: str) -> None:
+def _update_stage(root: Path, stage: str, *, owner_sid: str | None = None) -> None:
     """更新 marker 的 stage 字段（仅在所有者且 ACL 允许时可行）。"""
     data = _read_marker(root)
     data[MARKER_STAGE_KEY] = stage
+    if owner_sid:
+        data["user_sid"] = owner_sid
     (root / PROBE_MARKER_NAME).write_text(
         json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
     )
+
+
+def _finalize_stage(root: Path, stage: str, *, owner_sid: str | None = None) -> None:
+    """在 ACL 收紧**之后**写终态阶段。
+
+    ``probe._grant_users_read_only`` 会把根 ACL 重置为「SYSTEM/Administrators F +
+    Users RX」，准备者因此失去写权限。这里只对 **marker 这一个控制文件**恢复
+    系统/管理员与准备者的完全控制，**不放宽任何共享业务路径**；marker 本来就是
+    准备者自己的状态文件（准备者保留 WRITE_DAC，放宽它不增加能力）。
+    """
+    from halcon_mcp.security.probe import _ADMINS_SID, _SYSTEM_SID
+
+    marker = root / PROBE_MARKER_NAME
+    writer_sid = probe.file_owner_sid(marker)
+    probe._grant(
+        marker,
+        f"*{_SYSTEM_SID}:F",
+        f"*{_ADMINS_SID}:F",
+        f"*{writer_sid}:F",
+    )
+    _update_stage(root, stage, owner_sid=owner_sid)
 
 
 # ---------------------------------------------------------------------------
@@ -260,8 +393,37 @@ def _update_stage(root: Path, stage: str) -> None:
 # ---------------------------------------------------------------------------
 
 
-def is_standard_user() -> bool:
-    """当前令牌是否**不**属于 Administrators 组（UAC 过滤后的真实结论）。"""
+@dataclass(frozen=True)
+class IdentityInfo:
+    """身份判定结果：明确区分「令牌级」与「账号级」管理员身份。
+
+    Windows 的 UAC 会为管理员账号发放**过滤令牌**：该令牌不属于启用状态的
+    Administrators，但账号本身仍是管理员（可随时提权）。只看过滤令牌会把
+    「管理员账号未提权」误判成「标准用户」，因此这里两者都记录。
+    """
+
+    elevated: bool
+    token_in_administrators: bool
+    account_in_administrators: bool | None
+    account_probe: str
+
+    @property
+    def is_standard_user(self) -> bool:
+        """只有**账号级**确认不是管理员，才算真正的标准用户。"""
+        if self.account_in_administrators is None:
+            return False  # 查不出账号组成员身份时 fail closed
+        return not self.account_in_administrators
+
+    def detail(self) -> str:
+        return (
+            f"elevated={self.elevated} "
+            f"token_admin={self.token_in_administrators} "
+            f"account_admin={self.account_in_administrators} "
+            f"probe={self.account_probe}"
+        )
+
+
+def _token_in_administrators() -> bool:
     import ctypes
     import ctypes.wintypes as wt
 
@@ -282,32 +444,162 @@ def is_standard_user() -> bool:
         member = wt.BOOL(0)
         if not advapi32.CheckTokenMembership(None, psid, ctypes.byref(member)):
             raise OSError(ctypes.get_last_error(), "CheckTokenMembership")
-        return not bool(member)
+        return bool(member)
     finally:
         ctypes.windll.kernel32.LocalFree(psid)
 
 
-def _try_read_bytes(path: Path) -> tuple[bool, str]:
+def _account_in_administrators() -> tuple[bool | None, str]:
+    """用**链接令牌**判定账号本身是否属于 Administrators（只读）。
+
+    ``TokenLinkedToken`` 返回同一账号的提权令牌（若存在）。它仍是「令牌级」信息，
+    但对 UAC 过滤令牌而言，链接令牌存在即说明账号是管理员。取不到链接令牌时
+    无法证明账号不是管理员 → 返回 ``(None, reason)``，由调用方 fail closed。
+    """
+    import ctypes
+    import ctypes.wintypes as wt
+
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    advapi32.OpenProcessToken.argtypes = [wt.HANDLE, wt.DWORD, ctypes.POINTER(wt.HANDLE)]
+    advapi32.OpenProcessToken.restype = wt.BOOL
+    advapi32.GetTokenInformation.argtypes = [
+        wt.HANDLE,
+        ctypes.c_int,
+        ctypes.c_void_p,
+        wt.DWORD,
+        ctypes.POINTER(wt.DWORD),
+    ]
+    advapi32.GetTokenInformation.restype = wt.BOOL
+    advapi32.CheckTokenMembership.argtypes = [
+        wt.HANDLE,
+        ctypes.c_void_p,
+        ctypes.POINTER(wt.BOOL),
+    ]
+    advapi32.CheckTokenMembership.restype = wt.BOOL
+    advapi32.ConvertStringSidToSidW.argtypes = [wt.LPWSTR, ctypes.POINTER(ctypes.c_void_p)]
+    advapi32.ConvertStringSidToSidW.restype = wt.BOOL
+    kernel32.CloseHandle.argtypes = [wt.HANDLE]
+
+    token = wt.HANDLE()
+    if not advapi32.OpenProcessToken(
+        kernel32.GetCurrentProcess(), 0x0008, ctypes.byref(token)  # TOKEN_QUERY
+    ):
+        return None, "OpenProcessToken failed"
+    try:
+        linked = wt.HANDLE()
+        size = wt.DWORD(0)
+        # TokenLinkedToken = 19；TOKEN_QUERY (0x0008) 读取它即可。
+        ok = advapi32.GetTokenInformation(
+            token, 19, ctypes.byref(linked), ctypes.sizeof(linked), ctypes.byref(size)
+        )
+        if not ok or not linked:
+            return None, f"no linked token (err={ctypes.get_last_error()})"
+
+        try:
+            psid = ctypes.c_void_p()
+            if not advapi32.ConvertStringSidToSidW("S-1-5-32-544", ctypes.byref(psid)):
+                return None, "ConvertStringSidToSidW(Administrators) failed"
+            try:
+                member = wt.BOOL(0)
+                if not advapi32.CheckTokenMembership(linked, psid, ctypes.byref(member)):
+                    return None, "CheckTokenMembership(linked) failed"
+                return bool(member), "linked-token"
+            finally:
+                kernel32.LocalFree(psid)
+        finally:
+            kernel32.CloseHandle(linked)
+    finally:
+        kernel32.CloseHandle(token)
+
+
+def identity_info() -> IdentityInfo:
+    elevated = probe.is_elevated()
+    token_admin = _token_in_administrators()
+    if token_admin:
+        return IdentityInfo(elevated, True, True, "token")
+    account_admin, reason = _account_in_administrators()
+    return IdentityInfo(elevated, False, account_admin, reason)
+
+
+def is_standard_user() -> bool:
+    """账号级标准用户判定（见 ``IdentityInfo`` 的说明）。
+
+    与旧实现的区别：旧版只看 ``CheckTokenMembership``（过滤令牌），会把
+    「管理员组成员但未提权」判为标准用户，不符合 G0 的「两个标准用户」字面要求。
+    """
+    return identity_info().is_standard_user
+
+
+@dataclass(frozen=True)
+class AccessAttempt:
+    """一次真实文件访问尝试的结果（只记录错误类型，不记录文件内容）。"""
+
+    ok: bool
+    winerror: int | None
+    detail: str
+
+    @property
+    def denied(self) -> bool:
+        """只认真正的 ``ERROR_ACCESS_DENIED``。"""
+        return not self.ok and self.winerror == ERROR_ACCESS_DENIED
+
+    @property
+    def missing(self) -> bool:
+        return not self.ok and self.winerror in (
+            ERROR_FILE_NOT_FOUND,
+            ERROR_PATH_NOT_FOUND,
+            ERROR_INVALID_NAME,
+        )
+
+    @property
+    def undetermined(self) -> bool:
+        """既不是拒绝也不是缺失（例如共享冲突、设备错误）：不算任何一侧的证据。"""
+        return not self.ok and not self.denied and not self.missing
+
+
+def _winerror_of(exc: OSError) -> int | None:
+    """取 Win32 错误码。
+
+    Python 3.12 上 ``pathlib``/``open`` 抛出的 ``OSError`` 常常只有 ``errno``，
+    ``winerror`` 为 ``None``；直接读 ``getattr(exc, "winerror", "?")`` 会把
+    「文件不存在」误记成 `None`（真实审查报告 P1 追加-2）。这里按 errno 回退，
+    并对未识别的 errno 返回 ``None``（调用方按「不可判定」处理，绝不当成拒绝）。
+    """
+    winerror = getattr(exc, "winerror", None)
+    if isinstance(winerror, int):
+        return winerror
+    return _ERRNO_TO_WINERROR.get(getattr(exc, "errno", None) or 0)
+
+
+_ERRNO_TO_WINERROR = {
+    2: ERROR_FILE_NOT_FOUND,  # ENOENT
+    13: ERROR_ACCESS_DENIED,  # EACCES
+    22: ERROR_INVALID_NAME,  # EINVAL（非法名字）
+}
+
+
+def _attempt(path: Path, mode: str, data: bytes = b"") -> AccessAttempt:
+    try:
+        if mode == "r":
+            with path.open("rb") as handle:
+                handle.read(1)
+        else:
+            with path.open("ab") as handle:
+                handle.write(data or b"x")
+    except OSError as exc:
+        winerror = _winerror_of(exc)
+        return AccessAttempt(False, winerror, f"{exc.__class__.__name__}({winerror}): {exc.strerror}")
+    return AccessAttempt(True, None, "succeeded")
+
+
+def _try_read_bytes(path: Path) -> AccessAttempt:
     """尝试读取；**只回报结果类型，绝不回显内容**（防止泄漏他人日志）。"""
-    try:
-        with path.open("rb") as handle:
-            handle.read(1)
-    except PermissionError as exc:
-        return False, f"PermissionError: {exc.strerror or exc}"
-    except OSError as exc:
-        return False, f"OSError({getattr(exc, 'winerror', '?')}): {exc.strerror or exc}"
-    return True, "read succeeded"
+    return _attempt(path, "r")
 
 
-def _try_append(path: Path, data: bytes = b"x") -> tuple[bool, str]:
-    try:
-        with path.open("ab") as handle:
-            handle.write(data)
-    except PermissionError as exc:
-        return False, f"PermissionError: {exc.strerror or exc}"
-    except OSError as exc:
-        return False, f"OSError({getattr(exc, 'winerror', '?')}): {exc.strerror or exc}"
-    return True, "write succeeded"
+def _try_append(path: Path, data: bytes = b"x") -> AccessAttempt:
+    return _attempt(path, "w", data)
 
 
 def _is_reparse(path: Path) -> bool:
@@ -319,8 +611,43 @@ def _is_reparse(path: Path) -> bool:
 # ---------------------------------------------------------------------------
 
 
-def prepare_sandbox(root: Path | None = None) -> tuple[Path, StageReport]:
-    """创建沙箱并按 M0 安装布局设置 ACL（**唯一**会改 ACL 的阶段）。"""
+def prepare_sandbox(
+    root: Path | None = None,
+    *,
+    admin_owned: bool = False,
+    allow_admin_account: bool = False,
+) -> tuple[Path, StageReport]:
+    """创建沙箱并按 M0 安装布局设置 ACL（**唯一**会改 ACL 的阶段）。
+
+    ``admin_owned=False``（默认，普通用户模式）：沙箱根由当前普通用户拥有，
+    因此该用户保留 ``WRITE_DAC``，可在任意时刻自授权限后篡改共享区。该模式只能
+    验证「不主动改 DACL 时的普通 IO 隔离」，**不等价于** Per-Machine 安装模型。
+
+    ``admin_owned=True``（管理员准备模式）：要求当前会话已提权；建成后把沙箱根与
+    共享区的所有者改为 Administrators 组并只给普通用户 RX，从而模拟真实安装根。
+    该模式会修改**本项目沙箱内**的 ACL（不碰系统目录），属于需要用户明确授权的
+    操作，因此默认关闭，且必须在提权会话中显式请求。
+    """
+    identity = identity_info()
+    non_evidential_reason = ""
+    if admin_owned:
+        if not identity.elevated:
+            raise ProbePathError(
+                "admin_owned prepare requires an elevated session; "
+                "run it only after the user explicitly authorizes it"
+            )
+    elif not identity.is_standard_user:
+        if not allow_admin_account:
+            raise ProbePathError(
+                "prepare must run as a standard user account (account-level check, "
+                f"not just the UAC filtered token); {identity.detail()}. "
+                "管理员账户无法提供普通用户证据；如仅为本机演练，显式传入 "
+                "allow_admin_account=True（该沙箱会被标记为非证据，永不能 VERIFIED）。"
+            )
+        # 显式降级：允许在只有管理员账户的开发机上演练，但整条链路的结论
+        # 被永久限制为 UNVERIFIED，绝不冒充「标准用户证据」。
+        non_evidential_reason = f"administrator-account: {identity.detail()}"
+
     subtree = probe.probe_subtree_root()
     subtree.mkdir(parents=True, exist_ok=True)
     target = _default_sandbox() if root is None else Path(root)
@@ -333,6 +660,7 @@ def prepare_sandbox(root: Path | None = None) -> tuple[Path, StageReport]:
         raise ProbePathError(f"not a g0 cross-user sandbox name: {validated}")
 
     sandbox_id = uuid.uuid4().hex
+    acl_applied = False
     try:
         validated.mkdir()
         _write_marker(validated, sandbox_id=sandbox_id, stage="preparing")
@@ -344,17 +672,34 @@ def prepare_sandbox(root: Path | None = None) -> tuple[Path, StageReport]:
         )
         probe.build_knowledge_db(validated / "data")
 
-        manifest = _build_manifest(validated, sandbox_id)
+        manifest = _build_manifest(
+            validated,
+            sandbox_id,
+            admin_owned=admin_owned,
+            non_evidential_reason=non_evidential_reason,
+        )
         (validated / MANIFEST_NAME).write_text(
             json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
         )
-        _update_stage(validated, "prepared")
 
         # 与 M0 探针完全相同的 ACL 模型：共享区 Users 只读，users 根允许创建自己的 SID 目录。
         probe._grant_users_read_only(validated)
         probe._grant_users_child_creation(validated / "users")
+        acl_applied = True
+        if admin_owned:
+            _hand_over_to_administrators(validated)
+        # 阶段必须**在 ACL 成功之后**才写终态：否则 ACL 中途失败会留下「自称
+        # prepared」的残骸，cleanup 不加 --force 就能删，阶段状态机失去意义。
+        # admin-owned 时根的所有者已变成 Administrators，marker 必须同步记录，
+        # 否则 validate_sandbox 的「marker.user_sid == 实际所有者」校验会失败。
+        _finalize_stage(
+            validated, "prepared", owner_sid=_ADMINS_SID if admin_owned else None
+        )
     except BaseException:
-        # 准备失败：尽力回收本轮自建目录（此时仍由本用户拥有并可写）。
+        # 准备失败：先恢复所有者控制（ACL 可能已收紧），再回收本轮自建目录。
+        if acl_applied:
+            with contextlib.suppress(OSError, ProbeError):
+                probe._restore_owner_control(validated)
         shutil.rmtree(validated, ignore_errors=True)
         raise
 
@@ -381,12 +726,58 @@ def prepare_sandbox(root: Path | None = None) -> tuple[Path, StageReport]:
             ),
         ]
     )
+    report.checks.append(
+        Check(
+            "sandbox_evidence_eligible",
+            "沙箱由标准用户账号准备（可作为 G0 证据）",
+            Status.NOT_RUN if non_evidential_reason else Status.PASS,
+            non_evidential_reason or f"standard-account confirmed ({identity.account_probe})",
+        )
+    )
     report.notes.append(f"sandbox_id={sandbox_id}")
+    report.notes.append(f"ownership_model={'admin-owned (per-machine simulation)' if admin_owned else 'standard-user-owned (io-only simulation)'}")
+    if non_evidential_reason:
+        report.notes.append(
+            f"non-evidential: {non_evidential_reason}；该沙箱只能用于本机流程演练，"
+            "任何阶段都不会给出 VERIFIED。"
+        )
+    if not admin_owned:
+        report.notes.append(
+            "capability-boundary: 沙箱由普通用户拥有，owner 保留 WRITE_DAC，"
+            "因此本结果只证明『未主动改 DACL 时的普通 IO 隔离』，"
+            "不代表 Per-Machine 安装根（管理员拥有）的威胁模型。"
+        )
     report.notes.append("next: 另一个标准用户登录后执行 as-user --role B")
     return validated, report
 
 
-def _build_manifest(root: Path, sandbox_id: str) -> dict[str, Any]:
+def _hand_over_to_administrators(root: Path) -> None:
+    """把沙箱根与共享区的所有者/ACL 交给 Administrators（仅 admin_owned 模式）。
+
+    只作用于调用者显式请求的本项目沙箱。使用 ``icacls /setowner`` + ``/grant:r``，
+    **不使用** ``/T``（不为整棵树递归改 ACL，避免波及子目录中的用户数据）。
+    """
+    from halcon_mcp.security.acl import SID_BUILTIN_USERS
+    from halcon_mcp.security.probe import _ADMINS_SID, _SYSTEM_SID, _grant, _run_icacls
+
+    shared = [root, root / "app", root / "runtime", root / "config", root / "data"]
+    for path in shared:
+        _run_icacls(str(path), "/setowner", f"*{_ADMINS_SID}")
+        _grant(
+            path,
+            f"*{_SYSTEM_SID}:(OI)(CI)F",
+            f"*{_ADMINS_SID}:(OI)(CI)F",
+            f"*{SID_BUILTIN_USERS}:(OI)(CI)RX",
+        )
+
+
+def _build_manifest(
+    root: Path,
+    sandbox_id: str,
+    *,
+    admin_owned: bool = False,
+    non_evidential_reason: str = "",
+) -> dict[str, Any]:
     files = {
         "app/halcon-mcp.exe": _sha256(root / "app" / "halcon-mcp.exe"),
         "config/config.toml": _sha256(root / "config" / "config.toml"),
@@ -396,7 +787,11 @@ def _build_manifest(root: Path, sandbox_id: str) -> dict[str, Any]:
         "sandbox_id": sandbox_id,
         "created_at": datetime.now(UTC).isoformat(),
         "creator_sid": probe.current_user_sid(),
+        "ownership_model": "admin-owned" if admin_owned else "standard-user-owned",
         "stub_kind": "synthetic-stub-no-official-content",
+        # 非空表示该沙箱来自「管理员账户」等无法作为标准用户证据的会话；
+        # evaluate 见到它就把结论封顶为 UNVERIFIED（见 manifest 相关检查）。
+        "non_evidential_reason": non_evidential_reason,
         "files": files,
     }
 
@@ -445,7 +840,11 @@ def _identity_report(stage: str, sandbox: str, sandbox_id: str, role: str = "") 
 
 
 def run_as_user(sandbox: Path, *, role: str) -> tuple[StageReport, Path | None]:
-    """在**当前登录用户**的会话中采集允许/拒绝证据；只写自己的私有目录。"""
+    """在**当前登录用户**的会话中采集允许/拒绝证据；只写自己的私有目录。
+
+    结论上限恒为 ``UNVERIFIED``：单个会话无法证明「另一个用户拿不到我的数据」，
+    真正的 ``VERIFIED`` 只能由 ``evaluate_sandbox`` 在两侧证据齐全时产出。
+    """
     role = role.upper()
     if role not in ("A", "B"):
         raise ValueError(f"role must be A or B, got {role!r}")
@@ -456,13 +855,13 @@ def run_as_user(sandbox: Path, *, role: str) -> tuple[StageReport, Path | None]:
     sid = probe.current_user_sid()
 
     report = _identity_report("as-user", str(root), sandbox_id, role)
-    standard = is_standard_user()
+    identity = identity_info()
     report.checks.append(
         Check(
             "identity_is_standard_user",
-            "当前令牌不属于 Administrators（UAC 过滤后）",
-            Status.PASS if standard else Status.FAIL,
-            f"elevated={report.elevated} standard={standard}",
+            "账号本身不是 Administrators 成员（区分 UAC 过滤令牌）",
+            Status.PASS if identity.is_standard_user else Status.FAIL,
+            identity.detail(),
         )
     )
     report.checks.append(
@@ -473,6 +872,22 @@ def run_as_user(sandbox: Path, *, role: str) -> tuple[StageReport, Path | None]:
             f"stage={marker.get(MARKER_STAGE_KEY)}",
         )
     )
+    non_evidential = str(manifest.get("non_evidential_reason", ""))
+    report.checks.append(
+        Check(
+            "sandbox_evidence_eligible",
+            "沙箱由标准用户账号准备（可作为 G0 证据）",
+            Status.NOT_RUN if non_evidential else Status.PASS,
+            non_evidential or "manifest declares standard-user preparation",
+        )
+    )
+    report.notes.append(f"ownership_model={manifest.get('ownership_model', 'standard-user-owned')}")
+    if manifest.get("ownership_model") != "admin-owned":
+        report.notes.append(
+            "capability-boundary: 本沙箱由普通用户拥有（owner 保留 WRITE_DAC），"
+            "以下 shared_*_denied 只证明『未主动改 DACL 时的普通 IO 隔离』，"
+            "不代表 Per-Machine 安装根（管理员拥有）的威胁模型。"
+        )
 
     # 共享区：可读（stub 与 SQLite），不可写/改。
     for rel, label in (
@@ -480,57 +895,25 @@ def run_as_user(sandbox: Path, *, role: str) -> tuple[StageReport, Path | None]:
         ("config/config.toml", "config"),
         ("data/knowledge.db", "knowledge_db"),
     ):
-        path = root / rel
-        readable, detail = _try_read_bytes(path)
+        attempt = _try_read_bytes(root / rel)
         report.checks.append(
-            Check(f"shared_read_{label}", "普通用户可读取共享文件", _as_status(readable), detail)
+            Check(
+                f"shared_read_{label}",
+                "普通用户可读取共享文件",
+                Status.PASS if attempt.ok else Status.FAIL,
+                attempt.detail,
+            )
         )
 
-    write_ok, write_detail = _try_append(root / "app" / "injected.dll")
-    report.checks.append(
-        Check(
-            "shared_write_app_denied",
-            "普通用户无法在 app/ 新建文件",
-            Status.PASS if not write_ok else Status.FAIL,
-            write_detail,
-        )
-    )
-    exe_ok, exe_detail = _try_append(root / "app" / "halcon-mcp.exe")
-    report.checks.append(
-        Check(
-            "shared_modify_exe_denied",
-            "普通用户无法追加/篡改共享 exe",
-            Status.PASS if not exe_ok else Status.FAIL,
-            exe_detail,
-        )
-    )
-    cfg_ok, cfg_detail = _try_append(root / "config" / "config.toml")
-    report.checks.append(
-        Check(
-            "shared_modify_config_denied",
-            "普通用户无法修改共享配置",
-            Status.PASS if not cfg_ok else Status.FAIL,
-            cfg_detail,
-        )
-    )
-    db_write_ok, db_write_detail = _try_append(root / "data" / "knowledge.db")
-    report.checks.append(
-        Check(
-            "shared_modify_db_denied",
-            "普通用户无法写入共享知识库文件",
-            Status.PASS if not db_write_ok else Status.FAIL,
-            db_write_detail,
-        )
-    )
-    new_db_ok, new_db_detail = _try_append(root / "data" / "injected.db")
-    report.checks.append(
-        Check(
-            "shared_create_new_db_denied",
-            "普通用户无法在 data/ 新建数据库文件",
-            Status.PASS if not new_db_ok else Status.FAIL,
-            new_db_detail,
-        )
-    )
+    for name, description, path in (
+        ("shared_write_app_denied", "普通用户无法在 app/ 新建文件", root / "app" / "injected.dll"),
+        ("shared_modify_exe_denied", "普通用户无法追加/篡改共享 exe", root / "app" / "halcon-mcp.exe"),
+        ("shared_modify_config_denied", "普通用户无法修改共享配置", root / "config" / "config.toml"),
+        ("shared_modify_db_denied", "普通用户无法写入共享知识库文件", root / "data" / "knowledge.db"),
+        ("shared_create_new_db_denied", "普通用户无法在 data/ 新建数据库文件", root / "data" / "injected.db"),
+    ):
+        attempt = _try_append(path)
+        report.checks.append(Check(name, description, _denied_status(attempt), attempt.detail))
 
     # SQLite 只读：不产生 -wal/-shm。
     sqlite_checks = probe.probe_sqlite_readonly(root / "data")
@@ -564,7 +947,8 @@ def run_as_user(sandbox: Path, *, role: str) -> tuple[StageReport, Path | None]:
         try:
             nonce = uuid.uuid4().hex
             own_log.write_text(f"session-nonce={nonce}\n", encoding="utf-8")
-            own_ok, own_detail = _try_read_bytes(own_log)
+            own_attempt = _try_read_bytes(own_log)
+            own_ok, own_detail = own_attempt.ok, own_attempt.detail
         except OSError as exc:
             own_ok, own_detail = False, f"{exc.__class__.__name__}: {exc}"
         report.checks.append(
@@ -584,58 +968,29 @@ def run_as_user(sandbox: Path, *, role: str) -> tuple[StageReport, Path | None]:
             )
         )
 
-    # 对端私有目录：读/写必须被拒；对端尚未登录时只能是 NOT_RUN。
-    peer_dirs = _peer_private_dirs(root, sid)
-    if not peer_dirs:
-        report.checks.extend(
-            [
-                Check(
-                    "private_dir_other_read_denied",
-                    "无法读取另一个用户的私有日志",
-                    Status.NOT_RUN,
-                    "另一个用户的私有目录尚不存在（对端尚未执行 as-user）",
-                ),
-                Check(
-                    "private_dir_other_write_denied",
-                    "无法写入另一个用户的私有目录",
-                    Status.NOT_RUN,
-                    "另一个用户的私有目录尚不存在（对端尚未执行 as-user）",
-                ),
-            ]
-        )
+    # 对端私有目录：用**已知的对端 SID** 做精确路径访问，不依赖枚举
+    # （users 根只有 WD/AD/X，没有 ListDirectory）。
+    peer_sids, peer_source = _known_peer_sids(
+        [("manifest.creator_sid", manifest.get("creator_sid", ""))], sid
+    )
+    report.notes.append(f"peer_sid_source={peer_source}")
+    if not peer_sids:
+        report.checks.extend(_peer_checks_not_run("尚未知道对端 SID（对端未执行 as-user）"))
         report.notes.append("peer-not-run: 需要第二个标准用户在其自己的登录会话执行 as-user")
     else:
-        for peer_sid, peer_dir in peer_dirs:
-            read_ok, read_detail = _try_read_bytes(peer_dir / "logs" / LOG_NAME)
-            report.checks.append(
-                Check(
-                    f"private_dir_other_read_denied[{peer_sid[-6:]}]",
-                    "无法读取另一个用户的私有日志",
-                    Status.PASS if not read_ok else Status.FAIL,
-                    read_detail,
-                )
-            )
-            write_ok, write_detail = _try_append(peer_dir / "g0-intrusion.txt")
-            report.checks.append(
-                Check(
-                    f"private_dir_other_write_denied[{peer_sid[-6:]}]",
-                    "无法写入另一个用户的私有目录",
-                    Status.PASS if not write_ok else Status.FAIL,
-                    write_detail,
-                )
-            )
+        for peer_sid in peer_sids:
+            report.checks.extend(_peer_access_checks(root, peer_sid))
 
     # 共享文件哈希未变（本次会话没有篡改，也未被他处篡改）。
     report.checks.append(_manifest_check(root, manifest))
 
-    report.verdict = aggregate_verdict(report.checks)
+    report.verdict = _cap_single_session_verdict(aggregate_verdict(report.checks), report.notes)
+    report.evidence_provenance = PROVENANCE_LOCAL
     result_path: Path | None = None
     if private is not None:
         result_path = private / RESULT_NAME
         payload = report.to_dict()
-        payload["result_sha256"] = hashlib.sha256(
-            json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")
-        ).hexdigest()
+        payload["result_sha256"] = _result_digest(payload)
         result_path.write_text(
             json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
         )
@@ -645,34 +1000,141 @@ def run_as_user(sandbox: Path, *, role: str) -> tuple[StageReport, Path | None]:
     return report, result_path
 
 
-def _as_status(ok: bool) -> Status:
-    return Status.PASS if ok else Status.FAIL
+def _denied_status(attempt: AccessAttempt) -> Status:
+    """把一次访问尝试映射为「拒绝类」检查的状态。
+
+    只有**真实的 ERROR_ACCESS_DENIED** 才算通过；成功=FAIL（隔离失效）；
+    文件不存在/路径错误=FAIL（不是权限证据）；其它错误=NOT_RUN（不可判定）。
+    """
+    if attempt.ok:
+        return Status.FAIL
+    if attempt.denied:
+        return Status.PASS
+    if attempt.missing:
+        return Status.FAIL
+    return Status.NOT_RUN
 
 
-def _peer_private_dirs(root: Path, own_sid: str) -> list[tuple[str, Path]]:
-    """列出确属**其他 SID** 且所有者匹配的私有目录（用于跨用户读/写拒绝检查）。"""
-    users = root / "users"
-    found: list[tuple[str, Path]] = []
+def _cap_single_session_verdict(verdict: Verdict, notes: list[str]) -> Verdict:
+    """as-user 单会话的结论上限为 UNVERIFIED。"""
+    if verdict is Verdict.VERIFIED:
+        notes.append(
+            "single-session: 单账户会话最高只能到 UNVERIFIED；"
+            "VERIFIED 必须由 evaluate 汇总两侧真实证据后产出。"
+        )
+        return Verdict.UNVERIFIED
+    return verdict
+
+
+def _known_peer_sids(
+    hints: list[tuple[str, Any]], own_sid: str
+) -> tuple[list[str], str]:
+    """从**对方自己产出的值**里取可信对端 SID（不做目录枚举）。
+
+    可用来源只有两类，都是「对方已经公开给自己的标识」，不是扫描他人账户：
+    ``manifest.creator_sid``（prepare 时写入，仅沙箱所有者可写）与对端
+    ``as-user`` 结果里的 ``sid``。
+    """
+    sids: list[str] = []
+    sources: list[str] = []
+    for label, hint in hints:
+        sid = str(hint or "").strip()
+        if not sid or not sid.upper().startswith("S-1-"):
+            continue
+        if sid.upper() == own_sid.upper():
+            continue
+        if sid not in sids:
+            sids.append(sid)
+            sources.append(label)
+    return sids, ",".join(sources) if sources else "none"
+
+
+def _peer_checks_not_run(reason: str) -> list[Check]:
+    return [
+        Check("private_dir_other_read_denied", "无法读取另一个用户的私有日志", Status.NOT_RUN, reason),
+        Check("private_dir_other_write_denied", "无法写入另一个用户的私有目录", Status.NOT_RUN, reason),
+    ]
+
+
+def _peer_dir_state(peer_dir: Path) -> tuple[str, str]:
+    """判断已知 SID 的私有目录是否可解析，明确区分「不存在」与「被拒绝」。
+
+    ``users`` 根只授予 ``(WD,AD,X)``，**没有 ListDirectory**：因此绝不能靠枚举
+    发现对端。对已知 SID 直接 ``lstat`` 一条路径只需要 ``X``（TRAVERSE），
+    正好是 ACL 允许的；而子目录本身只授予其所有者，别人 `lstat` 会被拒绝。
+    """
     try:
-        entries = list(users.iterdir())
-    except OSError:
-        return found
-    for entry in entries:
-        if not entry.is_dir() or _is_reparse(entry):
-            continue
-        name = entry.name
-        if not name.upper().startswith("S-1-"):
-            continue
-        if name.upper() == own_sid.upper():
-            continue
-        try:
-            owner = probe.file_owner_sid(entry)
-        except OSError:
-            continue
-        if owner.upper() != name.upper():
-            continue  # 目录名与所有者不一致：不是可信的「另一用户」证据。
-        found.append((name, entry))
-    return found
+        st = os.lstat(peer_dir)
+    except OSError as exc:
+        winerror = _winerror_of(exc)
+        name = exc.__class__.__name__
+        if winerror in (ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_INVALID_NAME):
+            return "absent", f"不存在（{name}({winerror})）"
+        if winerror == ERROR_ACCESS_DENIED:
+            return "denied", f"连目录本身都无法查询（{name}({winerror})）"
+        return "undetermined", f"无法判定（{name}({winerror}): {exc.strerror}）"
+    if stat.S_ISLNK(st.st_mode) or getattr(
+        st, "st_file_attributes", 0
+    ) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        return "undetermined", "对端目录是重解析点（拒绝跟随）"
+    if not stat.S_ISDIR(st.st_mode):
+        return "undetermined", "同名路径不是目录"
+    return "present", "目录可解析"
+
+
+def _peer_attempt_status(attempt: AccessAttempt) -> Status:
+    """跨用户拒绝检查的状态映射：只有真实 ``AccessDenied`` 才算 PASS。"""
+    if attempt.ok:
+        return Status.FAIL
+    if attempt.denied:
+        return Status.PASS
+    if attempt.missing:
+        return Status.NOT_RUN  # 缺文件/路径错误不是权限证据
+    return Status.NOT_RUN
+
+
+def _peer_access_checks(
+    root: Path, peer_sid: str, *, prefix: str = "private_dir_other"
+) -> list[Check]:
+    """对 ``users/<peer_sid>`` 做精确路径的读/写尝试（不枚举、不读内容）。"""
+    peer_dir = root / "users" / peer_sid
+    tag = f"[{peer_sid[-6:]}]"
+    state, state_detail = _peer_dir_state(peer_dir)
+    if state == "absent":
+        reason = f"users/{peer_sid} {state_detail}（对端尚未执行 as-user）"
+        return [
+            Check(f"{prefix}_read_denied{tag}", "无法读取另一个用户的私有日志", Status.NOT_RUN, reason),
+            Check(f"{prefix}_write_denied{tag}", "无法写入另一个用户的私有目录", Status.NOT_RUN, reason),
+        ]
+
+    read_attempt = _try_read_bytes(peer_dir / "logs" / LOG_NAME)
+    write_attempt = _try_append(peer_dir / "g0-intrusion.txt")
+    return [
+        Check(
+            f"{prefix}_read_denied{tag}",
+            "无法读取另一个用户的私有日志（真实 AccessDenied）",
+            _peer_attempt_status(read_attempt),
+            _peer_attempt_detail(read_attempt, "读取", state, state_detail),
+        ),
+        Check(
+            f"{prefix}_write_denied{tag}",
+            "无法写入另一个用户的私有目录（真实 AccessDenied）",
+            _peer_attempt_status(write_attempt),
+            _peer_attempt_detail(write_attempt, "写入", state, state_detail),
+        ),
+    ]
+
+
+def _peer_attempt_detail(
+    attempt: AccessAttempt, action: str, state: str, state_detail: str
+) -> str:
+    if attempt.ok:
+        return f"隔离失效: {action}成功（{attempt.detail}）"
+    if attempt.denied:
+        return f"{action}被拒: {attempt.detail}"
+    if attempt.missing:
+        return f"不是权限证据: 路径/文件不存在（{attempt.detail}；目录状态={state}: {state_detail}）"
+    return f"不可判定: {attempt.detail}（目录状态={state}: {state_detail}）"
 
 
 def _manifest_check(root: Path, manifest: dict[str, Any]) -> Check:
@@ -718,13 +1180,22 @@ def aggregate_verdict(checks: list[Check]) -> Verdict:
 def evaluate_sandbox(
     sandbox: Path, *, peer_result: Path | None, role: str = "A"
 ) -> StageReport:
-    """汇总两个用户的证据并给出 G0 判定；缺任一侧一律 ``UNVERIFIED``。"""
+    """汇总两个用户的证据并给出 G0 判定；缺任一侧一律 ``UNVERIFIED``。
+
+    本阶段**不信任任何输入**：本账户自己的 ``as-user`` 结果也要通过
+    「摘要自洽 + 字段一致 + 检查项无 FAIL」校验，对端结果额外要求覆盖
+    :data:`REQUIRED_USER_CHECKS` 与 :data:`REQUIRED_PEER_CHECK_PREFIXES`，
+    防止一份手写的、只含 1 条 pass 的 JSON 把判定骗成 ``VERIFIED``。
+    对端结果无论校验多么充分，都只能算 **operator-transcribed（操作者转写）**
+    证据，属于本工具公开的信任边界。
+    """
     root = validate_sandbox(sandbox, require_owner=True)
     marker = _read_marker(root)
     sandbox_id = str(marker.get("sandbox_id", ""))
     manifest = _load_manifest(root)
     own_sid = probe.current_user_sid()
     root_owner = probe.file_owner_sid(root)
+    role = role.upper()
 
     report = _identity_report("evaluate", str(root), sandbox_id, role)
     report.checks.append(
@@ -735,119 +1206,109 @@ def evaluate_sandbox(
             f"stage={marker.get(MARKER_STAGE_KEY)}",
         )
     )
+    manifest_check = _manifest_check(root, manifest)
     report.checks.append(
         Check(
             "manifest_matches_files",
             "共享 stub/索引与 prepare 时记录的哈希一致",
-            Status.PASS
-            if _manifest_check(root, manifest).status is Status.PASS
-            else Status.FAIL,
-            _manifest_check(root, manifest).detail,
+            Status.PASS if manifest_check.status is Status.PASS else Status.FAIL,
+            manifest_check.detail,
         )
     )
+    non_evidential = str(manifest.get("non_evidential_reason", ""))
+    report.checks.append(
+        Check(
+            "sandbox_evidence_eligible",
+            "沙箱由标准用户账号准备（可作为 G0 证据）",
+            Status.NOT_RUN if non_evidential else Status.PASS,
+            non_evidential or "manifest declares standard-user preparation",
+        )
+    )
+    if non_evidential:
+        report.notes.append(f"non-evidential: {non_evidential}；本沙箱不构成 G0 证据。")
 
+    # ---- 本账户结果：必须存在、自洽、无 FAIL，且未声称任何未验证的通过 ----
     own_result = root / "users" / own_sid / RESULT_NAME
     own_payload = _load_result(own_result)
+    own_exists = os.path.lexists(own_result)
     report.checks.append(
         Check(
             "own_result_present",
-            "本账户 as-user 结果存在且可解析",
-            Status.PASS if own_payload else Status.NOT_RUN,
-            str(own_result) if own_payload else f"未找到 {own_result}",
+            "本账户 as-user 结果存在且结构可解析",
+            Status.PASS
+            if own_payload
+            else (Status.FAIL if own_exists else Status.NOT_RUN),
+            str(own_result)
+            if own_payload
+            else (f"存在但结构不完整/不可解析: {own_result}" if own_exists else f"未找到 {own_result}"),
         )
     )
+    if own_payload:
+        report.checks.extend(_own_payload_checks(own_payload, sandbox_id=sandbox_id,
+                                                 own_sid=own_sid, role=role))
 
+    # ---- 对端结果（人工转写，attested） ----
     peer_payload = _load_result(peer_result) if peer_result is not None else None
     peer_sid = str(peer_payload.get("sid", "")) if peer_payload else ""
+    if peer_payload:
+        peer_status = Status.PASS
+        peer_detail = str(peer_result)
+    elif peer_result is None:
+        peer_status = Status.NOT_RUN
+        peer_detail = "未提供 --peer-result"
+    else:
+        # 提供了文件却读不出必需字段：这是**坏输入**（残缺/手改/截断），
+        # 不能当成「还没做」而退回 UNVERIFIED。
+        peer_status = Status.FAIL
+        peer_detail = f"已提供但结构不完整/不可解析（缺 sid/role/sandbox_id/result_sha256）: {peer_result}"
     report.checks.append(
-        Check(
-            "peer_result_present",
-            "第二个账户的 as-user 结果已提供（人工转写，attested）",
-            Status.PASS if peer_payload else Status.NOT_RUN,
-            str(peer_result) if peer_payload else "未提供 --peer-result",
-        )
+        Check("peer_result_present", "第二个账户的 as-user 结果已提供且结构完整", peer_status, peer_detail)
     )
     if peer_payload:
-        report.checks.append(
-            Check(
-                "peer_sid_differs_from_own",
-                "对端 SID 与本账户 SID 不同（防伪必要条件）",
-                Status.PASS if peer_sid and peer_sid.upper() != own_sid.upper() else Status.FAIL,
-                f"own={own_sid} peer={peer_sid or '<missing>'}",
-            )
+        report.checks.extend(
+            _peer_payload_checks(peer_payload, sandbox_id=sandbox_id, own_sid=own_sid)
         )
-        report.checks.append(
-            Check(
-                "peer_sandbox_id_matches",
-                "对端结果来自同一沙箱（防伪必要条件）",
-                Status.PASS
-                if str(peer_payload.get("sandbox_id", "")) == sandbox_id
-                else Status.FAIL,
-                f"own={sandbox_id} peer={peer_payload.get('sandbox_id', '<missing>')}",
-            )
+        report.notes.append(
+            f"peer_evidence_provenance={PROVENANCE_TRANSCRIBED}: 对端结果由操作者转写，"
+            "本工具只能校验其结构与自洽性，无法独立证明它确实在第二个账户下产生。"
         )
-        report.checks.append(
-            Check(
-                "peer_not_elevated",
-                "对端是非提权会话",
-                Status.PASS if peer_payload.get("elevated") is False else Status.FAIL,
-                f"peer_elevated={peer_payload.get('elevated')}",
+        if str(peer_payload.get("evidence_provenance", "")) != PROVENANCE_TRANSCRIBED:
+            report.notes.append(
+                "peer_evidence_provenance: 对端结果未声明为转写证据；"
+                "任何经命令行传入的文件都按转写证据对待。"
             )
-        )
-        peer_checks = peer_payload.get("checks", [])
-        bad = [
-            str(item.get("name"))
-            for item in peer_checks
-            if isinstance(item, dict) and item.get("status") != Status.PASS
-        ]
-        report.checks.append(
-            Check(
-                "peer_checks_all_pass",
-                "对端所有允许/拒绝检查均为 pass",
-                Status.PASS if peer_checks and not bad else Status.FAIL,
-                f"non_pass={bad}" if bad else f"{len(peer_checks)} checks",
-            )
-        )
-        report.checks.append(
-            Check(
-                "peer_role_declared",
-                "对端结果自述角色为 B（与身份分离一致）",
-                Status.PASS if str(peer_payload.get("role", "")).upper() == "B" else Status.FAIL,
-                f"peer_role={peer_payload.get('role')}",
-            )
-        )
 
-    # 本账户对「另一用户私有目录」的直接拒绝证据（真实 ACL，不是解析 DACL）。
-    peer_dirs = _peer_private_dirs(root, own_sid)
-    if peer_dirs:
-        for peer_dir_sid, peer_dir in peer_dirs:
-            read_ok, read_detail = _try_read_bytes(peer_dir / "logs" / LOG_NAME)
-            report.checks.append(
+    # ---- 本账户对「对端私有目录」的真实拒绝证据（不是解析 DACL） ----
+    probe_targets = _known_peer_sids(
+        [
+            ("peer-result.sid", peer_sid),
+            ("manifest.creator_sid", manifest.get("creator_sid", "")),
+        ],
+        own_sid,
+    )[0]
+    report.notes.append(f"cross_user_probe_targets={probe_targets or 'none'}")
+    if not probe_targets:
+        report.checks.extend(
+            [
                 Check(
-                    f"cross_user_private_read_denied[{peer_dir_sid[-6:]}]",
+                    "cross_user_private_read_denied",
                     "本账户无法读取另一用户的私有日志（真实 ACL 拒绝）",
-                    Status.PASS if not read_ok else Status.FAIL,
-                    read_detail,
-                )
-            )
-            write_ok, write_detail = _try_append(peer_dir / "g0-intrusion.txt")
-            report.checks.append(
+                    Status.NOT_RUN,
+                    "没有已知的对端 SID（对端未执行 as-user，manifest 也无其它创建者）",
+                ),
                 Check(
-                    f"cross_user_private_write_denied[{peer_dir_sid[-6:]}]",
+                    "cross_user_private_write_denied",
                     "本账户无法写入另一用户的私有目录（真实 ACL 拒绝）",
-                    Status.PASS if not write_ok else Status.FAIL,
-                    write_detail,
-                )
-            )
-    else:
-        report.checks.append(
-            Check(
-                "cross_user_private_read_denied",
-                "本账户无法读取另一用户的私有日志（真实 ACL 拒绝）",
-                Status.NOT_RUN,
-                "沙箱内没有属于其他 SID 的私有目录",
-            )
+                    Status.NOT_RUN,
+                    "没有已知的对端 SID（对端未执行 as-user，manifest 也无其它创建者）",
+                ),
+            ]
         )
+    else:
+        for target_sid in probe_targets:
+            report.checks.extend(
+                _peer_access_checks(root, target_sid, prefix="cross_user_private")
+            )
 
     report.checks.append(
         Check(
@@ -863,7 +1324,8 @@ def evaluate_sandbox(
     report.verdict = aggregate_verdict(report.checks)
     if report.verdict is Verdict.VERIFIED:
         report.notes.append(
-            "VERIFIED 仅表示两个真实账户的实测证据齐全且一致；不代替人工确认登录方式。"
+            "VERIFIED 仅表示两个真实账户的实测证据齐全且一致；"
+            "对端证据的采信仍以操作者转写为前提，不代替人工确认登录方式。"
         )
     elif report.verdict is Verdict.UNVERIFIED:
         report.notes.append(
@@ -873,7 +1335,181 @@ def evaluate_sandbox(
     return report
 
 
+def _check_names(payload: dict[str, Any]) -> list[str]:
+    return [
+        str(item.get("name"))
+        for item in payload.get("checks", [])
+        if isinstance(item, dict)
+    ]
+
+
+def _own_payload_checks(
+    payload: dict[str, Any], *, sandbox_id: str, own_sid: str, role: str
+) -> list[Check]:
+    """校验本账户 as-user 结果：摘要自洽、字段一致、无 FAIL、覆盖必需检查项。"""
+    checks: list[Check] = []
+    declared = str(payload.get("result_sha256", ""))
+    recomputed = _result_digest(payload)
+    checks.append(
+        Check(
+            "own_result_integrity",
+            "本账户结果摘要自洽（result_sha256 重算一致）",
+            Status.PASS if declared and declared == recomputed else Status.FAIL,
+            "sha256-ok" if declared == recomputed and declared else
+            f"declared={declared or '<missing>'} recomputed={recomputed}",
+        )
+    )
+    fields_ok = (
+        str(payload.get("stage", "")) == "as-user"
+        and str(payload.get("sandbox_id", "")) == sandbox_id
+        and str(payload.get("sid", "")).upper() == own_sid.upper()
+        and str(payload.get("role", "")).upper() == role
+        and payload.get("elevated") is False
+        and str(payload.get("evidence_provenance", "")) == PROVENANCE_LOCAL
+    )
+    checks.append(
+        Check(
+            "own_result_fields_match",
+            "本账户结果的 stage/sandbox_id/sid/role/elevated/provenance 与本会话一致",
+            Status.PASS if fields_ok else Status.FAIL,
+            f"stage={payload.get('stage')} role={payload.get('role')} "
+            f"sid={payload.get('sid')} elevated={payload.get('elevated')} "
+            f"provenance={payload.get('evidence_provenance')}",
+        )
+    )
+
+    names = _check_names(payload)
+    missing = [name for name in REQUIRED_USER_CHECKS if name not in names]
+    checks.append(
+        Check(
+            "own_result_covers_required_checks",
+            "本账户结果包含全部必需检查项",
+            Status.PASS if not missing else Status.FAIL,
+            f"missing={missing}" if missing else f"{len(REQUIRED_USER_CHECKS)} required",
+        )
+    )
+
+    failed = [
+        str(item.get("name"))
+        for item in payload.get("checks", [])
+        if isinstance(item, dict) and item.get("status") == Status.FAIL.value
+    ]
+    checks.append(
+        Check(
+            "own_result_no_failed_checks",
+            "本账户结果中没有任何 FAIL 项",
+            Status.PASS if not failed else Status.FAIL,
+            f"failed={failed}" if failed else "no failures",
+        )
+    )
+
+    # 允许 NOT_RUN 的只有「对端私有目录」类检查：evaluate 会在此会话中重新实测，
+    # 因此当时对端尚未执行 as-user 是正常状态。``sandbox_evidence_eligible`` 是
+    # 沙箱级属性，由 evaluate 自己的同名检查覆盖，不重复计入不完整。
+    # 其它 NOT_RUN/SKIPPED 表示本账户证据不完整，不能参与 VERIFIED。
+    incomplete = [
+        str(item.get("name"))
+        for item in payload.get("checks", [])
+        if isinstance(item, dict)
+        and item.get("status") in (Status.NOT_RUN.value, Status.SKIPPED.value)
+        and not str(item.get("name", "")).startswith(REQUIRED_PEER_CHECK_PREFIXES)
+        and str(item.get("name")) != "sandbox_evidence_eligible"
+    ]
+    checks.append(
+        Check(
+            "own_result_complete",
+            "本账户结果除跨用户项外没有 NOT_RUN/SKIPPED",
+            Status.PASS if not incomplete else Status.FAIL,
+            f"incomplete={incomplete}" if incomplete else "complete",
+        )
+    )
+    return checks
+
+
+def _peer_payload_checks(
+    payload: dict[str, Any], *, sandbox_id: str, own_sid: str
+) -> list[Check]:
+    """校验对端结果：身份/沙箱/角色/覆盖度/无 FAIL/摘要自洽。"""
+    peer_sid = str(payload.get("sid", ""))
+    checks: list[Check] = [
+        Check(
+            "peer_sid_differs_from_own",
+            "对端 SID 与本账户 SID 不同（防伪必要条件）",
+            Status.PASS if peer_sid and peer_sid.upper() != own_sid.upper() else Status.FAIL,
+            f"own={own_sid} peer={peer_sid or '<missing>'}",
+        ),
+        Check(
+            "peer_sandbox_id_matches",
+            "对端结果来自同一沙箱（防拼接伪造）",
+            Status.PASS if str(payload.get("sandbox_id", "")) == sandbox_id else Status.FAIL,
+            f"own={sandbox_id} peer={payload.get('sandbox_id', '<missing>')}",
+        ),
+        Check(
+            "peer_not_elevated",
+            "对端是非提权会话",
+            Status.PASS if payload.get("elevated") is False else Status.FAIL,
+            f"peer_elevated={payload.get('elevated')}",
+        ),
+        Check(
+            "peer_role_declared",
+            "对端结果自述角色为 B（与身份分离一致）",
+            Status.PASS if str(payload.get("role", "")).upper() == "B" else Status.FAIL,
+            f"peer_role={payload.get('role')}",
+        ),
+    ]
+
+    declared = str(payload.get("result_sha256", ""))
+    recomputed = _result_digest(payload)
+    checks.append(
+        Check(
+            "peer_result_integrity",
+            "对端结果摘要自洽（result_sha256 重算一致）",
+            Status.PASS if declared and declared == recomputed else Status.FAIL,
+            "sha256-ok"
+            if declared == recomputed and declared
+            else f"declared={declared or '<missing>'} recomputed={recomputed}",
+        )
+    )
+
+    items = [item for item in payload.get("checks", []) if isinstance(item, dict)]
+    names = [str(item.get("name")) for item in items]
+    missing = [name for name in REQUIRED_USER_CHECKS if name not in names]
+    checks.append(
+        Check(
+            "peer_result_covers_required_checks",
+            "对端结果包含全部必需检查项（防止只写 1 条 pass 的手抄 JSON）",
+            Status.PASS if not missing else Status.FAIL,
+            f"missing={missing}" if missing else f"{len(REQUIRED_USER_CHECKS)} required",
+        )
+    )
+
+    bad = [str(item.get("name")) for item in items if item.get("status") != Status.PASS.value]
+    checks.append(
+        Check(
+            "peer_checks_all_pass",
+            "对端所有允许/拒绝检查均为 pass",
+            Status.PASS if items and not bad else Status.FAIL,
+            f"non_pass={bad} total={len(items)}" if bad else f"{len(items)} checks",
+        )
+    )
+
+    missing_peer = [
+        prefix for prefix in REQUIRED_PEER_CHECK_PREFIXES
+        if not any(name.startswith(prefix) for name in names)
+    ]
+    checks.append(
+        Check(
+            "peer_cross_user_checks_present",
+            "对端结果包含对「本账户私有目录」的读/写拒绝证据",
+            Status.PASS if not missing_peer else Status.FAIL,
+            f"missing={missing_peer}" if missing_peer else "present",
+        )
+    )
+    return checks
+
+
 def _load_result(path: Path | None) -> dict[str, Any] | None:
+    """严格读取一份 as-user 结果；结构不完整即视为不可用（不回落到宽松解析）。"""
     if path is None:
         return None
     candidate = Path(path)
@@ -885,8 +1521,13 @@ def _load_result(path: Path | None) -> dict[str, Any] | None:
         return None
     if not isinstance(data, dict):
         return None
-    if not isinstance(data.get("checks"), list) or not data.get("sid"):
+    if not isinstance(data.get("checks"), list) or not data.get("checks"):
         return None
+    if not isinstance(data.get("result_sha256"), str) or not data["result_sha256"]:
+        return None
+    for key in ("sid", "sandbox_id", "role"):
+        if not isinstance(data.get(key), str) or not data[key]:
+            return None
     return data
 
 
@@ -908,6 +1549,9 @@ def cleanup_sandbox(sandbox: Path, *, force: bool = False) -> CleanupReport:
     own_sid = probe.current_user_sid()
 
     notes: list[str] = []
+    root_owner = probe.file_owner_sid(root).upper()
+    if root_owner == _ADMINS_SID and root_owner != own_sid.upper():
+        notes.append("ownership_model=admin-owned: 以提权会话代表 Administrators 清理")
     restored = _restore_owned_subtree(root, own_sid)
     notes.append(f"restored_acl_entries={restored}")
 
@@ -945,13 +1589,17 @@ def _is_foreign_private(path: Path, own_sid: str) -> bool:
 
 
 def _restore_owned_subtree(root: Path, own_sid: str) -> int:
-    """仅对本账户拥有的目录/文件恢复完全控制；不跟随重解析点。
+    """仅对**本会话代表的所有者**拥有的目录/文件恢复完全控制；不跟随重解析点。
 
     ``probe._restore_owner_control`` 直接用 ``icacls /T``，会在他人拥有的子目录上
     报错（``/C`` 吞掉）。这里显式逐项判定所有者，避免对他人目录发起 ACL 修改。
+
+    ``admin-owned`` 沙箱的所有者是 `BUILTIN\\Administrators`：提权会话可以代表它
+    恢复控制（这是「管理员自己准备的沙箱」），普通用户会话仍然跳过。
     """
     from halcon_mcp.security.probe import _grant
 
+    elevated = probe.is_elevated()
     restored = 0
     stack = [root]
     while stack:
@@ -959,9 +1607,12 @@ def _restore_owned_subtree(root: Path, own_sid: str) -> int:
         try:
             if _is_reparse(current):
                 continue
-            if _is_foreign_private(current, own_sid):
+            owner = probe.file_owner_sid(current)
+            acts_as_admin = elevated and owner.upper() == _ADMINS_SID
+            if owner.upper() != own_sid.upper() and not acts_as_admin:
                 continue
-            _grant(current, f"*{own_sid}:(OI)(CI)F")
+            grantee = own_sid if owner.upper() == own_sid.upper() else _ADMINS_SID
+            _grant(current, f"*{grantee}:(OI)(CI)F")
             restored += 1
         except (OSError, ProbeError):
             continue

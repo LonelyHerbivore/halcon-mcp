@@ -21,6 +21,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -56,14 +58,26 @@ def _print_report(report: cross_user.StageReport) -> None:
 
 
 def _cmd_prepare(args: argparse.Namespace) -> int:
-    if not cross_user.is_standard_user():
+    identity = cross_user.identity_info()
+    if args.admin_owned and not identity.elevated:
         print(
-            "[refuse] 当前会话属于 Administrators。G0 要验证的是**普通用户**，"
-            "请用非管理员的 Windows 账户执行。",
+            "[refuse] --admin-owned 需要提权会话（管理员准备），当前会话未提权。",
             file=sys.stderr,
         )
         return EXIT_USAGE
-    sandbox, report = cross_user.prepare_sandbox(Path(args.sandbox) if args.sandbox else None)
+    if not args.admin_owned and not identity.is_standard_user and not args.allow_admin_account:
+        print(
+            "[refuse] 当前**账户**属于 Administrators（不是只看 UAC 过滤令牌）："
+            f"{identity.detail()}。G0 要验证的是普通用户；如仅为本机流程演练，"
+            "可显式加 --allow-admin-account（该沙箱会被标为非证据，结论恒为 UNVERIFIED）。",
+            file=sys.stderr,
+        )
+        return EXIT_USAGE
+    sandbox, report = cross_user.prepare_sandbox(
+        Path(args.sandbox) if args.sandbox else None,
+        admin_owned=args.admin_owned,
+        allow_admin_account=args.allow_admin_account,
+    )
     _print_report(report)
     print("", file=sys.stderr)
     print("把下面这行**手工**交给第二个标准用户（不要共享任何账户口令）：", file=sys.stderr)
@@ -73,22 +87,58 @@ def _cmd_prepare(args: argparse.Namespace) -> int:
         "本工具不会为通行而放宽真实项目 ACL）。",
         file=sys.stderr,
     )
+    if args.admin_owned:
+        print(
+            "[note] admin-owned：沙箱根与共享区所有权已交给 Administrators（Per-Machine 模拟）；"
+            "清理时需由管理员会话执行 cleanup。",
+            file=sys.stderr,
+        )
     return _verdict_exit(report.verdict)
+
+
+def _export_result(result_path: Path, export: str) -> Path:
+    """把自己结果的**副本**写到操作者指定的项目内路径，供对方 evaluate。
+
+    - 必须绝对路径且落在项目根内（不写 C 盘、不写项目外）；
+    - 不能在沙箱内（沙箱共享区对普通用户只读，写入会失败/越权）；
+    - 副本内容与原件逐字节相同（含 ``result_sha256``），因此对方能重算摘要。
+    """
+    target = Path(os.path.abspath(export))
+    if not Path(export).is_absolute():
+        raise ProbePathError(f"--export 必须是绝对路径: {export}")
+    root = PROJECT_ROOT.resolve()
+    if root not in target.resolve().parents and target.resolve() != root:
+        raise ProbePathError(f"--export 必须位于项目根 {root} 内: {target}")
+    sandbox_root = Path(os.path.abspath(str(result_path))).parents[2]
+    if sandbox_root.resolve() in target.resolve().parents or target.resolve() == sandbox_root.resolve():
+        raise ProbePathError(f"--export 不能写回沙箱内部: {target}")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(result_path, target)
+    return target
 
 
 def _cmd_as_user(args: argparse.Namespace) -> int:
     report, result_path = cross_user.run_as_user(Path(args.sandbox), role=args.role)
     _print_report(report)
     print("", file=sys.stderr)
-    print("=== 供人工复制给对方/保存的短摘要（不含任何文件内容）===", file=sys.stderr)
+    print("=== 短摘要（不含任何文件内容）===", file=sys.stderr)
     print(report.summary_line(), file=sys.stderr)
     if result_path is not None:
         print(f"result_file={result_path}", file=sys.stderr)
         print(
-            "该文件位于你自己的私有目录（仅你与管理员可读）。如需交给沙箱所有者，"
-            "请只复制上面的 summary 行与 result_file 路径，不要复制文件内容。",
+            "该文件位于你自己的私有目录（仅你与管理员可读）。交给沙箱所有者的两种做法：\n"
+            "  1) 推荐：用 --export <项目内绝对路径> 生成副本，由对方 evaluate 读取；\n"
+            "  2) 手工转写：只剩这一种情况需要逐字粘贴 JSON（含 SID 与路径，不含日志内容）。\n"
+            "注意：无论哪种方式，对端结果在 evaluate 中都被标注为 operator-transcribed，"
+            "只能校验结构与自洽性。",
             file=sys.stderr,
         )
+    if args.export:
+        if result_path is None:
+            print("[error] 结果未落盘（私有目录创建失败），无法 --export", file=sys.stderr)
+            return EXIT_FAIL
+        exported = _export_result(result_path, args.export)
+        print(f"exported={exported}", file=sys.stderr)
     return _verdict_exit(report.verdict)
 
 
@@ -121,11 +171,25 @@ def build_parser() -> argparse.ArgumentParser:
 
     prepare = sub.add_parser("prepare", help="创建沙箱并按安装布局设置 ACL（仅沙箱所有者）")
     prepare.add_argument("--sandbox", help="可选：指定沙箱绝对路径（必须是 tmp/m0-probe 的直接子目录）")
+    prepare.add_argument(
+        "--admin-owned",
+        action="store_true",
+        help="管理员准备模式：把沙箱根交给 Administrators（Per-Machine 模拟，需提权且需用户授权）",
+    )
+    prepare.add_argument(
+        "--allow-admin-account",
+        action="store_true",
+        help="仅本机演练：允许用管理员账户准备，沙箱被标记为非证据（结论恒 UNVERIFIED）",
+    )
     prepare.set_defaults(func=_cmd_prepare)
 
     as_user = sub.add_parser("as-user", help="在当前登录用户的会话中采集允许/拒绝证据")
     as_user.add_argument("--sandbox", required=True)
     as_user.add_argument("--role", required=True, choices=("A", "B", "a", "b"))
+    as_user.add_argument(
+        "--export",
+        help="把自己结果的副本写到项目内某绝对路径（供对方 evaluate；不写沙箱、不写项目外）",
+    )
     as_user.set_defaults(func=_cmd_as_user)
 
     evaluate = sub.add_parser("evaluate", help="汇总两侧证据并给出 verified/failed/unverified")

@@ -20,10 +20,53 @@ Windows 的跨用户隔离由**访问令牌 + DACL + 完整性级别**共同决�
 | 同一账户用 `runas /user:B` 启动进程 | 需要输入 B 的口令（违规收集凭据），且会话上下文与真实登录不同 |
 | 用管理员会话"模拟"降权 | 管理员默认对文件有 `SeBackupPrivilege`/`SeRestorePrivilege`，拒绝行为会被绕过 |
 | 只跑 M0 的单账户探针（12 项） | 只能证明"当前用户与其他组"的边界，不能证明"用户 A vs 用户 B" |
+| 用**管理员账户**但"未提权"的会话 | UAC 过滤令牌不属于 Administrators，但账号本身是管理员；见下文「身份判定」 |
 
 **唯一可接受的证据**：用户 A 和用户 B 分别在**自己的 Windows 登录会话**中运行
 `as-user`，产出含各自 SID 的实测结果；随后在 A 的会话里 `evaluate` 汇总。
 若 B 的目录由 B 创建，A 在自己的会话里对 B 的目录做真实读/写尝试并被拒绝。
+
+### 1.1 身份判定：必须看**账号级**，不能只看令牌
+
+Windows 给管理员账户发放两个令牌：**过滤令牌**（低权限，日常使用）与**链接令牌**
+（提权）。过滤令牌本身不属于启用状态的 `BUILTIN\Administrators`，所以
+`CheckTokenMembership` 会返回「不是管理员」——这**不足以**把一个管理员账号
+当作「标准用户」。
+
+本工具的做法（`identity_info()`）：
+
+1. 令牌级：`CheckTokenMembership(Administrators)`；
+2. 账号级：`GetTokenInformation(TokenLinkedToken)` 取到链接令牌后再次
+   `CheckTokenMembership`；能取到链接令牌即说明账号是管理员；
+3. **取不到链接令牌 → 无法证明是标准用户 → fail closed**（判为非标准用户）。
+
+因此在本机（`LAPTOP-OSP6QTKR\asus` 属于 Administrators）上：
+
+- `prepare` 默认**拒绝执行**（退出码 3）；
+- 若只为本机流程演练，可显式加 `--allow-admin-account`：沙箱会被写入
+  `non_evidential_reason`，`prepare` / `as-user` / `evaluate` 都会多出一条
+  `sandbox_evidence_eligible = NOT-RUN`，**整条链路永不 `VERIFIED`**。
+
+### 1.2 能力边界：普通用户拥有沙箱 ≠ Per-Machine 安装根
+
+`prepare`（默认模式）由当前普通用户创建并**拥有**沙箱根。Windows 的对象所有者
+保留 `WRITE_DAC`，所以该用户可以随时给自己授权再篡改共享区——本仓库的独立审查
+已实测复现（`icacls /grant *<self>:F` 后写入成功）。
+
+因此：
+
+| 模式 | 谁拥有沙箱根 | 能证明什么 | 不能证明什么 |
+| --- | --- | --- | --- |
+| 默认（普通用户准备） | 普通用户 A | A/B 之间**不主动改 DACL 时**的普通 IO 隔离；`users/<SID>` 私有目录的跨用户读/写被拒 | 普通用户无法**最终**篡改共享区（owner 可改 DACL） |
+| `--admin-owned`（管理员准备，默认拒绝） | `BUILTIN\Administrators` | 由管理员拥有的安装根下，普通用户仅 RX 的隔离（与 Per-Machine 安装模型同构） | 真实安装包、真实磁盘布局与升级/卸载行为 |
+
+`--admin-owned` 需要：
+
+1. **用户明确授权**（它会在本项目沙箱内 `icacls /setowner` 与 `/grant:r`）；
+2. 提权会话（未提权会直接拒绝）；
+3. 只在 `tmp/m0-probe/g0-cross-*` 本项目沙箱内生效，**不使用 `/T`**，不触碰系统目录。
+
+若用户不授权该阶段，就把它如实记为 **UNVERIFIED**，不要用管理员权限绕过。
 
 ---
 
@@ -48,19 +91,28 @@ ACL 复用 M0 探针的两个函数（`probe._grant_users_read_only`、
 | users 根 | Users 仅 `(WD,AD,X)`（可创建子目录、不可继承）；CREATOR OWNER `(OI)(CI)F` |
 | users\\<SID> | 仅该 SID 完全控制（由 `probe.create_private_dir` 设置） |
 
+> **`users` 根没有 ListDirectory**，因此工具**不枚举**该目录。跨用户检查使用
+> 「已知的对端 SID」直接拼路径访问（`TRAVERSE` 足够解析路径），不依赖列举
+> 目录内容；详见 §1.1 与 §4 的说明。
+
 每个 `as-user` 会话执行的真实操作：
 
 | 类别 | 检查 | 期望 |
 | --- | --- | --- |
-| 身份 | `identity_is_standard_user` | 当前令牌**不属于** Administrators |
+| 身份 | `identity_is_standard_user` | **账号本身**（不是只看 UAC 过滤令牌）不属于 Administrators |
+| 沙箱 | `sandbox_marker_intact` / `sandbox_evidence_eligible` | marker 合法；沙箱由标准用户准备（管理员演练沙箱为 NOT-RUN） |
 | 共享读 | `shared_read_app_binary` / `shared_read_config` / `shared_read_knowledge_db` | 可读 |
-| 共享写 | `shared_write_app_denied` / `shared_modify_exe_denied` / `shared_modify_config_denied` / `shared_modify_db_denied` / `shared_create_new_db_denied` | 全部 `PermissionError` |
+| 共享写 | `shared_write_app_denied` / `shared_modify_exe_denied` / `shared_modify_config_denied` / `shared_modify_db_denied` / `shared_create_new_db_denied` | 真实 `ERROR_ACCESS_DENIED(5)`；**缺文件/路径错误也算 FAIL** |
 | SQLite | `sqlite_fts5_readonly_query` / `sqlite_readonly_no_sidecar_write` | 查询命中，journal_mode 保持 delete，无 `-wal/-shm` |
 | 私有目录 | `private_dir_create_own` / `private_write_own_log` / `private_dir_owner_matches` | 可首次创建、可写自己的日志、所有者 == 自己 SID |
-| 跨用户 | `private_dir_other_read_denied[...]` / `private_dir_other_write_denied[...]` | 对**对方**私有目录的读/写均被拒绝 |
+| 跨用户 | `private_dir_other_read_denied[...]` / `private_dir_other_write_denied[...]` | 对**对方**私有目录的读/写被真实拒绝（仅 `ERROR_ACCESS_DENIED` 算通过） |
 | 完整性 | `shared_hashes_match_manifest` | 三个共享文件哈希与 prepare 时一致（无人篡改） |
 
 数据只有合成 stub 与独立 SQLite，**不涉及** `F:\Halcon24\...` 或任何 MVTec 商业内容。
+
+> **`as-user` 的结论上限恒为 `UNVERIFIED`。** 单个登录会话无法证明「另一个用户
+> 拿不到我的数据」；即使本会话所有检查都是 PASS，工具也不会输出 `VERIFIED`。
+> 只有 `evaluate` 在两侧证据齐全时才能给出 `VERIFIED`。
 
 ---
 
@@ -114,69 +166,90 @@ cd "D:/Halcon MCP"
 ```
 
 结果文件保存在 `...\users\<A的SID>\g0-result.json`（**仅 A 与管理员可读**）。
-不要把这个文件复制到共享位置。
+另外工具会提示 `evidence_provenance=machine-local-session`（本机会话）与
+`ownership_model`（见 §1.2）。
 
-### 步骤 3（用户 B 会话）：切换用户后采集
+### 步骤 3（用户 B 会话）：切换用户后采集并生成可交接的副本
 
 Windows 切换到用户 B 登录，然后**在同一条路径**执行（B 不执行 `prepare`）：
 
 ```bash
 cd "D:/Halcon MCP"
 .venv/Scripts/python.exe scripts/g0_cross_user.py as-user \
-  --role B --sandbox "D:\Halcon MCP\tmp\m0-probe\g0-cross-20261022T013000Z-1a2b3c4d"
+  --role B --sandbox "D:\Halcon MCP\tmp\m0-probe\g0-cross-20261022T013000Z-1a2b3c4d" \
+  --export "D:/Halcon MCP/tmp/g0-peer-B.json"
 ```
 
-期望看到 `pass=...` 且 `not-run=0`（此时 B 能看到 A 的私有目录，因此跨用户
-读/写拒绝检查会真实执行）。同时 B 会得到一行：
-`verdict=unverified`（因为 B 尚无对 A 结果的汇总）＋ 自己的 `result_file` 路径。
+- `--export` 只接受**项目根内的绝对路径**，且**不能写回沙箱**（沙箱共享区只读）；
+- 副本与 B 的私有原件逐字节相同（含 `result_sha256`），因此 A 能重算摘要；
+- 该副本包含 SID、沙箱路径与检查项 `detail`，**不含**任何日志内容；
+  放到 `tmp/` 下属于项目内临时文件，验收后应删除。
 
-**只有 B 自己能读 B 的 `g0-result.json`**。把 B 的结果交给 A 的方式：
+期望看到 `pass=...` 且跨用户项为 `pass`（此时 B 用 manifest 里的 `creator_sid`
+直接访问 A 的私有目录，读/写都真实被拒）。B 的结论仍是
+`verdict=unverified`（单会话上限）。
 
-- B 在自己的终端里执行下面的命令，把**输出的一行**口头/手抄给 A；
-- 或由 A 用**管理员**账户复制该文件（管理员读取用户文件属于越权读取证据，
-  需用户明确知情同意；不建议作为默认做法）。
+**手工转写（无法使用 `--export` 时的退化路径）**：B 在自己的终端把
+`users\<B的SID>\g0-result.json` 的**全文**抄写到另一台/另一会话的
+`tmp/g0-peer-B.json`（可先 `type` 打印再复制）。这需要人工复制 JSON：
 
-```bash
-# B 在自己的会话执行：生成可安全转写的「证据摘要」（不含任何文件内容）
-.venv/Scripts/python.exe - <<'PY'
-import hashlib, json, os
-from pathlib import Path
-p = Path(os.environ["G0_RESULT"])          # 换成 B 自己的 result_file 路径
-data = json.loads(p.read_text(encoding="utf-8"))
-core = {k: data[k] for k in ("role", "sid", "sandbox_id", "elevated", "checks")}
-print("[g0-peer] sha256=" + hashlib.sha256(
-    json.dumps(core, sort_keys=True, ensure_ascii=False).encode()).hexdigest())
-print(f"[g0-peer] role={data['role']} sid={data['sid']} sandbox_id={data['sandbox_id']} "
-      f"elevated={data['elevated']} checks={len(data['checks'])} "
-      f"non_pass={[c['name'] for c in data['checks'] if c['status'] != 'pass']}")
-PY
-```
-
-> 若 B 无法在本机运行该命令，退化为：B 手工抄下 `summary_line` 与 `result_file`，
-> 并把上面的 `[g0-peer]` 两行（哈希与统计）读给 A。**不要抄 JSON 全文**——
-> 其中 `detail` 可能包含路径信息。
+- 必须**完整包含** `stage / role / sid / user / elevated / sandbox / sandbox_id /
+  checks / notes / result_path / evidence_provenance / result_sha256` 全部字段；
+- `checks` 必须包含全部 16 个必需检查项 + 至少各一条
+  `private_dir_other_read_denied[...]` / `private_dir_other_write_denied[...]`，
+  且**状态必须原样保留**（把非 pass 改成 pass 会让摘要不匹配而被判 FAILED）；
+- 抄完后**不要改任何字符**（包括 `result_sha256`），否则 `evaluate` 报
+  `peer_result_integrity = FAIL`；
+- 抄写的内容会包含 SID 与本地路径，属机器内标识，**不要上传到任何外部服务**。
 
 ### 步骤 4（用户 A 会话）：汇总判定
 
-A 回到自己的会话，把 B 的**结果文件**（若 B 已授权复制到 A 可读的位置，例如
-A 自己的私有目录）或 B 转写的**等价 JSON** 作为 `--peer-result`：
+A 回到自己的会话，把 B 的副本（`--export` 产物或人工转写的等价 JSON）作为
+`--peer-result`：
 
 ```bash
 .venv/Scripts/python.exe scripts/g0_cross_user.py evaluate \
   --sandbox "D:\Halcon MCP\tmp\m0-probe\g0-cross-20261022T013000Z-1a2b3c4d" \
-  --peer-result "<B 的结果副本或等价 JSON>"
+  --peer-result "D:/Halcon MCP/tmp/g0-peer-B.json"
 ```
 
-`evaluate` 会强制校验（任一不满足即 FAILED）：
+`evaluate` 会校验**两侧**（任一不满足即 FAILED）：
 
-- `peer_sid_differs_from_own`：对端 SID 与 A 不同；
-- `peer_sandbox_id_matches`：对端结果来自**同一沙箱**（防拼接伪造）；
-- `peer_not_elevated`：对端非提权会话；
-- `peer_checks_all_pass`：对端全部检查为 pass；
-- `peer_role_declared`：对端自述 `role=B`；
-- `cross_user_private_read_denied[...]` / `cross_user_private_write_denied[...]`：
-  **A 在自己的会话里对 B 的目录真实读/写并被拒绝**（不是解析 DACL）；
-- `manifest_matches_files` / `sandbox_owner_is_creator`：共享文件未被篡改。
+本账户结果（A 自己写的，也必须校验，防「本机结果是坏的/被改过」）：
+
+- `own_result_present`：文件存在且结构完整（存在但残缺 → FAIL，不是 NOT-RUN）；
+- `own_result_integrity`：重算 `result_sha256` 一致；
+- `own_result_fields_match`：`stage=as-user`、`sandbox_id`、`sid`、`role`、
+  `elevated=false` 与本会话一致；
+- `own_result_covers_required_checks`：覆盖全部 16 个必需检查项；
+- `own_result_no_failed_checks`：本账户结果里**没有任何 FAIL**；
+- `own_result_complete`：除跨用户项外没有 NOT-RUN/SKIPPED。
+
+对端结果（B 的，人工转写）：
+
+- `peer_result_present` / `peer_result_integrity`：结构完整、摘要自洽；
+- `peer_sid_differs_from_own` / `peer_sandbox_id_matches` / `peer_not_elevated` /
+  `peer_role_declared`；
+- `peer_result_covers_required_checks`：覆盖全部 16 个必需检查项
+  （**只写 1 条 pass 的手抄 JSON 会被判 FAILED**）；
+- `peer_checks_all_pass` / `peer_cross_user_checks_present`。
+
+跨用户实测（A 会话中重新执行，不信任任何 JSON 结论）：
+
+- `cross_user_private_read_denied[<B的SID后6位>]` /
+  `cross_user_private_write_denied[<B的SID后6位>]`：A 对 B 的私有目录做
+  真实读/写尝试，**只有真实 `ERROR_ACCESS_DENIED` 才算 PASS**；
+  文件缺失/路径错误一律 NOT-RUN，绝不当作权限证据。
+
+沙箱级：
+
+- `sandbox_marker_valid` / `manifest_matches_files` / `sandbox_owner_is_creator`；
+- `sandbox_evidence_eligible`：沙箱必须由标准用户账号准备（管理员演练沙箱恒 NOT-RUN）。
+
+> **信任边界（必须披露）**：`--peer-result` 是**操作者转写**的证据
+> （`evidence_provenance="operator-transcribed"`）。本工具能校验其结构、摘要
+> 自洽性与覆盖度，但**无法**在密码学上证明它确实由第二个账户产生、也无法
+> 证明转写过程中未被人为编辑。A 侧自己做的跨用户实测是唯一独立的强证据。
 
 判定与退出码：
 
@@ -224,6 +297,11 @@ A 自己的私有目录）或 B 转写的**等价 JSON** 作为 `--peer-result`�
 | 不写 C 盘 | 所有临时目录都在 `D:\Halcon MCP\tmp\` 下；`pytest` 的 basetemp 也在项目内 |
 | 不泄漏日志 | 拒绝读取他人日志时只回报异常类型，**不回显内容**；结果文件只写自己的私有目录 |
 | 合成数据 | stub 与独立 SQLite，`manifest.stub_kind = synthetic-stub-no-official-content` |
+| 不枚举对端 | `users` 根无 ListDirectory；只用 manifest/对端结果里的已知 SID 直访 |
+| 拒绝≠缺失 | 只有 `ERROR_ACCESS_DENIED` 记为通过；`FileNotFoundError`/路径错误绝不冒充权限拒绝 |
+| marker 防硬链接 | marker 的 `st_nlink` 必须为 1（防「校验的和写入的不是同一份」） |
+| 转写可追溯 | 本机结果标 `machine-local-session`；`--peer-result` 一律标 `operator-transcribed` 并在 notes 中披露 |
+| 管理员账户不可作证 | 账号级（链接令牌）判定；无法判定即 fail closed；`--allow-admin-account` 的沙箱永久非证据 |
 
 ---
 
@@ -232,11 +310,16 @@ A 自己的私有目录）或 B 转写的**等价 JSON** 作为 `--peer-result`�
 | 情形 | 判定 | 说明 |
 | --- | --- | --- |
 | 只有一台机器、一个用户 | **UNVERIFIED** | 这是当前仓库的状态；不得据此宣称 G0 通过 |
+| 当前账户是管理员（含"未提权"） | `prepare` **拒绝**（退出码 3） | 账号级判定；演练需显式 `--allow-admin-account`，且永不 VERIFIED |
 | B 无法访问 `D:\Halcon MCP` | **UNVERIFIED** | 由用户决定是否授权；工具不会放宽项目 ACL |
 | B 用管理员账户登录跑 `as-user` | **FAILED** | `identity_is_standard_user` 失败；管理员不是"普通用户"证据 |
 | A 能读到 B 的 `g0-result.json` | **FAILED** | 说明私有目录 ACL 未隔离；立即停止并排查 |
+| 对端日志文件缺失但目录存在 | **NOT-RUN** | 不是权限证据；确认 B 是否完整跑完 `as-user` |
+| 对端结果被手改（未重算摘要） | **FAILED** | `peer_result_integrity` 失败；重新导出而非手改 |
+| 对端结果只有 1 条 pass | **FAILED** | `peer_result_covers_required_checks` 失败；必须完整覆盖 |
 | 共享文件哈希变了 | **FAILED** | 说明有人在会话中篡改了共享区，证据不可信 |
 | `evaluate` 时缺 `--peer-result` | **UNVERIFIED** | 正常；补齐后重跑 |
+| 提供了 `--peer-result` 但解析失败 | **FAILED** | 坏输入（残缺/截断），不是"还没做" |
 | 清理时残留他人目录 | **UNVERIFIED** | 请对方 `--cleanup-own`；不越权删除 |
 
 ---
@@ -248,8 +331,12 @@ A 自己的私有目录）或 B 转写的**等价 JSON** 作为 `--peer-result`�
 1. 允许在 `D:\Halcon MCP\tmp\m0-probe\` 下创建临时沙箱并对其设置 ACL；
 2. 允许在自己账户下**尝试**写入共享区与对方私有目录（预计全部被拒绝，
    若未被拒绝，说明隔离有缺陷，属于要报告的问题）；
-3. 允许由自己决定如何把少量**非敏感摘要**交给对方（口令、完整日志、个人数据均不应传递）；
-4. 若 B 无法访问项目目录，是否授权、如何授权，由用户决定；拒绝授权即记为 UNVERIFIED。
+3. 允许由自己决定如何把结果副本交给对方（`--export` 产物含 SID 与本地路径，
+   不含日志内容；口令、完整日志、个人数据均不应传递）；
+4. 若 B 无法访问项目目录，是否授权、如何授权，由用户决定；拒绝授权即记为 UNVERIFIED；
+5. **仅当用户明确要求补齐 Per-Machine 证据时**，是否授权运行
+   `prepare --admin-owned`（需提权；只改本项目沙箱内的 ACL，不使用 `/T`，
+   不碰系统目录）。不授权就把它如实记为 UNVERIFIED。
 
 ---
 
@@ -258,11 +345,12 @@ A 自己的私有目录）或 B 转写的**等价 JSON** 作为 `--peer-result`�
 ```bash
 cd "D:/Halcon MCP"
 
-# 自动安全单测（42 项，全部在项目内，只验证当前用户与路径/标记负例）
+# 自动安全单测（76 项，全部在项目内，只验证当前用户与路径/标记/判定负例）
 .venv/Scripts/python.exe -m pytest tests/test_g0_cross_user.py -q
 
-# 单账户手工演练（结果必定是 unverified）
-.venv/Scripts/python.exe scripts/g0_cross_user.py prepare
+# 单账户演练（当前账户若是管理员，必须显式允许；结果必定不是 verified）
+.venv/Scripts/python.exe scripts/g0_cross_user.py prepare              # 标准用户：直接跑
+.venv/Scripts/python.exe scripts/g0_cross_user.py prepare --allow-admin-account   # 仅本机演练
 .venv/Scripts/python.exe scripts/g0_cross_user.py as-user --role A --sandbox "<路径>"
 .venv/Scripts/python.exe scripts/g0_cross_user.py evaluate --sandbox "<路径>"
 .venv/Scripts/python.exe scripts/g0_cross_user.py cleanup  --sandbox "<路径>"
@@ -270,3 +358,6 @@ cd "D:/Halcon MCP"
 # 门禁
 bash scripts/check.sh
 ```
+
+> 本机当前账户（`asus`）属于 Administrators，因此 `prepare` 默认返回 **3（refused）**。
+> 这只说明「本机没有可用的标准用户证据」，**不是** G0 的任何形式的通过。
