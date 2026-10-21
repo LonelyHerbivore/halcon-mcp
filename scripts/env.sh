@@ -26,6 +26,36 @@ export PYINSTALLER_CONFIG_DIR="$(to_win "$PROJECT_ROOT/.cache/pyinstaller")"
 mkdir -p "$PROJECT_ROOT/tmp" "$PROJECT_ROOT/.cache/pycache" "$PROJECT_ROOT/.cache/pip" \
   "$PROJECT_ROOT/.cache/uv" "$PROJECT_ROOT/.cache/pyinstaller"
 
+# uv：不同运行器（Claude Code 终端 / WebCodex run_process / 计划任务）继承的
+# PATH 不一致，可能「已安装但不在 PATH」。这里只在 PATH 缺 uv 时到标准安装位置
+# 查找并前插，绝不下载或安装；找不到就保持原状，由 scripts/check_deps.sh 报错。
+# 置 HALCON_MCP_UV_DISCOVERY=off 可关闭自动发现（用于验证缺 uv 时的门禁行为）。
+ensure_uv_on_path() {
+  command -v uv >/dev/null 2>&1 && return 0
+  # 不能写成 `[ ... ] && return 1`：本文件启用了 set -e，条件为假时整条
+  # AND 列表返回 1 会直接终止脚本（含调用方），导致发现逻辑永远走不到。
+  if [ "${HALCON_MCP_UV_DISCOVERY:-on}" = "off" ]; then
+    return 1
+  fi
+  local candidate
+  for candidate in "${HALCON_MCP_UV:-}" \
+    "$HOME/.local/bin/uv.exe" "$HOME/.local/bin/uv" \
+    "$HOME/.cargo/bin/uv.exe" "$HOME/.cargo/bin/uv" \
+    "$LOCALAPPDATA/Microsoft/WinGet/Links/uv.exe" \
+    "$LOCALAPPDATA/Programs/uv/uv.exe"; do
+    [ -n "$candidate" ] && [ -x "$candidate" ] || continue
+    # PATH 以 ':' 分隔：直接把 `C:\...\bin` 塞进去会被 ':' 切成两段，必须转成
+    # MSYS 的 `/c/...` 形式（cygpath 不可用时退回原值，由后续判定自然失败）。
+    local dir
+    dir="$(dirname "$candidate")"
+    if command -v cygpath >/dev/null 2>&1; then dir="$(cygpath -u "$dir")"; fi
+    export PATH="$dir:$PATH"
+    return 0
+  done
+  return 1
+}
+ensure_uv_on_path || true
+
 VENV_PY="$PROJECT_ROOT/.venv/Scripts/python.exe"
 if [ -x "$VENV_PY" ]; then
   export PYTHON="$VENV_PY"

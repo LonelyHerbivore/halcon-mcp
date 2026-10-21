@@ -79,6 +79,14 @@ ALL CHECKS PASSED
 整改后同一入口（2026-10-21 18:48 本机）：`pytest 58 passed`，其余各项仍全
 PASS，`ALL CHECKS PASSED`；`acl-probe` 改为无参数调用（自建唯一目录并自动清理）。
 
+> **第二轮补丁（2026-10-21）**：第二轮独立复验发现 `check.sh` 在缺 uv 的环境下
+> 会因 8 项测试 skip 而误报 `ALL CHECKS PASSED`（P2，阻断）。现已加入前置依赖门禁
+> `scripts/check_deps.sh`（缺 uv 必定非 0）与 pytest 严格 skip 模式
+> （关键模块 skip→FAIL）。同日实测：`deps / ruff / mypy / gate-self-test(8) /
+> pytest(58) / acl-probe / mcp-sdk / cli` 全 PASS，`ALL CHECKS PASSED`；
+> 关闭 uv 发现后同一入口返回 1 且 `CHECKS FAILED`。详见
+> [m0-remediation.md](m0-remediation.md) §7。
+
 ### 2.3 分项命令
 
 ```bash

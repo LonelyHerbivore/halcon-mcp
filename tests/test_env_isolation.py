@@ -76,8 +76,16 @@ def test_env_script_exports_windows_style_paths() -> None:
 
 
 def test_temp_write_actually_lands_inside_project() -> None:
-    """不仅是变量值：真实写一个临时文件，确认物理落盘在项目内。"""
+    """不仅是变量值：真实写一个临时文件，确认物理落盘在项目内。
+
+    注意 `tempfile.gettempdir()` 会缓存首次结果，只改 TEMP/TMP 环境变量不足以
+    生效；conftest 必须同时覆盖 `tempfile.tempdir`，否则未 source env.sh 直接跑
+    pytest 时临时文件仍落到 C 盘（本机实测过，见 docs/m0-remediation.md §7.7）。
+    """
     import tempfile
+
+    cached = Path(os.path.abspath(tempfile.gettempdir()))
+    assert PROJECT_ROOT in cached.parents, f"tempfile 缓存目录在项目外: {cached}"
 
     with tempfile.NamedTemporaryFile(prefix="env-isolation-", delete=False) as fh:
         fh.write(b"probe")
@@ -93,7 +101,8 @@ def test_uv_cache_dir_resolves_inside_project() -> None:
     """uv 自己的缓存目录也必须在项目内（uv 是依赖安装的主要写入方）。"""
     uv = shutil.which("uv")
     if not uv:
-        pytest.skip("需要 uv")
+        # 门禁下会被 conftest 判为 FAIL（HALCON_MCP_STRICT_SKIPS=1）。
+        pytest.skip("需要 uv；运行 bash scripts/check_deps.sh 查看诊断")
     script = (
         f'source "{ENV_SCRIPT.as_posix()}" >/dev/null 2>&1; uv cache dir'
     )

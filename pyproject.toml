@@ -31,7 +31,10 @@ packages = ["src/halcon_mcp"]
 [tool.pytest.ini_options]
 minversion = "8.0"
 testpaths = ["tests"]
-addopts = "-ra --strict-markers --timeout=120"
+# --basetemp 必须相对项目根：pytest 在 pytest_configure 之前就确定 tmp_path 的
+# 基准目录，若未 source scripts/env.sh 就直接跑 pytest，会落到 %TEMP%
+# （C:\Users\<user>\AppData\Local\Temp\pytest-of-<user>），违反「不写 C 盘」。
+addopts = "-ra --strict-markers --timeout=120 --basetemp=.cache/pytest-basetemp"
 cache_dir = ".cache/pytest"
 filterwarnings = ["error::DeprecationWarning:halcon_mcp.*"]
 

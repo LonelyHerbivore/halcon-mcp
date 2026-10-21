@@ -53,7 +53,7 @@ root.mkdir(parents=True)
 - 本机实测：Windows junction 在 Python 中 `is_symlink()` 返回 **False**、`is_dir()` 返回 **True**（只有 `lstat().st_file_attributes` 能识别），因此所有判定都基于 `lstat` 属性位，不依赖 `is_symlink()`。
 - `shutil.rmtree(junction)` 在 Python 3.12.10 会抛 `Cannot call rmtree on a symbolic link`（本机实测，目标内容未受影响）——这是第二道防线，不是第一道。
 
-### 1.4 P0 回归测试（`tests/test_probe_path_safety.py`，18 项，全部无破坏性）
+### 1.4 P0 回归测试（`tests/test_probe_path_safety.py`，第一轮 18 项；第二轮补丁后 20 项，全部无破坏性）
 
 | 用例 | 断言 |
 | --- | --- |
@@ -244,3 +244,184 @@ test_sqlite_readonly_acl.py 3
 | 3 | `tmp/acl-probe/` 旧目录残留 | 被忽略、被新探针拒绝；需人工确认后清理 |
 | 4 | 首次联网 `uv sync` 会访问 PyPI | 正常行为；离线时需预热缓存（`UV_OFFLINE=1` 会导致缺包失败） |
 | 5 | PyInstaller 未纳入锁文件 | 有意为之（构建期工具），M5 定型 |
+
+---
+
+## 7. 第二轮补丁（2026-10-21）：门禁不允许关键依赖缺失/skip
+
+### 7.1 触发来源与现象
+
+独立复验 `task_3e0e09ac88c7`（报告：`tmp/m0-acceptance-round2.md`，结论 CONDITIONAL）
+判定 §3 门禁 **FAIL**，阻断项 **P2**：
+
+- 在 `uv` 不在 PATH 的环境下执行 `bash scripts/check.sh` → `50 passed, 8 skipped`，
+  pytest 退出码 0，`check.sh` 打印 **ALL CHECKS PASSED** 并返回 0。
+- 8 个 skip = `tests/test_lock_sync.py` 全部 7 项 + `tests/test_env_isolation.py::test_uv_cache_dir_resolves_inside_project`，
+  原因均为 `shutil.which("uv") is None`。
+- 根因：`check.sh` 只看各命令退出码，而 pytest 对「有 skip」返回 0；且 `check.sh`
+  自身从未强制校验 `uv.lock`。
+- 该报告同时列出的其它项（P0-A 悬空 junction、P0-B 裸异常/测试顺序、P1-A 锁内哈希、
+  P1-B `UV_PYTHON_INSTALL_DIR`/`UV_TOOL_DIR`、P1-C 离线负例理由、P3 `ruff format`、P4 冻结探针）
+  经核对**均不造成门禁假绿**，不属于本轮阻断项，未在本轮修改（见 §7.6）。
+
+### 7.2 修复：两道互相独立的闸门
+
+| 闸门 | 文件 | 行为 |
+| --- | --- | --- |
+| 前置依赖门禁 | `scripts/check_deps.sh`（新增） | 有 uv 才继续；**无 uv 立即非 0 退出**并打印可操作诊断（已查找位置、PATH 修法、`HALCON_MCP_UV` 覆盖、官方安装地址、M0 基线 0.11.3）。有 uv 时显式执行 `uv lock --check --offline` 与 `uv sync --locked --extra dev --check --offline` |
+| pytest 严格 skip 模式 | `tests/conftest.py` + `scripts/check.sh` | `check.sh` 导出 `HALCON_MCP_STRICT_SKIPS=1`；conftest 的 `pytest_runtest_makereport` 把 `test_lock_sync.py` / `test_env_isolation.py` 的 skip 改写为 **failed**。即使有人绕过 check_deps.sh 直接跑 pytest，关键证据也不会静默跳过 |
+
+`check.sh` 的执行顺序变为：
+`deps → ruff → mypy → gate-self-test → pytest(严格) → acl-probe → mcp-sdk → cli`。
+
+### 7.3 PATH 差异的处理（Claude Code 终端 vs WebCodex run_process）
+
+复验中指出的环境差异是真实的：`uv` 由用户级安装（`~/.local/bin/uv.exe`），
+并非所有运行器都继承同一份 PATH。处理方式为**只读发现**，不下载、不安装、不写 C 盘：
+
+- `scripts/env.sh` 新增 `ensure_uv_on_path()`：仅当 `command -v uv` 失败时，依次探测
+  `$HALCON_MCP_UV`、`~/.local/bin/{uv,uv.exe}`、`~/.cargo/bin/{uv,uv.exe}`、
+  `%LOCALAPPDATA%\Microsoft\WinGet\Links\uv.exe`、`%LOCALAPPDATA%\Programs\uv\uv.exe`，
+  找到则前插其目录到 PATH（用 `cygpath -u` 转成 MSYS 形式，否则 `C:\...` 会被 `:` 切断）。
+- 置 `HALCON_MCP_UV_DISCOVERY=off` 可关闭自动发现，用于**真实复现「没装 uv」**的门禁行为。
+- 探测失败不抛错，交由 `check_deps.sh` 统一报错，避免两个地方各说一套。
+
+**实现要点（易踩坑）**：`env.sh` 启用 `set -e`，早期版本用
+`[ "$X" = off ] && return 1` 关闭发现；条件为假时整条 AND 列表返回 1，会直接终止
+调用脚本，导致发现逻辑永远走不到。已改为 `if` 语句。
+
+### 7.4 复验报告点名的两项可复现边缘问题（已纳入本任务）
+
+主 Agent 在范围内明确要求一并修掉第二轮复验指出的 P0-A、P0-B。两者都不是「假绿」，
+但都是可复现的缺陷，且修复面很小：
+
+**P0-A 悬空 junction 祖先漏检**（`probe.py::_check_no_reparse_ancestors`）
+
+```python
+# 旧：悬空 junction 的 exists() 与 is_symlink() 都是 False，于是被跳过
+if (item.exists() or item.is_symlink()) and _is_reparse_point(item): ...
+# 新：直接看 lstat 属性位（_is_reparse_point 对不存在的普通路径返回 False）
+if _is_reparse_point(item): ...
+```
+
+本机实测（`tmp/` 内构造悬空 junction）：`lexists=True / exists=False / is_symlink=False`，
+而 `lstat` 的 `FILE_ATTRIBUTE_REPARSE_POINT` 为 True——只有属性位能识别。
+新增回归 `test_rejects_dangling_junction_ancestor`：先断言前置条件（junction 悬空），
+再要求 `_check_no_reparse_ancestors` 与 `run_probe` 都抛 `ProbePathError`。
+
+**P0-B 子树缺失时的裸异常 + 用例顺序依赖**（`probe.py::run_probe`）
+
+```python
+# 旧：tmp/m0-probe 不存在时抛裸 FileNotFoundError，栈迹直达 stderr
+root.mkdir()
+# 新：建出父级，并把 OSError 统一包装成 ProbePathError
+try:
+    root.mkdir(parents=True)
+    _write_probe_marker(root, root.name)
+except OSError as exc:
+    raise ProbePathError(f"unable to create probe dir {root}: {exc}") from exc
+```
+
+回归：
+- `test_absent_child_under_subtree_is_created_and_kept` 显式 `subtree.mkdir(parents=True, exist_ok=True)`，
+  不再依赖其它用例先建子树；
+- 新增 `test_absent_subtree_is_created_for_explicit_target`：子树完全不存在时显式路径也能创建成功。
+
+实测：先删除 `tmp/m0-probe`，再**单跑**上述两个用例 → `2 passed`（修复前该场景 1 failed）。
+
+附带修正测试辅助函数 `_make_junction` / `_remove_link`：原来用
+`link.exists() or link.is_symlink()` 判断链接是否存在，对悬空 junction 同样失效
+（`_make_junction` 会认为「已存在」而返回 False）。改为 `os.path.lexists`。
+
+### 7.5 门禁自测（`tests/test_check_gate.py`，新增 8 项）
+
+| 用例 | 断言 |
+| --- | --- |
+| `test_uv_must_be_installed_for_g0` | 找不到 uv 时**失败**而非 skip（防止「关键依赖缺失」被跳过） |
+| `test_dependency_gate_fails_loudly_without_uv` | 移除 PATH 中 uv 目录 + 关闭发现 → rc≠0、`DEPENDENCY GATE FAILED`、诊断含 `uv --version`/`PATH`/官方地址 |
+| `test_dependency_gate_passes_when_uv_available` | uv 可用 → rc=0，且两条锁命令都真实执行 |
+| `test_installed_but_missing_from_path_is_discovered` | uv 不在 PATH 但已安装（`HALCON_MCP_UV`）→ 门禁通过 |
+| `test_strict_mode_turns_critical_skips_into_failure` | 同一批用例：默认模式 skip→rc0（旧漏洞可复现），严格模式 skip→rc≠0 |
+| `test_check_sh_end_to_end_fails_without_uv_and_still_runs_static_checks` | `check.sh` rc≠0、无 `ALL CHECKS PASSED`、`[FAIL] deps`+`[FAIL] pytest`，但 `ruff`/`mypy` 仍 `[PASS]`（失败可归因于 uv） |
+| `test_critical_suites_run_without_skip_when_uv_available` | uv 可用时两条关键用例链 **13 passed、0 skipped** |
+| `test_check_sh_uses_strict_skip_mode` | 结构断言：`check.sh` 必须含 `HALCON_MCP_STRICT_SKIPS=1` 与 `check_deps.sh` |
+
+**防递归**：本文件会端到端调用 `check.sh`，而 `check.sh` 又会跑 pytest。约定
+`HALCON_MCP_GATE_INNER=1`：`check.sh` 在 `gate-self-test` 之后的 pytest 中置位，
+`tests/conftest.py::pytest_collection_modifyitems` 据此**在收集阶段剔除**本文件
+（deselect，不是 skip，故不会在门禁输出里制造「被跳过」的假象）。测试自身调用
+`check.sh` 时也会置位该变量，截断递归。
+
+### 7.6 实测记录（2026-10-21，本机）
+
+| # | 命令 / 场景 | 结果 |
+| --- | --- | --- |
+| 1 | `bash scripts/check.sh`（uv 在 PATH） | `deps PASS / ruff PASS / mypy PASS / gate-self-test 8 passed / pytest 60 passed / acl-probe PASS / mcp-sdk PASS / cli PASS` → **ALL CHECKS PASSED**，rc=0 |
+| 2 | 同命令，PATH 去掉 `~/.local/bin`（uv 已安装但不在 PATH） | `[info] uv=.../uv 0.11.3` → 自动发现，同上全绿，rc=0 |
+| 3 | 同命令，PATH 去掉 `~/.local/bin` **且** `HALCON_MCP_UV_DISCOVERY=off` | `[FAIL] deps`（诊断完整）、`[FAIL] gate-self-test`、`[FAIL] pytest`（跳过被改写为 failed/error）、ruff/mypy 仍 PASS → **CHECKS FAILED**，rc=1 |
+| 4 | `pytest tests/test_check_gate.py` | 8 passed |
+| 5 | `pytest`（全量，含门禁自测） | 68 passed |
+| 6 | `env -u TEMP -u TMP pytest -q`（未隔离环境直接跑测试） | 68 passed，C 盘无 `pytest-of-asus` 产生 |
+| 7 | 删除 `tmp/m0-probe` 后**单跑**两项「子树缺失」用例 | 2 passed（修复前 1 failed） |
+| 8 | `uv lock --check --offline` / `uv sync --locked --extra dev --check --offline` | 均 rc=0；`Would make no changes` |
+
+> 注：`pytest 60 passed` 是门禁内部那一次运行的数字（`check.sh` 用
+> `HALCON_MCP_GATE_INNER=1` 剔除了 8 项门禁自测，故 68-8=60）；`gate-self-test`
+> 自己跑的那 8 项独立计算。
+
+### 7.7 本轮未修改的复验建议项（如实记录）
+
+| 项 | 为什么不阻断 | 处置 |
+| --- | --- | --- |
+| P1-A `--check`/`--dry-run` 不校验锁内哈希 | 真实安装时才拒绝（已被实测拦住） | 记录 |
+| P1-B `UV_PYTHON_INSTALL_DIR`/`UV_TOOL_DIR` 未隔离 | 本轮未发生实际写入 | 记录，M1 前补齐 |
+| P1-C 离线负例失败理由不精确 | 检测能力不受影响 | 记录 |
+| P3 `ruff format --check` 未入门禁 | 与「依赖缺失」无关；纳入会一次性要求格式化 6 个既有文件 | 记录，另行决策 |
+| P4 冻结探针未入门禁 | 属 M5 范围 | 记录 |
+
+> P0-A（悬空 junction 祖先漏检）与 P0-B（子树缺失时的裸 `FileNotFoundError`）
+> 已在本轮修复，见 §7.4。
+
+### 7.8 顺带修掉的隔离缺口（验证过程中实测发现）
+
+在验证第 3 种场景时顺带发现：**不 source `scripts/env.sh` 直接跑 `pytest`**，
+临时文件会落到 `C:\Users\asus\AppData\Local\Temp\pytest-of-asus\`。
+
+- 根因 1：pytest 在 `pytest_configure` 之前就确定 `tmp_path` 的基准目录，此时
+  conftest 还没机会改 `TEMP`；`%TEMP%`（未隔离时）指向 C 盘。
+- 根因 2：`tempfile.gettempdir()` 会把首次结果缓存到 `tempfile.tempdir`，之后
+  只改环境变量不再生效，`tests/test_env_isolation.py::test_temp_write_actually_lands_inside_project`
+  因此真实失败（这也说明该断言确实在**测行为**而不是测变量值）。
+
+修复：
+
+| 位置 | 改动 |
+| --- | --- |
+| `pyproject.toml` | `addopts` 增加 `--basetemp=.cache/pytest-basetemp`（相对项目根，早于 conftest 生效） |
+| `tests/conftest.py` | `pytest_configure` 中同时设置 `tempfile.tempdir = TMP_ROOT`，不再只改 `TEMP`/`TMP` |
+| `tests/test_env_isolation.py` | 增加 `tempfile.gettempdir()` 落点的显式断言 |
+
+实测：`env -u TEMP -u TMP .venv/Scripts/python.exe -m pytest -q` → **66 passed**，
+且 `C:\Users\asus\AppData\Local\Temp\pytest-of-asus` **不再产生**。
+本轮验证过程中由该缺口产生的 C 盘临时目录已全部删除。
+
+### 7.9 本轮受影响文件
+
+| 文件 | 类型 | 说明 |
+| --- | --- | --- |
+| `scripts/check_deps.sh` | 新增 | uv 可用性 + `uv lock --check` + `uv sync --locked --check` |
+| `scripts/check.sh` | 修改 | 增加 deps 与 gate-self-test 两项；pytest 严格 skip 模式；防递归标记 |
+| `scripts/env.sh` | 修改 | `ensure_uv_on_path()`：只读发现已安装的 uv |
+| `tests/conftest.py` | 修改 | 严格 skip 模式（关键模块 skip→failed）；门禁内部剔除自测；`tempfile.tempdir` 重定向 |
+| `tests/test_check_gate.py` | 新增 | 8 项门禁回归 |
+| `tests/test_lock_sync.py` | 修改 | skip 文案指向 `check_deps.sh` 诊断（行为不变） |
+| `tests/test_env_isolation.py` | 修改 | 同上；并增加 `tempfile.gettempdir()` 落点断言 |
+| `src/halcon_mcp/security/probe.py` | 修改 | 悬空 junction 祖先识别；子树缺失时 `mkdir(parents=True)` + `OSError`→`ProbePathError` |
+| `tests/test_probe_path_safety.py` | 修改 | 新增 2 项（悬空 junction 祖先、子树缺失）；`_make_junction`/`_remove_link` 改用 `os.path.lexists` |
+| `pyproject.toml` | 修改 | 仅 pytest `addopts` 增加 `--basetemp`（依赖与版本未动） |
+| `docs/m0-report.md` | 修改 | §2.2 增加第二轮补丁标注，历史内容未改动 |
+
+未改动：`uv.lock`、`packaging/**`、其它 `docs/*`；
+未创建/修改系统账户、未改动 `F:\Halcon24\...`、未改动任何项目外 ACL。
+C 盘写入情况：仅有本轮验证中因上述缺口产生的 pytest 临时目录，**已删除**；
+uv/pip 缓存目录经 `find -newermt` 复查在本次会话窗口内 **0 个新文件**。

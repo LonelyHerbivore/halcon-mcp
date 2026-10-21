@@ -188,6 +188,37 @@ def test_rejects_reparse_point_inside_ancestor_chain() -> None:
                 real_subtree.rmdir()
 
 
+def test_rejects_dangling_junction_ancestor() -> None:
+    """悬空 junction 作为祖先也必须被识别（第二轮复验 P0-A）。
+
+    悬空 junction 的 `exists()` 与 `is_symlink()` 都为 False，只有 `os.lstat`
+    属性位能识别；旧实现因此漏检，依赖后续 `mkdir` 的 FileExistsError 兜底。
+    """
+    subtree = probe.probe_subtree_root()
+    subtree.mkdir(parents=True, exist_ok=True)
+    real_subtree = subtree.parent / "m0-probe-dangling-real"
+    if _lexists(real_subtree):
+        pytest.skip("暂存目录已被占用，跳过（避免影响其它用例）")
+    moved = False
+    try:
+        subtree.rename(real_subtree)
+        moved = True
+        # 指向一个不存在的位置 → 悬空 junction。
+        dangling_target = subtree.parent / "m0-probe-dangling-missing"
+        if not _make_junction(subtree, dangling_target):
+            pytest.skip("本机无法创建 junction")
+        assert not subtree.exists(), "前置条件：junction 应为悬空"
+        assert _lexists(subtree), "前置条件：junction 本身应存在"
+        with pytest.raises(ProbePathError):
+            probe._check_no_reparse_ancestors(subtree)
+        with pytest.raises(ProbePathError):
+            run_probe(subtree / "run-dangling")
+    finally:
+        _remove_link(subtree)
+        if moved and real_subtree.exists() and not _lexists(subtree):
+            real_subtree.rename(subtree)
+
+
 def test_rejects_marked_dir_containing_nested_junction() -> None:
     """已标记目录内部藏有 junction 时，递归 icacls/rmtree 必须被阻止。"""
     subtree = probe.probe_subtree_root()
@@ -224,8 +255,13 @@ def test_run_probe_accepts_its_own_marked_dir() -> None:
 
 
 def test_absent_child_under_subtree_is_created_and_kept() -> None:
-    """允许子树内尚不存在的名字：探针创建并打标记，但结束后不自动删除。"""
+    """允许子树内尚不存在的名字：探针创建并打标记，但结束后不自动删除。
+
+    显式确保 `tmp/m0-probe` 存在，不依赖其它用例先建出子树（第二轮复验 P0-B：
+    删掉子树后单跑本用例曾因裸 FileNotFoundError 而 FAILED）。
+    """
     subtree = probe.probe_subtree_root()
+    subtree.mkdir(parents=True, exist_ok=True)
     target = subtree / "run-explicit-new"
     if target.exists() or target.is_symlink():
         pytest.skip("目标名已被占用，跳过")
@@ -239,21 +275,46 @@ def test_absent_child_under_subtree_is_created_and_kept() -> None:
         assert not target.exists()
 
 
+def test_absent_subtree_is_created_for_explicit_target() -> None:
+    """子树完全不存在时（首次运行场景），显式路径也必须能创建成功。
+
+    覆盖 `run_probe(root)` 在 `tmp/m0-probe` 缺失时不再抛裸 FileNotFoundError。
+    """
+    subtree = probe.probe_subtree_root()
+    if subtree.exists() and any(subtree.iterdir()):
+        pytest.skip("子树内已有内容，删除会影响其它用例")
+    target = subtree / "run-subtree-missing"
+    try:
+        report = run_probe(target)
+        assert report.passed
+        assert report.cleanup == "kept"
+        assert (target / PROBE_MARKER_NAME).is_file()
+    finally:
+        remove_probe_dir(target)
+        with contextlib.suppress(OSError):
+            subtree.rmdir()  # 只在本用例自建时才会成功（目录为空）
+
+
 # ---------------------------------------------------------------------------
 # junction / symlink 辅助（Git Bash 环境，避免额外依赖）
 # ---------------------------------------------------------------------------
 
 
+def _lexists(path: Path) -> bool:
+    """`exists()`/`is_symlink()` 对悬空 junction 都为 False，必须用 lexists。"""
+    return os.path.lexists(path)
+
+
 def _make_junction(link: Path, target: Path) -> bool:
     """优先用 mklink /J（目录 junction，无需管理员），失败则退回 os.symlink。"""
-    if link.exists() or link.is_symlink():
+    if _lexists(link):
         return False
     proc = subprocess.run(
         ["cmd", "/c", "mklink", "/J", str(link), str(target)],
         capture_output=True,
         check=False,
     )
-    if proc.returncode == 0 and (link.exists() or link.is_symlink()):
+    if proc.returncode == 0 and _lexists(link):
         return True
     try:
         os.symlink(target, link, target_is_directory=True)
@@ -264,9 +325,9 @@ def _make_junction(link: Path, target: Path) -> bool:
 
 def _remove_link(link: Path) -> None:
     """只删除链接本身，绝不跟随到目标（rd 对 junction 不递归）。"""
-    if not (link.exists() or link.is_symlink()):
+    if not _lexists(link):
         return
     subprocess.run(["cmd", "/c", "rd", str(link)], capture_output=True, check=False)
-    if link.exists() or link.is_symlink():
+    if _lexists(link):
         with contextlib.suppress(OSError):
             link.unlink()

@@ -117,7 +117,9 @@ def _check_no_reparse_ancestors(path: Path) -> None:
     """
     chain = [path, *path.parents]
     for item in reversed(chain):  # 从根往下检查
-        if (item.exists() or item.is_symlink()) and _is_reparse_point(item):
+        # 不能先判 exists()/is_symlink()：悬空 junction 两者都为 False，只有
+        # `os.lstat` 的属性位能识别（`_is_reparse_point` 对不存在的路径返回 False）。
+        if _is_reparse_point(item):
             raise ProbePathError(f"refusing probe path with reparse point: {item}")
 
 
@@ -472,8 +474,14 @@ def run_probe(root: Path | None = None, *, keep: bool = False) -> ProbeReport:
         else:
             # 调用者在允许子树内指定了一个尚不存在的名字：由探针创建并打标记。
             # 仍视为「调用者提供的目录」，结束后保留，不做自动清理。
-            root.mkdir()
-            _write_probe_marker(root, root.name)
+            # parents=True：`tmp/m0-probe` 本身不存在时（首次运行、或被清理后）
+            # 也能建出子树，而不是抛裸 FileNotFoundError。任何 OSError 都包装成
+            # ProbePathError，让 CLI/调用方按「拒绝该路径」统一处理。
+            try:
+                root.mkdir(parents=True)
+                _write_probe_marker(root, root.name)
+            except OSError as exc:
+                raise ProbePathError(f"unable to create probe dir {root}: {exc}") from exc
 
     for name in ("app", "runtime", "config", "data", "users"):
         (root / name).mkdir()
