@@ -329,3 +329,43 @@ ACL 模型本身未发现需要推翻单根目录方案的反证，因此**不�
    还是以 45 MB `--onedir` 为基线直接推进 M5？
 
 （两项均为非阻塞，可并行推进 M1/M2。）
+
+---
+
+## 9. 阶段状态补充（2026-10-22，第六轮）：G0 跨账户验证工具已就绪，判定仍 UNVERIFIED
+
+本节只**追加**状态，不改写 §1–§8 的任何历史结论与证据。
+
+### 9.1 本轮交付
+
+| 交付物 | 说明 |
+| --- | --- |
+| `src/halcon_mcp/security/cross_user.py` | 分阶段（`prepare` / `as-user` / `evaluate` / `cleanup`）的 G0 跨账户 ACL 验证实现；复用 M0 探针的路径校验、marker、ACL 授予与 SQLite 布局 |
+| `scripts/g0_cross_user.py` | 命令行入口（仅开发期验收辅助，**不进产品 CLI、不随安装包发布**） |
+| `tests/test_g0_cross_user.py` | 42 项安全单测（单账户 + 路径/标记/判定负例，**不模拟跨账户**） |
+| `docs/g0-cross-user-verification.md` | 两个真实标准用户的操作步骤、PASS/FAIL/UNVERIFIED 判据、安全约束与用户需同意的操作 |
+
+### 9.2 本机实测（当前用户，单账户）
+
+| # | 命令 | 结果 |
+| --- | --- | --- |
+| 1 | `pytest tests/test_g0_cross_user.py -q` | **42 passed**，`tmp/m0-probe` 运行后 0 项 |
+| 2 | `pytest -q`（全量） | **133 passed**（原 91 + 42） |
+| 3 | `python scripts/g0_cross_user.py prepare` | 3 项全 pass，`verdict=unverified`，**退出码 2**（符合预期：尚无第二账户） |
+| 4 | `... as-user --role A` | 16 pass / 0 fail / **2 not-run**（跨用户检查因对端目录不存在），`verdict=unverified` |
+| 5 | `... evaluate` | `peer_result_present` = NOT-RUN → **`verdict=unverified`**，退出码 2 |
+| 6 | `... cleanup` | `removed=true`、`verdict=verified`，`restored_acl_entries=8`，沙箱已删除 |
+| 7 | 提权门禁 | `prepare` 在 Administrators 会话下拒绝执行并返回用法错误（单测覆盖） |
+
+### 9.3 G0 判定：**不变，仍为 UNVERIFIED**
+
+| G0 条件 | 状态 | 说明 |
+| --- | --- | --- |
+| 普通用户可读取公共库 | 已验证（单账户） | 不变 |
+| 无法修改程序/库 | 已验证（单账户） | 不变 |
+| 无法越权访问其他用户运行目录 | **UNVERIFIED** | 工具与指南已就绪，但**尚未在两个真实标准用户下执行**；本轮未创建任何账户 |
+| 单根目录 ACL 模型可行性 | 最小可行（单账户） | 不变 |
+
+**本轮不宣称 G0 通过，不进入 M1。** 双账户验收需用户提供/授权两个既有标准用户，
+并按 [g0-cross-user-verification.md](g0-cross-user-verification.md) §4 执行；
+工具产出的 `VERIFIED` 也只覆盖其所列检查项，最终 G0 结论仍由独立验收与主 Agent 判定。
