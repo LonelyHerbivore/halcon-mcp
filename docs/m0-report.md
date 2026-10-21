@@ -29,7 +29,7 @@
 | `scripts/probe_frozen_server.py` | PyInstaller 冻结产物的 MCP stdio 往返探针 |
 | `packaging/entry_halcon_mcp.py` | 冻结入口（产品 CLI） |
 | `packaging/entry_probe_server.py` | 冻结入口（M0 探针专用，不属产品） |
-| `tests/` | 27 项回归测试，5 个文件 |
+| `tests/` | 30 项回归测试，6 个文件（新增 `test_env_isolation.py`、`test_sqlite_readonly_acl.py`） |
 | `docs/m0-report.md` | 本报告 |
 
 Git 提交：`23ce285 M0: 工程底座、依赖锁定、模块骨架与技术可行性探针`（另有一次补充 `tests/test_sqlite_readonly_acl.py` 的提交）。
@@ -64,7 +64,7 @@ bash scripts/check.sh
 ```text
 === ruff ===     All checks passed!                                   [PASS]
 === mypy ===     Success: no issues found in 10 source files          [PASS]
-=== pytest ===   27 passed in 1.17s                                   [PASS]
+=== pytest ===   30 passed in 1.58s                                   [PASS]
 === acl-probe === 12 项检查全部 PASS                                   [PASS]
 === mcp-sdk ===  MCP_SDK_STDIO_PROBE: PASS                            [PASS]
 === cli ===      halcon-mcp 0.1.0                                     [PASS]
@@ -224,15 +224,29 @@ pytest==8.4.2  pytest-timeout==2.4.0  ruff==0.14.5  mypy==1.19.0
 | PyInstaller 构建 | `build/pyinstaller/{work,dist}` | 项目内 |
 | Inno Setup | 未执行 | — |
 
-**发现的越界写入（如实记录）**：
+**发现的越界写入（如实记录，含根因与清理状态）**：
 
-- 首次执行 `python -m pip index versions mcp`（仅用于探测网络与最新版本）时，
-  pip 在 `C:\Users\asus\AppData\Local\pip\cache\` 写入约 63 KB（4 个 http-v2 文件）。
-  该命令未设置 `PIP_CACHE_DIR`；已删除这 4 个文件，重置为 0 字节新增。
-  后续全部安装改用 `UV_CACHE_DIR` 指向项目内。
-- `C:\Users\asus\AppData\Local\Temp\` 中观察到若干 17:15–17:31 的 `.tmp` 文件，经内容检查为
-  **PNG/JPEG 图像**（IDE / 编辑器产生），与本项目工具链无关；本项目测试与探针未新建系统临时文件。
-- PyInstaller 未发现写入 `%APPDATA%` 或 `%LOCALAPPDATA%`（已核查这两个目录下无 pyinstaller 目录）。
+| 项目 | 详情 |
+| --- | --- |
+| 发生位置 | `C:\Users\asus\AppData\Local\pip\cache\http-v2\` 下 4 个文件（2 个索引头 + 2 个 `.body`），另 `pip\cache\selfcheck\` 1 个文件 |
+| 触发命令 | `python -m pip index versions mcp`（仅用于探测 PyPI 最新版本），时间约 17:19 |
+| 体积 | 约 63 KB（`38580 + 20432 + 1873 + 1899 + 142` 字节） |
+| 根因 | 该命令**未** `source scripts/env.sh`，`PIP_CACHE_DIR` 未指向项目内，pip 回落到默认 `%LOCALAPPDATA%\pip\cache` |
+| 清理状态 | **已删除**上述 4 个 http-v2 文件（selfcheck 文件为 pip 版本自检时间戳，非本项目产物，保留未动）；复查显示该路径 0 字节新增 |
+| 无法核查的痕迹 | ① NTFS 上已删除文件的原始簇可能残留，无法从用户态确认；② `pip\cache\selfcheck` 的时间戳已被本次访问刷新，无法回滚；③ 系统 Temp 中若有 pip 的中间文件已随进程退出删除，无法确认 |
+| 后续约束 | 此后所有 Python / uv / pip / pytest / PyInstaller 调用均先 `source scripts/env.sh`（或显式设置同等变量），`UV_CACHE_DIR` 已指向 `.cache/uv`（159 MB 全在项目内） |
+
+- `C:\Users\asus\AppData\Local\Temp\` 中 17:15–17:31 的若干 `.tmp` 文件，经 `file`/内容检查为
+  **PNG/JPEG 图像**，来源为 IDE/编辑器，与本项目工具链无关；本项目测试与探针未新建系统临时文件
+  （对照应用 `conftest.py` 强制改写 `TEMP`/`TMP` 到 `tmp/pytest-of-<user>/`）。
+- PyInstaller 未写入 `%APPDATA%` 或 `%LOCALAPPDATA%`（已核查这两个目录下无 pyinstaller 目录）。
+- 协调者指示：不再编辑或清理 C 盘及其他非项目目录；目录外仅作只读检查。本报告记录后即停止一切目录外写操作。
+
+**自动化防回归**：`tests/test_env_isolation.py` 会实际执行 `scripts/env.sh`，
+断言 `TEMP/TMP/TMPDIR/PYTHONPYCACHEPREFIX/PIP_CACHE_DIR/UV_CACHE_DIR/PYINSTALLER_CONFIG_DIR`
+全部解析到项目根内，并检查 pytest 运行期 `TEMP`/`TMP` 确实被改写到项目目录。
+`scripts/env.sh` 使用 `cygpath -w` 转换路径——此前直接传 MSYS 路径（`/d/Halcon MCP/tmp`）
+给 `python.exe`/`uv.exe` 会被解析成 `D:\d\Halcon MCP\tmp`，这是本次修正的第二个缺陷。
 
 **未验证**：Windows 自身、Git、杀软、Inno Setup 运行期的系统级临时行为；
 不得据此宣称「整个安装过程绝不写 C 盘」。

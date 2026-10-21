@@ -6,18 +6,25 @@ set -euo pipefail
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 export PROJECT_ROOT
 
-export TEMP="$PROJECT_ROOT/tmp"
-export TMP="$PROJECT_ROOT/tmp"
-export TMPDIR="$PROJECT_ROOT/tmp"
-export PYTHONPYCACHEPREFIX="$PROJECT_ROOT/.cache/pycache"
-export PIP_CACHE_DIR="$PROJECT_ROOT/.cache/pip"
-export UV_CACHE_DIR="$PROJECT_ROOT/.cache/uv"
-export PLAYWRIGHT_BROWSERS_PATH="$PROJECT_ROOT/.cache/ms-playwright"
+# Windows 原生程序（python.exe / uv.exe / pyinstaller.exe）不认 MSYS 路径，
+# 必须用 cygpath 转成 D:\... 形式，否则会按当前驱动器解析成 D:\d\...
+to_win() {
+  if command -v cygpath >/dev/null 2>&1; then cygpath -w "$1"; else printf '%s' "$1"; fi
+}
+
+export TEMP="$(to_win "$PROJECT_ROOT/tmp")"
+export TMP="$TEMP"
+export TMPDIR="$TEMP"
+export PYTHONPYCACHEPREFIX="$(to_win "$PROJECT_ROOT/.cache/pycache")"
+export PIP_CACHE_DIR="$(to_win "$PROJECT_ROOT/.cache/pip")"
+export UV_CACHE_DIR="$(to_win "$PROJECT_ROOT/.cache/uv")"
+export PLAYWRIGHT_BROWSERS_PATH="$(to_win "$PROJECT_ROOT/.cache/ms-playwright")"
 
 # 打包工具
-export PYINSTALLER_CONFIG_DIR="$PROJECT_ROOT/.cache/pyinstaller"
+export PYINSTALLER_CONFIG_DIR="$(to_win "$PROJECT_ROOT/.cache/pyinstaller")"
 
-mkdir -p "$TEMP" "$PYTHONPYCACHEPREFIX" "$PIP_CACHE_DIR" "$UV_CACHE_DIR" "$PYINSTALLER_CONFIG_DIR"
+mkdir -p "$PROJECT_ROOT/tmp" "$PROJECT_ROOT/.cache/pycache" "$PROJECT_ROOT/.cache/pip" \
+  "$PROJECT_ROOT/.cache/uv" "$PROJECT_ROOT/.cache/pyinstaller"
 
 VENV_PY="$PROJECT_ROOT/.venv/Scripts/python.exe"
 if [ -x "$VENV_PY" ]; then
