@@ -425,3 +425,196 @@ except OSError as exc:
 未创建/修改系统账户、未改动 `F:\Halcon24\...`、未改动任何项目外 ACL。
 C 盘写入情况：仅有本轮验证中因上述缺口产生的 pytest 临时目录，**已删除**；
 uv/pip 缓存目录经 `find -newermt` 复查在本次会话窗口内 **0 个新文件**。
+
+---
+
+## 8. 第四轮安全收口（2026-10-21）：删除白名单 / 并发隔离 / 异常清理
+
+- 触发来源：第三轮独立验收 `tmp/m0-acceptance-round3.md`（HEAD `19c3287`）。
+  总判定无「漏检/假绿」阻断项，但列出 2 项 P2、3 项 P3 缺口；本轮按主 Agent 指示
+  全部纳入收口，**不进入 M1**。
+- 基线：`19c3287`；本轮 commit 记录见 §8.6。
+
+### 8.1 P1 安全：`remove_probe_dir` 缺删除白名单
+
+**缺陷（第三轮 §5.2 / §6.3 实测确认）**：旧实现首行只做
+`if not path.exists() and not path.is_symlink(): return`，随后仅校验 marker 与所有者。
+于是 `tmp/acc3-remove-neg` 这类**白名单外**目录（带合法 marker、属当前用户）会被
+递归 `icacls /T` + `rmtree`。实测 `remove_probe_dir RETURNED -> deleted: True | sentinel alive: False`。
+
+**修复**（`src/halcon_mcp/security/probe.py`）：
+
+| 机制 | 说明 |
+| --- | --- |
+| 首行白名单校验 | `target = _validate_probe_target(Path(path))`，与 `run_probe` 完全同一套规则 |
+| 绝对路径 | 相对路径直接 `ProbePathError`（不做任何 CWD 解析） |
+| 唯一允许根 | 必须是 `tmp/m0-probe` 的**直接子目录**；项目根 / tmp 根 / 项目父 / 盘符根 / 家目录 / `src` / 旧 `tmp/acl-probe` / 相似前缀（`m0-probe-evil`）全部拒绝 |
+| 祖先链 reparse | `_check_no_reparse_ancestors` 用 `os.lstat` 属性位检查整条链，悬空 junction 同样识别 |
+| 目标 reparse | `_is_reparse_point(target)` 拒绝 junction / symlink（含悬空） |
+| 防标记伪造 | marker 的 `run_id` 必须等于目录名；marker 必须是**非硬链接**的普通文件；magic 匹配；目录所有者 == 当前用户 SID |
+| 悬空处理 | 用 `os.path.lexists` 判存在性（旧版 `exists() or is_symlink()` 对悬空 junction 双双为 False，会静默跳过） |
+| fail closed | 任一校验失败立即抛错，**不执行 `icacls`、不删除** |
+
+`run_probe()` 自身创建路径（`create_probe_workdir()`）本就是白名单内的直接子目录，
+因此不受影响；调用者传入的目录也已在进函数前通过同一校验。
+
+**回归**（`tests/test_probe_path_safety.py` 新增 7 项，全部只在项目 `tmp/` 内构造）：
+
+| 用例 | 断言 |
+| --- | --- |
+| `test_remove_probe_dir_rejects_non_whitelisted_path` | `tmp/acc4-remove-neg`（合法 marker + 当前用户）→ 抛错，**哨兵与 marker 完好** |
+| `test_remove_probe_dir_rejects_dangerous_targets`（7 参数） | 项目根 / tmp 根 / 项目父 / 家目录 / `src` / 旧 `acl-probe` / `m0-probe-evil` 全部抛错且未删除 |
+| `test_remove_probe_dir_rejects_relative_path` | 相对路径抛错 |
+| `test_remove_probe_dir_rejects_forged_marker_run_id` | marker 的 `run_id` 与目录名不符 → 抛错，哨兵完好 |
+| `test_remove_probe_dir_rejects_unmarked_dir_in_subtree` | 白名单子树内但无标记 → 抛错，哨兵完好 |
+| `test_remove_probe_dir_silently_ignores_absent_whitelisted_path` | 白名单内不存在 → 不算错误（探针正常清理后的常见态） |
+
+手工复现第三轮负例（项目 `tmp/` 内）：
+
+```text
+RESULT: rejected -> probe path must be a direct child of D:\Halcon MCP\tmp\m0-probe,
+                    got D:\Halcon MCP\tmp\acc4-remove-neg-manual
+sentinel alive: True | dir exists: True
+```
+
+### 8.2 P2 稳定性：固定 `--basetemp` 导致并发 pytest 互删
+
+**缺陷（第三轮 §6.1 实测）**：`pyproject.toml` 的
+`--basetemp=.cache/pytest-basetemp` 是**固定**路径；pytest 在每个会话首次取
+`tmp_path` 时执行 `rm_rf(basetemp)`（见 `.venv/Lib/site-packages/_pytest/tmpdir.py:148-153`），
+两个并发会话因此互相删除对方的 `tmp_path`，复现为 `1 failed + 1 error`。
+
+**修复**：
+
+| 位置 | 改动 |
+| --- | --- |
+| `pyproject.toml` | **删除** `--basetemp`（addopts 仅保留 `-ra --strict-markers --timeout=120`） |
+| `tests/conftest.py` | `pytest_configure`（`tryfirst=True`）按 `PID + uuid4[:8]` 算出会话唯一根：`tmp/pytest/session-<pid>-<uuid>` 与 `.cache/pytest-basetemp/run-<pid>-<uuid>`，并写回 `config.option.basetemp` |
+| `tests/conftest.py` | 同步设置 `TEMP/TMP/TMPDIR` 与 `tempfile.tempdir` 到会话 `tmp`（保持第三轮「不写 C 盘」成果） |
+| `tests/conftest.py` | 会话级 autouse fixture `isolate_probe_root`：把探针 `_PROJECT_ROOT` 指向 `SESSION_TMP/probe-sandbox`，避免并发会话争抢同一个 `tmp/m0-probe`（不改变 CLI 的边界） |
+| `tests/conftest.py` | `atexit` 清理自己的两个会话根；`HALCON_MCP_PRINT_TMP_ROOTS=1` 时打印实际根，供回归核对 |
+| `tests/test_pytest_isolation.py` | 新增 5 项并发回归（见下） |
+
+`tryfirst` 是必需的：`_pytest.tmpdir` 的同名 hook 会立刻用
+`config.option.basetemp` 构造并缓存 `TempPathFactory`，晚于它的修改不生效。
+
+**回归**（`tests/test_pytest_isolation.py`，5 项）：
+
+| 用例 | 断言 |
+| --- | --- |
+| `test_pyproject_has_no_fixed_basetemp` | `addopts` 中不得出现 `--basetemp`（结构回归，防止改回去） |
+| `test_session_roots_are_unique_and_inside_project` | conftest 含 `os.getpid()` + `uuid.uuid4()`；子进程报告的根在项目内且不带父进程 PID |
+| `test_fixed_basetemp_is_wiped_at_session_start` | **机制负例**：显式给 `--basetemp` 时，子会话会删掉该目录里的既有文件（用最小 sandbox + 真正使用 `tmp_path`） |
+| `test_concurrent_sessions_do_not_delete_each_other` | **真实并发正例**：两个独立 pytest 同时跑 `test_lock_sync.py`（正/负例）+ `test_probe_path_safety.py` + `test_sqlite_fts5.py`，两边 rc=0、无 `failed`/`FileExistsError`/`FileNotFoundError`/`ProbePathError`，且两边的 `tmp` 与 `basetemp` 互不相同 |
+| `test_running_from_other_cwd_keeps_roots_in_project` | 从项目外目录调用时，两个会话根仍在 `D:\Halcon MCP` 内 |
+
+并发实测（`HALCON_MCP_GATE_INNER=1`，每轮两个进程同时跑全量）。最终形态（全部
+89 项用例就位后）连续多轮：
+
+```text
+A rc=0  81 passed in 9.60s | B rc=0  81 passed in 9.59s
+A rc=0  81 passed in 9.66s | B rc=0  81 passed in 9.66s
+round 1: A rc=0 79 passed | B rc=0 79 passed   ← 用例补全前的早期轮次
+round 2: A rc=0 79 passed | B rc=0 79 passed
+round 3: A rc=0 79 passed | B rc=0 79 passed
+[session-tmp] D:\Halcon MCP\tmp\pytest\session-23528-1e5d6ef5
+[session-basetemp] D:\Halcon MCP\.cache\pytest-basetemp\run-23528-1e5d6ef5
+[session-tmp] D:\Halcon MCP\tmp\pytest\session-5668-01b64f26
+[session-basetemp] D:\Halcon MCP\.cache\pytest-basetemp\run-5668-01b64f26
+```
+
+（81 = 全量 89 − 8 项门禁自测；两个进程的 `[session-tmp]` / `[session-basetemp]`
+均不同，运行后 `tmp/pytest` 与 `.cache/pytest-basetemp` 均为 0 项。）
+
+### 8.3 P3 完整性：`run_probe` 异常路径不清理工作目录
+
+**缺陷（第三轮 §6.4）**：`run_probe()` 原实现没有 `try/finally`；注入
+`_grant_users_read_only` 抛错后，`tmp/m0-probe/run-…/` 完整遗留，进而让
+`test_absent_subtree_is_created_for_explicit_target` 因「子树非空」而 skip，
+**整套检查仍然 rc=0**——证据凭空消失但门禁不变色（第三轮 §5.3）。
+
+**修复**：
+
+| 机制 | 说明 |
+| --- | --- |
+| 拆分 | 12 项检查移入 `_run_probe_checks(root)`；`run_probe` 只负责创建 / 调用 / 清理 |
+| `try/except BaseException` | 异常时若 `created_here and not keep`，调用 `remove_probe_dir(work_root)` 清理**本轮自建**目录后再原样抛出 |
+| 不越权 | 调用者提供的目录（`created_here=False`）异常时**原样保留**，不做任何删除 |
+| 清理失败即报错 | 清理本身失败时抛 `ProbeError`，消息含原始异常与清理异常，目录留作证据（不静默吞掉） |
+| 成功路径不变 | 正常结束仍按 `created_here and not keep` 决定 `cleanup=removed/kept` |
+
+**回归**（`tests/test_probe_path_safety.py` 新增 2 项）：
+
+- `test_run_probe_cleans_up_own_workdir_on_exception`：monkeypatch
+  `_grant_users_read_only` 抛 `ProbeError`，断言异常后 `tmp/m0-probe` 下**没有**
+  新增 `run-*` 目录。手工复核：`leftovers: []  before==after: True`。
+- `test_run_probe_keeps_callers_dir_when_exception`：调用者提供的目录在异常后
+  仍然存在且 marker 完好（不越权删除）。
+
+### 8.4 顺带：消除关键用例的 skip 漏检
+
+`test_absent_subtree_is_created_for_explicit_target` 原实现「子树非空就 skip」，
+而该用例不在 `CRITICAL_TEST_MODULES` 中，因此严格模式管不到它。两处改动：
+
+1. **测试改为永不 skip**：用 `monkeypatch` 把探针 `_PROJECT_ROOT` 指向
+   `tmp_path/fake-project`，真实构造「子树不存在」前提，不移动、不删除其它用例数据；
+2. **纳入严格模式**：`tests/conftest.py` 新增 `CRITICAL_TESTS`
+   （按 nodeid 匹配），该用例的 skip 同样会被判为 FAIL。
+
+### 8.5 `env.sh` 在 HOME / LOCALAPPDATA 缺失时崩溃
+
+**缺陷（第三轮 §6.2）**：`env -u LOCALAPPDATA … bash scripts/check_deps.sh` →
+`scripts/env.sh:41: LOCALAPPDATA: unbound variable`，rc=1。方向 fail-closed，
+但恰好把「缺 uv 该怎么装」的诊断吞掉了。
+
+**修复**（`scripts/env.sh`）：
+
+- `HOME` 用 `${HOME:-}`，缺失时回退 `${USERPROFILE:-}`；
+- `LOCALAPPDATA` 用 `${LOCALAPPDATA:-}`，缺失且已知家目录时回退 `<home>/AppData/Local`；
+- 两者都缺失时向 stderr 打印诊断（`HOME 与 USERPROFILE 均未设置，跳过用户级 uv 探测`），
+  继续执行而不是中止；
+- 候选列表用 `${home_dir:+...}` / `${localappdata_dir:+...}` 展开，空值不会产生 `/..` 之类的伪路径。
+
+**回归**（`tests/test_env_isolation.py` 新增 2 项）：把 `HOME/LOCALAPPDATA/USERPROFILE`
+与 uv 目录一起从环境中移除后 `source scripts/env.sh`，断言 rc=0、
+`unbound variable` 不出现、且诊断文本可见；同时断言七个隔离变量仍全部导出。
+
+实测（`env -u HOME -u LOCALAPPDATA -u USERPROFILE … check_deps.sh`）：
+不再出现 `unbound variable`，`[FAIL] 未找到 uv …` 的完整安装指引正常打印。
+
+### 8.6 验证记录（2026-10-21，本机）
+
+| # | 命令 | 结果 |
+| --- | --- | --- |
+| 1 | `bash scripts/check.sh` | `deps PASS / ruff PASS / mypy PASS / gate-self-test 8 passed / pytest 81 passed / acl-probe 12/12 PASS / mcp-sdk PASS / cli PASS` → **ALL CHECKS PASSED**，rc=0 |
+| 2 | `pytest -q`（全量，含门禁自测） | **89 passed**（89 − 8 = 门禁内层 81） |
+| 3 | 两个并发 `pytest -q`（`GATE_INNER=1`）×3 轮 | 每轮两个进程均 rc=0、`79 passed`，无互删错误 |
+| 4 | `pytest tests/test_pytest_isolation.py` | 5 passed |
+| 5 | `pytest tests/test_probe_path_safety.py` | 34 passed |
+| 6 | 缺 uv（去 PATH + `HALCON_MCP_UV_DISCOVERY=off`） | `CHECKS FAILED`、rc=1；ruff/mypy 仍 PASS |
+| 7 | `python -m halcon_mcp.security.probe` | 12/12 PASS，`cleanup=removed`，`tmp/m0-probe` 运行后为空 |
+| 8 | `python scripts/probe_mcp_sdk.py` | `MCP_SDK_STDIO_PROBE: PASS` |
+| 9 | `python scripts/probe_frozen_server.py` | `FROZEN_STDIO_PROBE: PASS` |
+| 10 | 会话目录残留 | `tmp/pytest`、`.cache/pytest-basetemp` 运行后均为 0 项 |
+
+**用例数演进**：第三轮 68 → 第四轮 **89**（+7 删除白名单、+2 异常清理、
++5 并发隔离、+2 env 缺失诊断、+2 环境隔离相关等；门禁内部运行 81 项）。
+
+### 8.7 本轮受影响文件
+
+| 文件 | 类型 | 说明 |
+| --- | --- | --- |
+| `src/halcon_mcp/security/probe.py` | 修改 | `remove_probe_dir` 白名单校验 + `lexists`；marker 增加 `run_id`/硬链接校验；`run_probe` 异常清理；检查逻辑拆入 `_run_probe_checks` |
+| `tests/conftest.py` | 修改 | 会话唯一 basetemp/tmp（PID+uuid）；探针根沙箱化；关键用例精确严格 skip；会话根打印与清理 |
+| `tests/test_pytest_isolation.py` | 新增 | 5 项并发/隔离回归（含机制负例与真实双进程正例） |
+| `tests/test_probe_path_safety.py` | 修改 | 新增 7 项删除白名单 + 2 项异常清理；子树用例改为沙箱、永不 skip |
+| `tests/test_env_isolation.py` | 修改 | 新增 2 项 HOME/LOCALAPPDATA 缺失回归 |
+| `tests/test_check_gate.py` | 修改 | 去掉写死的用例条数（改为「全部通过且无 skip」） |
+| `pyproject.toml` | 修改 | 移除固定 `--basetemp` |
+| `scripts/env.sh` | 修改 | HOME/LOCALAPPDATA 安全默认与诊断 |
+| `docs/m0-remediation.md` | 修改 | 本节（§8）增量说明，保留 §1–§7 全部历史 |
+| `docs/m0-report.md` | 修改 | 订正陈旧的用例数（内层 81 / 全量 89） |
+
+未改动：`uv.lock`、`src/**` 其它模块、`packaging/**`、其它 `docs/*`；
+未创建 Windows 账户、未修改系统权限、未触碰 `F:\Halcon24\...` 或 C 盘目录。
+**双账户跨用户 ACL 仍为 UNVERIFIED**，G0 判定不变，不由本轮自行升级。

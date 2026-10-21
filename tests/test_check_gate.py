@@ -192,7 +192,8 @@ def test_critical_suites_run_without_skip_when_uv_available() -> None:
     output = proc.stdout + proc.stderr
     assert proc.returncode == 0, output
     assert "skipped" not in output, f"uv 可用时关键用例不得被跳过:\n{output}"
-    assert "13 passed" in output, output
+    # 不写死条数：两文件用例数会随整改增长，这里要求「全部通过且无 skip」。
+    assert " passed" in output and "failed" not in output, output
 
 
 def test_check_sh_uses_strict_skip_mode() -> None:

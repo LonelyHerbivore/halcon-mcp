@@ -275,24 +275,176 @@ def test_absent_child_under_subtree_is_created_and_kept() -> None:
         assert not target.exists()
 
 
-def test_absent_subtree_is_created_for_explicit_target() -> None:
+def test_absent_subtree_is_created_for_explicit_target(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """子树完全不存在时（首次运行场景），显式路径也必须能创建成功。
 
     覆盖 `run_probe(root)` 在 `tmp/m0-probe` 缺失时不再抛裸 FileNotFoundError。
+
+    隔离方式：把探针的 `_PROJECT_ROOT` 指向本用例专属的临时项目根（位于
+    pytest 会话唯一 basetemp 内），从而真实构造「子树不存在」的前提。
+    旧实现用「子树非空就 skip」规避干扰，结果是这条证据可能凭空消失而门禁仍绿
+    （第三轮复验 §5.3）；现在该用例永不 skip，也不会移动/删除其它用例的数据。
     """
+    fake_root = tmp_path / "fake-project"
+    fake_root.mkdir()
+    monkeypatch.setattr(probe, "_PROJECT_ROOT", fake_root)
+
     subtree = probe.probe_subtree_root()
-    if subtree.exists() and any(subtree.iterdir()):
-        pytest.skip("子树内已有内容，删除会影响其它用例")
-    target = subtree / "run-subtree-missing"
+    assert subtree == fake_root / "tmp" / "m0-probe"
+    assert not subtree.exists(), "前置条件：子树必须不存在"
+
     try:
-        report = run_probe(target)
+        report = run_probe(subtree / "run-subtree-missing")
         assert report.passed
         assert report.cleanup == "kept"
-        assert (target / PROBE_MARKER_NAME).is_file()
+        assert (subtree / "run-subtree-missing" / PROBE_MARKER_NAME).is_file()
+        assert subtree.is_dir()
     finally:
-        remove_probe_dir(target)
+        # 探针把共享区 ACL 收紧到「普通用户不可写」，直接 rmtree 会 Permission denied；
+        # 必须走白名单删除接口（会先恢复所有者控制）。否则 pytest 的 basetemp 清理
+        # 会失败并在 .cache 里堆积不可删的会话目录。
+        with contextlib.suppress(ProbePathError):
+            remove_probe_dir(subtree / "run-subtree-missing")
+
+
+# ---------------------------------------------------------------------------
+# remove_probe_dir 的删除白名单（第三轮复验 P1：可删非白名单路径）
+# ---------------------------------------------------------------------------
+
+
+def test_remove_probe_dir_rejects_non_whitelisted_path() -> None:
+    """带合法 marker + 当前用户所有者的**非白名单**目录也不得被删除。
+
+    旧实现在 `remove_probe_dir` 里只校验 marker 与所有者，因此任何这样的目录
+    都会被递归 `icacls /T` + `rmtree`（第三轮复验实测 `tmp/acc3-remove-neg`）。
+    现在必须与 `run_probe` 走同一套白名单校验，且**不动**该目录。
+    """
+    outside = PROJECT_ROOT / "tmp" / "acc4-remove-neg"
+    outside.mkdir(parents=True, exist_ok=True)
+    marker = outside / PROBE_MARKER_NAME
+    marker.write_text(
+        f'{{"magic": "halcon-m0-probe", "run_id": "{outside.name}"}}', encoding="utf-8"
+    )
+    sentinel = _make_sentinel(outside)
+    try:
+        with pytest.raises(ProbePathError):
+            remove_probe_dir(outside)
+        assert sentinel.is_file(), "非白名单目录被删除/清空（应当拒绝且不动）"
+        assert marker.is_file()
+    finally:
+        marker.unlink(missing_ok=True)
+        sentinel.unlink(missing_ok=True)
         with contextlib.suppress(OSError):
-            subtree.rmdir()  # 只在本用例自建时才会成功（目录为空）
+            outside.rmdir()
+
+
+@pytest.mark.parametrize(
+    "factory",
+    [
+        lambda: PROJECT_ROOT,
+        lambda: PROJECT_ROOT / "tmp",
+        lambda: PROJECT_ROOT.parent,
+        lambda: Path.home(),
+        lambda: PROJECT_ROOT / "src",
+        lambda: PROJECT_ROOT / "tmp" / "acl-probe",
+        lambda: probe.probe_subtree_root().parent / "m0-probe-evil",
+    ],
+    ids=["project-root", "tmp-root", "project-parent", "home", "src", "legacy", "similar-prefix"],
+)
+def test_remove_probe_dir_rejects_dangerous_targets(factory) -> None:
+    """危险的删除目标必须 fail closed：抛错且不做任何删除/ACL 变更。"""
+    with pytest.raises(ProbePathError):
+        remove_probe_dir(factory())
+
+
+def test_remove_probe_dir_rejects_relative_path() -> None:
+    with pytest.raises(ProbePathError):
+        remove_probe_dir(Path("tmp/m0-probe/run-x"))
+
+
+def test_remove_probe_dir_rejects_forged_marker_run_id() -> None:
+    """防标记伪造：marker 的 run_id 必须等于目录名，否则拒绝删除。"""
+    run_dir = create_probe_workdir()
+    try:
+        marker = run_dir / PROBE_MARKER_NAME
+        marker.write_text(
+            '{"magic": "halcon-m0-probe", "run_id": "some-other-run"}', encoding="utf-8"
+        )
+        sentinel = _make_sentinel(run_dir)
+        with pytest.raises(ProbePathError):
+            remove_probe_dir(run_dir)
+        assert sentinel.is_file(), "伪造标记的目录不得被删除"
+        # 恢复合法标记后用白名单接口正常删除，避免污染 tmp。
+        marker.unlink()
+        sentinel.unlink()
+        (run_dir / SENTINEL).unlink(missing_ok=True)
+        run_dir.rmdir()
+    finally:
+        if _lexists(run_dir):
+            with contextlib.suppress(OSError):
+                remove_probe_dir(run_dir)
+
+
+def test_remove_probe_dir_rejects_unmarked_dir_in_subtree() -> None:
+    """白名单子树内、但没有标记的目录同样拒绝（并保留哨兵）。"""
+    subtree = probe.probe_subtree_root()
+    target = subtree / "run-unmarked-delete"
+    sentinel = _make_sentinel(target)
+    try:
+        with pytest.raises(ProbePathError):
+            remove_probe_dir(target)
+        assert sentinel.is_file()
+    finally:
+        sentinel.unlink(missing_ok=True)
+        with contextlib.suppress(OSError):
+            target.rmdir()
+
+
+def test_remove_probe_dir_silently_ignores_absent_whitelisted_path() -> None:
+    """白名单内不存在的路径不是错误（探针正常清理后的常见状态）。"""
+    subtree = probe.probe_subtree_root()
+    subtree.mkdir(parents=True, exist_ok=True)
+    remove_probe_dir(subtree / "run-does-not-exist")
+    assert not _lexists(subtree / "run-does-not-exist")
+
+
+# ---------------------------------------------------------------------------
+# run_probe 异常路径的自我清理（第三轮复验 P3）
+# ---------------------------------------------------------------------------
+
+
+def _fail_grant(*_args: object, **_kwargs: object) -> None:
+    raise probe.ProbeError("injected failure after workdir creation")
+
+
+def test_run_probe_cleans_up_own_workdir_on_exception(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """探针执行中途抛异常时，本轮自建的工作目录必须被删除，不留残留。"""
+    before = set(probe.probe_subtree_root().glob("run-*")) if probe.probe_subtree_root().exists() else set()
+    monkeypatch.setattr(probe, "_grant_users_read_only", _fail_grant)
+    with pytest.raises(probe.ProbeError, match="injected failure"):
+        run_probe()
+    after = set(probe.probe_subtree_root().glob("run-*")) if probe.probe_subtree_root().exists() else set()
+    assert after <= before, f"异常路径遗留了工作目录: {sorted(after - before)}"
+
+
+def test_run_probe_keeps_callers_dir_when_exception(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """调用者提供的目录在异常时必须原样保留（不是本轮创建的，无处置权）。"""
+    run_dir = create_probe_workdir()
+    try:
+        monkeypatch.setattr(probe, "_grant_users_read_only", _fail_grant)
+        with pytest.raises(probe.ProbeError, match="injected failure"):
+            run_probe(run_dir)
+        assert run_dir.is_dir(), "调用者提供的目录不得被自动删除"
+        assert (run_dir / PROBE_MARKER_NAME).is_file()
+    finally:
+        monkeypatch.undo()
+        remove_probe_dir(run_dir)
 
 
 # ---------------------------------------------------------------------------

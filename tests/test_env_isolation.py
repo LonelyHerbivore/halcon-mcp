@@ -118,6 +118,72 @@ def test_uv_cache_dir_resolves_inside_project() -> None:
     assert PROJECT_ROOT in reported.parents, f"uv 缓存不在项目内: {reported}"
 
 
+def _run_env_script(extra_env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    script = (
+        f'source "{ENV_SCRIPT.as_posix()}" >/dev/null 2>&1; '
+        + "; ".join(f'printf "%s=%s\\n" {name} "${name}"' for name in ISOLATED_VARS)
+    )
+    env = {k: v for k, v in os.environ.items() if k not in {"HOME", "LOCALAPPDATA", "USERPROFILE"}}
+    env.update(extra_env)
+    return subprocess.run(
+        [_bash(), "-c", script],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+        env=env,
+    )
+
+
+def test_env_script_survives_missing_home_and_localappdata() -> None:
+    """HOME / LOCALAPPDATA / USERPROFILE 全缺失时不得因 set -u 崩溃。
+
+    第三轮复验实测：`env -u LOCALAPPDATA` 时 env.sh 报 `unbound variable`，
+    于是 check_deps.sh 那份「缺 uv 该怎么装」的诊断永远打不出来（只剩一行
+    shell 报错）。现在必须：rc=0、全部隔离变量仍被导出，且给出诊断。
+    """
+    proc = _run_env_script({})
+    combined = proc.stdout + proc.stderr
+    assert proc.returncode == 0, f"env.sh 在缺少 HOME/LOCALAPPDATA 时崩溃:\n{combined}"
+    values = dict(line.split("=", 1) for line in proc.stdout.splitlines() if "=" in line)
+    for name in ISOLATED_VARS:
+        assert name in values, f"缺少 HOME/LOCALAPPDATA 时未导出 {name}"
+
+
+def test_env_script_diagnoses_missing_home_without_crashing() -> None:
+    """缺少 HOME/USERPROFILE 时应打印警告（而非 unbound variable）并继续。
+
+    uv 已在 PATH 时 env.sh 会提前返回、不做探测，因此本用例同时把 uv 目录从
+    PATH 移走，才能走到诊断分支。
+    """
+    script = f'source "{ENV_SCRIPT.as_posix()}"'
+    env = {k: v for k, v in os.environ.items() if k not in {"HOME", "LOCALAPPDATA", "USERPROFILE"}}
+    uv = shutil.which("uv")
+    if uv:
+        uv_dir = os.path.normcase(os.path.dirname(os.path.abspath(uv)))
+        env["PATH"] = os.pathsep.join(
+            p
+            for p in os.environ.get("PATH", "").split(os.pathsep)
+            if p and os.path.normcase(os.path.abspath(p)) != uv_dir
+        )
+    env.pop("HALCON_MCP_UV", None)
+    env["HALCON_MCP_UV_DISCOVERY"] = "on"
+    proc = subprocess.run(
+        [_bash(), "-c", script],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+        env=env,
+    )
+    combined = proc.stdout + proc.stderr
+    assert proc.returncode == 0, combined
+    assert "unbound variable" not in combined, combined
+    assert "HOME 与 USERPROFILE 均未设置" in combined or "LOCALAPPDATA 未设置" in combined
+
+
 def test_pyinstaller_outputs_are_declared_project_local() -> None:
     """构建脚本必须显式指定 work/dist/spec 路径，不能落到默认位置。"""
     text = (PROJECT_ROOT / "docs" / "m0-report.md").read_text(encoding="utf-8")

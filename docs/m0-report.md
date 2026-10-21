@@ -86,6 +86,14 @@ PASS，`ALL CHECKS PASSED`；`acl-probe` 改为无参数调用（自建唯一目
 > pytest(58) / acl-probe / mcp-sdk / cli` 全 PASS，`ALL CHECKS PASSED`；
 > 关闭 uv 发现后同一入口返回 1 且 `CHECKS FAILED`。详见
 > [m0-remediation.md](m0-remediation.md) §7。
+>
+> **第四轮安全收口（2026-10-21）**：第三轮独立验收另指出 `remove_probe_dir`
+> 缺删除白名单、固定 `--basetemp` 导致并发 pytest 互删、`run_probe` 异常路径
+> 不清理工作目录、`env.sh` 在缺 `HOME`/`LOCALAPPDATA` 时 `unbound variable`。
+> 四项均已修复并配回归。**当前用例数：全量 89 项，门禁内层 81 项**
+> （上文的 58 是第二轮补丁时的历史数字，保留不改）。同日实测
+> `bash scripts/check.sh` → `ALL CHECKS PASSED`，两个并发 pytest 各 79 passed。
+> 详见 [m0-remediation.md](m0-remediation.md) §8。
 
 ### 2.3 分项命令
 

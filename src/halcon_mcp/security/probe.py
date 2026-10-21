@@ -165,7 +165,9 @@ def _validate_probe_target(path: Path) -> Path:
     _check_no_reparse_ancestors(subtree)
 
     # 3) 已存在目录必须能证明是探针自己创建的。
-    if normalized.exists() or normalized.is_symlink():
+    #    用 lexists：悬空 junction 的 exists()/is_symlink() 均为 False，但它在
+    #    上一步已被 `_is_reparse_point` 拦下；这里保持判据一致。
+    if os.path.lexists(normalized):
         _verify_probe_marker(normalized)
     return normalized
 
@@ -186,6 +188,17 @@ def _verify_probe_marker(root: Path) -> None:
         raise ProbePathError(f"unreadable probe marker in {root}: {exc}") from exc
     if not isinstance(data, dict) or data.get("magic") != PROBE_MARKER_MAGIC:
         raise ProbePathError(f"refusing foreign directory (bad marker): {root}")
+    # 防标记伪造：marker 内的 run_id 必须与目录名一致。否则任何人只要写一个
+    # 含 magic 的文件，就能把任意同名/异名目录伪装成探针目录。
+    if data.get("run_id") != root.name:
+        raise ProbePathError(f"refusing directory with mismatched marker run_id: {root}")
+    # marker 必须是普通文件且只有一个硬链接（防止指向别处的预制文件）。
+    try:
+        st = os.lstat(marker)
+    except OSError as exc:
+        raise ProbePathError(f"unreadable probe marker in {root}: {exc}") from exc
+    if st.st_nlink != 1:
+        raise ProbePathError(f"refusing hard-linked probe marker in {root}")
     owner = file_owner_sid(root)
     if owner.upper() != current_user_sid().upper():
         raise ProbePathError(f"refusing probe dir owned by {owner}: {root}")
@@ -260,22 +273,30 @@ def _reset_validated_probe_dir(root: Path) -> None:
 
 
 def remove_probe_dir(path: Path) -> None:
-    """仅删除已通过标记校验的探针目录；删除前重新校验一次。
+    """删除一个探针目录；**必须先通过白名单校验**，与 `run_probe` 同一套规则。
+
+    与旧实现的差别：旧版只校验 marker + 所有者，因此一个位于
+    `tmp/` 之外、但带合法 marker 且属于当前用户的目录也会被递归
+    `icacls /T` + `rmtree`。现在首行即调用 `_validate_probe_target`，
+    要求路径绝对、直接位于 `tmp/m0-probe/` 下、名字合法、目标与全部祖先
+    都不是重解析点、且目录确为本探针创建（marker 的 magic/run_id/所有者）。
 
     局限（必须在报告中保持透明）：校验与 `rmtree` 之间仍存在 TOCTOU 窗口——
     在校验后、删除前把目录替换成 junction 需要同账户并发写权限，本机单用户场景
     风险极低但无法在纯 Python 层完全消除。Windows 无 `openat` 语义，彻底消除需
     `NtCreateFile` + `FILE_FLAG_OPEN_REPARSE_POINT` + 句柄删除，M4 再评估。
-    因此本函数不用于「用户提供的目录」，只用于探针自己刚创建的目录。
     """
-    if not path.exists() and not path.is_symlink():
+    target = _validate_probe_target(Path(path))
+    # 用 lexists：悬空 junction / 悬空符号链接也要走 fail-closed 分支，
+    # 而不是像旧实现那样因 exists() 为 False 而静默跳过。
+    if not os.path.lexists(target):
         return
-    _verify_probe_marker(path)
-    _assert_tree_has_no_reparse(path)
-    _restore_owner_control(path)
-    if _is_reparse_point(path):  # 恢复 ACL 后再次确认未被替换
-        raise ProbePathError(f"probe dir became a reparse point before delete: {path}")
-    shutil.rmtree(path, ignore_errors=False)
+    _verify_probe_marker(target)  # 校验后被替换为另一个合法目录的风险，再查一次
+    _assert_tree_has_no_reparse(target)
+    _restore_owner_control(target)
+    if _is_reparse_point(target):  # 恢复 ACL 后再次确认未被替换
+        raise ProbePathError(f"probe dir became a reparse point before delete: {target}")
+    shutil.rmtree(target, ignore_errors=False)
 
 
 def _run_icacls(*args: str) -> None:
@@ -458,19 +479,21 @@ def run_probe(root: Path | None = None, *, keep: bool = False) -> ProbeReport:
     """执行全部 ACL 检查。
 
     - `root is None`：在 `tmp/m0-probe/run-<时间>-<uuid>/` 新建唯一工作目录，
-      运行结束后自行删除（`keep=True` 可保留供排查）。
+      运行结束**或中途抛异常**时自行删除（`keep=True` 可保留供排查）。
     - `root` 已给出：必须是**本探针先前创建**且带标记文件的目录（直接位于
       `tmp/m0-probe/` 下）。项目根、tmp 根、项目外路径、任意已有目录、
       重解析点、相似前缀路径一律抛 `ProbePathError`，不删除、不改 ACL。
+    - 异常路径只清理**本轮自建**的工作目录；调用者提供的目录原样保留。
+      清理本身失败时目录留作证据，并抛 `ProbeError` 说明原因。
     """
-    created_here = False
+    created_here = root is None
+    work_root: Path
     if root is None:
-        root = create_probe_workdir()
-        created_here = True
+        work_root = create_probe_workdir()
     else:
-        root = _validate_probe_target(root)
-        if root.exists() or root.is_symlink():
-            _reset_validated_probe_dir(root)
+        work_root = _validate_probe_target(root)
+        if os.path.lexists(work_root):
+            _reset_validated_probe_dir(work_root)
         else:
             # 调用者在允许子树内指定了一个尚不存在的名字：由探针创建并打标记。
             # 仍视为「调用者提供的目录」，结束后保留，不做自动清理。
@@ -478,11 +501,42 @@ def run_probe(root: Path | None = None, *, keep: bool = False) -> ProbeReport:
             # 也能建出子树，而不是抛裸 FileNotFoundError。任何 OSError 都包装成
             # ProbePathError，让 CLI/调用方按「拒绝该路径」统一处理。
             try:
-                root.mkdir(parents=True)
-                _write_probe_marker(root, root.name)
+                work_root.mkdir(parents=True)
+                _write_probe_marker(work_root, work_root.name)
             except OSError as exc:
-                raise ProbePathError(f"unable to create probe dir {root}: {exc}") from exc
+                raise ProbePathError(
+                    f"unable to create probe dir {work_root}: {exc}"
+                ) from exc
 
+    try:
+        report = _run_probe_checks(work_root)
+    except BaseException as exc:
+        # 异常路径也必须清理**本轮自己创建**的工作目录，否则残留目录会让
+        # 后续用例（如 test_absent_subtree_is_created_for_explicit_target）
+        # 因「子树非空」而 skip，整套门禁可能在未真正验证的情况下报绿。
+        # 调用者提供的目录原样保留（不是本轮创建的，无处置权）。
+        if created_here and not keep:
+            try:
+                remove_probe_dir(work_root)
+            except Exception as cleanup_exc:
+                # 清理失败：目录留在磁盘上作为证据，并把原因并入异常向上抛。
+                raise ProbeError(
+                    f"probe aborted ({exc.__class__.__name__}: {exc}); "
+                    f"cleanup of self-created dir {work_root} failed: {cleanup_exc}"
+                ) from exc
+        raise
+
+    # 只有本函数自己创建的工作目录才自动清理；调用者提供的目录原样保留。
+    if created_here and not keep:
+        remove_probe_dir(work_root)
+        report.cleanup = "removed"
+    else:
+        report.cleanup = "kept"
+    return report
+
+
+def _run_probe_checks(root: Path) -> ProbeReport:
+    """在已通过路径校验的工作目录中执行 12 项检查（不含创建/清理）。"""
     for name in ("app", "runtime", "config", "data", "users"):
         (root / name).mkdir()
 
@@ -642,13 +696,6 @@ def run_probe(root: Path | None = None, *, keep: bool = False) -> ProbeReport:
             "校验与 rmtree 之间的 TOCTOU 窗口（单用户开发机不可触发，M4 再评估句柄删除）",
         ]
     )
-
-    # 只有本函数自己创建的工作目录才自动清理；调用者提供的目录原样保留。
-    if created_here and not keep:
-        remove_probe_dir(root)
-        report.cleanup = "removed"
-    else:
-        report.cleanup = "kept"
     return report
 
 

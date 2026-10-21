@@ -37,12 +37,31 @@ ensure_uv_on_path() {
   if [ "${HALCON_MCP_UV_DISCOVERY:-on}" = "off" ]; then
     return 1
   fi
+  # HOME / LOCALAPPDATA 在某些运行器（精简环境、计划任务）里可能完全未设置；
+  # 本文件启用 set -u，直接展开会以「unbound variable」中止脚本，把
+  # check_deps.sh 的可操作诊断彻底吞掉。这里用 :- 给出安全默认值。
+  local home_dir localappdata_dir
+  home_dir="${HOME:-}"
+  if [ -z "$home_dir" ]; then
+    home_dir="${USERPROFILE:-}"
+    if [ -z "$home_dir" ]; then
+      echo "[env] 警告: HOME 与 USERPROFILE 均未设置，跳过用户级 uv 探测" >&2
+    fi
+  fi
+  localappdata_dir="${LOCALAPPDATA:-}"
+  if [ -z "$localappdata_dir" ] && [ -n "${home_dir:-}" ]; then
+    localappdata_dir="$home_dir/AppData/Local"
+    echo "[env] 提示: LOCALAPPDATA 未设置，回退到 $localappdata_dir" >&2
+  fi
+
   local candidate
   for candidate in "${HALCON_MCP_UV:-}" \
-    "$HOME/.local/bin/uv.exe" "$HOME/.local/bin/uv" \
-    "$HOME/.cargo/bin/uv.exe" "$HOME/.cargo/bin/uv" \
-    "$LOCALAPPDATA/Microsoft/WinGet/Links/uv.exe" \
-    "$LOCALAPPDATA/Programs/uv/uv.exe"; do
+    "${home_dir:+$home_dir/.local/bin/uv.exe}" \
+    "${home_dir:+$home_dir/.local/bin/uv}" \
+    "${home_dir:+$home_dir/.cargo/bin/uv.exe}" \
+    "${home_dir:+$home_dir/.cargo/bin/uv}" \
+    "${localappdata_dir:+$localappdata_dir/Microsoft/WinGet/Links/uv.exe}" \
+    "${localappdata_dir:+$localappdata_dir/Programs/uv/uv.exe}"; do
     [ -n "$candidate" ] && [ -x "$candidate" ] || continue
     # PATH 以 ':' 分隔：直接把 `C:\...\bin` 塞进去会被 ':' 切成两段，必须转成
     # MSYS 的 `/c/...` 形式（cygpath 不可用时退回原值，由后续判定自然失败）。
