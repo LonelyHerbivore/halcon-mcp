@@ -57,6 +57,58 @@ def test_conftest_redirects_temp_inside_project() -> None:
     assert os.path.normcase(os.path.abspath(tmp)).startswith(root), f"TMP 在项目外: {tmp}"
 
 
+def test_env_script_exports_windows_style_paths() -> None:
+    """MSYS 路径（/d/...）传给 python.exe/uv.exe 会被解析成 D:\\d\\...。
+
+    旧版 env.sh 就因此把 TEMP 指到了不存在的 `D:\\d\\Halcon MCP\\tmp`。
+    这里断言导出值是 Windows 绝对路径，而不是仅断言「看起来像项目内」。
+    """
+    script = (
+        f'source "{ENV_SCRIPT.as_posix()}" >/dev/null 2>&1; '
+        + "; ".join(f'printf "%s=%s\\n" {name} "${name}"' for name in ISOLATED_VARS)
+    )
+    proc = subprocess.run([_bash(), "-c", script], capture_output=True, text=True, check=True)
+    values = dict(line.split("=", 1) for line in proc.stdout.strip().splitlines() if "=" in line)
+    for name in ISOLATED_VARS:
+        value = values[name]
+        assert not value.startswith("/"), f"{name} 仍是 MSYS 路径: {value}"
+        assert len(value) > 2 and value[1] == ":", f"{name} 不是 Windows 绝对路径: {value}"
+
+
+def test_temp_write_actually_lands_inside_project() -> None:
+    """不仅是变量值：真实写一个临时文件，确认物理落盘在项目内。"""
+    import tempfile
+
+    with tempfile.NamedTemporaryFile(prefix="env-isolation-", delete=False) as fh:
+        fh.write(b"probe")
+        created = Path(fh.name)
+    try:
+        resolved = Path(os.path.abspath(created))
+        assert PROJECT_ROOT in resolved.parents, f"临时文件落到项目外: {resolved}"
+    finally:
+        created.unlink(missing_ok=True)
+
+
+def test_uv_cache_dir_resolves_inside_project() -> None:
+    """uv 自己的缓存目录也必须在项目内（uv 是依赖安装的主要写入方）。"""
+    uv = shutil.which("uv")
+    if not uv:
+        pytest.skip("需要 uv")
+    script = (
+        f'source "{ENV_SCRIPT.as_posix()}" >/dev/null 2>&1; uv cache dir'
+    )
+    proc = subprocess.run(
+        [_bash(), "-c", script],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=True,
+    )
+    reported = Path(os.path.abspath(proc.stdout.strip().splitlines()[-1]))
+    assert PROJECT_ROOT in reported.parents, f"uv 缓存不在项目内: {reported}"
+
+
 def test_pyinstaller_outputs_are_declared_project_local() -> None:
     """构建脚本必须显式指定 work/dist/spec 路径，不能落到默认位置。"""
     text = (PROJECT_ROOT / "docs" / "m0-report.md").read_text(encoding="utf-8")

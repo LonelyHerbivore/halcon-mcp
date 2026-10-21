@@ -1,6 +1,10 @@
 # M0 — 工程底座与高风险技术验证报告
 
-- 执行日期：2026-10-21
+> **状态更新（2026-10-21，第二轮整改后）**：独立验收 `task_9e387667c572` 对本报告对应的第一轮实现给出 **FAIL**（P0：`run_probe` 会对调用者路径递归 `icacls /T` + `rmtree`；P1：`bootstrap.sh` 未应用 `uv.lock`）。缺陷已修复，详见 [m0-remediation.md](m0-remediation.md)。
+> 本文件保留第一轮的原始结论、FAIL 证据与历史记录，**不做涂改**；仅在下文补充「整改后变化」标注。
+> 当前结论：P0/P1 已修复并通过回归；G0 的**双账户跨用户**部分**仍为未验证阻塞项**，判定不变。
+
+- 执行日期：2026-10-21（第一轮）
 - 执行身份：普通用户 `LAPTOP-OSP6QTKR\asus`（SID `S-1-5-21-2622453969-3100184439-853847845-1001`），**未提权**（Medium 完整性级别）
 - 工作根目录：`D:\Halcon MCP`（唯一可写目录）
 - 主机：Windows 11 Pro 10.0.22631 / NTFS，Python 3.12.10，SQLite 3.49.1
@@ -29,7 +33,7 @@
 | `scripts/probe_frozen_server.py` | PyInstaller 冻结产物的 MCP stdio 往返探针 |
 | `packaging/entry_halcon_mcp.py` | 冻结入口（产品 CLI） |
 | `packaging/entry_probe_server.py` | 冻结入口（M0 探针专用，不属产品） |
-| `tests/` | 30 项回归测试，6 个文件（新增 `test_env_isolation.py`、`test_sqlite_readonly_acl.py`） |
+| `tests/` | 30 项回归测试，6 个文件（新增 `test_env_isolation.py`、`test_sqlite_readonly_acl.py`）<br>整改后：58 项 / 9 个文件（新增 `test_probe_path_safety.py`、`test_lock_sync.py`） |
 | `docs/m0-report.md` | 本报告 |
 
 Git 提交：`23ce285 M0: 工程底座、依赖锁定、模块骨架与技术可行性探针`（另有一次补充 `tests/test_sqlite_readonly_acl.py` 的提交）。
@@ -48,7 +52,8 @@ Git 提交：`23ce285 M0: 工程底座、依赖锁定、模块骨架与技术可
 
 ```bash
 cd "D:/Halcon MCP"
-bash scripts/bootstrap.sh      # uv venv .venv --python 3.12 && uv pip install -e ".[dev]"
+bash scripts/bootstrap.sh      # 第一轮：uv venv .venv --python 3.12 && uv pip install -e ".[dev]"
+                               # 整改后：uv sync --locked --extra dev --python 3.12
 ```
 
 实际结果：创建 `.venv`（Python 3.12.10），安装成功；`uv lock` 解析 43 个包。
@@ -59,7 +64,7 @@ bash scripts/bootstrap.sh      # uv venv .venv --python 3.12 && uv pip install -
 bash scripts/check.sh
 ```
 
-实际输出（2026-10-21 17:33 本机）：
+实际输出（2026-10-21 17:33 本机，第一轮历史记录）：
 
 ```text
 === ruff ===     All checks passed!                                   [PASS]
@@ -71,6 +76,9 @@ bash scripts/check.sh
 ALL CHECKS PASSED
 ```
 
+整改后同一入口（2026-10-21 18:48 本机）：`pytest 58 passed`，其余各项仍全
+PASS，`ALL CHECKS PASSED`；`acl-probe` 改为无参数调用（自建唯一目录并自动清理）。
+
 ### 2.3 分项命令
 
 ```bash
@@ -78,7 +86,8 @@ source scripts/env.sh
 .venv/Scripts/ruff.exe check src tests scripts packaging
 .venv/Scripts/mypy.exe
 .venv/Scripts/python.exe -m pytest -q
-.venv/Scripts/python.exe -m halcon_mcp.security.probe "D:/Halcon MCP/tmp/acl-probe"
+.venv/Scripts/python.exe -m halcon_mcp.security.probe "D:/Halcon MCP/tmp/acl-probe"   # 第一轮
+.venv/Scripts/python.exe -m halcon_mcp.security.probe                                 # 整改后：自建唯一目录并自动清理
 .venv/Scripts/python.exe scripts/probe_mcp_sdk.py
 ```
 
@@ -148,6 +157,8 @@ Agent 侧 stderr 与 stdout 分离验证：工具内的 `print(..., file=sys.std
 
 探针在 `tmp/acl-probe/` 下建立与目标布局等价的目录树（`app/ runtime/ config/ data/ users/`），
 用 `icacls` 设置真实 DACL，然后用**真实文件读写**验证（不是只看 Python 路径检查）。
+（整改后：探针默认在 `tmp/m0-probe/run-<UTC>-<uuid>/` 下建立同样的目录树，结束后自动删除；
+`tmp/acl-probe/` 是整改前的旧布局，新探针会拒绝复用。见 [m0-remediation.md](m0-remediation.md)。）
 
 12 项检查全部 PASS：
 
@@ -265,6 +276,8 @@ pytest==8.4.2  pytest-timeout==2.4.0  ruff==0.14.5  mypy==1.19.0
 | 6 | Inno Setup 创建 `users/` 时的继承语义未验证 | 可能导致实机 ACL 与探针不一致 | M5 用真实 Setup 在测试目录验证，并与 `probe.py` 的 ACL 结果对齐 |
 | 7 | `icacls` 输出为本地化编码（本机中文 GBK） | 解析 ACL 文本不可靠 | 已改用 Win32 API（`GetNamedSecurityInfoW`）评估，不解析命令行文本 |
 | 8 | 未实现任何 v1 功能（M1–M6 全部待做） | — | 按计划推进 |
+| 9 | **（整改后新增）探针删除的 TOCTOU 窗口** | 校验与 `rmtree` 之间理论上可被并发替换为 junction | 已 fail closed 并阻止树内重解析点；彻底消除需句柄删除，M4 评估 |
+| 10 | **（整改后新增）旧 `tmp/acl-probe/` 目录残留** | 无安全影响（被 .gitignore 排除、新探针拒绝复用） | 需人工确认后清理；不由自动化删除 |
 
 ---
 
@@ -279,6 +292,8 @@ pytest==8.4.2  pytest-timeout==2.4.0  ruff==0.14.5  mypy==1.19.0
 
 **G0 结论：单账户场景通过；多用户场景标记为「未验证阻塞项」**，不宣称已证明多用户安全。
 ACL 模型本身未发现需要推翻单根目录方案的反证，因此**不触发**「改为 AppData/ProgramData」的冲突升级。
+
+> 整改后补充：上述 G0 判定**未改变**。第一轮验收的 FAIL 属于工程缺陷（探针路径安全、依赖锁定），不是 ACL 模型的否定证据。缺陷修复与回归证据见 [m0-remediation.md](m0-remediation.md)。
 
 ---
 

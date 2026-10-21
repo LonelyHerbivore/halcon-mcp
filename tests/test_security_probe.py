@@ -40,15 +40,19 @@ def test_effective_rights_detects_read_only_shared_root() -> None:
     assert not rights.can_write
 
 
-def test_probe_report_all_checks_pass(workdir: Path) -> None:
-    report = run_probe(workdir / "halcon-root")
+def test_probe_report_all_checks_pass() -> None:
+    # 不传路径：探针在 tmp/m0-probe/ 下新建唯一目录，结束后自动删除。
+    report = run_probe()
     failed = [c.name + ": " + c.detail for c in report.checks if not c.passed]
     assert not failed, f"探针检查失败: {failed}"
     assert report.passed
+    assert len(report.checks) == 12
+    assert report.cleanup == "removed"
+    assert not Path(report.root).exists()
 
 
-def test_probe_marks_cross_user_test_unverified(workdir: Path) -> None:
-    report = run_probe(workdir / "halcon-root")
+def test_probe_marks_cross_user_test_unverified() -> None:
+    report = run_probe()
     assert any("第二个 Windows 标准用户" in item for item in report.unverified)
 
 

@@ -10,15 +10,25 @@
 - SQLite 只读连接是否会在共享目录产生 -wal/-shm 写入。
 
 不能证明（必须标注为未验证）：真实**第二个** Windows 账户的跨用户访问行为。
+
+安全约束（2026-10-21 整改）：
+探针会重建工作目录（含递归 icacls 与 rmtree），因此**只允许**操作
+`<项目根>/tmp/m0-probe/` 下由本探针自己创建、带标记文件的目录。任何调用者传入的
+项目根、tmp 根、项目外路径、重解析点（junction/symlink）、非探针目录一律 fail closed，
+既不删除也不改 ACL。残余竞态见 `remove_probe_dir` 的说明。
 """
 
 from __future__ import annotations
 
 import json
 import os
+import shutil
 import sqlite3
+import stat
 import subprocess
+import uuid
 from dataclasses import asdict, dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 
 from halcon_mcp.security.acl import (
@@ -32,9 +42,19 @@ _SYSTEM_SID = "S-1-5-18"
 _ADMINS_SID = "S-1-5-32-544"
 _CREATOR_OWNER_SID = "S-1-3-0"
 
+# 探针唯一允许写入的子树：<项目根>/tmp/m0-probe/<唯一运行目录>
+_PROJECT_ROOT = Path(__file__).resolve().parents[3]
+_PROBE_SUBTREE_PARTS = ("tmp", "m0-probe")
+PROBE_MARKER_NAME = ".halcon-m0-probe.json"
+PROBE_MARKER_MAGIC = "halcon-m0-probe"
+
 
 class ProbeError(RuntimeError):
     """探针环境准备失败。"""
+
+
+class ProbePathError(ProbeError):
+    """调用者提供的探针路径未通过安全校验（fail closed）。"""
 
 
 @dataclass
@@ -52,6 +72,7 @@ class ProbeReport:
     elevated: bool
     checks: list[CheckResult] = field(default_factory=list)
     unverified: list[str] = field(default_factory=list)
+    cleanup: str = ""
 
     @property
     def passed(self) -> bool:
@@ -65,7 +86,194 @@ class ProbeReport:
             "passed": self.passed,
             "checks": [asdict(c) for c in self.checks],
             "unverified": self.unverified,
+            "cleanup": self.cleanup,
         }
+
+
+# ---------------------------------------------------------------------------
+# 探针路径约束（安全边界）
+# ---------------------------------------------------------------------------
+
+
+def probe_subtree_root() -> Path:
+    """探针唯一允许操作的子树：`<项目根>/tmp/m0-probe`。"""
+    return _PROJECT_ROOT.joinpath(*_PROBE_SUBTREE_PARTS)
+
+
+def _is_reparse_point(path: Path) -> bool:
+    """判断路径本身是否 junction / symlink / 其他重解析点。"""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    attrs = getattr(st, "st_file_attributes", 0)
+    return bool(attrs & stat.FILE_ATTRIBUTE_REPARSE_POINT) or stat.S_ISLNK(st.st_mode)
+
+
+def _check_no_reparse_ancestors(path: Path) -> None:
+    """从卷根到目标逐级检查，任一已存在组件为重解析点即拒绝。
+
+    重解析点会让「路径看起来在项目内」但实际指向别处，是删除类操作的头号风险。
+    """
+    chain = [path, *path.parents]
+    for item in reversed(chain):  # 从根往下检查
+        if (item.exists() or item.is_symlink()) and _is_reparse_point(item):
+            raise ProbePathError(f"refusing probe path with reparse point: {item}")
+
+
+def _validate_probe_target(path: Path) -> Path:
+    """校验调用者传入的探针目录；不满足条件立即抛错，绝不触碰文件系统。
+
+    允许的只有 `<项目根>/tmp/m0-probe/<单个目录名>`：
+    - 拒绝项目根、tmp 根、项目外绝对路径、家目录、盘符根等；
+    - 拒绝相似前缀（`m0-probe-evil`）与多级嵌套路径；
+    - 拒绝目标或任意祖先为 junction / symlink；
+    - 目标已存在时，必须是本探针创建（标记文件 + 魔法串 + 当前用户所有者）。
+    """
+    raw = Path(path)
+    subtree = probe_subtree_root()
+
+    # 1) 先做纯词法校验，不解析符号链接（resolve 会悄悄指向目标）。
+    if not raw.is_absolute():
+        raise ProbePathError(f"probe path must be absolute: {raw}")
+    normalized = Path(os.path.abspath(raw))
+
+    dangerous = {
+        Path(normalized.anchor) if normalized.anchor else None,
+        _PROJECT_ROOT,
+        _PROJECT_ROOT / "tmp",
+        Path.home(),
+    }
+    for item in dangerous:
+        if item is not None and normalized == item:
+            raise ProbePathError(f"refusing dangerous probe path: {normalized}")
+
+    if normalized.parent != subtree:
+        raise ProbePathError(
+            f"probe path must be a direct child of {subtree}, got {normalized}"
+        )
+    # 拒绝 NTFS 备用数据流（`name:stream`）、路径末尾空格/点等可被系统重解释的名字。
+    name = normalized.name
+    if not name or ":" in name or name != name.strip(" ."):
+        raise ProbePathError(f"refusing unsafe probe directory name: {name!r}")
+    if _is_reparse_point(normalized):
+        raise ProbePathError(f"refusing reparse point as probe root: {normalized}")
+
+    # 2) 祖先链（含项目根 / tmp / m0-probe）不得有重解析点。
+    _check_no_reparse_ancestors(subtree)
+
+    # 3) 已存在目录必须能证明是探针自己创建的。
+    if normalized.exists() or normalized.is_symlink():
+        _verify_probe_marker(normalized)
+    return normalized
+
+
+def _marker_path(root: Path) -> Path:
+    return root / PROBE_MARKER_NAME
+
+
+def _verify_probe_marker(root: Path) -> None:
+    if not root.is_dir() or _is_reparse_point(root):
+        raise ProbePathError(f"not a plain directory: {root}")
+    marker = _marker_path(root)
+    if not marker.is_file() or _is_reparse_point(marker):
+        raise ProbePathError(f"refusing unmarked directory (not created by probe): {root}")
+    try:
+        data = json.loads(marker.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ProbePathError(f"unreadable probe marker in {root}: {exc}") from exc
+    if not isinstance(data, dict) or data.get("magic") != PROBE_MARKER_MAGIC:
+        raise ProbePathError(f"refusing foreign directory (bad marker): {root}")
+    owner = file_owner_sid(root)
+    if owner.upper() != current_user_sid().upper():
+        raise ProbePathError(f"refusing probe dir owned by {owner}: {root}")
+
+
+def create_probe_workdir() -> Path:
+    """创建本次运行专用的唯一探针目录（`tmp/m0-probe/run-<时间>-<uuid>`）。"""
+    subtree = probe_subtree_root()
+    _check_no_reparse_ancestors(subtree)
+    subtree.mkdir(parents=True, exist_ok=True)
+    if _is_reparse_point(subtree):
+        raise ProbePathError(f"probe subtree is a reparse point: {subtree}")
+
+    run_id = f"run-{datetime.now(UTC):%Y%m%dT%H%M%SZ}-{uuid.uuid4().hex[:8]}"
+    target = subtree / run_id
+    target.mkdir()
+    _write_probe_marker(target, run_id)
+    return target
+
+
+def _write_probe_marker(root: Path, run_id: str) -> None:
+    payload = {
+        "magic": PROBE_MARKER_MAGIC,
+        "run_id": run_id,
+        "user_sid": current_user_sid(),
+        "created_at": datetime.now(UTC).isoformat(),
+        "note": "Created by halcon_mcp.security.probe; safe to delete only by the probe.",
+    }
+    _marker_path(root).write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _assert_tree_has_no_reparse(root: Path) -> None:
+    """递归遍历（**不跟随**重解析点）；一旦发现 junction/symlink 立即拒绝。
+
+    在递归 `icacls /T` 与 `rmtree` 之前调用。`os.walk` 会把 Windows junction
+    当作普通目录进入（`os.path.islink` 对 junction 返回 False），因此这里自己做
+    逐项 `lstat` 判定并手工压栈，绝不进入可疑目录。
+    """
+    stack = [root]
+    while stack:
+        current = stack.pop()
+        try:
+            entries = list(os.scandir(current))
+        except OSError as exc:
+            raise ProbePathError(f"unable to scan probe tree {current}: {exc}") from exc
+        for entry in entries:
+            item = Path(entry.path)
+            if _is_reparse_point(item):
+                raise ProbePathError(
+                    f"refusing recursive ACL/delete over reparse point: {item}"
+                )
+            if entry.is_dir(follow_symlinks=False):
+                stack.append(item)
+
+
+def _reset_validated_probe_dir(root: Path) -> None:
+    """清空一个**已通过标记校验**的探针目录内容（保留标记文件）。
+
+    仅在 `_validate_probe_target` 成功后调用；绝不作用于调用者提供的普通目录。
+    树内若出现重解析点则中止（防止 `icacls /T` 或 `rmtree` 波及项目外目标）。
+    """
+    marker = _marker_path(root)
+    _assert_tree_has_no_reparse(root)
+    _restore_owner_control(root)
+    for child in root.iterdir():
+        if child == marker:
+            continue
+        if child.is_dir() and not child.is_symlink():
+            shutil.rmtree(child, ignore_errors=False)
+        else:
+            child.unlink()
+
+
+def remove_probe_dir(path: Path) -> None:
+    """仅删除已通过标记校验的探针目录；删除前重新校验一次。
+
+    局限（必须在报告中保持透明）：校验与 `rmtree` 之间仍存在 TOCTOU 窗口——
+    在校验后、删除前把目录替换成 junction 需要同账户并发写权限，本机单用户场景
+    风险极低但无法在纯 Python 层完全消除。Windows 无 `openat` 语义，彻底消除需
+    `NtCreateFile` + `FILE_FLAG_OPEN_REPARSE_POINT` + 句柄删除，M4 再评估。
+    因此本函数不用于「用户提供的目录」，只用于探针自己刚创建的目录。
+    """
+    if not path.exists() and not path.is_symlink():
+        return
+    _verify_probe_marker(path)
+    _assert_tree_has_no_reparse(path)
+    _restore_owner_control(path)
+    if _is_reparse_point(path):  # 恢复 ACL 后再次确认未被替换
+        raise ProbePathError(f"probe dir became a reparse point before delete: {path}")
+    shutil.rmtree(path, ignore_errors=False)
 
 
 def _run_icacls(*args: str) -> None:
@@ -244,16 +452,28 @@ def _restore_owner_control(path: Path) -> None:
         raise ProbeError(f"unable to restore owner control on {path}: {out}")
 
 
-def run_probe(root: Path) -> ProbeReport:
-    """在 `root` 下建立探针布局并执行全部检查。root 会被清空重建。"""
-    import shutil
+def run_probe(root: Path | None = None, *, keep: bool = False) -> ProbeReport:
+    """执行全部 ACL 检查。
 
-    root = root.resolve()
-    if root.exists():
-        # 上一轮收紧的 ACL 会让直接 rmtree 失败；先夺回控制权再删。
-        _restore_owner_control(root)
-        shutil.rmtree(root, ignore_errors=False)
-    root.mkdir(parents=True)
+    - `root is None`：在 `tmp/m0-probe/run-<时间>-<uuid>/` 新建唯一工作目录，
+      运行结束后自行删除（`keep=True` 可保留供排查）。
+    - `root` 已给出：必须是**本探针先前创建**且带标记文件的目录（直接位于
+      `tmp/m0-probe/` 下）。项目根、tmp 根、项目外路径、任意已有目录、
+      重解析点、相似前缀路径一律抛 `ProbePathError`，不删除、不改 ACL。
+    """
+    created_here = False
+    if root is None:
+        root = create_probe_workdir()
+        created_here = True
+    else:
+        root = _validate_probe_target(root)
+        if root.exists() or root.is_symlink():
+            _reset_validated_probe_dir(root)
+        else:
+            # 调用者在允许子树内指定了一个尚不存在的名字：由探针创建并打标记。
+            # 仍视为「调用者提供的目录」，结束后保留，不做自动清理。
+            root.mkdir()
+            _write_probe_marker(root, root.name)
 
     for name in ("app", "runtime", "config", "data", "users"):
         (root / name).mkdir()
@@ -411,8 +631,16 @@ def run_probe(root: Path) -> ProbeReport:
             "域账户 / 组策略环境下的 ACL 行为",
             "网络共享（SMB）或非 NTFS 卷上的 ACL 语义",
             "升级/卸载过程中的 ACL 保持与索引热切换（M4/M5）",
+            "校验与 rmtree 之间的 TOCTOU 窗口（单用户开发机不可触发，M4 再评估句柄删除）",
         ]
     )
+
+    # 只有本函数自己创建的工作目录才自动清理；调用者提供的目录原样保留。
+    if created_here and not keep:
+        remove_probe_dir(root)
+        report.cleanup = "removed"
+    else:
+        report.cleanup = "kept"
     return report
 
 
@@ -427,9 +655,16 @@ def write_report(report: ProbeReport, path: Path) -> None:
 if __name__ == "__main__":  # pragma: no cover
     import sys
 
-    target = Path(sys.argv[1] if len(sys.argv) > 1 else os.environ.get("PROBE_ROOT", "tmp/acl-probe"))
-    result = run_probe(target)
+    # 不带参数时使用每次唯一的探针目录并在结束后自动删除；
+    # 带参数时路径必须是 `tmp/m0-probe/` 下由探针创建的目录，否则拒绝。
+    explicit = Path(sys.argv[1]) if len(sys.argv) > 1 else None
+    try:
+        result = run_probe(explicit)
+    except ProbePathError as exc:
+        print(f"[ProbePathError] {exc}", file=sys.stderr)
+        raise SystemExit(2) from exc
     write_report(result, Path("logs") / "acl-probe.json")
     for check in result.checks:
         print(f"[{'PASS' if check.passed else 'FAIL'}] {check.name}: {check.detail}")
+    print(f"[probe] root={result.root} cleanup={result.cleanup}")
     raise SystemExit(0 if result.passed else 1)

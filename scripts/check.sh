@@ -24,7 +24,8 @@ run() {
 run "ruff"        "$BIN/ruff.exe" check src tests scripts packaging
 run "mypy"        "$BIN/mypy.exe"
 run "pytest"      "$PY" -m pytest -q
-run "acl-probe"   "$PY" -m halcon_mcp.security.probe "$PROJECT_ROOT/tmp/acl-probe"
+# 不带路径参数：探针自建 tmp/m0-probe/run-*/ 并在结束后自动清理。
+run "acl-probe"   "$PY" -m halcon_mcp.security.probe
 run "mcp-sdk"     "$PY" scripts/probe_mcp_sdk.py
 run "cli"         "$PY" -m halcon_mcp.cli.main --version
 
