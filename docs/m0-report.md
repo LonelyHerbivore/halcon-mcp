@@ -1,0 +1,278 @@
+# M0 — 工程底座与高风险技术验证报告
+
+- 执行日期：2026-10-21
+- 执行身份：普通用户 `LAPTOP-OSP6QTKR\asus`（SID `S-1-5-21-2622453969-3100184439-853847845-1001`），**未提权**（Medium 完整性级别）
+- 工作根目录：`D:\Halcon MCP`（唯一可写目录）
+- 主机：Windows 11 Pro 10.0.22631 / NTFS，Python 3.12.10，SQLite 3.49.1
+- 结论摘要：G0 的**单账户**部分全部通过；**双账户跨用户**部分**未验证**，按门禁要求标记为阻塞项，不宣称多用户安全已通过。
+
+---
+
+## 1. 完成内容
+
+### 1.1 Git 与工程结构
+
+| 改动路径 | 说明 |
+| --- | --- |
+| `.git/` | 本地仓库初始化（`main` 分支），未配置远端、未推送 |
+| `.gitignore` | 排除 `.venv/`、`.cache/`、`tmp/`、`logs/`、`build/`、`dist/`、`*.db*`、`*.hdev`、`*.hdvp`、`*.pdf`、`probe/` 等 |
+| `pyproject.toml` | hatchling 构建；`mcp==2.3.0` 精确锁定；dev 组 pytest / pytest-timeout / ruff / mypy 精确锁定 |
+| `uv.lock` | 43 个包的完整锁定（含 sha256），可复现安装 |
+| `src/halcon_mcp/` | 模块空骨架：`cli/`、`discovery/`、`knowledge/`、`readers/`、`server/`、`security/` |
+| `src/halcon_mcp/cli/main.py` | 可执行 CLI 骨架：`init`/`doctor`/`serve`/`index update`；未实现时向 **stderr** 报错并返回 2，stdout 保持空 |
+| `src/halcon_mcp/security/acl.py` | Win32 API 封装：`current_user_sid()`、`effective_rights()`（`GetEffectiveRightsFromAclW`） |
+| `src/halcon_mcp/security/probe.py` | 可重复的 ACL/只读/SQLite 探针，输出 JSON 报告 |
+| `scripts/env.sh` | 将 `TEMP`/`TMP`/`TMPDIR`/`PIP_CACHE_DIR`/`UV_CACHE_DIR`/`PYTHONPYCACHEPREFIX`/`PYINSTALLER_CONFIG_DIR` 全部指向项目内 |
+| `scripts/bootstrap.sh` | 项目内 `.venv` 创建 + 依赖安装 |
+| `scripts/check.sh` | 工程自检入口（ruff + mypy + pytest + ACL 探针 + MCP SDK 探针 + CLI） |
+| `scripts/probe_mcp_sdk.py` | MCP Python SDK stdio 服务器/客户端往返探针 |
+| `scripts/probe_frozen_server.py` | PyInstaller 冻结产物的 MCP stdio 往返探针 |
+| `packaging/entry_halcon_mcp.py` | 冻结入口（产品 CLI） |
+| `packaging/entry_probe_server.py` | 冻结入口（M0 探针专用，不属产品） |
+| `tests/` | 27 项回归测试，5 个文件 |
+| `docs/m0-report.md` | 本报告 |
+
+Git 提交：`23ce285 M0: 工程底座、依赖锁定、模块骨架与技术可行性探针`（另有一次补充 `tests/test_sqlite_readonly_acl.py` 的提交）。
+
+### 1.2 目录规划落地情况
+
+已创建且**被 .gitignore 排除**：`.venv/`、`.cache/`、`tmp/`、`logs/`、`build/`、`dist/`。
+`packaging/`、`scripts/`、`tests/`、`src/` 为受版本控制的源码目录。
+未创建 `data/`、`users/`、`index/`（属于安装产物，不应出现在开发仓库）。
+
+---
+
+## 2. 可复现命令与结果
+
+### 2.1 一次性初始化
+
+```bash
+cd "D:/Halcon MCP"
+bash scripts/bootstrap.sh      # uv venv .venv --python 3.12 && uv pip install -e ".[dev]"
+```
+
+实际结果：创建 `.venv`（Python 3.12.10），安装成功；`uv lock` 解析 43 个包。
+
+### 2.2 工程自检（推荐的一键入口）
+
+```bash
+bash scripts/check.sh
+```
+
+实际输出（2026-10-21 17:33 本机）：
+
+```text
+=== ruff ===     All checks passed!                                   [PASS]
+=== mypy ===     Success: no issues found in 10 source files          [PASS]
+=== pytest ===   27 passed in 1.17s                                   [PASS]
+=== acl-probe === 12 项检查全部 PASS                                   [PASS]
+=== mcp-sdk ===  MCP_SDK_STDIO_PROBE: PASS                            [PASS]
+=== cli ===      halcon-mcp 0.1.0                                     [PASS]
+ALL CHECKS PASSED
+```
+
+### 2.3 分项命令
+
+```bash
+source scripts/env.sh
+.venv/Scripts/ruff.exe check src tests scripts packaging
+.venv/Scripts/mypy.exe
+.venv/Scripts/python.exe -m pytest -q
+.venv/Scripts/python.exe -m halcon_mcp.security.probe "D:/Halcon MCP/tmp/acl-probe"
+.venv/Scripts/python.exe scripts/probe_mcp_sdk.py
+```
+
+---
+
+## 3. 技术验证结果
+
+### 3.1 SQLite FTS5 与只读共享索引（**结论：可行，但有硬约束**）
+
+| 项目 | 实测结果 |
+| --- | --- |
+| SQLite 版本 | 3.49.1（Python 3.12.10 自带） |
+| FTS5 | 可用：可 `CREATE VIRTUAL TABLE ... USING fts5(...)`，`MATCH` 命中中英文混合文本 |
+| 外部内容表 | `content=''` 写法在本机行为与预期不一致（查询返回 `None`），M2 应使用普通 FTS5 表或 `content='表名'` 并补测试 |
+| 只读连接（`mode=ro`） | 在 ACL 收紧为 `Users:(OI)(CI)RX` 的目录内可正常查询 |
+| 旁路文件 | `journal_mode=DELETE` 下重复打开 5 次，目录内容无任何新增（无 `-journal`/`-wal`/`-shm`） |
+| 写入防护 | 只读连接执行 `INSERT` 抛 `sqlite3.OperationalError` |
+
+**硬约束（新发现，影响 M2/M4 设计）**：
+`journal_mode=WAL` 的数据库放在只读 ACL 目录里，行为**不确定**——
+曾观察到同一路径下 `mode=ro` 一次可打开、一次报 `unable to open database file`（取决于 `-shm` 是否已存在、关闭时是否完成 checkpoint）。
+因此：
+
+1. 共享索引**必须以 `journal_mode=DELETE` 发布**，禁止 WAL；
+2. 管理员构建期与只读发布期必须显式设置并校验 `journal_mode`；
+3. 索引热切换（M4）不能依赖 WAL 的读者不阻塞语义，需自行实现「新库离线构建 → 校验 → 替换」并由读者重开连接。
+
+（`immutable=1` 可绕过 `-shm`，但要求库文件永不变化，与「管理员可更新索引」冲突，不作为方案。）
+
+### 3.2 MCP Python SDK（**结论：可行，但 2.x API 与旧资料不同**）
+
+| 项目 | 实测结果 |
+| --- | --- |
+| 包版本 | `mcp==2.3.0`（2.x 系列） |
+| 服务器 API | `mcp.server.mcpserver.MCPServer`（**2.x 中 FastMCP 已更名为 MCPServer**，`mcp.server.fastmcp` 导入会抛 `ModuleNotFoundError` 并附迁移提示） |
+| 启动方式 | `server.run()`（同步）或 `await server.run_stdio_async()`（异步） |
+| 工具注册 | `@server.tool(description=...)`，Python 类型注解自动生成 JSON Schema |
+| 客户端 API | `mcp.client.stdio.stdio_client` + `mcp.ClientSession` |
+| 字段命名 | 2.x 为 snake_case：`tool.input_schema`、`result.is_error`（旧版为 `inputSchema`/`isError`） |
+| 协商协议版本 | `2025-11-25` |
+
+stdio 往返实测（`scripts/probe_mcp_sdk.py`）：
+
+```text
+initialize  -> server_name=halcon-mcp-probe, protocol_version=2025-11-25
+tools/list  -> ["echo"]，inputSchema 为 {"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}
+tools/call  -> ["echo:阈值 threshold"]，is_error=false
+MCP_SDK_STDIO_PROBE: PASS
+```
+
+Agent 侧 stderr 与 stdout 分离验证：工具内的 `print(..., file=sys.stderr)` 未污染协议流。
+
+### 3.3 Python 打包（**结论：PyInstaller 可行，M5 前仍需体积/杀软评估**）
+
+| 项目 | 实测结果 |
+| --- | --- |
+| PyInstaller | 6.22.3，`--onedir` 构建成功 |
+| 纯 CLI 产物 | 19 MB（`build/pyinstaller/dist/halcon-mcp-probe`），`--version` 正常输出 |
+| 含 MCP Server 产物 | 45 MB（`halcon-mcp-serve-probe`） |
+| 冻结后 MCP 往返 | **PASS**：`initialize` → `tools/list` → `tools/call` 全部成功，返回 `frozen:frozen` |
+| 构建中间物位置 | `--workpath`/`--distpath`/`--specpath` 全部指向 `build/pyinstaller/` |
+
+未验证：`--onefile` 启动延迟、杀软误报、无 Python 环境的清洁机运行、Inno Setup 集成体积。
+`--onedir` 45 MB 若加上 Inno Setup 压缩预计可控制在合理范围，但需 M5 实测后定型。
+
+### 3.4 Windows ACL 与单根目录多用户模型（**单账户 PASS，双账户未验证**）
+
+探针在 `tmp/acl-probe/` 下建立与目标布局等价的目录树（`app/ runtime/ config/ data/ users/`），
+用 `icacls` 设置真实 DACL，然后用**真实文件读写**验证（不是只看 Python 路径检查）。
+
+12 项检查全部 PASS：
+
+| 检查 | 预期 | 实测 |
+| --- | --- | --- |
+| `shared_area_readable` | 普通用户可读程序与配置 | PASS |
+| `shared_program_write_denied` | 不能在 `app/` 新建文件 | PASS（PermissionError） |
+| `shared_index_write_denied` | 不能在 `data/` 新建索引 | PASS（PermissionError） |
+| `shared_executable_modify_denied` | 不能追加篡改已安装 exe | PASS（PermissionError） |
+| `private_dir_creation` | 普通用户可在 `users/` 下创建自己的 SID 目录 | PASS |
+| `private_dir_writable` | 本人可写自己的私有目录 | PASS |
+| `private_dir_not_shared` | Users / Authenticated Users 对私有目录无可写权限 | PASS（mask=0x00000000） |
+| `private_dir_owner` | 目录所有者 == 当前用户 SID | PASS |
+| `users_effective_rights_on_shared` | Users 组在 `data/` 上可读不可写 | PASS（mask=0x001200A9） |
+| `preemption_detection` | 已存在目录所有者不符时拒绝复用 | PASS（检测到 `owned by <other SID>` 并抛 `ProbeError`） |
+| `sqlite_fts5_readonly_query` | 只读 FTS5 查询命中且 journal_mode=delete | PASS |
+| `sqlite_readonly_no_sidecar_write` | 只读连接不新增旁路文件 | PASS |
+
+**关键设计结论：`users/` 根的 ACL 方案**
+
+```text
+users/  NT AUTHORITY\SYSTEM:(OI)(CI)F
+        BUILTIN\Administrators:(OI)(CI)F
+        BUILTIN\Users:(WD,AD,X)              # 仅作用于 users 根本身，不继承
+        CREATOR OWNER:(OI)(CI)(IO)F          # 新建子目录的所有者自动获得完全控制
+```
+
+- 初次尝试只给 `Users:(OI)(CI)RX` 是不够的：新建的 SID 子目录会**继承**父目录 DACL，结果是新目录里连创建者自己都没有写权限，`icacls /grant:r` 也因无 `WRITE_DAC` 而失败（实测错误码 5）。
+- 正确做法是让 `Users` 的创建权限**不继承**（`WD,AD,X` 无 `(OI)(CI)`），由 **CREATOR OWNER** 的 `(OI)(CI)F` 继承 ACE 保障「首次创建者即所有者」。
+- `Users` 在 `users/` 根上不授予 `ListDirectory`（只给 `X` 遍历），减少枚举他人 SID 目录名的可能；但 ACL 安全**不依赖**这一点。
+- 应用侧仍必须做所有者校验（`create_private_dir` 在复用已存在目录前比对 owner SID），因为 DACL 无法阻止管理员预置目录。
+
+**未验证阻塞项（G0 未完全通过）**：
+
+1. **第二个 Windows 标准用户**的真实登录测试（跨用户读取/修改对方私有目录、同时读取同一知识库）；
+2. 域账户 / 组策略 / 强制配置文件环境下的行为；
+3. 非 NTFS（FAT32/exFAT）、SMB 网络共享、压缩/加密目录上的 ACL 语义；
+4. 安装根目录落在 `Program Files`、根目录盘、用户可写盘时的差异；
+5. 升级/卸载过程中 ACL 的保持，以及 Installer 自身创建 `users/` 时的继承语义（是否与探针一致）。
+
+按 `docs/implementation-plan.md` G0 门禁，**上述第 1 项必须在 M4 用两台真实账户补齐，否则不得宣称多用户安全通过。**
+
+---
+
+## 4. 依赖清单
+
+运行时（`pyproject.toml` → `uv.lock`，共 43 包，全部带 sha256）：
+
+```
+mcp==2.3.0          （含 mcp-types 2.3.0、pydantic 2.14.1、anyio、httpx、starlette、uvicorn 等传递依赖）
+```
+
+开发依赖：
+
+```
+pytest==8.4.2  pytest-timeout==2.4.0  ruff==0.14.5  mypy==1.19.0
+构建（未写入 pyproject，M0 验证后决定）：pyinstaller==6.22.3
+```
+
+工具链：`uv 0.11.3`、`git 2.48.1.windows.1`、Python 3.12.10（系统解释器，仅用于创建 venv）。
+
+---
+
+## 5. 缓存与临时目录审计（C 盘）
+
+`scripts/env.sh` 导出后，实际落盘位置：
+
+| 类别 | 位置 | 说明 |
+| --- | --- | --- |
+| uv 缓存 | `.cache/uv`（159 MB） | 项目内 |
+| pip 缓存 | `.cache/pip`（0 MB） | 项目内（uv 未使用） |
+| Python 字节码 | `.cache/pycache` | 项目内 |
+| pytest 临时目录 | `tmp/pytest-of-<user>/` | 项目内（`conftest.py` 强制改写 `TEMP`/`TMP`） |
+| PyInstaller 构建 | `build/pyinstaller/{work,dist}` | 项目内 |
+| Inno Setup | 未执行 | — |
+
+**发现的越界写入（如实记录）**：
+
+- 首次执行 `python -m pip index versions mcp`（仅用于探测网络与最新版本）时，
+  pip 在 `C:\Users\asus\AppData\Local\pip\cache\` 写入约 63 KB（4 个 http-v2 文件）。
+  该命令未设置 `PIP_CACHE_DIR`；已删除这 4 个文件，重置为 0 字节新增。
+  后续全部安装改用 `UV_CACHE_DIR` 指向项目内。
+- `C:\Users\asus\AppData\Local\Temp\` 中观察到若干 17:15–17:31 的 `.tmp` 文件，经内容检查为
+  **PNG/JPEG 图像**（IDE / 编辑器产生），与本项目工具链无关；本项目测试与探针未新建系统临时文件。
+- PyInstaller 未发现写入 `%APPDATA%` 或 `%LOCALAPPDATA%`（已核查这两个目录下无 pyinstaller 目录）。
+
+**未验证**：Windows 自身、Git、杀软、Inno Setup 运行期的系统级临时行为；
+不得据此宣称「整个安装过程绝不写 C 盘」。
+
+---
+
+## 6. 风险与待办
+
+| # | 风险 / 待办 | 影响 | 计划 |
+| --- | --- | --- | --- |
+| 1 | **双账户跨用户 ACL 未验证** | G0 未完全通过，M4 前无法宣称多用户安全 | M4 用两个真实标准用户补齐；M0 代码已预留 `run_probe` 可重复执行 |
+| 2 | WAL 在只读目录行为不确定 | 若 M2 误用 WAL，线上会出现随机的 "unable to open database file" | 已写入测试注释与本节结论；M2 建库必须 `journal_mode=DELETE` 并加断言 |
+| 3 | MCP SDK 2.x API（FastMCP→MCPServer、snake_case 字段）与网络资料不一致 | M3 若照抄旧示例会大面积返工 | 已锁定 `mcp==2.3.0`，M3 以本报告的 API 实测为准 |
+| 4 | FTS5 `content=''` 外部内容表行为异常 | M2 schema 设计需调整 | M2 优先使用独立 FTS5 表 + 显式 `rowid` 关联，并补中英文混排测试 |
+| 5 | PyInstaller 45 MB（含 MCP）、杀软误报、启动延迟 | 影响 M5 发布体积与用户体验 | M5 前实测 `--onefile` 与 `--onedir` 对比、清洁机验证、必要时裁剪依赖 |
+| 6 | Inno Setup 创建 `users/` 时的继承语义未验证 | 可能导致实机 ACL 与探针不一致 | M5 用真实 Setup 在测试目录验证，并与 `probe.py` 的 ACL 结果对齐 |
+| 7 | `icacls` 输出为本地化编码（本机中文 GBK） | 解析 ACL 文本不可靠 | 已改用 Win32 API（`GetNamedSecurityInfoW`）评估，不解析命令行文本 |
+| 8 | 未实现任何 v1 功能（M1–M6 全部待做） | — | 按计划推进 |
+
+---
+
+## 7. 门禁 G0 判定
+
+| G0 条件 | 状态 | 依据 |
+| --- | --- | --- |
+| 普通用户可读取公共库 | ✅ 已验证（单账户） | `shared_area_readable`、`sqlite_fts5_readonly_query` |
+| 无法修改程序/库 | ✅ 已验证（单账户） | 3 项 write-denied 检查 |
+| 无法越权访问其他用户运行目录 | ⚠️ **未验证** | 需第二个真实账户；仅有 ACL 静态评估与 CREATOR OWNER 继承设计 |
+| 单根目录 ACL 模型是否可行 | ✅ 最小可行（单账户） | 12 项探针全 PASS |
+
+**G0 结论：单账户场景通过；多用户场景标记为「未验证阻塞项」**，不宣称已证明多用户安全。
+ACL 模型本身未发现需要推翻单根目录方案的反证，因此**不触发**「改为 AppData/ProgramData」的冲突升级。
+
+---
+
+## 8. 需要协调者决策的问题
+
+1. **M4 的双账户测试如何获得**：是否需要创建一个本地测试用标准用户（需要管理员权限）？
+   本次任务明确禁止「新增系统账户」，因此 M0 无法自行执行；M4 前需要授权或提供测试账户。
+2. **PyInstaller 作为冻结方案是否需要对比试验**（如 Nuitka / cx_Freeze）后再定型，
+   还是以 45 MB `--onedir` 为基线直接推进 M5？
+
+（两项均为非阻塞，可并行推进 M1/M2。）
