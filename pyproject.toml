@@ -1,0 +1,57 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "halcon-mcp"
+version = "0.1.0"
+description = "Local, read-only MCP server for MVTec HALCON 24.11 official HDevelop knowledge"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "Proprietary" }
+authors = [{ name = "HALCON MCP Project" }]
+dependencies = [
+    "mcp==2.3.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest==8.4.2",
+    "pytest-timeout==2.4.0",
+    "ruff==0.14.5",
+    "mypy==1.19.0",
+]
+
+[project.scripts]
+halcon-mcp = "halcon_mcp.cli.main:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/halcon_mcp"]
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["tests"]
+addopts = "-ra --strict-markers --timeout=120"
+cache_dir = ".cache/pytest"
+filterwarnings = ["error::DeprecationWarning:halcon_mcp.*"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "tests"]
+cache-dir = ".cache/ruff"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+ignore = ["E501"]
+
+[tool.mypy]
+python_version = "3.11"
+files = ["src"]
+cache_dir = ".cache/mypy"
+strict = true
+warn_unused_ignores = true
+
+[[tool.mypy.overrides]]
+module = ["halcon_mcp.security.*"]
+disable_error_code = ["attr-defined"]
