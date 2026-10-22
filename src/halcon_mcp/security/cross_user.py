@@ -183,8 +183,10 @@ PROVENANCE_TRANSCRIBED = "operator-transcribed"
 # （CreateFileW 请求 ``FILE_ADD_FILE``，``FILE_FLAG_OPEN_REPARSE_POINT`` 不跟随），
 # 因此不存在「沿 junction 写穿」或「TOCTOU 窗口内写入任意路径」的可能。
 PROBE_WRITE_PREFIX = "g0-probe-"  # 仅保留给旧结果文件的识别/清理逻辑
-# LookupAccountSidW 的 SID_NAME_USE：SidTypeUser == 1。
+# LookupAccountSidW 的 SID_NAME_USE 取值。
 _SID_TYPE_USER = 1
+_SID_TYPE_ALIAS = 4  # 本机组（BUILTIN\Administrators 属此类）
+_SID_TYPE_WELL_KNOWN_GROUP = 5
 
 # 共享区在 prepare 时必须被记录的三个文件（缺一即视为 manifest 被改写/残缺）。
 REQUIRED_SHARED_FILES = (
@@ -519,8 +521,19 @@ class IdentityInfo:
 
     @property
     def is_standard_user(self) -> bool:
-        """只有「非拆分令牌 + 确认不在本机管理员组 + 无绕过特权」才算标准用户。"""
+        """只有「非拆分令牌 + 确认不在本机管理员组 + 无绕过特权」才算标准用户。
+
+        属性**自身**也要 fail closed：即使调用方传入了自相矛盾的输入
+        （``elevated=True`` 或 ``token_in_administrators=True``，却声称
+        ``admin_membership="absent"``），也绝不能返回 True。真实 API 下这两者不会
+        同时出现，但属性不能依赖「上游一定自洽」这种默契（第十轮复验 P3-A）。
+        """
         if self.bypass_privileges:
+            return False
+        if self.elevated or self.token_in_administrators:
+            # 提权令牌 / 令牌里持有启用的 Administrators：无论其它字段怎么写都不是标准用户。
+            return False
+        if self.account_in_administrators is True:
             return False
         if self.admin_membership != "absent":
             # enabled = 管理员账号；deny-only = UAC 过滤的管理员账号；
@@ -607,8 +620,97 @@ def lookup_account_sid(sid: str) -> tuple[bool, str]:
     return True, f"{domain.value}\\{name.value}"
 
 
-def _local_administrators() -> list[str] | None:
-    """枚举本机 Administrators 组成员 SID；失败返回 ``None``（由调用方 fail closed）。"""
+def _account_name_for_sid(sid: str) -> tuple[bool, str, str, int]:
+    """``LookupAccountSidW`` 的原始结果：``(ok, domain, name, sid_name_use)``。
+
+    失败时 ``ok=False``，调用方必须视为不可判定（不能退回英文硬编码名）。
+    """
+    import ctypes
+    import ctypes.wintypes as wt
+
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    advapi32.ConvertStringSidToSidW.argtypes = [wt.LPWSTR, ctypes.POINTER(ctypes.c_void_p)]
+    advapi32.ConvertStringSidToSidW.restype = wt.BOOL
+    advapi32.LookupAccountSidW.argtypes = [
+        wt.LPWSTR,
+        ctypes.c_void_p,
+        wt.LPWSTR,
+        ctypes.POINTER(wt.DWORD),
+        wt.LPWSTR,
+        ctypes.POINTER(wt.DWORD),
+        ctypes.POINTER(wt.DWORD),
+    ]
+    advapi32.LookupAccountSidW.restype = wt.BOOL
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+
+    psid = ctypes.c_void_p()
+    if not advapi32.ConvertStringSidToSidW(sid, ctypes.byref(psid)):
+        return False, "", "", -1
+    try:
+        name = ctypes.create_unicode_buffer(256)
+        domain = ctypes.create_unicode_buffer(256)
+        size = wt.DWORD(256)
+        domain_size = wt.DWORD(256)
+        use = wt.DWORD(0)
+        ok = advapi32.LookupAccountSidW(
+            None,
+            psid,
+            name,
+            ctypes.byref(size),
+            domain,
+            ctypes.byref(domain_size),
+            ctypes.byref(use),
+        )
+        if not ok:
+            return False, "", "", -1
+        return True, domain.value, name.value, int(use.value)
+    finally:
+        kernel32.LocalFree(psid)
+
+
+def _sid_for_account_name(account: str) -> tuple[bool, str]:
+    """``LookupAccountNameW``：账户名 → SID 字符串；失败返回 ``(False, "")``。"""
+    import ctypes
+    import ctypes.wintypes as wt
+
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    advapi32.LookupAccountNameW.argtypes = [
+        wt.LPCWSTR,
+        wt.LPCWSTR,
+        ctypes.c_void_p,
+        ctypes.POINTER(wt.DWORD),
+        wt.LPWSTR,
+        ctypes.POINTER(wt.DWORD),
+        ctypes.POINTER(wt.DWORD),
+    ]
+    advapi32.LookupAccountNameW.restype = wt.BOOL
+    sid_buffer = ctypes.create_string_buffer(68)
+    sid_size = wt.DWORD(68)
+    domain = ctypes.create_unicode_buffer(256)
+    domain_size = wt.DWORD(256)
+    use = wt.DWORD(0)
+    ok = advapi32.LookupAccountNameW(
+        None,
+        account,
+        sid_buffer,
+        ctypes.byref(sid_size),
+        domain,
+        ctypes.byref(domain_size),
+        ctypes.byref(use),
+    )
+    if not ok:
+        return False, ""
+    from halcon_mcp.security.acl import sid_to_string
+
+    return True, sid_to_string(ctypes.cast(sid_buffer, ctypes.c_void_p))
+
+
+def _net_local_group_members(group_name: str) -> tuple[int, list[str]]:
+    """``NetLocalGroupGetMembers``：返回 ``(rc, 成员 SID 列表)``。
+
+    单独抽出来是为了让「组名从哪来」可以在单测里被断言/替换（不依赖真实本机组）。
+    """
     import ctypes
 
     netapi32 = ctypes.WinDLL("netapi32", use_last_error=True)
@@ -634,7 +736,7 @@ def _local_administrators() -> list[str] | None:
     total = ctypes.c_uint32(0)
     rc = netapi32.NetLocalGroupGetMembers(
         None,
-        "Administrators",
+        group_name,
         0,
         ctypes.byref(buf),
         0xFFFFFFFF,
@@ -643,14 +745,34 @@ def _local_administrators() -> list[str] | None:
         None,
     )
     if rc != 0:
-        return None
+        return int(rc), []
     from halcon_mcp.security.acl import sid_to_string
 
     try:
         entries = ctypes.cast(buf, ctypes.POINTER(_Members))
-        return [sid_to_string(entries[index].sid) for index in range(read.value)]
+        return 0, [sid_to_string(entries[index].sid) for index in range(read.value)]
     finally:
         netapi32.NetApiBufferFree(buf)
+
+
+def _local_administrators() -> list[str] | None:
+    """枚举本机 Administrators 组成员 SID；失败返回 ``None``（由调用方 fail closed）。
+
+    **不硬编码英文组名**：``NetLocalGroupGetMembers`` 按**本机本地化**组名查找，
+    在德/法/中文等界面上 ``"Administrators"`` 并不存在（本仓库实测中文系统上传
+    ``"管理员"`` 返回 2220）。因此先用 well-known SID ``S-1-5-32-544`` 经
+    ``LookupAccountSidW`` 取**本机当前组名**再查询；解析失败或 SID_NAME_USE 不是
+    ``SidTypeAlias(4)``/``SidTypeWellKnownGroup(5)`` 时返回 ``None``，绝不退回英文名
+    ——宁可显式不可判定，也不要因本地化错误去「信任」一个查错的组。
+    """
+    ok, _domain, group_name, use = _account_name_for_sid(_ADMINS_SID)
+    if not ok or not group_name or use not in (_SID_TYPE_ALIAS, _SID_TYPE_WELL_KNOWN_GROUP):
+        # 拿不到本地化的 Administrators 组名 → 不可判定（不猜、不回退英文）。
+        return None
+    rc, members = _net_local_group_members(group_name)
+    if rc != 0:
+        return None
+    return members
 
 
 def _risky_privileges() -> list[str]:
@@ -867,21 +989,32 @@ def _admin_group_in_token() -> str | None:
         kernel32.CloseHandle(token)
 
 
-def _local_groups_of_current_user() -> list[str] | None:
-    """用 ``NetUserGetLocalGroups(LG_INCLUDE_INDIRECT)`` 取当前用户的本机组 SID。
+def _current_user_account_name() -> tuple[bool, str]:
+    """用**令牌 SID** 解析当前帐户名（``DOMAIN\\user``），绝不读 ``USERNAME``。
 
-    ``NetLocalGroupGetMembers("Administrators")`` 只返回**直接**成员。若用户是
-    「本机组的成员组」的成员（例如域组被加入了 Administrators），直接成员列表
-    里看不到本人。这里用反向查询（用户 → 本机组，含间接）补上这一层，
-    把组名解析成 SID 后与 `S-1-5-32-544` 比对。
+    环境变量可以被任意设置（``USERNAME=no-such-user`` 或 ``USERNAME=其他标准用户``），
+    用它去查本机组会把「我是谁」这个问题交给调用环境。这里改为
+    ``GetTokenInformation(TokenUser)`` 的 SID → ``LookupAccountSidW``，得到的是
+    **内核认定的账户身份**，与进程环境无关。
 
-    任一环节失败返回 ``None``（调用方 fail closed）。
+    域账户同样适用：解析结果形如 ``CONTOSO\\alice``，可直接传给
+    ``NetUserGetLocalGroups``；若域不可达导致查询失败，调用方按「不可判定」处理。
     """
+    sid = probe.current_user_sid()
+    ok, domain, name, use = _account_name_for_sid(sid)
+    if not ok or not name or use not in (_SID_TYPE_USER,):
+        return False, f"cannot resolve current token SID {sid}"
+    if domain:
+        return True, f"{domain}\\{name}"
+    return True, name
+
+
+def _net_user_get_local_groups(account: str) -> tuple[int, list[str]]:
+    """``NetUserGetLocalGroups(LG_INCLUDE_INDIRECT)``：返回 ``(rc, 本机组名列表)``。"""
     import ctypes
     import ctypes.wintypes as wt
 
     netapi32 = ctypes.WinDLL("netapi32", use_last_error=True)
-    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
 
     class _LocalGroupInfo(ctypes.Structure):
         _fields_ = [("name", wt.LPWSTR)]
@@ -898,30 +1031,13 @@ def _local_groups_of_current_user() -> list[str] | None:
     ]
     netapi32.NetUserGetLocalGroups.restype = ctypes.c_long
     netapi32.NetApiBufferFree.argtypes = [ctypes.c_void_p]
-    advapi32.LookupAccountNameW.argtypes = [
-        wt.LPCWSTR,
-        wt.LPCWSTR,
-        ctypes.c_void_p,
-        ctypes.POINTER(wt.DWORD),
-        wt.LPWSTR,
-        ctypes.POINTER(wt.DWORD),
-        ctypes.POINTER(wt.DWORD),
-    ]
-    advapi32.LookupAccountNameW.restype = wt.BOOL
 
-    user = os.environ.get("USERNAME", "")
-    if not user:
-        size = wt.DWORD(256)
-        buf = ctypes.create_unicode_buffer(256)
-        if not advapi32.GetUserNameW(buf, ctypes.byref(size)):
-            return None
-        user = buf.value
     buf_ptr = ctypes.POINTER(ctypes.c_byte)()
     read = wt.DWORD(0)
     total = wt.DWORD(0)
     rc = netapi32.NetUserGetLocalGroups(
         None,
-        user,
+        account,
         0,
         0x0001,  # LG_INCLUDE_INDIRECT
         ctypes.byref(buf_ptr),
@@ -930,33 +1046,51 @@ def _local_groups_of_current_user() -> list[str] | None:
         ctypes.byref(total),
     )
     if rc != 0:
-        return None
-    from halcon_mcp.security.acl import sid_to_string
-
-    sids: list[str] = []
+        return int(rc), []
     try:
         entries = ctypes.cast(buf_ptr, ctypes.POINTER(_LocalGroupInfo))
-        for index in range(read.value):
-            name = entries[index].name
-            sid_buffer = ctypes.create_string_buffer(68)
-            sid_size = wt.DWORD(68)
-            domain = ctypes.create_unicode_buffer(256)
-            domain_size = wt.DWORD(256)
-            use = wt.DWORD(0)
-            ok = advapi32.LookupAccountNameW(
-                None,
-                name,
-                sid_buffer,
-                ctypes.byref(sid_size),
-                domain,
-                ctypes.byref(domain_size),
-                ctypes.byref(use),
-            )
-            if not ok:
-                return None  # 组名解析不出 SID → 无法排除间接管理员
-            sids.append(sid_to_string(ctypes.cast(sid_buffer, ctypes.c_void_p)))
+        return 0, [entries[index].name for index in range(read.value)]
     finally:
         netapi32.NetApiBufferFree(buf_ptr)
+
+
+def _local_groups_of_current_user() -> list[str] | None:
+    """用 ``NetUserGetLocalGroups(LG_INCLUDE_INDIRECT)`` 取当前用户的本机组 SID。
+
+    ``NetLocalGroupGetMembers(Administrators 组名)`` 只返回**直接**成员。若用户是
+    「本机组的成员组」的成员（例如域组被加入了 Administrators），直接成员列表
+    里看不到本人。这里用反向查询（用户 → 本机组，含间接）补上这一层，
+    把组名解析成 SID 后与 `S-1-5-32-544` 比对。
+
+    身份来源是**令牌 SID**（见 :func:`_current_user_account_name`），不是
+    ``USERNAME`` 环境变量；因此把 ``USERNAME`` 改成别的标准用户也不会让管理员
+    被洗白。
+
+    任一环节失败返回 ``None``（调用方 fail closed → 显式 UNVERIFIED）。
+    """
+    resolved, user = _current_user_account_name()
+    if not resolved:
+        return None
+
+    rc, names = _net_user_get_local_groups(user)
+    if rc != 0 and "\\" in user:
+        # 某些环境（本地账户名带计算机前缀 / 域不可达）只接受裸账户名。
+        # 裸名是**有歧义**的（同名本地账户 ≠ 域账户），因此回退前必须先证明
+        # 「裸名解析回同一个 SID」；否则宁可不判定。
+        bare = user.split("\\", 1)[1]
+        resolved_bare, bare_sid = _sid_for_account_name(bare)
+        if not resolved_bare or bare_sid.upper() != probe.current_user_sid().upper():
+            return None
+        rc, names = _net_user_get_local_groups(bare)
+    if rc != 0:
+        return None
+
+    sids: list[str] = []
+    for name in names:
+        ok, sid = _sid_for_account_name(name)
+        if not ok or not sid:
+            return None  # 组名解析不出 SID → 无法排除间接管理员
+        sids.append(sid)
     return sids
 
 
@@ -1196,15 +1330,36 @@ def _access_check(path: Path, access: int, *, directory: bool) -> AccessAttempt:
             ctypes.byref(info),
             ctypes.sizeof(info),
         )
-        if ok and (
-            info.FileAttributes & _FILE_ATTRIBUTE_REPARSE_POINT or info.ReparseTag
-        ):
-            return AccessAttempt(
-                False, None, f"拒绝采信: 目标是重解析点（tag={info.ReparseTag:#x}，拒绝跟随）"
-            )
+        verdict = _tag_query_verdict(bool(ok), int(info.FileAttributes), int(info.ReparseTag))
+        if verdict is not None:
+            return verdict
     finally:
         kernel32.CloseHandle(handle)
     return AccessAttempt(True, None, "access granted")
+
+
+def _tag_query_verdict(
+    ok: bool, file_attributes: int, reparse_tag: int
+) -> AccessAttempt | None:
+    """把 ``FileAttributeTagInfo`` 的查询结果翻译成结论；``None`` 表示「确认是普通对象」。
+
+    抽成纯函数是为了让「查询失败」「是重解析点」两条分支都能被单测直接覆盖
+    （真实 Win32 调用不可注入失败）。语义（第十轮 P3-B）：
+
+    - ``ok=False``（连属性都读不到）→ **不可判定**，无错误码 → ``undetermined``
+      → 下游映射为 ``NOT_RUN``，绝不 ``PASS``，也不再被误报成「隔离失效 FAIL」。
+    - 命中重解析点 → 拒绝采信（不跟随 target）。
+    - 其余 → ``None``，由调用方按「访问成功」继续。
+    """
+    if not ok:
+        return AccessAttempt(
+            False, None, "不可判定: 无法读取文件属性（GetFileInformationByHandleEx 失败）"
+        )
+    if file_attributes & _FILE_ATTRIBUTE_REPARSE_POINT or reparse_tag:
+        return AccessAttempt(
+            False, None, f"拒绝采信: 目标是重解析点（tag={reparse_tag:#x}，拒绝跟随）"
+        )
+    return None
 
 
 def _is_reparse(path: Path) -> bool:

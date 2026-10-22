@@ -45,8 +45,10 @@ Windows 给管理员账户发放两个令牌：**过滤令牌**（低权限，�
 1. `TokenElevationType`：`Default(1)`＝非拆分、`Full(2)`＝提权、`Limited(3)`＝过滤；
 2. 令牌 `TokenGroups` 中 `BUILTIN\Administrators` 的形态：
    `enabled`（提权/非拆分管理员令牌）、`deny-only`（UAC 过滤令牌）、`absent`；
-3. `NetLocalGroupGetMembers("Administrators")`（直接成员）+
-   `NetUserGetLocalGroups(LG_INCLUDE_INDIRECT)`（含**间接组**，覆盖域组嵌套）
+3. `NetLocalGroupGetMembers(<本地化组名>)`（直接成员；组名由
+   `LookupAccountSidW(S-1-5-32-544)` 解析得到，**不硬编码** `Administrators`）+
+   `NetUserGetLocalGroups(LG_INCLUDE_INDIRECT)`（含**间接组**，覆盖域组嵌套；
+   账户名由令牌 SID 解析，**不读 `USERNAME` 环境变量**）
 
 由此得到四种明确分类，其余一律 `unknown` 并 fail closed：
 
@@ -332,6 +334,9 @@ A 回到自己的会话，把 B 的副本（`--export` 产物或人工转写的�
 | marker 防硬链接 | marker 的 `st_nlink` 必须为 1（防「校验的和写入的不是同一份」） |
 | 转写可追溯 | 本机结果标 `machine-local-session`；`--peer-result` 一律标 `operator-transcribed` 并在 notes 中披露 |
 | 管理员账户不可作证 | 账号级三事实判定（`TokenElevationType` + `TokenGroups` + 本机组直接/间接成员）；`unknown` 即 fail closed；`--allow-admin-account` 的沙箱永久非证据 |
+| 本地化安全 | Administrators 组名由 `LookupAccountSidW(S-1-5-32-544)` 解析（德/法/中文系统均可用）；解析失败即不可判定，不回退英文名 |
+| 环境变量不可信 | 账户身份来自令牌 SID（`TokenUser` → `LookupAccountSidW`），`USERNAME` 被污染不改变判定 |
+| 矛盾身份 fail closed | `is_standard_user` 自身拒绝 `elevated=True` / `token_in_administrators=True` 等自相矛盾输入 |
 | 绕过特权不可作证 | 令牌含 `SeRestore`/`SeTakeOwnership`/`SeBackup`/`SeSecurity` 时 `is_standard_user=False`（可伪造所有者或绕过 DACL） |
 | 目录名不是身份 | 对端目录必须「真实所有者 == 声称 SID」且 SID 解析为真实用户；否则 FAIL 且零 I/O |
 | 重解析点零 I/O | 对端目录/`logs/`/日志文件任一为重解析点 → 不做任何读/写，只报 NOT-RUN |
@@ -349,6 +354,9 @@ A 回到自己的会话，把 B 的副本（`--export` 产物或人工转写的�
 | 当前账户是管理员（含"未提权"） | `prepare` **拒绝**（退出码 3） | 账号级判定（`class=uac-filtered-admin` 等）；演练需显式 `--allow-admin-account`，且永不 VERIFIED |
 | 真实标准用户（非拆分令牌、无链接令牌） | 正常放行 | **第十轮修复**：不再因「无链接令牌」判为非标准用户（§10.1） |
 | 身份查询失败 / 两事实冲突 | `prepare` 拒绝，`as-user` FAIL | `class=unknown` 一律 fail closed，不假定为标准用户 |
+| 域登录、`NetUserGetLocalGroups` 返回 2221（本机无同名账户） | **UNVERIFIED**（`class=unknown`） | 域不可达时显式不可判定；不会因为「查不到组」就假定非管理员 |
+| `USERNAME` 被改成别的账户 | **无影响** | 身份来自令牌 SID；实测 4 种污染取值结论不变 |
+| 非英文 Windows（德/法/中文） | 正常工作 | 组名由 well-known SID 解析得到；实测本机 `("管理员")` 返回 2220 而解析名可用 |
 | 用 `--admin-owned` 沙箱做 G0 判定 | **UNVERIFIED**（硬性） | 该形态只证明 ACL 布局；G0 证据必须来自两个真实标准用户各自的会话 |
 | B 无法访问 `D:\Halcon MCP` | **UNVERIFIED** | 由用户决定是否授权；工具不会放宽项目 ACL |
 | B 用管理员账户登录跑 `as-user` | **FAILED** | `identity_is_standard_user` 失败；管理员不是"普通用户"证据 |
@@ -389,7 +397,7 @@ A 回到自己的会话，把 B 的副本（`--export` 产物或人工转写的�
 ```bash
 cd "D:/Halcon MCP"
 
-# 自动安全单测（106 项，全部在项目内，只验证当前用户与路径/标记/判定负例）
+# 自动安全单测（129 项，全部在项目内，只验证当前用户与路径/标记/判定负例）
 .venv/Scripts/python.exe -m pytest tests/test_g0_cross_user.py -q
 
 # 单账户演练（当前账户若是管理员，必须显式允许；结果必定不是 verified）
@@ -563,3 +571,80 @@ bash scripts/check.sh
 4. 默认模式「所有者保留 `WRITE_DAC`」的架构限制依旧存在；本工具只保证判定不依赖
    可被所有者改写的字段。
 5. 对端结果仍是操作者转写的 attested 证据；A 侧真实跨用户拒绝是唯一的独立强证据。
+
+---
+
+## 11. 第十一轮加固（2026-10-22）：本地化 / 域账户 / 属性自洽性
+
+触发来源：`tmp/m0-g0-cross-user-review-round10.md`（第十轮独立复验，`outcome=succeeded`）。
+该轮**判定 PASS、无阻断**，只提出 4 项非阻断硬化建议；本节只处理这 4 项，
+不新增功能、不改判定口径。
+
+### 11.1 新-10-B（P2）：不再硬编码英文组名 `Administrators`
+
+| 项 | 旧实现 | 现在 |
+| --- | --- | --- |
+| 本机组枚举 | 直接 `NetLocalGroupGetMembers("Administrators")` | 先 `LookupAccountSidW(S-1-5-32-544)` 取**本机本地化组名**（德 `Administratoren` / 法 `Administrateurs` / 中 `管理员`），再查询 |
+| 组名解析失败 | — | 返回 `None`（**不可判定**），**绝不回退英文名**重试 |
+| SID_NAME_USE 校验 | 无 | 必须是 `SidTypeAlias(4)` 或 `SidTypeWellKnownGroup(5)`，否则 `None` |
+
+本机（中文系统）实测：`NetLocalGroupGetMembers("Administrators") → rc=0`，
+`("管理员") → rc=2220`，故旧实现在**组名被本地化**的系统上会失败。
+真实路径仍可取到 2 名成员（`…-500`、`…-1001`），因为解析出的是 `BUILTIN\Administrators`。
+
+### 11.2 新-10-C（P2）：账户名来自**令牌 SID**，不再读 `USERNAME`
+
+| 项 | 旧实现 | 现在 |
+| --- | --- | --- |
+| 身份来源 | `os.environ["USERNAME"]`（空才回退 `GetUserNameW`） | `GetTokenInformation(TokenUser)` 的 SID → `LookupAccountSidW` 得到 `DOMAIN\user` |
+| 环境变量污染 | 改 `USERNAME` 会改变被查询的账户 | 完全无效（与进程环境无关） |
+| 域账户 | `NetUserGetLocalGroups` 用裸名 → 本机 SAM 无同名账户 → 2221 → `None` | 先用 `DOMAIN\user`；失败时才回退裸名，**且必须**证明裸名解析回**同一 SID** |
+| 无法判定 | `None` | `None`（→ `class=unknown` → 显式 UNVERIFIED），**绝不**假定为非管理员 |
+
+实测：`USERNAME` 设为 `no-such-user-xyz` / `DefaultAccount` / `Guest` / 空，
+`identity_info()` 的 `admin_membership` 与 `is_standard_user` 均**不变**
+（本机仍为 `uac-filtered-admin`、非标准用户）。
+
+### 11.3 新-10-A（P3）：`is_standard_user` 对矛盾输入 fail closed
+
+属性现在**自身**先拒绝三类自相矛盾组合，再看向量字段：
+
+```python
+if self.bypass_privileges: return False
+if self.elevated or self.token_in_administrators: return False
+if self.account_in_administrators is True: return False
+if self.admin_membership != "absent": return False
+if self.elevation_type is None: return False
+return self.elevation_type == TOKEN_ELEVATION_DEFAULT
+```
+
+这样即使将来 `identity_info()` 被改动、或有人构造 test-double 传入
+「`elevated=True` + `admin_membership=absent`」，属性也不会返回 True。
+
+### 11.4 新-10-D（P3）：标签查询失败 = 不可判定（不是「访问成功」）
+
+`_access_check` 在 `GetFileInformationByHandleEx` 失败时返回
+`AccessAttempt(False, None, "不可判定: …")`（→ `undetermined` → `NOT_RUN`），
+不再落到 `ok=True`（旧行为会被下游映射为「隔离失效 FAIL」）。
+该翻译被抽成纯函数 `_tag_query_verdict(ok, attributes, tag)`，两条分支都可单测。
+**任何未知 `winerror` 都不会被当成权限拒绝 PASS**：只有数字 5 才是拒绝。
+
+### 11.5 本机实测（2026-10-22）
+
+| # | 场景 | 结果 |
+| --- | --- | --- |
+| 1 | `_local_administrators()`（真实 API） | 2 名成员；组名来自 `LookupAccountSidW(S-1-5-32-544)` |
+| 2 | `_current_user_account_name()` | `LAPTOP-OSP6QTKR\asus`（来自令牌 SID） |
+| 3 | `USERNAME` 污染（4 种取值） | `admin_membership` / `is_standard_user` 均不变 |
+| 4 | `identity_info()` | `class=uac-filtered-admin`、`is_standard_user=False`（正确） |
+| 5 | `pytest tests/test_g0_cross_user.py -q` | **129 passed**（106 → 129） |
+| 6 | `pytest -q`（全量） | **220 passed** |
+| 7 | `bash scripts/check.sh` | **ALL CHECKS PASSED**（pytest 212 / gate-self-test 8 / acl-probe 12 / mcp-sdk / cli） |
+
+### 11.6 仍未验证（不掩饰）
+
+1. **真实双标准用户测试仍未运行** → **G0 = UNVERIFIED，M0 未放行，M1 不得启动。**
+2. 本地化组名与域账户分支由**模拟**覆盖（本机为中文系统、非域环境，且不创建账户）；
+   真机验证需要在对应语言/域环境中由真实各类账户各跑一次。
+3. 若域控制器不可达导致 `NetUserGetLocalGroups` 失败，工具会显式判 `unknown`
+   → `UNVERIFIED`（不假绿，但也拿不到证据）；这是可接受的保守行为。

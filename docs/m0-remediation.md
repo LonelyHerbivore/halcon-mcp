@@ -948,3 +948,65 @@ B 正在写 marker/sentinel，于是出现 `assert marker.is_file()` / `assert s
 本轮未创建账户、未用 `runas`、未提权、未改真实系统 ACL、未触碰
 `F:\Halcon24\...`、C 盘或项目外路径、未启用后台任务、未推送远端。
 **真实双标准用户测试仍未运行 → G0 = UNVERIFIED，M0 未放行，M1 不得启动。**
+
+---
+
+## 13. 第十一轮加固（2026-10-22）：本地化 / 域账户 / 属性自洽性
+
+- 基线：`46515f7`（第十轮）。触发来源：`tmp/m0-g0-cross-user-review-round10.md`
+  （独立复验，`outcome=succeeded`，**PASS、无阻断**）。
+- 范围：只处理该报告 §2 的 4 项非阻断建议（2×P2 可达性、2×P3 硬化），
+  不新增功能、不改判定口径。
+
+### 13.1 缺陷与修复对照
+
+| # | 审查项 | 风险 | 修复 |
+| --- | --- | --- | --- |
+| 1 | 新-10-B / **P2** | `NetLocalGroupGetMembers` 硬编码英文 `"Administrators"`；德/法/中文本地化系统上该名不存在 → 组枚举失败 → `admin_membership=unknown` → 标准用户永久 fail closed（不会假绿，但工具不可达） | 先 `LookupAccountSidW(S-1-5-32-544)` 取**本机本地化组名**再查询；要求 `SID_NAME_USE ∈ {SidTypeAlias(4), SidTypeWellKnownGroup(5)}`；解析/查询失败返回 `None`（不可判定），**绝不回退英文名**。组名与查询拆为 `_account_name_for_sid` / `_net_local_group_members` 两个可注入函数 |
+| 2 | 新-10-C / **P2** | `_local_groups_of_current_user` 优先用 `USERNAME` 环境变量，且假定本机 SAM 用户名；域登录标准用户会得到 2221 → `None` → 永久 fail closed | 账户名改由**令牌 SID** 解析（`TokenUser` → `LookupAccountSidW`，见 `_current_user_account_name`）；`DOMAIN\user` 失败时才回退裸名，**且必须先证明裸名解析回同一 SID**；任一环节失败返回 `None` → `class=unknown` → 显式 UNVERIFIED |
+| 3 | 新-10-A / **P3** | `is_standard_user` 只看 `admin_membership`/`elevation_type`，不校验 `elevated`/`token_in_administrators`；构造矛盾输入会返回 True（真实 API 下不可达） | 属性自身 fail closed：`bypass_privileges` / `elevated` / `token_in_administrators` / `account_in_administrators is True` 任一成立即 False |
+| 4 | 新-10-D / **P3** | `_access_check` 在 `GetFileInformationByHandleEx` 失败时落到 `ok=True`，被下游映射为「隔离失效 FAIL」，语义应为「不可判定」 | 抽出纯函数 `_tag_query_verdict(ok, attributes, tag)`：查询失败 → `AccessAttempt(False, None, "不可判定: …")` → `undetermined` → `NOT_RUN`；仍保证**只有 winerror==5 才是拒绝 PASS** |
+
+### 13.2 新增回归（23 项，129 − 106）
+
+| 类别 | 用例 |
+| --- | --- |
+| 属性自洽（P3-A） | `test_identity_property_fails_closed_on_contradictory_input`（4 组矛盾输入）、`test_identity_property_accepts_only_fully_consistent_standard_shape` |
+| 本地化组名（P2-A） | `test_local_administrators_uses_localized_group_name_from_sid`、`test_local_administrators_never_falls_back_to_english_name`、`test_local_administrators_returns_none_when_group_name_unresolvable`、`test_local_administrators_rejects_non_alias_sid_name_use` |
+| 环境变量污染（P2-B） | `test_current_user_account_name_ignores_poisoned_username_env`、`test_local_groups_ignores_poisoned_username_env`、`test_identity_info_cannot_be_downgraded_by_username_env`（4 种污染取值） |
+| 域账户 / 间接组 | `test_local_groups_is_none_when_token_identity_unresolvable`、`test_local_groups_none_when_group_name_has_no_sid`、`test_local_groups_none_when_group_query_fails`、`test_local_groups_bare_name_fallback_requires_same_sid`、`test_local_groups_uses_administrators_sid_from_localized_name`、`test_domain_user_with_unreachable_groups_is_fail_closed` |
+| 标签查询语义（P3-B） | `test_access_check_reports_undetermined_when_tag_query_fails`、`test_tag_query_verdict_semantics`（4 组参数） |
+
+既有跨账户防伪 / junction / zero-write 回归**全部保留并通过**
+（伪造 SID 目录、真实 SID 目录命名攻击、junction 零 I/O、随机名不写盘、
+deny ACE 真实拒绝、TOCTOU 复核、manifest 空真、admin-owned 硬性非证据）。
+
+### 13.3 本机实测（2026-10-22，`asus`，中文系统、非域）
+
+| # | 场景 | 结果 |
+| --- | --- | --- |
+| 1 | `NetLocalGroupGetMembers("Administrators")` / `("管理员")` | `rc=0` / `rc=2220` → 证明硬编码英文名在本地化系统上不可靠 |
+| 2 | `_local_administrators()`（修复后真实路径） | 2 名成员（`…-500`、`…-1001`），组名来自 SID 解析 |
+| 3 | `_current_user_account_name()` | `LAPTOP-OSP6QTKR\asus`（令牌 SID） |
+| 4 | `USERNAME` 设为 `no-such-user-xyz` / `DefaultAccount` / `Guest` / 空 | `admin_membership` 与 `is_standard_user` 全部不变 |
+| 5 | `identity_info()` | `class=uac-filtered-admin`、`is_standard_user=False` |
+| 6 | `pytest tests/test_g0_cross_user.py -q` | **129 passed**（106 → 129） |
+| 7 | `pytest -q`（全量） | **220 passed** |
+| 8 | `bash scripts/check.sh` | **ALL CHECKS PASSED**（deps / ruff / mypy / gate-self-test 8 / pytest 212 / acl-probe 12 / mcp-sdk / cli） |
+
+### 13.4 受影响文件
+
+| 文件 | 说明 |
+| --- | --- |
+| `src/halcon_mcp/security/cross_user.py` | 本地化组名解析、令牌 SID 账户名、裸名回退 SID 校验、`is_standard_user` 自洽性、`_tag_query_verdict` |
+| `tests/test_g0_cross_user.py` | 106 → 129 项；新增本地化/域账户/环境变量污染/属性自洽/标签查询回归 |
+| `docs/g0-cross-user-verification.md` | §1.1 判定来源、§5/§6 表格、新增 §11 |
+| `docs/m0-remediation.md` | 本节（§13），保留 §1–§12 |
+| `docs/m0-report.md` | §13 增量状态，保留 §1–§12 |
+
+未改动：`probe.py`、`scripts/g0_cross_user.py`、`pyproject.toml`、`uv.lock`、
+`scripts/check.sh`、`scripts/env.sh`。
+
+本轮未创建账户、未用 `runas`、未提权、未改真实系统 ACL、未触碰
+`F:\Halcon24\...`、C 盘或项目外路径、未启用后台任务、未推送远端。
+**真实双标准用户测试仍未运行 → G0 = UNVERIFIED，M0 未放行，M1 不得启动。**

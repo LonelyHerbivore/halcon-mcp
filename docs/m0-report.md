@@ -543,3 +543,58 @@ M0 未放行，M1 不得启动**。默认模式「所有者保留 `WRITE_DAC`」
 M0 未放行，M1 不得启动**。默认模式「所有者保留 `WRITE_DAC`」的架构限制依旧存在。
 本轮未创建账户、未用 `runas`、未提权、未改系统 ACL、未触碰项目外目录、
 `F:\Halcon24\...` 或 C 盘；未启用后台任务；未推送远端。
+
+---
+
+## 13. 阶段状态补充（2026-10-22，第十一轮）：Windows 兼容性与判定可靠性加固
+
+本节只**追加**状态，不改写 §1–§12 的任何历史结论与证据。
+
+### 13.1 触发事件
+
+第十轮独立复验（`tmp/m0-g0-cross-user-review-round10.md`）对 `46515f7` 给出
+**PASS（`outcome=succeeded`）**，无阻断项；只提出 4 项非阻断建议：
+
+- **P2 可达性**：`NetLocalGroupGetMembers` 硬编码英文 `"Administrators"`
+  （本地化 Windows 上组名不同 → 组枚举失败 → 标准用户永久 fail closed）；
+- **P2 可达性**：`_local_groups_of_current_user` 用 `USERNAME` 环境变量 +
+  本机 SAM 反查（域登录标准用户 → 2221 → 永久 fail closed）；
+- **P3 硬化**：`is_standard_user` 不校验 `elevated`/`token_in_administrators`；
+- **P3 语义**：`_access_check` 在标签查询失败时返回 `ok=True`（应为不可判定）。
+
+### 13.2 本轮整改
+
+| 关键改动 | 效果 |
+| --- | --- |
+| Administrators 组名由 `LookupAccountSidW(S-1-5-32-544)` 解析 | 德/法/中文等本地化 Windows 可用；解析失败即不可判定，**不回退英文名** |
+| 账户身份来自令牌 SID（`TokenUser` → `LookupAccountSidW`） | `USERNAME` 被污染不改变判定；域账户用 `DOMAIN\user` 查询，裸名回退需先证明同一 SID |
+| `is_standard_user` 自校验 `elevated`/`token_in_administrators`/`account_in_administrators` | 矛盾输入 fail closed，不依赖「上游一定自洽」 |
+| `_tag_query_verdict` 把标签查询失败映射为「不可判定」 | 不再是 `ok=True`；语义与「缺证据 → NOT_RUN」一致，且仍只有 winerror 5 才是拒绝 |
+
+### 13.3 本机实测（单账户，中文系统、非域）
+
+| # | 场景 | 结果 |
+| --- | --- | --- |
+| 1 | 组名本地化对照 | `("Administrators") rc=0` vs `("管理员") rc=2220`（中文系统） |
+| 2 | 修复后 `_local_administrators()` | 2 名成员，组名来自 SID 解析 |
+| 3 | `USERNAME` 污染 4 种取值 | `admin_membership`/`is_standard_user` 不变 |
+| 4 | `pytest tests/test_g0_cross_user.py -q` | **129 passed**（106 → 129） |
+| 5 | `pytest -q`（全量） | **220 passed** |
+| 6 | `bash scripts/check.sh` | **ALL CHECKS PASSED**（deps / ruff / mypy / gate-self-test 8 / pytest 212 / acl-probe 12 / mcp-sdk / cli） |
+
+### 13.4 G0 判定：**不变，仍为 UNVERIFIED**
+
+| G0 条件 | 状态 |
+| --- | --- |
+| 普通用户可读取公共库 | 已验证（单账户） |
+| 无法修改程序/库 | 已验证（单账户，且仅限「未主动改 DACL」的 IO 层面） |
+| 无法越权访问其他用户运行目录 | **UNVERIFIED**（工具已可达且 fail-closed，仍需两个真实标准用户各自会话的证据） |
+| 单根目录 ACL 模型可行性 | 最小可行（单账户） |
+
+本地化组名与域账户分支由**模拟**覆盖（本机为中文系统、非域、且不创建账户）；
+真机验证需在对应语言/域环境中由真实账户各跑一次。若域控制器不可达导致组查询
+失败，工具显式判 `unknown` → `UNVERIFIED`（保守，不假绿）。
+
+真实双普通用户测试**仍未运行**（无第二账户、无授权）→ **G0 = UNVERIFIED，
+M0 未放行，M1 不得启动**。本轮未创建账户、未用 `runas`、未提权、未改系统 ACL、
+未触碰项目外目录、`F:\Halcon24\...` 或 C 盘；未启用后台任务；未推送远端。

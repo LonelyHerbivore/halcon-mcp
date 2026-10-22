@@ -1133,6 +1133,298 @@ def test_identity_classification_matrix(
     assert info.is_standard_user is standard
 
 
+@pytest.mark.parametrize(
+    ("elevated", "token_admin", "account_admin"),
+    [
+        # P3-A：属性自身必须拒绝自相矛盾的输入，即使 admin_membership 声称 absent。
+        (True, False, False),
+        (False, True, False),
+        (False, False, True),
+        (True, True, True),
+    ],
+)
+def test_identity_property_fails_closed_on_contradictory_input(
+    elevated: bool, token_admin: bool, account_admin: bool
+) -> None:
+    """``is_standard_user`` 必须自校验 ``elevated``/``token_in_administrators``。
+
+    第十轮复验 P3-A：旧实现只看 ``admin_membership``/``elevation_type``，
+    构造 `elevated=True + membership=absent + elevation_type=1` 会返回 True。
+    真实 API 下不可达，但属性不能依赖「上游一定自洽」。
+    """
+    info = cross_user.IdentityInfo(
+        elevated=elevated,
+        token_in_administrators=token_admin,
+        account_in_administrators=account_admin,
+        account_probe="contradiction",
+        elevation_type=cross_user.TOKEN_ELEVATION_DEFAULT,
+        admin_membership="absent",
+    )
+    assert info.is_standard_user is False
+
+
+def test_identity_property_accepts_only_fully_consistent_standard_shape() -> None:
+    """自洽的标准用户形状仍然必须是 True（防止过度收紧）。"""
+    info = cross_user.IdentityInfo(
+        elevated=False,
+        token_in_administrators=False,
+        account_in_administrators=False,
+        account_probe="consistent",
+        elevation_type=cross_user.TOKEN_ELEVATION_DEFAULT,
+        admin_membership="absent",
+        user_sid="S-1-5-21-0-0-0-1001",
+    )
+    assert info.is_standard_user is True
+    assert info.classification == cross_user.IDENTITY_STANDARD_USER
+
+
+# ---------------------------------------------------------------------------
+# 第十一轮：本地化 / 域账户 / 环境变量污染（只模拟，不建真实账号）
+# ---------------------------------------------------------------------------
+
+
+def test_local_administrators_uses_localized_group_name_from_sid(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """P2-A：必须用 SID 解析出的**本地化**组名，而不是硬编码 "Administrators"。
+
+    模拟德文系统（本机实际为中文，`NetLocalGroupGetMembers("管理员")` 返回 2220），
+    断言传给 `NetLocalGroupGetMembers` 的组名来自 `LookupAccountSidW(S-1-5-32-544)`。
+    """
+    looked_up: list[str] = []
+    queried: list[str] = []
+
+    def fake_name_for_sid(sid: str) -> tuple[bool, str, str, int]:
+        looked_up.append(sid)
+        if sid.upper() == cross_user._ADMINS_SID.upper():
+            return True, "BUILTIN", "Administratoren", cross_user._SID_TYPE_ALIAS
+        return False, "", "", -1
+
+    def fake_members(group: str) -> tuple[int, list[str]]:
+        queried.append(group)
+        if group == "Administrators":
+            return 2220, []  # 英文名在本地化系统上不存在
+        return 0, ["S-1-5-21-0-0-0-500"]
+
+    monkeypatch.setattr(cross_user, "_account_name_for_sid", fake_name_for_sid)
+    monkeypatch.setattr(cross_user, "_net_local_group_members", fake_members)
+
+    assert cross_user._local_administrators() == ["S-1-5-21-0-0-0-500"]
+    assert looked_up == [cross_user._ADMINS_SID]
+    assert queried == ["Administratoren"], "必须使用本地化组名，而不是英文硬编码"
+
+
+def test_local_administrators_never_falls_back_to_english_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """本地化名查询失败时**不得**回退英文名重试（那会信任一个查错的组）。"""
+    queried: list[str] = []
+
+    monkeypatch.setattr(
+        cross_user,
+        "_account_name_for_sid",
+        lambda _sid: (True, "BUILTIN", "Administratoren", cross_user._SID_TYPE_ALIAS),
+    )
+
+    def fake_members(group: str) -> tuple[int, list[str]]:
+        queried.append(group)
+        return 2220, []
+
+    monkeypatch.setattr(cross_user, "_net_local_group_members", fake_members)
+    assert cross_user._local_administrators() is None
+    assert queried == ["Administratoren"]
+
+
+def test_local_administrators_returns_none_when_group_name_unresolvable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """解析不出本地化组名 → None（不可判定），绝不回退硬编码英文名。"""
+    monkeypatch.setattr(
+        cross_user, "_account_name_for_sid", lambda _sid: (False, "", "", -1)
+    )
+    assert cross_user._local_administrators() is None
+
+
+def test_local_administrators_rejects_non_alias_sid_name_use(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """SID 解析成非组类型（如 SidTypeUser）时也判不可判定。"""
+    monkeypatch.setattr(
+        cross_user,
+        "_account_name_for_sid",
+        lambda _sid: (True, "BUILTIN", "Administrators", cross_user._SID_TYPE_USER),
+    )
+    assert cross_user._local_administrators() is None
+
+
+def test_current_user_account_name_ignores_poisoned_username_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """P2-B：账户名必须来自令牌 SID，`USERNAME` 被污染也不能改变结果。"""
+    real_sid = probe.current_user_sid()
+    monkeypatch.setenv("USERNAME", "no-such-user-xyz")
+    resolved, account = cross_user._current_user_account_name()
+    assert resolved is True
+    assert real_sid  # 令牌 SID 仍是权威来源
+    assert "no-such-user-xyz" not in account
+    assert account.split("\\")[-1]
+
+
+def test_local_groups_ignores_poisoned_username_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """即使用 `USERNAME` 指向另一个标准用户，管理员身份也不能被洗白。"""
+    monkeypatch.setenv("USERNAME", "DefaultAccount")
+    groups = cross_user._local_groups_of_current_user()
+    # 真实 API：应返回当前管理员账户的组；无论如何都必须包含 Administrators SID。
+    assert groups is not None
+    assert cross_user._ADMINS_SID.upper() in {g.upper() for g in groups}
+
+
+def test_identity_info_cannot_be_downgraded_by_username_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """端到端：把 `USERNAME` 指向别的账户也不能让本机管理员被判成标准用户。
+
+    本机账户实际属于 Administrators（UAC 过滤）。旧实现用 `USERNAME` 去反查本机组，
+    若把环境变量改成不存在的账户，查询失败 → `None` → fail closed（不会假绿）；
+    现在改为令牌 SID → 账户名，身份结论完全不受环境变量影响。
+    """
+    real = cross_user.identity_info()
+    for poisoned in ("no-such-user-xyz", "DefaultAccount", "Guest", ""):
+        monkeypatch.setenv("USERNAME", poisoned)
+        info = cross_user.identity_info()
+        assert info.admin_membership == real.admin_membership, poisoned
+        assert info.is_standard_user == real.is_standard_user, poisoned
+    # 本机是 UAC 过滤的管理员：绝不能被环境变量洗白成标准用户。
+    assert real.is_standard_user is False
+    assert real.classification == cross_user.IDENTITY_UAC_FILTERED_ADMIN
+
+
+def test_local_groups_is_none_when_token_identity_unresolvable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """令牌 SID 解析不出账户名 → None（域不可达等）→ fail closed。"""
+    monkeypatch.setattr(
+        cross_user, "_current_user_account_name", lambda: (False, "unresolvable")
+    )
+    assert cross_user._local_groups_of_current_user() is None
+
+
+def test_local_groups_none_when_group_name_has_no_sid(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """本机组名解析不出 SID → None（无法排除间接管理员）。"""
+    monkeypatch.setattr(
+        cross_user, "_current_user_account_name", lambda: (True, "DOMAIN\\alice")
+    )
+    monkeypatch.setattr(
+        cross_user, "_net_user_get_local_groups", lambda _name: (0, ["MysteryGroup"])
+    )
+    monkeypatch.setattr(cross_user, "_sid_for_account_name", lambda _n: (False, ""))
+    assert cross_user._local_groups_of_current_user() is None
+
+
+def test_local_groups_none_when_group_query_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    """域账户查询失败（例如域不可达 2221）→ None，绝不假定为非管理员。"""
+    monkeypatch.setattr(
+        cross_user, "_current_user_account_name", lambda: (True, "CONTOSO\\alice")
+    )
+    monkeypatch.setattr(cross_user, "_net_user_get_local_groups", lambda _n: (2221, []))
+    monkeypatch.setattr(cross_user, "_sid_for_account_name", lambda _n: (False, ""))
+    assert cross_user._local_groups_of_current_user() is None
+
+
+def test_local_groups_bare_name_fallback_requires_same_sid(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """裸名回退只在「解析回同一 SID」时允许（防同名本地账户混淆）。"""
+    real_sid = probe.current_user_sid()
+    calls: list[str] = []
+
+    def fake_query(account: str) -> tuple[int, list[str]]:
+        calls.append(account)
+        if "\\" in account:
+            return 2221, []  # DOMAIN\user 形式在本机不可解析
+        return 0, ["Administrators"]
+
+    monkeypatch.setattr(
+        cross_user, "_current_user_account_name", lambda: (True, "CONTOSO\\alice")
+    )
+    monkeypatch.setattr(cross_user, "_net_user_get_local_groups", fake_query)
+    # 裸名解析到**不同** SID → 必须拒绝，不能采信那条组的查询结果。
+    monkeypatch.setattr(
+        cross_user, "_sid_for_account_name", lambda _n: (True, "S-1-5-21-9-9-9-9999")
+    )
+    assert cross_user._local_groups_of_current_user() is None
+    assert calls == ["CONTOSO\\alice"], "SID 不符时不得发起裸名查询"
+
+    # 解析到**同一** SID → 允许回退，并正确返回组 SID。
+    calls.clear()
+    monkeypatch.setattr(cross_user, "_sid_for_account_name", lambda _n: (True, real_sid))
+    groups = cross_user._local_groups_of_current_user()
+    assert calls == ["CONTOSO\\alice", "alice"]
+    assert groups is not None
+
+
+def test_local_groups_uses_administrators_sid_from_localized_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """本机组名是本地化形式时，仍能映射回 S-1-5-32-544（不依赖英文名）。"""
+    monkeypatch.setattr(
+        cross_user, "_current_user_account_name", lambda: (True, "CONTOSO\\alice")
+    )
+    monkeypatch.setattr(
+        cross_user, "_net_user_get_local_groups", lambda _n: (0, ["Administratoren"])
+    )
+    monkeypatch.setattr(
+        cross_user,
+        "_sid_for_account_name",
+        lambda name: (True, cross_user._ADMINS_SID) if name == "Administratoren" else (False, ""),
+    )
+    assert cross_user._local_groups_of_current_user() == [cross_user._ADMINS_SID]
+
+
+def test_access_check_reports_undetermined_when_tag_query_fails() -> None:
+    """P3-B：`GetFileInformationByHandleEx` 失败 → 不可判定，而不是 ok=True。
+
+    旧实现会落到 `AccessAttempt(True, ...)`，被下游映射成「隔离失效 FAIL」。
+    正确语义是「没有证据」→ `undetermined` → `NOT_RUN`。
+    """
+    attempt = cross_user._tag_query_verdict(False, 0, 0)
+    assert attempt is not None
+    assert attempt.ok is False
+    assert attempt.winerror is None
+    assert attempt.undetermined
+    assert "不可判定" in attempt.detail
+    assert cross_user._peer_attempt_status(attempt) is Status.NOT_RUN
+    assert cross_user._peer_attempt_status(attempt) is not Status.PASS
+
+
+@pytest.mark.parametrize(
+    ("ok", "attributes", "tag", "expected"),
+    [
+        # 查询成功且是普通对象 → None（调用方继续按「访问成功」处理）。
+        (True, 0x10, 0, None),
+        # 查询成功但是重解析点（属性位或 tag 任一命中）。
+        (True, 0x410, 0, "重解析点"),
+        (True, 0x10, 0xA0000003, "重解析点"),
+        # 查询失败 → 不可判定（不是「访问成功」）。
+        (False, 0, 0, "不可判定"),
+    ],
+)
+def test_tag_query_verdict_semantics(
+    ok: bool, attributes: int, tag: int, expected: str | None
+) -> None:
+    attempt = cross_user._tag_query_verdict(ok, attributes, tag)
+    if expected is None:
+        assert attempt is None
+        return
+    assert attempt is not None
+    assert expected in attempt.detail
+    assert attempt.ok is False
+
+
 def test_standard_user_token_without_linked_token_is_accepted(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1205,6 +1497,23 @@ def test_unknown_group_query_is_fail_closed(monkeypatch: pytest.MonkeyPatch) -> 
     admin, reason = cross_user._account_in_administrators()
     assert admin is None
     assert "unknown" in reason
+
+
+def test_domain_user_with_unreachable_groups_is_fail_closed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """域用户的本机组查询失败（域不可达 / SAM 无同名账户）→ 不可判定，显式 UNVERIFIED。
+
+    不会因为「查不到组」就假定他不是管理员（那样会把域管理员洗成标准用户）。
+    """
+    monkeypatch.setattr(cross_user, "_local_administrators", lambda: ["S-1-5-21-0-0-0-500"])
+    monkeypatch.setattr(cross_user, "_admin_group_in_token", lambda: "absent")
+    monkeypatch.setattr(cross_user, "_local_groups_of_current_user", lambda: None)
+    monkeypatch.setattr(probe, "current_user_sid", lambda: "S-1-5-21-7-7-7-1001")
+    admin, reason = cross_user._account_in_administrators()
+    assert admin is None
+    assert "unknown" in reason
+    assert "user_groups=unavailable" in reason
 
 
 def test_indirect_admin_group_membership_is_detected(
