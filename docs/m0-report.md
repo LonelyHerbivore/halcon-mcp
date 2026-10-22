@@ -425,3 +425,66 @@ ACL 模型本身未发现需要推翻单根目录方案的反证，因此**不�
 
 本轮未创建账户、未用 `runas`、未提权、未改真实系统 ACL、未触碰项目外目录或
 `F:\Halcon24\...`。**不宣称 G0 通过，不进入 M1。**
+
+---
+
+## 11. 阶段状态补充（2026-10-22，第九轮）：单账户假绿与 junction 写穿已封堵，判定仍 UNVERIFIED
+
+本节只**追加**状态，不改写 §1–§10 的任何历史结论与证据。
+
+### 11.1 触发事件
+
+第八轮独立复验（`tmp/m0-g0-cross-user-review-round8.md`）对第七轮交付给出
+**FAIL**：上一轮 11 项缺陷全部确认修复，但发现两条**新**阻断项——
+
+- **P1 新-1**：对端目录被识别为 junction/undetermined 后**仍继续读/写**，
+  实测沿 junction 把 `g0-intrusion.txt` 写穿到目标目录；
+- **P0 新-2**：`users/` 下自建「虚构 SID 名 + deny ACE」目录 + 伪造 peer JSON，
+  单账户即可让 `evaluate` 输出 **VERIFIED + 退出码 0**；且 manifest 的
+  `non_evidential_reason` 可被沙箱所有者改写（静态哈希不防篡改）。
+
+### 11.2 本轮整改（只改验证工具，不扩产品范围）
+
+| 关键改动 | 效果 |
+| --- | --- |
+| `_peer_dir_state` 增加 **实际所有者 == 声称 SID** 与 `LookupAccountSid` 真实用户校验 | 「目录名不是身份」；伪造目录判 FAIL 且**零 I/O** |
+| 非 `present` 状态一律跳过 I/O；写探针改随机名 + `O_EXCL` | junction 目标不再被写，既有文件不再被打开 |
+| 探测前后状态复核（TOCTOU） | 期间目录被替换 → 整体 FAIL |
+| `evaluate` 新增实时 `evaluate_identity_is_standard_user` | 不再依赖 manifest 的非证据字段 |
+| 新增 `manifest_integrity` + `manifest_creator_matches_owner` + `sandbox_creator_not_administrator` | 用 OS 事实（`NetLocalGroupGetMembers`）核验，而不是可改写文本 |
+| `sandbox_evidence_eligible` 改为实时身份 + 实时所有者组成 + digest 联合判定 | 所有者清空字段并重算摘要也无法变绿 |
+| 对端结果新增 `peer_sid_is_real_account` | 虚构 SID 直接 FAIL |
+| `_create_private_dir` 绑死「名字 == 所有者 == 当前会话 SID」，并加 `Users:(RC)` | 单账户不能自造对端目录名；对端仍能核实真实所有者 |
+| `IdentityInfo` 增加绕过特权检测（`SeRestore`/`SeTakeOwnership`/`SeBackup`/`SeSecurity`） | 能伪造所有者的会话不被当作标准用户 |
+
+### 11.3 本机实测（单账户，`asus`，账号属于 Administrators）
+
+| # | 场景 | 结果 |
+| --- | --- | --- |
+| 1 | 自建 `users/<虚构 SID>` + deny ACE + 伪造 16+2 项 peer JSON | `evaluate` → **FAILED**（`peer_sid_is_real_account` + 两条跨用户项 FAIL），退出码 1 |
+| 2 | 对端目录 = junction（目标放 `victim.txt` 哨兵） | 状态 `undetermined`，**目标目录文件列表前后一致**，哨兵内容未变 |
+| 3 | 所有者清空 `non_evidential_reason` 并重算 `manifest_sha256` | `manifest_integrity` PASS（自洽），`sandbox_evidence_eligible` 仍 **NOT-RUN**，非 VERIFIED |
+| 4 | 假装标准用户走完 prepare/as-user/evaluate + 伪造 peer | **FAILED**（不是 UNVERIFIED，更不是 VERIFIED） |
+| 5 | `icacls /setowner *S-1-5-32-545`（非提权） | **1307** 拒绝 → 普通用户无法伪造他人所有者 |
+| 6 | `pytest tests/test_g0_cross_user.py -q` | **89 passed**（76 → 89） |
+| 7 | `pytest -q`（全量） | **180 passed** |
+| 8 | `bash scripts/check.sh` | **ALL CHECKS PASSED**（deps / ruff / mypy / gate-self-test 8 / pytest 172 / acl-probe 12 / mcp-sdk / cli） |
+
+### 11.4 G0 判定：**不变，仍为 UNVERIFIED**
+
+第八轮的复验口径（pytest 通过也不代表 G0 通过）在本轮被遵守：整改只让「假绿」
+不可能发生，**没有**产生任何新的跨账户证据。
+
+| G0 条件 | 状态 |
+| --- | --- |
+| 普通用户可读取公共库 | 已验证（单账户） |
+| 无法修改程序/库 | 已验证（单账户，且仅限「未主动改 DACL」的 IO 层面） |
+| 无法越权访问其他用户运行目录 | **UNVERIFIED**（工具已 fail-closed，仍需两个真实标准用户各自会话的证据） |
+| 单根目录 ACL 模型可行性 | 最小可行（单账户） |
+
+真实双普通用户测试**仍未运行**（无第二账户、无授权）→ **G0 = UNVERIFIED，
+M0 未放行，M1 不得启动**。默认模式「所有者保留 `WRITE_DAC`」的架构限制依旧存在，
+本轮只保证判定**不依赖**可被所有者改写的字段。
+
+本轮未创建账户、未用 `runas`、未提权、未改真实系统 ACL、未触碰项目外目录、
+`F:\Halcon24\...` 或 C 盘；未启用后台任务；未推送远端。

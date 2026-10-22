@@ -534,8 +534,15 @@ def test_as_user_rejects_bad_role(prepared: Path) -> None:
         run_as_user(prepared, role="C")
 
 
-def test_as_user_detail_never_leaks_peer_content(prepared: Path) -> None:
-    """对端目录存在但不可读时，detail 只回报错误类型，不含文件内容。"""
+def test_as_user_detail_never_leaks_peer_content(
+    prepared: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """目录状态被判为可信（present）时读取会**成功**：detail 只回报结果类型，不含内容。
+
+    本机只有一个账户，无法制造「他人拥有且名字匹配真实 SID」的目录；因此这里
+    monkeypatch ``_peer_dir_state`` 直接给出 ``present``，以便驱动真实读取分支，
+    验证「读取成功 ⇒ 跨用户检查 FAIL」与「detail 不回显内容」。
+    """
     peer_sid = "S-1-5-21-0-0-0-9999"
     peer_dir = prepared / "users" / peer_sid
     peer_dir.mkdir()
@@ -543,8 +550,7 @@ def test_as_user_detail_never_leaks_peer_content(prepared: Path) -> None:
     secret = "TOP-SECRET-CONTENT-MUST-NOT-APPEAR"
     log = peer_dir / "logs" / cross_user.LOG_NAME
     log.write_text(secret, encoding="utf-8")
-    # 该目录是本用户创建的（真实隔离需要第二个账户），因此读取会**成功**，
-    # 恰好验证「读取成功 ⇒ 跨用户检查 FAIL」以及 detail 不回显内容。
+    monkeypatch.setattr(cross_user, "_peer_dir_state", lambda *_a: ("present", "test-double"))
     checks = cross_user._peer_access_checks(prepared, peer_sid)
     rendered = json.dumps([c.__dict__ for c in checks], ensure_ascii=False)
     assert secret not in rendered
@@ -593,14 +599,337 @@ def test_peer_access_absent_dir_is_not_run(prepared: Path) -> None:
     assert all("不存在" in c.detail for c in checks)
 
 
-def test_peer_access_missing_log_is_not_permission_evidence(prepared: Path) -> None:
-    """对端目录存在但日志文件缺失 → 不是权限拒绝证据（P1 追加-2）。"""
+def test_peer_access_missing_log_is_not_permission_evidence(
+    prepared: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """对端目录存在但日志文件缺失 → 不是权限拒绝证据（P1 追加-2）。
+
+    目录身份校验用 test-double 置为 ``present``（本机无法造出他人拥有的真实
+    SID 目录），以驱动「缺文件」这条真实分支。
+    """
     peer_sid = "S-1-5-21-111-222-333-4444"
     (prepared / "users" / peer_sid).mkdir()
+    monkeypatch.setattr(cross_user, "_peer_dir_state", lambda *_a: ("present", "test-double"))
     checks = {c.name: c for c in cross_user._peer_access_checks(prepared, peer_sid)}
     read_check = checks[f"private_dir_other_read_denied[{peer_sid[-6:]}]"]
     assert read_check.status is Status.NOT_RUN
     assert "不是权限证据" in read_check.detail
+
+
+# ---- 第八轮审查回归：新-1（junction 写穿）/ 新-2（单账户伪造 VERIFIED） ----
+
+
+def _junction(link: Path, target: Path) -> bool:
+    proc = subprocess.run(
+        ["cmd", "/c", "mklink", "/J", str(link), str(target)],
+        capture_output=True,
+        check=False,
+    )
+    return proc.returncode == 0 and os.path.lexists(link)
+
+
+def test_peer_access_never_touches_junction_target(
+    prepared: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """新-1：对端目录是 junction 时**绝不做任何 I/O**，目标目录哨兵保持不变。
+
+    第八轮实测旧实现绕过状态检查直接写 ``g0-intrusion.txt``，把内容写穿到了
+    junction 目标。这里用哨兵文件断言「目标目录未新增任何文件」，并断言两条检查
+    都不是 PASS（不能靠 NOT_RUN 掩盖写盘）。
+    """
+    target = tmp_path / "junction-target"
+    target.mkdir()
+    sentinel = target / "victim.txt"
+    sentinel.write_text("untouched", encoding="utf-8")
+    peer_sid = "S-1-5-21-111-222-333-4444"
+    link = prepared / "users" / peer_sid
+    if not _junction(link, target):
+        pytest.skip("本机无法创建 junction")
+
+    before = sorted(p.name for p in target.iterdir())
+    # 任何 I/O 都必须经过这两个入口；把它们换成记录器即可证明「没碰过该路径」。
+    touched: list[str] = []
+
+    def _record(value: object) -> None:
+        touched.append(str(value))
+
+    real_read = cross_user._try_read_bytes
+    real_write = cross_user._try_create_exclusive
+    monkeypatch.setattr(
+        cross_user, "_try_read_bytes", lambda p: (_record(p), real_read(p))[1]
+    )
+    monkeypatch.setattr(
+        cross_user, "_try_create_exclusive", lambda p, *a, **k: (_record(p), real_write(p, *a, **k))[1]
+    )
+    checks = cross_user._peer_access_checks(prepared, peer_sid)
+
+    assert sorted(p.name for p in target.iterdir()) == before, "junction 目标被写入"
+    assert touched == [], f"对端目录状态非 present 时不应发生任何 I/O: {touched}"
+    assert {c.status for c in checks} == {Status.NOT_RUN}
+    assert all("重解析点" in c.detail for c in checks)
+    assert sentinel.read_text(encoding="utf-8") == "untouched"
+
+
+def test_peer_dir_state_rejects_fake_sid_directory(prepared: Path) -> None:
+    """新-2：``users/<虚构 SID>``（本用户自己创建）必须被判为 owners-mismatch。
+
+    「目录名写着别人的 SID」什么也不能证明；所有者仍是当前用户 → 拒绝采信（FAIL），
+    且**不发生任何读/写**（否则单账户就能自造「跨用户被拒」证据）。
+    """
+    fake = FAKE_PEER_SID
+    peer_dir = prepared / "users" / fake
+    peer_dir.mkdir()
+    (peer_dir / "logs").mkdir()
+    (peer_dir / "logs" / cross_user.LOG_NAME).write_text("forged", encoding="utf-8")
+
+    state, detail = cross_user._peer_dir_state(peer_dir, fake)
+    assert state == "owner-mismatch"
+    assert "目录名不构成身份" in detail
+
+    checks = cross_user._peer_access_checks(prepared, fake)
+    assert {c.status for c in checks} == {Status.FAIL}
+    assert not any(p.name.startswith(cross_user.PROBE_WRITE_PREFIX) for p in peer_dir.iterdir())
+
+
+def test_peer_dir_state_uses_os_owner_not_directory_name(prepared: Path) -> None:
+    """所有者校验用的是 OS 事实（``file_owner_sid``），不是目录名。"""
+    own = probe.current_user_sid()
+    peer_dir = prepared / "users" / own  # 名字是自己的 SID、所有者也是自己
+    peer_dir.mkdir()
+    state, detail = cross_user._peer_dir_state(peer_dir, own)
+    assert state == "present", detail
+
+    # 换成「别人的 SID」→ 同一个目录立刻变成不可采信。
+    other = _other_real_user_sid() or FAKE_PEER_SID
+    state2, _ = cross_user._peer_dir_state(peer_dir, other)
+    assert state2 == "owner-mismatch"
+
+
+def test_peer_dir_state_rejects_unresolvable_sid(
+    prepared: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SID 无法在本机解析为用户账户 → 不可采信（即使所有者凑巧匹配）。"""
+    fake = FAKE_PEER_SID
+    peer_dir = prepared / "users" / fake
+    peer_dir.mkdir()
+    monkeypatch.setattr(probe, "file_owner_sid", lambda _p: fake)
+    state, detail = cross_user._peer_dir_state(peer_dir, fake)
+    assert state == "not-a-real-account", detail
+
+
+def test_run_as_user_refuses_private_dir_named_for_another_sid(
+    prepared: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """新-2 建议 4：私有目录的**实际所有者**必须 == 当前会话 SID，否则拒绝写入结果。
+
+    本机无法真的把目录所有者改成别人（需要管理员/SeRestore），因此用 test-double
+    让 ``probe.create_private_dir`` 返回一个「名字是自己的 SID、所有者是别人」的
+    目录，验证库层会把结果写入之前就 fail closed。
+    """
+    own = probe.current_user_sid()
+    other = _other_real_user_sid() or FAKE_PEER_SID
+    private = prepared / "users" / own
+    private.mkdir(exist_ok=True)
+    monkeypatch.setattr(probe, "create_private_dir", lambda *_a, **_k: private)
+    monkeypatch.setattr(probe, "file_owner_sid", lambda _p: other)
+    with pytest.raises(ProbePathError, match="owned by"):
+        cross_user._create_private_dir(prepared / "users", own)
+
+
+def test_probe_write_uses_random_exclusive_name(
+    prepared: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """写探针用随机名 + O_EXCL：不会打开/追加既有文件（防文件重解析点写穿）。"""
+    peer_sid = "S-1-5-21-111-222-333-4444"
+    peer_dir = prepared / "users" / peer_sid
+    peer_dir.mkdir()
+    pre_existing = peer_dir / "g0-intrusion.txt"
+    pre_existing.write_text("keep", encoding="utf-8")
+    monkeypatch.setattr(cross_user, "_peer_dir_state", lambda *_a: ("present", "test-double"))
+    cross_user._peer_access_checks(prepared, peer_sid)
+    # 旧实现固定写 g0-intrusion.txt；现在绝不会碰它。
+    assert pre_existing.read_text(encoding="utf-8") == "keep"
+
+
+def test_peer_read_refuses_reparse_log_file(
+    prepared: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """日志本身是重解析点时不做 I/O（只报 NOT_RUN，不跟随）。"""
+    peer_sid = "S-1-5-21-111-222-333-4444"
+    peer_dir = prepared / "users" / peer_sid
+    (peer_dir / "logs").mkdir(parents=True)
+    outside = tmp_path / "outside.log"
+    outside.write_text("secret", encoding="utf-8")
+    log = peer_dir / "logs" / cross_user.LOG_NAME
+    proc = subprocess.run(
+        ["cmd", "/c", "mklink", str(log), str(outside)], capture_output=True, check=False
+    )
+    if proc.returncode != 0:
+        pytest.skip("本机无法创建符号链接")
+    monkeypatch.setattr(cross_user, "_peer_dir_state", lambda *_a: ("present", "test-double"))
+    checks = {c.name: c for c in cross_user._peer_access_checks(prepared, peer_sid)}
+    read_check = checks[f"private_dir_other_read_denied[{peer_sid[-6:]}]"]
+    assert read_check.status is Status.NOT_RUN
+    assert "重解析点" in read_check.detail
+
+
+def test_manifest_digest_detects_owner_rewrite(prepared: Path) -> None:
+    """新-2：所有者改写 manifest 的 non_evidential_reason 后摘要不自洽 → 不可采信。
+
+    同时断言：即使攻击者把摘要**重算一致**（所有者确实能做到），
+    ``evaluate`` 仍不会因此变成 VERIFIED（静态哈希不是认证）。
+    """
+    manifest_path = prepared / cross_user.MANIFEST_NAME
+    data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert data["manifest_sha256"] == cross_user._manifest_digest(data)
+
+    # prepare 后共享区是 Users:RX；所有者保留 WRITE_DAC，可恢复写权限后改写
+    # （这正是「所有者能篡改 manifest」的架构限制，必须在测试里如实复现）。
+    _make_writable(prepared)
+    data["non_evidential_reason"] = ""
+    manifest_path.write_text(json.dumps(data), encoding="utf-8")
+    _, digest_ok = cross_user._load_manifest(prepared)
+    assert digest_ok is False
+
+    # 重算摘要后「自洽」——但沙箱本身仍是非证据沙箱，且没有真实对端证据。
+    data["manifest_sha256"] = cross_user._manifest_digest(data)
+    manifest_path.write_text(json.dumps(data), encoding="utf-8")
+    _, digest_ok_after = cross_user._load_manifest(prepared)
+    assert digest_ok_after is True
+    _write_own_result(prepared)
+    report = evaluate_sandbox(prepared, peer_result=None)
+    assert report.verdict is not Verdict.VERIFIED
+    names = _names(report)
+    assert names["sandbox_creator_not_administrator"].status is not Status.PASS
+    assert names["evaluate_identity_is_standard_user"].status is Status.NOT_RUN
+    # 关键：即使 manifest 字段已被「清洗」且摘要自洽，资格判定仍必须是 NOT_RUN。
+    assert names["sandbox_evidence_eligible"].status is Status.NOT_RUN
+
+
+def test_evaluate_identity_uses_live_probe_not_manifest(
+    prepared: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """新-2：``evaluate`` 必须**实时**探测身份，不能只信 manifest 字段。
+
+    本机账户实际是管理员账号：即使把 manifest 的 non_evidential_reason 清空并
+    重算摘要，``evaluate_identity_is_standard_user`` 仍必须 NOT_RUN。
+    """
+    manifest_path = prepared / cross_user.MANIFEST_NAME
+    data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    _make_writable(prepared)  # 所有者恢复写权限后改写（架构限制，如实复现）
+    data["non_evidential_reason"] = ""
+    data["manifest_sha256"] = cross_user._manifest_digest(data)
+    manifest_path.write_text(json.dumps(data), encoding="utf-8")
+    _write_own_result(prepared)
+    report = evaluate_sandbox(prepared, peer_result=None)
+    names = _names(report)
+    assert names["evaluate_identity_is_standard_user"].status is Status.NOT_RUN
+    assert report.verdict is not Verdict.VERIFIED
+
+
+def test_evaluate_never_verified_for_single_account_forgery(
+    prepared: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """新-2 端到端：单账户伪造 peer 目录 + deny ACE + 伪造 JSON **不得** VERIFIED。
+
+    复现第八轮 §2.2 的三步手法（全部在项目 tmp/ 内）：
+    ① ``users/<虚构 SID>`` + deny ACE；② 伪造 peer JSON；③ 直接 evaluate。
+    断言退出码语义对应的 ``report.verdict is not VERIFIED``，且伪造目录被判 FAIL。
+    """
+    fake = FAKE_PEER_SID
+    peer_dir = prepared / "users" / fake
+    peer_dir.mkdir()
+    (peer_dir / "logs").mkdir()
+    (peer_dir / "logs" / cross_user.LOG_NAME).write_text("forged", encoding="utf-8")
+    subprocess.run(
+        ["icacls", str(peer_dir), "/deny", f"*{probe.current_user_sid()}:(OI)(CI)(F)"],
+        capture_output=True,
+        check=False,
+    )
+    try:
+        _write_own_result(prepared)
+        peer = _write_peer_result(prepared, tmp_path, sid=fake)
+        report = evaluate_sandbox(prepared, peer_result=peer)
+    finally:
+        subprocess.run(
+            ["icacls", str(peer_dir), "/remove:d", f"*{probe.current_user_sid()}"],
+            capture_output=True,
+            check=False,
+        )
+    assert report.verdict is not Verdict.VERIFIED
+    names = _names(report)
+    assert names["peer_sid_is_real_account"].status is Status.FAIL
+    assert names[f"cross_user_private_write_denied[{fake[-6:]}]"].status is Status.FAIL
+
+
+def test_single_standard_user_session_cannot_forge_verified(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """新-2 的最强形式：**假装本机是标准用户**（只替换身份探测），仍然不能 VERIFIED。
+
+    第八轮实测的攻击链是「真实标准用户 + 伪造 peer 目录 + 伪造 peer JSON」。
+    本机只有管理员账户，因此用 test-double 把身份探测变成标准用户，其余全部走
+    真实代码路径（真实 ACL、真实 owner 查询、真实 LookupAccountSid）。
+    """
+    monkeypatch.setattr(
+        cross_user, "identity_info", lambda: _fake_identity(elevated=False, account_admin=False)
+    )
+    root, report = prepare_sandbox(_sandbox_path())
+    try:
+        assert report.verdict is Verdict.UNVERIFIED
+        own_report, _ = run_as_user(root, role="A")
+        assert own_report.verdict is not Verdict.VERIFIED
+
+        fake = FAKE_PEER_SID
+        peer_dir = root / "users" / fake
+        peer_dir.mkdir()
+        (peer_dir / "logs").mkdir()
+        (peer_dir / "logs" / cross_user.LOG_NAME).write_text("forged", encoding="utf-8")
+        subprocess.run(
+            ["icacls", str(peer_dir), "/deny", f"*{probe.current_user_sid()}:(OI)(CI)(F)"],
+            capture_output=True,
+            check=False,
+        )
+        try:
+            peer = _write_peer_result(root, tmp_path, sid=fake)
+            evaluated = evaluate_sandbox(root, peer_result=peer)
+        finally:
+            subprocess.run(
+                ["icacls", str(peer_dir), "/remove:d", f"*{probe.current_user_sid()}"],
+                capture_output=True,
+                check=False,
+            )
+        names = _names(evaluated)
+        assert evaluated.verdict is Verdict.FAILED, evaluated.verdict
+        assert names["peer_sid_is_real_account"].status is Status.FAIL
+        assert names[f"cross_user_private_write_denied[{fake[-6:]}]"].status is Status.FAIL
+    finally:
+        if os.path.lexists(root):
+            cleanup_sandbox(root, force=True)
+
+
+def test_identity_info_fails_closed_with_bypass_privileges(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """持有 SeRestore/SeTakeOwnership 等特权的会话不能算标准用户（可伪造所有者）。"""
+    monkeypatch.setattr(cross_user, "_risky_privileges", lambda: ["SeRestorePrivilege"])
+    monkeypatch.setattr(cross_user, "_token_in_administrators", lambda: False)
+    monkeypatch.setattr(cross_user, "_account_in_administrators", lambda: (False, "test"))
+    monkeypatch.setattr(probe, "is_elevated", lambda: False)
+    info = cross_user.identity_info()
+    assert info.is_standard_user is False
+    assert "bypass_privileges=SeRestorePrivilege" in info.detail()
+
+
+def test_uac_admin_account_cannot_prepare_evidence_sandbox(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """UAC 未提权的管理员组账户 ≠ 真正普通用户：prepare 必须拒绝。"""
+    monkeypatch.setattr(
+        cross_user, "identity_info", lambda: _fake_identity(elevated=False, account_admin=True)
+    )
+    with pytest.raises(ProbePathError, match="standard user account"):
+        prepare_sandbox(_sandbox_path())
 
 
 @pytest.mark.parametrize(
@@ -640,7 +969,29 @@ def test_winerror_falls_back_to_errno() -> None:
 # ---------------------------------------------------------------------------
 
 
-PEER_SID = "S-1-5-21-111-222-333-4444"
+FAKE_PEER_SID = "S-1-5-21-111-222-333-4444"
+
+
+def _other_real_user_sid() -> str | None:
+    """本机**真实存在**、且不等于当前账户的用户 SID（用于结构测试的对端身份）。
+
+    第八轮之后 ``evaluate`` 要求对端 SID 能在本机解析为 ``SidTypeUser``，
+    因此结构类用例不能再用虚构 SID 冒充「正常对端」。找不到就 skip。
+    """
+    own = probe.current_user_sid().upper()
+    for sid in cross_user._local_administrators() or []:
+        if sid.upper() != own and cross_user.lookup_account_sid(sid)[0]:
+            return sid
+    return None
+
+
+PEER_SID = _other_real_user_sid() or FAKE_PEER_SID
+
+
+def _require_real_peer_sid() -> str:
+    if PEER_SID == FAKE_PEER_SID:
+        pytest.skip("本机找不到第二个真实用户 SID，无法构造「正常对端」结构用例")
+    return PEER_SID
 
 
 def _names(report) -> dict[str, Check]:

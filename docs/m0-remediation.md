@@ -802,3 +802,79 @@ B 正在写 marker/sentinel，于是出现 `assert marker.is_file()` / `assert s
 未创建账户、未使用 `runas`、未提权、未修改任何真实系统 ACL、未触碰
 `F:\Halcon24\...`、C 盘目录或项目外路径、未启用后台任务、未做远端推送。
 **G0 双账户跨用户仍为 UNVERIFIED**，本轮不自评 M0 通过，不进入 M1。
+
+---
+
+## 11. 第九轮整改（2026-10-22）：单账户假绿与重解析点写穿（审查第八轮）
+
+- 基线：`4843183`（第七轮）。触发来源：`tmp/m0-g0-cross-user-review-round8.md`
+  （独立复验，`outcome=failed`），阻断项为 **P1 新-1**（junction 写穿）与
+  **P0 新-2**（单账户伪造 `VERIFIED`）。上一轮 11 项缺陷在第八轮被确认全部修复。
+- 定性：仍是**验证工具自身**的判定缺陷，不涉及产品代码；范围限于
+  `cross_user.py` / `tests/test_g0_cross_user.py` / 相关文档。
+
+### 11.1 缺陷与修复对照
+
+| # | 审查项 | 缺陷 | 修复 |
+| --- | --- | --- | --- |
+| 1 | 新-1 / P1 | `_peer_access_checks` 只在 `state == "absent"` 时跳过；`undetermined`（含已识别的 junction）仍执行读/写，实测写穿到 junction 目标 | `_PEER_BLOCKED_STATES` 覆盖全部非 `present` 状态，**一律零 I/O**；写探针改 `PROBE_WRITE_PREFIX` + `uuid4` + `O_EXCL`（`_try_create_exclusive`），绝不打开既有文件；`logs/` 与日志文件本身先做重解析点检查；探测前后复核状态，期间变化判 `toctou:*` FAIL |
+| 2 | 新-2 根因-1 / P0 | 第七轮改用直访后，丢失了第六轮的「目录所有者 == 目录名 SID」校验 | `_peer_dir_state(peer_dir, peer_sid)` 增加 `probe.file_owner_sid` 校验 → `owner-mismatch`；再加 `lookup_account_sid`（`LookupAccountSidW` + `SidTypeUser`）→ `not-a-real-account`。两者都是 **FAIL 且零 I/O** |
+| 3 | 新-2 根因-2 / P0 | `evaluate` 不重新校验本会话身份；`sandbox_evidence_eligible` 只读 manifest 字段，而该字段无保护 | 新增 `evaluate_identity_is_standard_user`（每次实时 `identity_info()`）；`sandbox_evidence_eligible` 改为「实时身份 + 实时所有者组成员 + digest 自洽」联合判定；新增 `_local_administrators()`（`NetLocalGroupGetMembers`）与 `sandbox_creator_not_administrator` |
+| 4 | 新-2 建议-3 / P0 | manifest 无摘要，所有者可改写 `non_evidential_reason` 而不被发现 | `_build_manifest` 写入 `manifest_sha256`（`_manifest_digest`，排除自身）；`_load_manifest` 返回 `(data, digest_ok)`；新增 `manifest_integrity` 与 `manifest_creator_matches_owner`。**文档明确：摘要只是自洽性，不是认证** |
+| 5 | 新-2 建议-4 / P0 | `prepare` 可写任意 SID 名目录；私有目录无「名字 == 当前 SID」校验 | `_create_private_dir`：在写结果前绑死「名字 == 实际所有者 == 当前会话 SID」，并在改 ACL 前先核验所有者；`users/<SID>` 增加 `Users:(RC)`（只读安全描述符）让对端能核实所有者 |
+| 6 | 新-2 建议-5 / P1 | 对端 SID 无真实性校验 | `_peer_payload_checks` 新增 `peer_sid_is_real_account` |
+| 7 | 补充 / P1 | 会话持有 `SeRestore`/`SeTakeOwnership`/`SeBackup`/`SeSecurity` 时可伪造所有者或绕过 DACL，但仍被当标准用户 | `IdentityInfo.bypass_privileges` + `_risky_privileges()`（读 `TokenPrivileges`）；非空即 `is_standard_user=False` |
+
+> **信任边界（明确写进代码与文档）**：`result_sha256` / `manifest_sha256`
+> 都不能抵抗「拥有写权限的人」——沙箱所有者保留 `WRITE_DAC`，可以改内容再重算。
+> 因此本工具的所有判定都**不依赖**可被所有者改写的字段。
+
+### 11.2 本机实测（2026-10-22，单账户）
+
+| # | 场景 | 结果 |
+| --- | --- | --- |
+| 1 | 自建 `users/<虚构 SID>` + deny ACE + 伪造 16+2 项 peer JSON | `evaluate → FAILED`，`peer_sid_is_real_account` FAIL、两条 `cross_user_private_*` FAIL，退出码 1 |
+| 2 | 对端目录 = junction（目标含 `victim.txt` 哨兵） | 状态 `undetermined`；目标文件列表前后一致、内容未变；零 I/O |
+| 3 | 所有者清空 `non_evidential_reason` 并重算摘要 | `manifest_integrity` PASS；`sandbox_evidence_eligible` 仍 **NOT-RUN**；非 VERIFIED |
+| 4 | 假装标准用户（替换 `identity_info`）跑完整链路 + 伪造 peer | **FAILED** |
+| 5 | `icacls /setowner *S-1-5-32-545`（未提权） | **1307** 拒绝 |
+| 6 | `LookupAccountSidW` 虚构 SID / `BUILTIN\Users` | 1332 失败 / `SID_NAME_USE=4`（非用户） |
+| 7 | `pytest tests/test_g0_cross_user.py -q` | **89 passed**（76 → 89） |
+| 8 | `pytest -q`（全量） | **180 passed** |
+| 9 | `bash scripts/check.sh` | **ALL CHECKS PASSED**（deps / ruff / mypy / gate-self-test 8 / pytest 172 / acl-probe 12 / mcp-sdk / cli） |
+
+### 11.3 新增回归（13 项）
+
+`test_peer_access_never_touches_junction_target`、
+`test_peer_dir_state_rejects_fake_sid_directory`、
+`test_peer_dir_state_uses_os_owner_not_directory_name`、
+`test_peer_dir_state_rejects_unresolvable_sid`、
+`test_run_as_user_refuses_private_dir_named_for_another_sid`、
+`test_probe_write_uses_random_exclusive_name`、
+`test_peer_read_refuses_reparse_log_file`、
+`test_manifest_digest_detects_owner_rewrite`、
+`test_evaluate_identity_uses_live_probe_not_manifest`、
+`test_evaluate_never_verified_for_single_account_forgery`、
+`test_single_standard_user_session_cannot_forge_verified`、
+`test_identity_info_fails_closed_with_bypass_privileges`、
+`test_uac_admin_account_cannot_prepare_evidence_sandbox`。
+
+另有两项既有用例因判定收紧而调整（用 test-double 驱动原分支）：
+`test_as_user_detail_never_leaks_peer_content`、
+`test_peer_access_missing_log_is_not_permission_evidence`。
+
+### 11.4 受影响文件
+
+| 文件 | 说明 |
+| --- | --- |
+| `src/halcon_mcp/security/cross_user.py` | 对端目录身份核验、零 I/O 门禁、独占写探针、manifest 摘要、实时身份/所有者检查、绕过特权检测、私有目录身份绑定 |
+| `tests/test_g0_cross_user.py` | 76 → 89 项；新增第八轮两条漏洞的专项回归 |
+| `docs/g0-cross-user-verification.md` | 新增 §9（整改与实测）、检查项与安全约束表更新 |
+| `docs/m0-remediation.md` | 本节（§11），保留 §1–§10 |
+| `docs/m0-report.md` | §11 增量状态，保留 §1–§10 |
+
+未改动：`probe.py`（ACL 模型与探针安全逻辑）、`scripts/g0_cross_user.py`、
+`pyproject.toml`、`uv.lock`、`scripts/check.sh`、`scripts/env.sh`。
+
+**G0 仍为 UNVERIFIED**（无真实第二标准账户）；本轮未创建账户、未用 `runas`、
+未提权、未改系统 ACL、未触碰项目外目录、未推送远端。不进入 M1。

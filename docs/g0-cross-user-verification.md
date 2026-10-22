@@ -4,6 +4,9 @@
 - 工具：`scripts/g0_cross_user.py`（实现：`src/halcon_mcp/security/cross_user.py`）
 - 当前状态：**UNVERIFIED**。本仓库尚未在两个真实标准账户下执行过该流程；
   任何「模拟」「单账户」「仅解析 DACL」的结果都**不能**把 G0 判为通过。
+- 第九轮（2026-10-22）：针对第八轮独立审查的两条新阻断项（P1 新-1 junction
+  写穿、P0 新-2 单账户伪造 `VERIFIED`）做了 fail-closed 整改，见 §9。
+  整改后**仍然是 UNVERIFIED**——因为真实第二个标准账户的证据依旧不存在。
 
 > 本工具是**开发期验收辅助**，不随安装包发布，不属于产品 v1 功能。
 
@@ -89,7 +92,7 @@ ACL 复用 M0 探针的两个函数（`probe._grant_users_read_only`、
 | --- | --- |
 | 沙箱根 / app / runtime / config / data | SYSTEM、Administrators 完全控制；**Users 只读执行（RX）** |
 | users 根 | Users 仅 `(WD,AD,X)`（可创建子目录、不可继承）；CREATOR OWNER `(OI)(CI)F` |
-| users\\<SID> | 仅该 SID 完全控制（由 `probe.create_private_dir` 设置） |
+| users\\<SID> | 仅该 SID 完全控制（由 `cross_user._create_private_dir` 设置）；**另加 `Users:(RC)`**，只授予「读取安全描述符」，供对端核实「真实所有者 == 声称的 SID」，不含任何内容读写 |
 
 > **`users` 根没有 ListDirectory**，因此工具**不枚举**该目录。跨用户检查使用
 > 「已知的对端 SID」直接拼路径访问（`TRAVERSE` 足够解析路径），不依赖列举
@@ -244,7 +247,15 @@ A 回到自己的会话，把 B 的副本（`--export` 产物或人工转写的�
 沙箱级：
 
 - `sandbox_marker_valid` / `manifest_matches_files` / `sandbox_owner_is_creator`；
-- `sandbox_evidence_eligible`：沙箱必须由标准用户账号准备（管理员演练沙箱恒 NOT-RUN）。
+- `manifest_integrity`（`manifest_sha256` 自洽）与 `manifest_creator_matches_owner`
+  （`creator_sid` 必须等于**实时**目录所有者）——第九轮新增；
+- `evaluate_identity_is_standard_user`（evaluate 会话的**实时**账号级身份）与
+  `sandbox_creator_not_administrator`（用本机 Administrators 组成员关系核验）——第九轮新增；
+- `sandbox_evidence_eligible`：沙箱必须由标准用户账号准备。判据是
+  **实时身份 + 实时所有者组成 + digest 自洽**，而不是 manifest 里可被改写的字段。
+
+对端结果级（第九轮新增）：`peer_sid_is_real_account`——对端 SID 必须在本机
+`LookupAccountSidW` 下解析为 `SidTypeUser`，虚构 SID 直接 FAIL。
 
 > **信任边界（必须披露）**：`--peer-result` 是**操作者转写**的证据
 > （`evidence_provenance="operator-transcribed"`）。本工具能校验其结构、摘要
@@ -302,6 +313,10 @@ A 回到自己的会话，把 B 的副本（`--export` 产物或人工转写的�
 | marker 防硬链接 | marker 的 `st_nlink` 必须为 1（防「校验的和写入的不是同一份」） |
 | 转写可追溯 | 本机结果标 `machine-local-session`；`--peer-result` 一律标 `operator-transcribed` 并在 notes 中披露 |
 | 管理员账户不可作证 | 账号级（链接令牌）判定；无法判定即 fail closed；`--allow-admin-account` 的沙箱永久非证据 |
+| 绕过特权不可作证 | 令牌含 `SeRestore`/`SeTakeOwnership`/`SeBackup`/`SeSecurity` 时 `is_standard_user=False`（可伪造所有者或绕过 DACL） |
+| 目录名不是身份 | 对端目录必须「真实所有者 == 声称 SID」且 SID 解析为真实用户；否则 FAIL 且零 I/O |
+| 重解析点零 I/O | 对端目录/`logs/`/日志文件任一为重解析点 → 不做任何读/写，只报 NOT-RUN |
+| 写探针不可写穿 | 随机文件名 + `O_EXCL` 独占创建，绝不打开既有文件 |
 
 ---
 
@@ -317,6 +332,10 @@ A 回到自己的会话，把 B 的副本（`--export` 产物或人工转写的�
 | 对端日志文件缺失但目录存在 | **NOT-RUN** | 不是权限证据；确认 B 是否完整跑完 `as-user` |
 | 对端结果被手改（未重算摘要） | **FAILED** | `peer_result_integrity` 失败；重新导出而非手改 |
 | 对端结果只有 1 条 pass | **FAILED** | `peer_result_covers_required_checks` 失败；必须完整覆盖 |
+| 对端 SID 在本机不是真实账户 | **FAILED** | `peer_sid_is_real_account` 失败；单账户伪造 peers 的直接堵口 |
+| `users/<SID>` 目录所有者 ≠ 目录名 | **FAILED** | `owner-mismatch`：目录名不构成身份，且**不做任何 I/O** |
+| 对端目录是 junction/symlink | **NOT-RUN**（零 I/O） | 明确拒绝跟随；不会被计为通过，也不会写穿 |
+| manifest 被所有者改写后重算摘要 | 仍**非 VERIFIED** | 静态摘要不是认证；资格判定改用实时身份 + 实时所有者组成 |
 | 共享文件哈希变了 | **FAILED** | 说明有人在会话中篡改了共享区，证据不可信 |
 | `evaluate` 时缺 `--peer-result` | **UNVERIFIED** | 正常；补齐后重跑 |
 | 提供了 `--peer-result` 但解析失败 | **FAILED** | 坏输入（残缺/截断），不是"还没做" |
@@ -345,7 +364,7 @@ A 回到自己的会话，把 B 的副本（`--export` 产物或人工转写的�
 ```bash
 cd "D:/Halcon MCP"
 
-# 自动安全单测（76 项，全部在项目内，只验证当前用户与路径/标记/判定负例）
+# 自动安全单测（89 项，全部在项目内，只验证当前用户与路径/标记/判定负例）
 .venv/Scripts/python.exe -m pytest tests/test_g0_cross_user.py -q
 
 # 单账户演练（当前账户若是管理员，必须显式允许；结果必定不是 verified）
@@ -361,3 +380,64 @@ bash scripts/check.sh
 
 > 本机当前账户（`asus`）属于 Administrators，因此 `prepare` 默认返回 **3（refused）**。
 > 这只说明「本机没有可用的标准用户证据」，**不是** G0 的任何形式的通过。
+
+---
+
+## 9. 第九轮整改（2026-10-22）：堵住单账户假绿与重解析点写穿
+
+触发来源：`tmp/m0-g0-cross-user-review-round8.md`（第八轮独立复验，`outcome=failed`）。
+本轮只改**验证工具自身**，不扩大产品功能范围。
+
+### 9.1 新-1（P1）：已识别的重解析点仍被跟随写入 → 现在零 I/O
+
+| 项 | 第八轮实测 | 现在 |
+| --- | --- | --- |
+| 对端目录 = junction | `state=undetermined` 但仍执行读/写，`g0-intrusion.txt` 写穿到目标目录 | `state != present` **一律不做任何 I/O**，两条检查都是 NOT-RUN（detail 写明「不是权限证据」） |
+| 写探针文件 | 固定名 `g0-intrusion.txt` + `ab` 追加（会打开既有文件） | 随机名 `g0-probe-<uuid>.txt` + `O_EXCL` **独占创建**，绝不打开既有文件 |
+| `logs/` 或日志本身是重解析点 | 未检查 | `_reparse_blocker` / `_plain_file_blocker` 先判类型，命中即 NOT-RUN |
+| TOCTOU | 无 | 探测前后各复核一次目录状态；期间变化则整体判 FAIL（`toctou:*`） |
+
+### 9.2 新-2（P0）：单账户伪造 `VERIFIED` → 现在无处可骗
+
+第八轮的绕过链是「**目录名 ≠ 身份**」+「**manifest 字段无保护**」+「**evaluate 不查身份**」，
+以下三条现在都堵住：
+
+| 环节 | 第八轮 | 现在 |
+| --- | --- | --- |
+| 对端目录可信度 | 只判「是目录/不是重解析点」，不查所有者 → 自建 `users/<虚构 SID>` + deny ACE 即可造出「被拒」 | `_peer_dir_state` 要求 **实际所有者 == 声称 SID** 且该 SID 经 `LookupAccountSidW` 解析为 `SidTypeUser`；否则 `owner-mismatch`/`not-a-real-account` → **FAIL，且零 I/O** |
+| 对端结果里的 SID | 只校验「与自己不同」 | 新增 `peer_sid_is_real_account`（OS 事实），虚构 SID → FAIL |
+| manifest 可信度 | 只读 `non_evidential_reason` 字段（所有者可清空） | 新增 `manifest_sha256` 自洽检查 + `manifest_creator_matches_owner`（对实时所有者）；**且** `sandbox_evidence_eligible` 改为**实时身份 + 实时所有者组成员**联合判定 |
+| evaluate 会话身份 | 不重新探测 | 新增 `evaluate_identity_is_standard_user`：每次实时 `identity_info()`，非标准用户 → NOT-RUN（结论上限 UNVERIFIED） |
+| 管理员账户演练 | 依赖 manifest 字段 | 新增 `sandbox_creator_not_administrator`：用 `NetLocalGroupGetMembers` 读**本机 Administrators 成员**，所有者在内 → NOT-RUN |
+| 私有目录 | `probe.create_private_dir` 不校验「目录名 == 当前 SID」 | `_create_private_dir` 在写结果前绑死 **名字 == 所有者 == 当前会话 SID**；并给 `users/<SID>` 加 `Users:(RC)`（只读安全描述符，不读内容），否则对端永远无法核验所有者 |
+
+**关于静态哈希的诚实结论**：`result_sha256` 与 `manifest_sha256` 都只是
+**自洽性**校验。沙箱所有者（默认模式）保留 `WRITE_DAC`，可以改写内容并重算摘要——
+本轮实测确认「清空 `non_evidential_reason` + 重算摘要」后 `sandbox_evidence_eligible`
+仍为 **NOT-RUN**，因为判定已经改成依赖实时身份与实时所有者，而不是那个字段。
+**因此本工具的所有判定都不依赖可被所有者改写的字段。**
+
+### 9.3 本机实测（2026-10-22，`asus`，账号属于 Administrators）
+
+| # | 场景 | 结果 |
+| --- | --- | --- |
+| 1 | `users/<虚构 SID>` 自建目录 | `_peer_dir_state` → `owner-mismatch`（零 I/O） |
+| 2 | 对端目录 = junction（目标内放 `victim.txt` 哨兵） | 状态 `undetermined`；目标目录 **前后文件列表完全一致**，哨兵内容未变 |
+| 3 | 伪造 peer JSON（16+2 项全 pass、摘要自洽）+ 虚构 SID 目录 + deny ACE | `evaluate` → **FAILED**（`peer_sid_is_real_account`、两条 `cross_user_private_*` 全 FAIL），退出码 1 |
+| 4 | 所有者清空 manifest 的 `non_evidential_reason` 并**重算摘要** | `manifest_integrity` PASS（自洽）；`sandbox_evidence_eligible` 仍 **NOT-RUN**；结论非 VERIFIED |
+| 5 | 假装标准用户（仅替换 `identity_info`）走完整链路 + 伪造 peer | `evaluate` → **FAILED**（不是 UNVERIFIED、更不是 VERIFIED） |
+| 6 | `icacls /setowner *S-1-5-32-545`（非提权） | **1307**（拒绝）→ 普通用户无法伪造「别人 SID」的所有者 |
+| 7 | `LookupAccountSidW` 对虚构 SID | 失败（1332）→ 身份核验可用作 OS 级事实 |
+| 8 | `pytest tests/test_g0_cross_user.py -q` | **89 passed**（76 → 89，新增 13 项回归） |
+| 9 | `bash scripts/check.sh` | **ALL CHECKS PASSED**（deps / ruff / mypy / gate-self-test 8 / pytest 172 / acl-probe 12 / mcp-sdk / cli） |
+
+### 9.4 仍未验证 / 架构限制（不掩饰）
+
+1. **真实双普通用户测试仍未运行**（本机无第二账户、无授权）→ **G0 = UNVERIFIED**。
+2. 「所有者保留 `WRITE_DAC`」这条默认模式限制**依然存在**：普通用户创建沙箱后
+   可以改 DACL。工具只能保证「不依赖可改写字段」，不能保证「默认模式等价于
+   Per-Machine 安装根」。真正等价需要 `--admin-owned`（需提权 + 用户授权）。
+3. 对端结果仍是**操作者转写**的 attested 证据；A 侧真实跨用户拒绝是本工具唯一的
+   独立强证据。
+4. 「本机所有者能读 owner」这一步依赖 `Users:(RC)`；若未来把该 ACE 删掉，跨用户
+   证据会退化为 NOT-RUN（fail closed，不会变绿）。
