@@ -67,8 +67,10 @@ def _cmd_prepare(args: argparse.Namespace) -> int:
         return EXIT_USAGE
     if not args.admin_owned and not identity.is_standard_user and not args.allow_admin_account:
         print(
-            "[refuse] 当前**账户**属于 Administrators（不是只看 UAC 过滤令牌）："
-            f"{identity.detail()}。G0 要验证的是普通用户；如仅为本机流程演练，"
+            f"[refuse] 当前会话不是标准用户（class={identity.classification}）："
+            f"{identity.detail()}。标准用户 = 非 UAC 拆分令牌 + 不在本机 Administrators 组 + "
+            "无 SeRestore/SeTakeOwnership/SeBackup/SeSecurity 绕过特权。"
+            "G0 要验证的是普通用户；如仅为本机流程演练，"
             "可显式加 --allow-admin-account（该沙箱会被标为非证据，结论恒为 UNVERIFIED）。",
             file=sys.stderr,
         )
@@ -89,8 +91,10 @@ def _cmd_prepare(args: argparse.Namespace) -> int:
     )
     if args.admin_owned:
         print(
-            "[note] admin-owned：沙箱根与共享区所有权已交给 Administrators（Per-Machine 模拟）；"
-            "清理时需由管理员会话执行 cleanup。",
+            "[note] admin-owned：沙箱根与共享区所有权已交给 Administrators（Per-Machine ACL 形态演练）。\n"
+            "       该形态**不构成 G0 跨账户证据**：evaluate 必须以提权会话代表所有者执行，"
+            "而提权会话恒非标准用户，因此本工具对 admin-owned 沙箱的结论永久封顶为 UNVERIFIED。\n"
+            "       G0 证据必须来自默认模式下两个真实标准用户各自的 as-user 会话。",
             file=sys.stderr,
         )
     return _verdict_exit(report.verdict)
@@ -174,7 +178,8 @@ def build_parser() -> argparse.ArgumentParser:
     prepare.add_argument(
         "--admin-owned",
         action="store_true",
-        help="管理员准备模式：把沙箱根交给 Administrators（Per-Machine 模拟，需提权且需用户授权）",
+        help="管理员准备模式：沙箱根交给 Administrators（仅 Per-Machine ACL 形态演练；"
+        "需提权且需用户授权；结论永久 UNVERIFIED，不构成 G0 证据）",
     )
     prepare.add_argument(
         "--allow-admin-account",

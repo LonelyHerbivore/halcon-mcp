@@ -488,3 +488,58 @@ M0 未放行，M1 不得启动**。默认模式「所有者保留 `WRITE_DAC`」
 
 本轮未创建账户、未用 `runas`、未提权、未改真实系统 ACL、未触碰项目外目录、
 `F:\Halcon24\...` 或 C 盘；未启用后台任务；未推送远端。
+
+---
+
+## 12. 阶段状态补充（2026-10-22，第十轮）：G0 工具对真实标准用户可达，判定仍 UNVERIFIED
+
+本节只**追加**状态，不改写 §1–§11 的任何历史结论与证据。
+
+### 12.1 触发事件
+
+第九轮独立复验（`tmp/m0-g0-cross-user-review-round9.md`）确认第八轮两项阻断已修复，
+但发现**新的 P0 可达性缺陷**：`_account_in_administrators()` 依赖
+`TokenLinkedToken`，而真实标准用户令牌不是 UAC 拆分令牌 → 取不到链接令牌 →
+被判为非标准用户 → `prepare` 直接拒绝。即：**即使提供两个真实标准账户，工具也
+不可能给出 `VERIFIED`**。另有 P1（`--admin-owned` 判定死锁）与三项 P2/P3。
+
+### 12.2 本轮整改
+
+| 关键改动 | 效果 |
+| --- | --- |
+| 身份判定改为 `TokenElevationType` + `TokenGroups` 形态 + 本机组直接/间接成员三事实 | 真实标准用户被正确识别（`class=standard-user`）；UAC 过滤管理员、提权管理员、UAC 关闭管理员分别归类；`unknown`/冲突一律 fail closed |
+| `--admin-owned` 明确降级为 Per-Machine **ACL 形态演练** | manifest 标记 + `evaluate` 硬性追加 `admin_owned_not_g0_evidence=NOT-RUN`；结论恒 UNVERIFIED，不再与文档冲突 |
+| 跨用户读写探针改为 `CreateFileW` 访问检查（`FILE_FLAG_OPEN_REPARSE_POINT`） | **零写盘**：不存在 junction 写穿，也不存在 TOCTOU 窗口写入任意路径 |
+| `capability-boundary` 披露改用实时所有者 | manifest 字段被改写也不会静默掉披露 |
+| `manifest.files` 强制三个必需条目 | 消除「0 files unchanged = PASS」的空真 |
+
+### 12.3 本机实测（单账户）
+
+| # | 场景 | 结果 |
+| --- | --- | --- |
+| 1 | `identity_info()` | `elevation_type=3 admin_membership=deny-only class=uac-filtered-admin` → 非标准用户（正确） |
+| 2 | 标准用户形状（monkeypatch OS 查询）走完整 prepare/as-user | `prepare` 成功且 `sandbox_evidence_eligible=PASS`；`as-user` 的 `identity_is_standard_user=PASS`，结论仍 `unverified`（单会话上限） |
+| 3 | 伪造真实存在的另一账户 SID 目录 + 伪造完整 peer JSON | `owner-mismatch` → 两条跨用户项 FAIL、`verdict=failed`；无 `g0-probe-*` 残留 |
+| 4 | deny ACE 下访问检查 | `CreateFileW(err=5)` → `denied=True` → 两条检查 PASS |
+| 5 | `pytest tests/test_g0_cross_user.py -q` | **106 passed**（89 → 106） |
+| 6 | `pytest -q`（全量） | **197 passed** |
+| 7 | `bash scripts/check.sh` | **ALL CHECKS PASSED**（deps / ruff / mypy / gate-self-test 8 / pytest 189 / acl-probe 12 / mcp-sdk / cli） |
+
+### 12.4 G0 判定：**不变，仍为 UNVERIFIED**
+
+| G0 条件 | 状态 |
+| --- | --- |
+| 普通用户可读取公共库 | 已验证（单账户） |
+| 无法修改程序/库 | 已验证（单账户，且仅限「未主动改 DACL」的 IO 层面） |
+| 无法越权访问其他用户运行目录 | **UNVERIFIED**（工具已可达且 fail-closed，仍需两个真实标准用户各自会话的证据） |
+| 单根目录 ACL 模型可行性 | 最小可行（单账户） |
+
+**本轮最重要的未验证项**：真实标准用户会话下的 `TokenElevationType=1` 分支
+目前是由 OS 语义 + monkeypatch 查询函数验证的（本机没有第二个账户可真实登录）。
+它必须在获得授权后由真实标准账户复核，这一点已写入
+`docs/g0-cross-user-verification.md` §10.7。
+
+真实双普通用户测试**仍未运行**（无第二账户、无授权）→ **G0 = UNVERIFIED，
+M0 未放行，M1 不得启动**。默认模式「所有者保留 `WRITE_DAC`」的架构限制依旧存在。
+本轮未创建账户、未用 `runas`、未提权、未改系统 ACL、未触碰项目外目录、
+`F:\Halcon24\...` 或 C 盘；未启用后台任务；未推送远端。

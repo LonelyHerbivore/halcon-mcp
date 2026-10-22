@@ -317,12 +317,39 @@ def test_prepare_refuses_existing_path(prepared: Path) -> None:
         prepare_sandbox(prepared, allow_admin_account=True)
 
 
-def _fake_identity(*, elevated: bool, account_admin: bool | None) -> cross_user.IdentityInfo:
+def _fake_identity(
+    *,
+    elevated: bool,
+    account_admin: bool | None,
+    elevation_type: int | None = None,
+    admin_membership: str | None = None,
+) -> cross_user.IdentityInfo:
+    """构造身份 test-double。
+
+    第十轮起 ``is_standard_user`` 同时看 ``elevation_type`` 与 ``admin_membership``，
+    因此这里把两者按 ``account_admin`` 推导成自洽的形状，避免造出「OS 上不可能
+    同时存在」的组合（那会让用例验证到不真实的判定路径）。
+    """
+    if admin_membership is None:
+        admin_membership = (
+            "enabled" if account_admin is True else "absent" if account_admin is False else "unknown"
+        )
+    if elevation_type is None:
+        if elevated:
+            elevation_type = cross_user.TOKEN_ELEVATION_FULL
+        elif account_admin is True:
+            elevation_type = cross_user.TOKEN_ELEVATION_LIMITED
+        elif account_admin is False:
+            elevation_type = cross_user.TOKEN_ELEVATION_DEFAULT
+        else:
+            elevation_type = None
     return cross_user.IdentityInfo(
         elevated=elevated,
         token_in_administrators=False,
         account_in_administrators=account_admin,
         account_probe="test-double",
+        elevation_type=elevation_type,
+        admin_membership=admin_membership,
     )
 
 
@@ -736,19 +763,90 @@ def test_run_as_user_refuses_private_dir_named_for_another_sid(
         cross_user._create_private_dir(prepared / "users", own)
 
 
-def test_probe_write_uses_random_exclusive_name(
+def test_probe_write_never_creates_files(
     prepared: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """写探针用随机名 + O_EXCL：不会打开/追加既有文件（防文件重解析点写穿）。"""
+    """跨用户写探针**完全不写盘**：只做访问权检查，目录内不新增任何文件。
+
+    第九轮实现仍是「建一个随机名探针文件再删」，在 TOCTOU 窗口内可能写到任意路径
+    （第九轮 P2 新-5）。第十轮改为 ``CreateFileW(FILE_ADD_FILE)`` 访问检查。
+    """
     peer_sid = "S-1-5-21-111-222-333-4444"
     peer_dir = prepared / "users" / peer_sid
     peer_dir.mkdir()
     pre_existing = peer_dir / "g0-intrusion.txt"
     pre_existing.write_text("keep", encoding="utf-8")
+    before = sorted(p.name for p in peer_dir.iterdir())
     monkeypatch.setattr(cross_user, "_peer_dir_state", lambda *_a: ("present", "test-double"))
+
+    created: list[str] = []
+    real_create = cross_user._try_create_exclusive
+
+    def tracking(path: Path, *args, **kwargs):
+        created.append(str(path))
+        return real_create(path, *args, **kwargs)
+
+    monkeypatch.setattr(cross_user, "_try_create_exclusive", tracking)
     cross_user._peer_access_checks(prepared, peer_sid)
-    # 旧实现固定写 g0-intrusion.txt；现在绝不会碰它。
+
+    assert created == [], f"跨用户探针不得创建文件: {created}"
+    assert sorted(p.name for p in peer_dir.iterdir()) == before
     assert pre_existing.read_text(encoding="utf-8") == "keep"
+
+
+def test_access_check_reports_real_access_denied(prepared: Path) -> None:
+    """访问检查用真实 DACL：deny ACE 下读/写都必须是 5（不是缺文件）。"""
+    own = probe.current_user_sid()
+    private = prepared / "users" / own
+    private.mkdir(exist_ok=True)
+    (private / "logs").mkdir(exist_ok=True)
+    log = private / "logs" / cross_user.LOG_NAME
+    log.write_text("nonce", encoding="utf-8")
+
+    granted = cross_user._access_check(log, cross_user._FILE_READ_DATA, directory=False)
+    assert granted.ok is True, granted.detail
+
+    subprocess.run(
+        ["icacls", str(private), "/deny", f"*{own}:(OI)(CI)(F)"],
+        capture_output=True,
+        check=False,
+    )
+    try:
+        read = cross_user._access_check(log, cross_user._FILE_READ_DATA, directory=False)
+        write = cross_user._access_check(private, cross_user._FILE_ADD_FILE, directory=True)
+    finally:
+        subprocess.run(
+            ["icacls", str(private), "/remove:d", f"*{own}"], capture_output=True, check=False
+        )
+    assert read.winerror == 5 and read.denied, read.detail
+    assert write.winerror == 5 and write.denied, write.detail
+    # 日志内容全程未被读取/回显。
+    assert log.read_text(encoding="utf-8") == "nonce"
+
+
+def test_access_check_refuses_reparse_point_without_following(
+    prepared: Path, tmp_path: Path
+) -> None:
+    """``FILE_FLAG_OPEN_REPARSE_POINT`` + tag 复核：打开的是 link 本身，绝不落到 target。
+
+    普通用户通常无法创建文件符号链接（需要特权），因此这里用 junction 覆盖
+    「目录重解析点」这条真实可用的路径。
+    """
+    target = tmp_path / "junction-target"
+    target.mkdir()
+    sentinel = target / "victim.txt"
+    sentinel.write_text("secret", encoding="utf-8")
+    # 沙箱根 ACL 已收紧为 Users:RX；users 根才允许创建（WD/AD）。
+    link = prepared / "users" / "link-to-outside"
+    if not _junction(link, target):
+        pytest.skip("本机无法创建 junction")
+    before = sorted(p.name for p in target.iterdir())
+    attempt = cross_user._access_check(link, cross_user._FILE_ADD_FILE, directory=True)
+    assert attempt.ok is False
+    assert "重解析点" in attempt.detail
+    assert "secret" not in attempt.detail
+    assert sorted(p.name for p in target.iterdir()) == before, "junction 目标被改动"
+    assert sentinel.read_text(encoding="utf-8") == "secret"
 
 
 def test_peer_read_refuses_reparse_log_file(
@@ -771,6 +869,78 @@ def test_peer_read_refuses_reparse_log_file(
     read_check = checks[f"private_dir_other_read_denied[{peer_sid[-6:]}]"]
     assert read_check.status is Status.NOT_RUN
     assert "重解析点" in read_check.detail
+
+
+def test_manifest_files_empty_is_not_vacuous_pass(prepared: Path) -> None:
+    """第九轮 P3 新-7：``files`` 被清空后不得报「0 files unchanged」= PASS。"""
+    check = cross_user._manifest_check(prepared, {"files": {}})
+    assert check.status is Status.FAIL
+    assert "缺少必需的共享文件条目" in check.detail
+    for required in cross_user.REQUIRED_SHARED_FILES:
+        assert required in check.detail
+
+    partial = {"files": {"app/halcon-mcp.exe": "deadbeef"}}
+    assert cross_user._manifest_check(prepared, partial).status is Status.FAIL
+
+
+def test_capability_boundary_uses_live_owner_not_manifest(prepared: Path) -> None:
+    """第九轮 P3 新-6：把 manifest 的 ownership_model 改成 admin-owned 不能静默掉披露。"""
+    manifest_path = prepared / cross_user.MANIFEST_NAME
+    _make_writable(prepared)
+    data = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert data["ownership_model"] == "standard-user-owned"
+    data["ownership_model"] = "admin-owned"
+    data["manifest_sha256"] = cross_user._manifest_digest(data)  # 所有者能重算
+    manifest_path.write_text(json.dumps(data), encoding="utf-8")
+
+    report, _ = run_as_user(prepared, role="A")
+    notes = "\n".join(report.notes)
+    assert "capability-boundary" in notes, notes
+    assert "owner 保留 WRITE_DAC" in notes
+    # 判定仍以实时所有者为准，并显式标出 manifest 字段被改写。
+    assert "manifest-ownership-model" in notes
+    assert f"live_owner={probe.current_user_sid()}" in notes
+
+
+def test_admin_owned_sandbox_is_hardcoded_non_evidence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """第九轮 P1 新-4：admin-owned 沙箱在判定链上**硬性**封顶为 UNVERIFIED。
+
+    不创建真实 admin-owned 沙箱（需要提权）；这里只验证判定分派：
+    当沙箱根所有者是 Administrators 时，evaluate 必须增加
+    ``admin_owned_not_g0_evidence = NOT-RUN``，且不可能 VERIFIED。
+    """
+    root, _ = prepare_sandbox(_sandbox_path(), allow_admin_account=True)
+    original_owner = probe.file_owner_sid
+    original_marker = cross_user._read_marker
+
+    def fake_owner(path: Path) -> str:
+        if Path(path) == root:
+            return cross_user._ADMINS_SID
+        return original_owner(path)
+
+    def fake_marker(path: Path) -> dict[str, object]:
+        # 模拟 admin-owned 交接后的 marker（所有者记录为 Administrators）。
+        data = dict(original_marker(path))
+        data["user_sid"] = cross_user._ADMINS_SID
+        return data
+
+    try:
+        assert cross_user._may_act_as_owner(cross_user._ADMINS_SID) is False
+        monkeypatch.setattr(cross_user, "_read_marker", fake_marker)
+        monkeypatch.setattr(probe, "file_owner_sid", fake_owner)
+        monkeypatch.setattr(probe, "is_elevated", lambda: True)
+        assert cross_user._may_act_as_owner(cross_user._ADMINS_SID) is True
+        report = evaluate_sandbox(root, peer_result=None)
+        assert report.verdict is not Verdict.VERIFIED
+        check = _names(report)["admin_owned_not_g0_evidence"]
+        assert check.status is Status.NOT_RUN
+        assert "Administrators" in check.detail
+    finally:
+        monkeypatch.undo()
+        if os.path.lexists(root):
+            cleanup_sandbox(root, force=True)
 
 
 def test_manifest_digest_detects_owner_rewrite(prepared: Path) -> None:
@@ -919,6 +1089,135 @@ def test_identity_info_fails_closed_with_bypass_privileges(
     info = cross_user.identity_info()
     assert info.is_standard_user is False
     assert "bypass_privileges=SeRestorePrivilege" in info.detail()
+
+
+# ---------------------------------------------------------------------------
+# 第十轮：身份判定必须覆盖「真实标准用户」（第九轮 P0 新-3）
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("elevation_type", "membership", "elevated", "expected_class", "standard"),
+    [
+        # 真实标准用户：非 UAC 拆分 + 不在管理员组。
+        (cross_user.TOKEN_ELEVATION_DEFAULT, "absent", False, "standard-user", True),
+        # UAC 未提权的管理员账号（过滤令牌，组为 deny-only）。
+        (cross_user.TOKEN_ELEVATION_LIMITED, "deny-only", False, "uac-filtered-admin", False),
+        # 提权管理员。
+        (cross_user.TOKEN_ELEVATION_FULL, "enabled", True, "elevated-admin", False),
+        # UAC 关闭时的管理员账号（非拆分 + 组启用）。
+        (cross_user.TOKEN_ELEVATION_DEFAULT, "enabled", False, "admin-account", False),
+        # 判定不出（查询失败 / 域账户组解析失败）→ fail closed。
+        (None, "unknown", False, "unknown", False),
+        (cross_user.TOKEN_ELEVATION_DEFAULT, "unknown", False, "unknown", False),
+        (cross_user.TOKEN_ELEVATION_DEFAULT, "deny-only", False, "unknown", False),
+    ],
+)
+def test_identity_classification_matrix(
+    elevation_type: int | None,
+    membership: str,
+    elevated: bool,
+    expected_class: str,
+    standard: bool,
+) -> None:
+    """四种身份必须被准确区分；unknown 一律 fail closed（不假定为标准用户）。"""
+    info = cross_user.IdentityInfo(
+        elevated=elevated,
+        token_in_administrators=False,
+        account_in_administrators=None if membership == "unknown" else membership != "absent",
+        account_probe="matrix",
+        elevation_type=elevation_type,
+        admin_membership=membership,
+    )
+    assert info.classification == expected_class
+    assert info.is_standard_user is standard
+
+
+def test_standard_user_token_without_linked_token_is_accepted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """**第九轮 P0 的根因回归**：真实标准用户令牌没有 ``TokenLinkedToken``。
+
+    旧实现用「有无链接令牌」推断账号身份，导致真实标准用户恒被判为非标准用户，
+    `prepare` 直接拒绝、整条 G0 链不可达。这里按真实标准用户的 OS 形状
+    （``TokenElevationType=Default``、令牌里没有 Administrators、本机组查询为空）
+    驱动**真实** ``identity_info()`` 路径（只 monkeypatch 三个 OS 查询函数）。
+    """
+    # 本机组里只有别的管理员（不含当前用户），令牌里也没有该组。
+    monkeypatch.setattr(cross_user, "_local_administrators", lambda: ["S-1-5-21-0-0-0-500"])
+    monkeypatch.setattr(cross_user, "_admin_group_in_token", lambda: "absent")
+    monkeypatch.setattr(cross_user, "_local_groups_of_current_user", lambda: [])
+    monkeypatch.setattr(cross_user, "_elevation_type", lambda: cross_user.TOKEN_ELEVATION_DEFAULT)
+    monkeypatch.setattr(cross_user, "_token_in_administrators", lambda: False)
+    monkeypatch.setattr(cross_user, "_risky_privileges", lambda: [])
+    monkeypatch.setattr(probe, "is_elevated", lambda: False)
+
+    info = cross_user.identity_info()
+    assert info.account_in_administrators is False, info.detail()
+    assert info.classification == "standard-user", info.detail()
+    assert info.is_standard_user is True
+
+    # 端到端：真实标准用户形状可以 prepare 出「可作为证据」的沙箱。
+    root, report = prepare_sandbox(_sandbox_path())
+    try:
+        eligible = {c.name: c for c in report.checks}["sandbox_evidence_eligible"]
+        assert eligible.status is Status.PASS, eligible.detail
+        manifest = json.loads((root / cross_user.MANIFEST_NAME).read_text(encoding="utf-8"))
+        assert manifest["non_evidential_reason"] == ""
+    finally:
+        if os.path.lexists(root):
+            cleanup_sandbox(root, force=True)
+
+
+def test_uac_filtered_admin_is_not_standard_even_without_linked_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """UAC 过滤的管理员账号（组为 deny-only）不能被当成标准用户。"""
+    monkeypatch.setattr(
+        cross_user, "_local_administrators", lambda: [probe.current_user_sid()]
+    )
+    monkeypatch.setattr(cross_user, "_admin_group_in_token", lambda: "deny-only")
+    monkeypatch.setattr(cross_user, "_local_groups_of_current_user", lambda: [cross_user._ADMINS_SID])
+    monkeypatch.setattr(cross_user, "_elevation_type", lambda: cross_user.TOKEN_ELEVATION_LIMITED)
+    monkeypatch.setattr(cross_user, "_token_in_administrators", lambda: False)
+    monkeypatch.setattr(cross_user, "_risky_privileges", lambda: [])
+    monkeypatch.setattr(probe, "is_elevated", lambda: False)
+    info = cross_user.identity_info()
+    assert info.classification == "uac-filtered-admin"
+    assert info.is_standard_user is False
+
+
+def test_membership_conflict_is_fail_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """令牌里有 Administrators、组成员列表却说不在 → 两个事实冲突，fail closed。"""
+    monkeypatch.setattr(cross_user, "_local_administrators", lambda: [])
+    monkeypatch.setattr(cross_user, "_admin_group_in_token", lambda: "enabled")
+    monkeypatch.setattr(cross_user, "_local_groups_of_current_user", lambda: [])
+    admin, reason = cross_user._account_in_administrators()
+    assert admin is None
+    assert "conflict" in reason
+
+
+def test_unknown_group_query_is_fail_closed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """组查询失败时不能假定标准用户（返回 None → 不可判定）。"""
+    monkeypatch.setattr(cross_user, "_local_administrators", lambda: None)
+    monkeypatch.setattr(cross_user, "_admin_group_in_token", lambda: "absent")
+    monkeypatch.setattr(cross_user, "_local_groups_of_current_user", lambda: [])
+    admin, reason = cross_user._account_in_administrators()
+    assert admin is None
+    assert "unknown" in reason
+
+
+def test_indirect_admin_group_membership_is_detected(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """用户经「间接本机组」进入 Administrators 时也必须识别（P0 新-3 的必要间接组）。"""
+    monkeypatch.setattr(cross_user, "_local_administrators", lambda: ["S-1-5-21-0-0-0-999"])
+    monkeypatch.setattr(cross_user, "_admin_group_in_token", lambda: "absent")
+    monkeypatch.setattr(
+        cross_user, "_local_groups_of_current_user", lambda: [cross_user._ADMINS_SID]
+    )
+    admin, reason = cross_user._account_in_administrators()
+    assert admin is True, reason
 
 
 def test_uac_admin_account_cannot_prepare_evidence_sandbox(

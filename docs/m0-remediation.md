@@ -878,3 +878,73 @@ B 正在写 marker/sentinel，于是出现 `assert marker.is_file()` / `assert s
 
 **G0 仍为 UNVERIFIED**（无真实第二标准账户）；本轮未创建账户、未用 `runas`、
 未提权、未改系统 ACL、未触碰项目外目录、未推送远端。不进入 M1。
+
+---
+
+## 12. 第十轮整改（2026-10-22）：让 G0 工具对真实标准用户可达
+
+- 基线：`fce7995`（第九轮）。触发来源：`tmp/m0-g0-cross-user-review-round9.md`
+  （独立复验，`outcome=failed`）。
+- 关键定性：第九轮的两项阻断（第八轮 P0 新-2 单账户伪造、P1 新-1 junction 写穿）
+  已被确认修复，但本轮暴露的是**验证工具不可达**问题——按旧判据真实标准用户恒被
+  判成非标准用户，G0 永远不可能 `VERIFIED`。这不是产品代码缺陷，范围仍限于
+  开发期验收工具。
+
+### 12.1 缺陷与修复对照
+
+| # | 审查项 | 缺陷 | 修复 |
+| --- | --- | --- | --- |
+| 1 | 新-3 / **P0** | `_account_in_administrators()` 只用 `TokenLinkedToken`；真实标准用户令牌不是 UAC 拆分令牌 → 取不到链接令牌 → `None` → `is_standard_user=False` → `prepare` 拒绝（rc=3）、`as-user` FAIL、`evaluate` NOT-RUN。**两个真实标准账户也不会有 VERIFIED。** | 改为三个独立 OS 事实：`TokenElevationType`（`_elevation_type`）+ 令牌 `TokenGroups` 中 Administrators 形态（`_admin_group_in_token`）+ 本机组直接成员（`_local_administrators`）与含间接组的用户→组反查（`_local_groups_of_current_user`，`NetUserGetLocalGroups(LG_INCLUDE_INDIRECT)`）。明确区分 `standard-user` / `uac-filtered-admin` / `elevated-admin` / `admin-account` / `unknown`；`unknown` 与两事实冲突一律 fail closed。`IdentityInfo.detail()` 输出 `elevation_type`/`admin_membership`/`class`/`sid` 供人工复核 |
+| 2 | 新-4 / **P1** | `--admin-owned` 根属 Administrators，`evaluate` 需提权代表所有者 → 提权会话恒非标准用户 → 该路径永不可能 VERIFIED，且文档曾称其「与 Per-Machine 同构」 | 明确降级并**硬性**阻断误报：`prepare` 写入 `non_evidential_reason="admin-owned-sandbox: per-machine ACL drill only …"`；`evaluate` 见根所有者是 Administrators 时追加 `admin_owned_not_g0_evidence = NOT-RUN`；CLI `--admin-owned` 帮助与提示写明「仅 ACL 形态演练、结论恒 UNVERIFIED、G0 证据必须来自两个真实标准用户」 |
+| 3 | 新-5 / P2 | 写探针会真的建文件（随机名 + `O_EXCL`），TOCTOU 窗口内仍可写到 junction 目标 | 读写探针都改为 `CreateFileW` **访问权检查**（`FILE_READ_DATA` / `FILE_ADD_FILE`），带 `FILE_FLAG_OPEN_REPARSE_POINT` 且用 `FileAttributeTagInfo` 复核 `ReparseTag`；**整条跨用户路径不再有任何写盘操作**，也不读内容。`_peer_write_check` 不再产生 `g0-probe-*` 残留 |
+| 4 | 新-6 / P3 | `as-user` 的 `capability-boundary` 披露读 `manifest.ownership_model`，所有者改写该字段即可静默掉披露 | 披露改由 `probe.file_owner_sid(root)` 实时判断；字段与实时所有者不一致时额外输出 `manifest-ownership-model` note，判定始终以实时所有者为准 |
+| 5 | 新-7 / P3 | `manifest.files` 为空时 `manifest_matches_files` 报「0 files unchanged = PASS」（空真） | `_manifest_check` 先要求 `REQUIRED_SHARED_FILES` 三个条目全部在册，缺一即 FAIL 并列出缺项 |
+
+### 12.2 行为不变量（本轮新增/维持）
+
+| 不变量 | 证据 |
+| --- | --- |
+| 真实标准用户必须被识别为 `standard-user` | `test_standard_user_token_without_linked_token_is_accepted`（按 OS 形状驱动真实 `identity_info()`，并端到端 `prepare` 得到 `sandbox_evidence_eligible=PASS`） |
+| UAC 未提权管理员不能冒充标准用户 | `test_uac_filtered_admin_is_not_standard_even_without_linked_token`、`test_uac_admin_account_cannot_prepare_evidence_sandbox` |
+| 未知/冲突 → fail closed | `test_unknown_group_query_is_fail_closed`、`test_membership_conflict_is_fail_closed`、身份矩阵参数化用例 |
+| 经间接组进入 Administrators 也识别 | `test_indirect_admin_group_membership_is_detected` |
+| 跨用户探针零写盘 | `test_probe_write_never_creates_files`（插桩 `_try_create_exclusive`，断言从未被调用） |
+| 访问检查 = 真实 DACL 判定 | `test_access_check_reports_real_access_denied`（deny ACE → `winerror=5`，且日志内容未被读取/回显） |
+| `FILE_FLAG_OPEN_REPARSE_POINT` 不跟随 | `test_access_check_refuses_reparse_point_without_following`（junction 目标文件列表与哨兵不变） |
+| admin-owned 恒非 G0 证据 | `test_admin_owned_sandbox_is_hardcoded_non_evidence` |
+| manifest 空真已消除 | `test_manifest_files_empty_is_not_vacuous_pass` |
+| 披露不依赖 manifest 字段 | `test_capability_boundary_uses_live_owner_not_manifest` |
+
+### 12.3 本机实测（2026-10-22，`asus`，`class=uac-filtered-admin`）
+
+| # | 场景 | 结果 |
+| --- | --- | --- |
+| 1 | `identity_info()` 真实探测 | `elevation_type=3 admin_membership=deny-only class=uac-filtered-admin` → `is_standard_user=False` |
+| 2 | `_local_groups_of_current_user()` | `['S-1-5-32-544']`（间接组反查可用） |
+| 3 | 标准用户形状（monkeypatch OS 查询） | `class=standard-user`、`is_standard_user=True`；`prepare` 成功、`sandbox_evidence_eligible=PASS`、`non_evidential_reason=""` |
+| 4 | 标准用户形状下 `as-user --role A` | `verdict=unverified`（单会话上限），`identity_is_standard_user=PASS` |
+| 5 | 伪造「真实存在的另一账户 SID」目录 + 伪造 16+2 项 JSON | `owner-mismatch` → 两条跨用户项 FAIL、`verdict=failed`；目录内无任何 `g0-probe-*` |
+| 6 | 自建目录 + 对自己 deny ACE | `CreateFileW(err=5)` → `denied=True` → 两条检查 PASS |
+| 7 | 对端目录 = junction | 状态 `undetermined` → 零 I/O；`_access_check` 单独调用亦返回「拒绝采信: 目标是重解析点」，目标不变 |
+| 8 | `pytest tests/test_g0_cross_user.py -q` | **106 passed**（89 → 106） |
+| 9 | `pytest -q`（全量） | **197 passed** |
+| 10 | `bash scripts/check.sh` | **ALL CHECKS PASSED**（deps / ruff / mypy / gate-self-test 8 / pytest 189 / acl-probe 12 / mcp-sdk / cli） |
+| 11 | `python scripts/g0_cross_user.py prepare` | **拒绝**，退出码 **3**，提示含 `class=uac-filtered-admin` |
+
+### 12.4 受影响文件
+
+| 文件 | 说明 |
+| --- | --- |
+| `src/halcon_mcp/security/cross_user.py` | 身份判定重写（三事实 + 间接组）、admin-owned 硬性降级、零写盘访问检查、manifest 空真防护、披露改用实时所有者 |
+| `scripts/g0_cross_user.py` | `prepare` 拒绝/提示文案与 `--admin-owned` 帮助改为按 `class` 说明并写明「永非 G0 证据」 |
+| `tests/test_g0_cross_user.py` | 89 → 106 项；新增身份矩阵、标准用户可达性、零写盘、重解析点、admin-owned、manifest 空真等回归 |
+| `docs/g0-cross-user-verification.md` | §1.1 身份判定重写、§5/§6 表格更新、新增 §10（本轮整改与实测） |
+| `docs/m0-remediation.md` | 本节（§12），保留 §1–§11 |
+| `docs/m0-report.md` | §12 增量状态，保留 §1–§11 |
+
+未改动：`probe.py`（ACL 模型与探针安全逻辑）、`pyproject.toml`、`uv.lock`、
+`scripts/check.sh`、`scripts/env.sh`。
+
+本轮未创建账户、未用 `runas`、未提权、未改真实系统 ACL、未触碰
+`F:\Halcon24\...`、C 盘或项目外路径、未启用后台任务、未推送远端。
+**真实双标准用户测试仍未运行 → G0 = UNVERIFIED，M0 未放行，M1 不得启动。**

@@ -36,12 +36,30 @@ Windows 给管理员账户发放两个令牌：**过滤令牌**（低权限，�
 `CheckTokenMembership` 会返回「不是管理员」——这**不足以**把一个管理员账号
 当作「标准用户」。
 
-本工具的做法（`identity_info()`）：
+**也不能反过来用「有无链接令牌」推断标准用户**：只有 UAC 拆分令牌才有链接令牌，
+真实标准用户账户根本没有拆分令牌。第九轮复验实测证明，按旧判据真实标准用户会
+被永久判成非标准用户，使整条验证链不可达（见 §10.1）。
 
-1. 令牌级：`CheckTokenMembership(Administrators)`；
-2. 账号级：`GetTokenInformation(TokenLinkedToken)` 取到链接令牌后再次
-   `CheckTokenMembership`；能取到链接令牌即说明账号是管理员；
-3. **取不到链接令牌 → 无法证明是标准用户 → fail closed**（判为非标准用户）。
+本工具的做法（`identity_info()`）——三个互相独立的 OS 事实：
+
+1. `TokenElevationType`：`Default(1)`＝非拆分、`Full(2)`＝提权、`Limited(3)`＝过滤；
+2. 令牌 `TokenGroups` 中 `BUILTIN\Administrators` 的形态：
+   `enabled`（提权/非拆分管理员令牌）、`deny-only`（UAC 过滤令牌）、`absent`；
+3. `NetLocalGroupGetMembers("Administrators")`（直接成员）+
+   `NetUserGetLocalGroups(LG_INCLUDE_INDIRECT)`（含**间接组**，覆盖域组嵌套）
+
+由此得到四种明确分类，其余一律 `unknown` 并 fail closed：
+
+| `class` | 判据 | 可作 G0 证据 |
+| --- | --- | --- |
+| `standard-user` | `Default` + 不在管理员组 + 无绕过特权 | **是** |
+| `uac-filtered-admin` | `Limited` 或组为 `deny-only` | 否 |
+| `elevated-admin` | `Full` 或 `IsUserAnAdmin()` 为真 | 否 |
+| `admin-account` | `Default` + 组 `enabled`（UAC 关闭的管理员） | 否 |
+| `unknown` | 任一查询失败 / 两事实冲突 / 域账户解析不出 | 否（fail closed） |
+
+此外，`SeRestore`/`SeTakeOwnership`/`SeBackup`/`SeSecurity` 任一存在即判非标准用户
+（这些特权可伪造所有者或绕过 DACL，使「所有者不匹配」失去证明力）。
 
 因此在本机（`LAPTOP-OSP6QTKR\asus` 属于 Administrators）上：
 
@@ -61,7 +79,7 @@ Windows 给管理员账户发放两个令牌：**过滤令牌**（低权限，�
 | 模式 | 谁拥有沙箱根 | 能证明什么 | 不能证明什么 |
 | --- | --- | --- | --- |
 | 默认（普通用户准备） | 普通用户 A | A/B 之间**不主动改 DACL 时**的普通 IO 隔离；`users/<SID>` 私有目录的跨用户读/写被拒 | 普通用户无法**最终**篡改共享区（owner 可改 DACL） |
-| `--admin-owned`（管理员准备，默认拒绝） | `BUILTIN\Administrators` | 由管理员拥有的安装根下，普通用户仅 RX 的隔离（与 Per-Machine 安装模型同构） | 真实安装包、真实磁盘布局与升级/卸载行为 |
+| `--admin-owned`（管理员准备，默认拒绝） | `BUILTIN\Administrators` | **仅** ACL 形态：管理员拥有的根下普通用户只有 RX | 真实安装包/磁盘布局；**尤其不能**作为 G0 跨账户证据（结论恒 UNVERIFIED，见 §10.2） |
 
 `--admin-owned` 需要：
 
@@ -102,13 +120,13 @@ ACL 复用 M0 探针的两个函数（`probe._grant_users_read_only`、
 
 | 类别 | 检查 | 期望 |
 | --- | --- | --- |
-| 身份 | `identity_is_standard_user` | **账号本身**（不是只看 UAC 过滤令牌）不属于 Administrators |
+| 身份 | `identity_is_standard_user` | **账号级**判定：非 UAC 拆分令牌（`TokenElevationType=Default`）+ 不在本机 Administrators（直接/间接）+ 无 `SeRestore`/`SeTakeOwnership`/`SeBackup`/`SeSecurity` 绕过特权；detail 会打印 `elevation_type`/`admin_membership`/`class` |
 | 沙箱 | `sandbox_marker_intact` / `sandbox_evidence_eligible` | marker 合法；沙箱由标准用户准备（管理员演练沙箱为 NOT-RUN） |
 | 共享读 | `shared_read_app_binary` / `shared_read_config` / `shared_read_knowledge_db` | 可读 |
 | 共享写 | `shared_write_app_denied` / `shared_modify_exe_denied` / `shared_modify_config_denied` / `shared_modify_db_denied` / `shared_create_new_db_denied` | 真实 `ERROR_ACCESS_DENIED(5)`；**缺文件/路径错误也算 FAIL** |
 | SQLite | `sqlite_fts5_readonly_query` / `sqlite_readonly_no_sidecar_write` | 查询命中，journal_mode 保持 delete，无 `-wal/-shm` |
 | 私有目录 | `private_dir_create_own` / `private_write_own_log` / `private_dir_owner_matches` | 可首次创建、可写自己的日志、所有者 == 自己 SID |
-| 跨用户 | `private_dir_other_read_denied[...]` / `private_dir_other_write_denied[...]` | 对**对方**私有目录的读/写被真实拒绝（仅 `ERROR_ACCESS_DENIED` 算通过） |
+| 跨用户 | `private_dir_other_read_denied[...]` / `private_dir_other_write_denied[...]` | 对**对方**私有目录的读/写被真实拒绝（仅 `ERROR_ACCESS_DENIED` 算通过）；探针**不写盘**——用 `CreateFileW` 申请 `FILE_READ_DATA`/`FILE_ADD_FILE` 由内核判定，并不跟随重解析点 |
 | 完整性 | `shared_hashes_match_manifest` | 三个共享文件哈希与 prepare 时一致（无人篡改） |
 
 数据只有合成 stub 与独立 SQLite，**不涉及** `F:\Halcon24\...` 或任何 MVTec 商业内容。
@@ -241,8 +259,9 @@ A 回到自己的会话，把 B 的副本（`--export` 产物或人工转写的�
 
 - `cross_user_private_read_denied[<B的SID后6位>]` /
   `cross_user_private_write_denied[<B的SID后6位>]`：A 对 B 的私有目录做
-  真实读/写尝试，**只有真实 `ERROR_ACCESS_DENIED` 才算 PASS**；
-  文件缺失/路径错误一律 NOT-RUN，绝不当作权限证据。
+  **真实访问权检查**（`CreateFileW` 申请读/写权限，由内核按真实令牌与 DACL 判定），
+  **只有真实 `ERROR_ACCESS_DENIED` 才算 PASS**；文件缺失/路径错误一律 NOT-RUN，
+  绝不当作权限证据。探针**不创建、不修改任何文件**（第十轮起，见 §10.3）。
 
 沙箱级：
 
@@ -312,11 +331,13 @@ A 回到自己的会话，把 B 的副本（`--export` 产物或人工转写的�
 | 拒绝≠缺失 | 只有 `ERROR_ACCESS_DENIED` 记为通过；`FileNotFoundError`/路径错误绝不冒充权限拒绝 |
 | marker 防硬链接 | marker 的 `st_nlink` 必须为 1（防「校验的和写入的不是同一份」） |
 | 转写可追溯 | 本机结果标 `machine-local-session`；`--peer-result` 一律标 `operator-transcribed` 并在 notes 中披露 |
-| 管理员账户不可作证 | 账号级（链接令牌）判定；无法判定即 fail closed；`--allow-admin-account` 的沙箱永久非证据 |
+| 管理员账户不可作证 | 账号级三事实判定（`TokenElevationType` + `TokenGroups` + 本机组直接/间接成员）；`unknown` 即 fail closed；`--allow-admin-account` 的沙箱永久非证据 |
 | 绕过特权不可作证 | 令牌含 `SeRestore`/`SeTakeOwnership`/`SeBackup`/`SeSecurity` 时 `is_standard_user=False`（可伪造所有者或绕过 DACL） |
 | 目录名不是身份 | 对端目录必须「真实所有者 == 声称 SID」且 SID 解析为真实用户；否则 FAIL 且零 I/O |
 | 重解析点零 I/O | 对端目录/`logs/`/日志文件任一为重解析点 → 不做任何读/写，只报 NOT-RUN |
-| 写探针不可写穿 | 随机文件名 + `O_EXCL` 独占创建，绝不打开既有文件 |
+| 跨用户探针零写盘 | 读写都用 `CreateFileW` 访问检查（`FILE_FLAG_OPEN_REPARSE_POINT`），**不创建、不修改任何文件**；不存在写穿路径 |
+| admin-owned 不可作证 | 该形态只证明 ACL 布局；`evaluate` 硬性追加 `admin_owned_not_g0_evidence=NOT-RUN`，结论恒 UNVERIFIED |
+| manifest 空真防护 | 三个共享文件条目缺一即 `manifest_matches_files=FAIL`（不再是「0 files unchanged=PASS」） |
 
 ---
 
@@ -325,7 +346,10 @@ A 回到自己的会话，把 B 的副本（`--export` 产物或人工转写的�
 | 情形 | 判定 | 说明 |
 | --- | --- | --- |
 | 只有一台机器、一个用户 | **UNVERIFIED** | 这是当前仓库的状态；不得据此宣称 G0 通过 |
-| 当前账户是管理员（含"未提权"） | `prepare` **拒绝**（退出码 3） | 账号级判定；演练需显式 `--allow-admin-account`，且永不 VERIFIED |
+| 当前账户是管理员（含"未提权"） | `prepare` **拒绝**（退出码 3） | 账号级判定（`class=uac-filtered-admin` 等）；演练需显式 `--allow-admin-account`，且永不 VERIFIED |
+| 真实标准用户（非拆分令牌、无链接令牌） | 正常放行 | **第十轮修复**：不再因「无链接令牌」判为非标准用户（§10.1） |
+| 身份查询失败 / 两事实冲突 | `prepare` 拒绝，`as-user` FAIL | `class=unknown` 一律 fail closed，不假定为标准用户 |
+| 用 `--admin-owned` 沙箱做 G0 判定 | **UNVERIFIED**（硬性） | 该形态只证明 ACL 布局；G0 证据必须来自两个真实标准用户各自的会话 |
 | B 无法访问 `D:\Halcon MCP` | **UNVERIFIED** | 由用户决定是否授权；工具不会放宽项目 ACL |
 | B 用管理员账户登录跑 `as-user` | **FAILED** | `identity_is_standard_user` 失败；管理员不是"普通用户"证据 |
 | A 能读到 B 的 `g0-result.json` | **FAILED** | 说明私有目录 ACL 未隔离；立即停止并排查 |
@@ -353,9 +377,10 @@ A 回到自己的会话，把 B 的副本（`--export` 产物或人工转写的�
 3. 允许由自己决定如何把结果副本交给对方（`--export` 产物含 SID 与本地路径，
    不含日志内容；口令、完整日志、个人数据均不应传递）；
 4. 若 B 无法访问项目目录，是否授权、如何授权，由用户决定；拒绝授权即记为 UNVERIFIED；
-5. **仅当用户明确要求补齐 Per-Machine 证据时**，是否授权运行
+5. **仅当用户明确要求做 Per-Machine ACL 形态演练时**，是否授权运行
    `prepare --admin-owned`（需提权；只改本项目沙箱内的 ACL，不使用 `/T`，
-   不碰系统目录）。不授权就把它如实记为 UNVERIFIED。
+   不碰系统目录）。该演练结论恒 UNVERIFIED，**不能替代** G0 证据；
+   不授权就不做，并如实记为 UNVERIFIED。
 
 ---
 
@@ -364,7 +389,7 @@ A 回到自己的会话，把 B 的副本（`--export` 产物或人工转写的�
 ```bash
 cd "D:/Halcon MCP"
 
-# 自动安全单测（89 项，全部在项目内，只验证当前用户与路径/标记/判定负例）
+# 自动安全单测（106 项，全部在项目内，只验证当前用户与路径/标记/判定负例）
 .venv/Scripts/python.exe -m pytest tests/test_g0_cross_user.py -q
 
 # 单账户演练（当前账户若是管理员，必须显式允许；结果必定不是 verified）
@@ -393,7 +418,7 @@ bash scripts/check.sh
 | 项 | 第八轮实测 | 现在 |
 | --- | --- | --- |
 | 对端目录 = junction | `state=undetermined` 但仍执行读/写，`g0-intrusion.txt` 写穿到目标目录 | `state != present` **一律不做任何 I/O**，两条检查都是 NOT-RUN（detail 写明「不是权限证据」） |
-| 写探针文件 | 固定名 `g0-intrusion.txt` + `ab` 追加（会打开既有文件） | 随机名 `g0-probe-<uuid>.txt` + `O_EXCL` **独占创建**，绝不打开既有文件 |
+| 写探针文件 | 固定名 `g0-intrusion.txt` + `ab` 追加（会打开既有文件） | 第九轮改为随机名 + `O_EXCL`；**第十轮起完全不再写盘**（`CreateFileW(FILE_ADD_FILE)` 访问检查），见 §10.1 |
 | `logs/` 或日志本身是重解析点 | 未检查 | `_reparse_blocker` / `_plain_file_blocker` 先判类型，命中即 NOT-RUN |
 | TOCTOU | 无 | 探测前后各复核一次目录状态；期间变化则整体判 FAIL（`toctou:*`） |
 
@@ -441,3 +466,100 @@ bash scripts/check.sh
    独立强证据。
 4. 「本机所有者能读 owner」这一步依赖 `Users:(RC)`；若未来把该 ACE 删掉，跨用户
    证据会退化为 NOT-RUN（fail closed，不会变绿）。
+
+---
+
+## 10. 第十轮整改（2026-10-22）：让工具对**真实标准用户**可达
+
+触发来源：`tmp/m0-g0-cross-user-review-round9.md`（第九轮独立复验，`outcome=failed`）。
+核心问题不是假绿，而是**不可达**：按旧的身份判定，即使林爷提供两个真实标准账户，
+`prepare` 也会直接拒绝，`VERIFIED` 在结构上永远不可能出现。
+
+### 10.1 新-3（P0）：身份判定不再依赖 `TokenLinkedToken`
+
+| 项 | 第九轮（缺陷） | 现在 |
+| --- | --- | --- |
+| 判定依据 | 只有 `TokenLinkedToken`：取不到 → `account_in_administrators=None` → `is_standard_user=False` | 三个独立 OS 事实：`TokenElevationType` + 令牌 `TokenGroups` 里 Administrators 形态 + `NetLocalGroupGetMembers`/`NetUserGetLocalGroups`（含**间接组**） |
+| 真实标准用户（非拆分令牌、无链接令牌） | **恒被判为非标准用户** → 工具不可达 | `elevation_type=1` + `admin_membership=absent` → `class=standard-user`、`is_standard_user=True` |
+| UAC 未提权的管理员账号 | 依赖链接令牌（可用但不稳健） | `elevation_type=3` 或 `admin_membership=deny-only` → `class=uac-filtered-admin`，**不是**标准用户 |
+| 提权管理员 | `token_admin=True` | `elevation_type=2` / `elevated=True` → `class=elevated-admin` |
+| UAC 关闭的管理员账号（非拆分 + 组启用） | 无对应分支 | `class=admin-account`，**不是**标准用户 |
+| 无法可靠判定（组查询失败 / 两事实冲突 / 域账户解析不出） | `None` → fail closed | 保持 `class=unknown` + `admin_membership=unknown` → fail closed（不假定为标准用户） |
+| 绕过特权 | `SeRestore`/`SeTakeOwnership`/`SeBackup`/`SeSecurity` 已检测 | 保持；且与上述分类**同时**生效 |
+| 检查可见性 | detail 只有 `probe=linked-token` | detail 明确写出 `elevation_type=…`、`admin_membership=…`、`class=…`、`sid=…`，便于人工复核与事后审计 |
+
+判定不变量：**「未知」永远不等于「标准用户」**。只有「非拆分令牌 + 确认不在
+本机 Administrators（直接或间接）+ 无绕过特权」才返回 `standard-user`。
+
+### 10.2 新-4（P1）：`--admin-owned` 明确降级，不再假装能签 G0
+
+`admin-owned` 沙箱的根属于 `BUILTIN\Administrators`，而 `evaluate`/`cleanup`
+必须以提权会话代表所有者执行；提权会话**恒非标准用户**。因此该路径在旧实现里
+既无法 `VERIFIED`，又与文档「与 Per-Machine 同构」的表述冲突，还容易诱使人用
+管理员会话冒充普通用户。
+
+本轮的明确选择（保守、可验证、不靠文案掩盖）：
+
+| 项 | 现在 |
+| --- | --- |
+| 定位 | **仅 Per-Machine ACL 形态演练**；`prepare` 报告与 CLI 输出都写死这一点 |
+| 结论上限 | 永久 `UNVERIFIED`：manifest 写入 `non_evidential_reason="admin-owned-sandbox: …"`，且 `evaluate` 额外增加 `admin_owned_not_g0_evidence = NOT-RUN`（硬性，不依赖其他检查的副作用） |
+| G0 证据来源 | **只能是默认模式 + 两个真实标准用户各自的 `as-user` 会话**；`evaluate` 不要求、也不允许管理员账号冒充普通用户 |
+| 误报防护 | 即使将来放宽身份判定，`admin_owned_not_g0_evidence` 仍是 NOT-RUN，结论不可能变绿 |
+
+> 也就是说：`--admin-owned` 能证明「管理员拥有的根下普通用户只有 RX」这一
+> **ACL 事实**，但**不能**证明「用户 A 读不到用户 B 的数据」——后者必须由两名
+> 真实标准用户各自会话的实测证据给出。二者不可互相替代。
+
+### 10.3 新-5（P2）：跨用户探针改为**零写盘**的访问检查
+
+| 项 | 第九轮 | 现在 |
+| --- | --- | --- |
+| 写探针 | 随机名 + `O_EXCL` 真建文件再删；TOCTOU 窗口内实测可写到 junction 目标 | `CreateFileW(dir, FILE_ADD_FILE, FILE_FLAG_OPEN_REPARSE_POINT)`，**不创建任何文件** |
+| 读探针 | `open(path,"rb").read(1)`（跟随重解析点） | `CreateFileW(file, FILE_READ_DATA, FILE_FLAG_OPEN_REPARSE_POINT)` + `FileAttributeTagInfo` 复核 tag；**不读内容** |
+| 重解析点 | 先 `lstat` 再操作（仍有窗口） | 打开时即不跟随；打开后复核 `ReparseTag`，命中即「拒绝采信」 |
+| 任意路径写入可能 | 存在（同所有者场景可复现） | **不存在**——整条跨用户路径没有写操作 |
+
+副作用：对端目录不再出现任何 `g0-probe-*` 残留文件；`g0-intrusion.txt` 这类写穿
+在本工具中已无实现路径。
+
+### 10.4 新-6（P3）：能力边界披露改为看**实时所有者**
+
+`as-user` 的 `capability-boundary` 说明不再读 `manifest.ownership_model`
+（所有者可改写该字段并重算摘要来静默掉披露），而由 `probe.file_owner_sid(root)`
+实时判断；manifest 字段与实时所有者不一致时额外输出
+`manifest-ownership-model: … 一律以实时所有者为准`。判定本身从不依赖该字段。
+
+### 10.5 新-7（P3）：`manifest.files` 空真 PASS 已消除
+
+`_manifest_check` 先要求 `REQUIRED_SHARED_FILES`（`app/halcon-mcp.exe`、
+`config/config.toml`、`data/knowledge.db`）三个条目**全部在册**，缺一即 FAIL；
+此前 `{"files": {}}` 会输出「0 files unchanged = PASS」（空真）。
+
+### 10.6 本机实测（2026-10-22，`asus`，`class=uac-filtered-admin`）
+
+| # | 场景 | 结果 |
+| --- | --- | --- |
+| 1 | `identity_info()`（本机真实探测） | `elevation_type=3 admin_membership=deny-only class=uac-filtered-admin` → `is_standard_user=False`（正确：账号属 Administrators，未提权） |
+| 2 | 标准用户形状（非拆分 + 不在组 + 无绕过特权，monkeypatch OS 查询） | `class=standard-user`、`is_standard_user=True`；`prepare` 成功且 `sandbox_evidence_eligible=PASS`、`non_evidential_reason=""`（**可达性修复的核心证据**） |
+| 3 | 同一标准用户形状下 `as-user --role A` | `verdict=unverified`（单会话上限），`identity_is_standard_user=PASS`，跨用户项 NOT-RUN（本机无第二账户） |
+| 4 | 伪造「真实存在的另一个账户 SID」（本机 `…-500`）作对端目录 + 伪造 16+2 项 JSON | `peer_sid_is_real_account=PASS`（SID 是真的），但 `owner-mismatch` → 两条跨用户项 **FAIL**，`verdict=failed`；对端目录内**无任何** `g0-probe-*` 残留 |
+| 5 | 自建目录 + 对自己 deny ACE | 读/写访问检查均 `CreateFileW(err=5)` → `denied=True` → 两条检查 **PASS**（真实拒绝语义成立） |
+| 6 | 对端目录 = junction（目标内放哨兵） | 状态 `undetermined` → 零 I/O；`_access_check` 直接打开 junction 也返回「拒绝采信: 目标是重解析点」，目标目录文件列表不变 |
+| 7 | `prepare`（本机管理员账号，未加 `--allow-admin-account`） | **拒绝**，退出码 **3**，提示含 `class=uac-filtered-admin` |
+| 8 | `pytest tests/test_g0_cross_user.py -q` | **106 passed**（89 → 106） |
+| 9 | `pytest -q`（全量） | **197 passed** |
+| 10 | `bash scripts/check.sh` | **ALL CHECKS PASSED**（deps / ruff / mypy / gate-self-test 8 / pytest 189 / acl-probe 12 / mcp-sdk / cli） |
+
+### 10.7 仍未验证 / 剩余风险（不掩饰）
+
+1. **真实双标准用户测试仍未运行**（本机无第二账户、未获授权）→
+   **G0 = UNVERIFIED，M0 未放行，M1 不得启动。**
+2. 标准用户可达性是**用 OS 形状 + monkeypatch 查询函数**验证的（本机没有第二个
+   账户可供真实登录）；真实标准用户会话下的 `TokenElevationType=1` 分支**尚未在
+   真实账号上实测**——这是本轮最重要的未验证项，必须在授权后由真实账户复核。
+3. 域账户 / 漫游配置等特殊环境：`NetUserGetLocalGroups` 或组名解析失败时保持
+   `class=unknown`（fail closed），工具会如实拒绝而不是放绿。
+4. 默认模式「所有者保留 `WRITE_DAC`」的架构限制依旧存在；本工具只保证判定不依赖
+   可被所有者改写的字段。
+5. 对端结果仍是操作者转写的 attested 证据；A 侧真实跨用户拒绝是唯一的独立强证据。

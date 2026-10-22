@@ -40,16 +40,38 @@
 把一个目录的所有者改成另一个账户需要 ``SeRestorePrivilege``/管理员权限，普通
 用户做不到（本仓库已实测 ``icacls /setowner *S-1-5-32-545`` 返回 1307）。
 
-写探针使用**随机文件名 + 独占创建**（``O_EXCL``），因此不可能沿着预先放置的
-文件重解析点写穿；读探针只读 1 字节且从不回显内容。探测前后各做一次状态与
-所有者复核，期间目录被替换则结果作废（TOCTOU）。
+跨用户探针**完全不写盘**：读写两侧都用 ``CreateFileW`` 申请访问权
+（``FILE_READ_DATA`` / ``FILE_ADD_FILE``），由内核按真实令牌与 DACL 判定允许/拒绝，
+并用 ``FILE_FLAG_OPEN_REPARSE_POINT`` + ``FileAttributeTagInfo`` 保证打开的是 link
+本身而非其目标。因此不存在：
 
-管理员账户与 UAC 过滤令牌
--------------------------
-Windows 会为管理员账户发放**过滤令牌**，该令牌本身不属于启用的 Administrators。
-只看 ``CheckTokenMembership``（令牌级）会把「管理员账户未提权」误判为标准用户。
-本模块改用 ``TokenLinkedToken`` 判定**账号级**身份；无法判定时 fail closed。
-另外，用管理员账户演练时必须在 ``prepare`` 显式传 ``allow_admin_account=True``，
+- 「沿 junction 写穿」（第八轮 P1 新-1）；
+- 「TOCTOU 窗口内写穿到任意路径」（第九轮 P2 新-5）——根本没有写操作；
+- 「打开既有文件时跟随文件重解析点」——读探针也走同一 API 且不读内容。
+
+探测前后各做一次目录状态与所有者复核，期间被替换则结果作废（TOCTOU）。
+
+身份判定：四种身份必须分开
+---------------------------
+Windows 会为管理员账户发放**过滤令牌**（该令牌里 Administrators 组是 deny-only），
+只看 ``CheckTokenMembership`` 会把「管理员账号未提权」误判成标准用户。
+**同样不能用 ``TokenLinkedToken`` 的有无来推断**：只有 UAC 拆分令牌才有链接令牌，
+而真实标准用户账户根本没有拆分令牌 —— 用「无链接令牌」判定会把标准用户永久
+判成非标准用户，使整条 G0 验证链不可达（第九轮 P0 新-3）。
+
+本模块改用三个互相独立的 OS 事实组合判定（见 :class:`IdentityInfo`）：
+
+1. ``TokenElevationType``：``Default(1)`` 非拆分 / ``Full(2)`` 提权 / ``Limited(3)`` 过滤；
+2. 令牌 ``TokenGroups`` 里 Administrators 的形态：``enabled`` / ``deny-only`` / ``absent``；
+3. ``NetLocalGroupGetMembers``（直接成员）+ ``NetUserGetLocalGroups``（含间接组）
+   得到的「当前用户 SID 是否属于本机 Administrators」。
+
+由此区分：真实标准用户、UAC 未提权的管理员账号、提权管理员、UAC 关闭的管理员账号，
+以及**无法可靠判定**（任一查询失败/两事实冲突）——后者一律 fail closed，
+不假定为标准用户。另加 ``SeRestore``/``SeTakeOwnership``/``SeBackup``/``SeSecurity``
+特权的旁路检测：持有这些特权的会话可以伪造所有者或绕过 DACL，同样不算标准用户。
+
+用管理员账号演练时必须在 ``prepare`` 显式传 ``allow_admin_account=True``，
 沙箱会被写入 ``non_evidential_reason``，整条链路（含 ``evaluate``）永不 ``VERIFIED``。
 
 安全约束（与 ``probe.py`` 完全一致的不变量）：
@@ -157,11 +179,34 @@ REQUIRED_PEER_CHECK_PREFIXES = (
 PROVENANCE_LOCAL = "machine-local-session"
 PROVENANCE_TRANSCRIBED = "operator-transcribed"
 
-# 跨用户写探针的文件名前缀：**随机后缀 + O_EXCL 独占创建**，因此不可能沿着
-# 预先放置的文件重解析点写穿（第八轮审查实测的 `g0-intrusion.txt` 写穿）。
-PROBE_WRITE_PREFIX = "g0-probe-"
+# 跨用户写探针不再创建文件：改为对目录做一次**非破坏性**的写权限访问检查
+# （CreateFileW 请求 ``FILE_ADD_FILE``，``FILE_FLAG_OPEN_REPARSE_POINT`` 不跟随），
+# 因此不存在「沿 junction 写穿」或「TOCTOU 窗口内写入任意路径」的可能。
+PROBE_WRITE_PREFIX = "g0-probe-"  # 仅保留给旧结果文件的识别/清理逻辑
 # LookupAccountSidW 的 SID_NAME_USE：SidTypeUser == 1。
 _SID_TYPE_USER = 1
+
+# 共享区在 prepare 时必须被记录的三个文件（缺一即视为 manifest 被改写/残缺）。
+REQUIRED_SHARED_FILES = (
+    "app/halcon-mcp.exe",
+    "config/config.toml",
+    "data/knowledge.db",
+)
+
+# TokenElevationType（GetTokenInformation 类 18）取值。
+TOKEN_ELEVATION_DEFAULT = 1  # 非 UAC 拆分令牌（真实标准用户 / UAC 关闭的管理员）
+TOKEN_ELEVATION_FULL = 2  # UAC 拆分，已提权
+TOKEN_ELEVATION_LIMITED = 3  # UAC 拆分，未提权（过滤令牌）
+# TokenGroups 中 SID_AND_ATTRIBUTES.Attributes 的位。
+_SE_GROUP_ENABLED = 0x00000004
+_SE_GROUP_USE_FOR_DENY_ONLY = 0x00000010
+
+# 身份分类（可读字符串，直接写进检查 detail，便于人工复核）。
+IDENTITY_STANDARD_USER = "standard-user"
+IDENTITY_UAC_FILTERED_ADMIN = "uac-filtered-admin"
+IDENTITY_ELEVATED_ADMIN = "elevated-admin"
+IDENTITY_ADMIN_ACCOUNT = "admin-account"
+IDENTITY_UNKNOWN = "unknown"
 
 
 class Status(StrEnum):
@@ -439,11 +484,23 @@ def _finalize_stage(root: Path, stage: str, *, owner_sid: str | None = None) -> 
 
 @dataclass(frozen=True)
 class IdentityInfo:
-    """身份判定结果：明确区分「令牌级」与「账号级」管理员身份。
+    """身份判定结果：把「本会话是什么身份」拆成四个可验证的 OS 事实。
 
-    Windows 的 UAC 会为管理员账号发放**过滤令牌**：该令牌不属于启用状态的
-    Administrators，但账号本身仍是管理员（可随时提权）。只看过滤令牌会把
-    「管理员账号未提权」误判成「标准用户」，因此这里两者都记录。
+    判定**不使用** ``TokenLinkedToken`` 的有无（第九轮 P0 新-3 的根因）：
+    只有 UAC 拆分令牌才有链接令牌，而**真实标准用户账户根本没有拆分令牌**，
+    用「没有链接令牌」推断身份会把标准用户永久判成非标准用户，使整条 G0
+    验证链不可达。
+
+    这里改用三个互相独立的事实：
+
+    1. ``elevated``：``shell32.IsUserAnAdmin()``（令牌是否处于提权状态）；
+    2. ``elevation_type``：``TokenElevationType``（1=Default 非拆分，
+       2=Full 提权，3=Limited 过滤）；
+    3. ``admin_membership``：当前用户 SID 在**本机 Administrators 组**里的
+       形态（``enabled`` / ``deny-only``（UAC 过滤令牌）/ ``absent`` / ``unknown``）。
+
+    ``elevation_type == Default`` 且 ``admin_membership == absent`` → 真实标准用户。
+    其余组合（含任何 ``unknown``）都不算标准用户。
     """
 
     elevated: bool
@@ -453,23 +510,55 @@ class IdentityInfo:
     # 令牌中可用于「绕过所有者/ACL」的特权（SeRestore/SeTakeOwnership/SeBackup/
     # SeSecurity）。非空表示本会话无法用「所有者不匹配」排除伪造。
     bypass_privileges: tuple[str, ...] = ()
+    # TokenElevationType 原始值；``None`` 表示查询失败。
+    elevation_type: int | None = None
+    # Administrators 组成员形态：``enabled`` / ``deny-only`` / ``absent`` / ``unknown``。
+    admin_membership: str = "unknown"
+    # 便于人工复核的 SID。
+    user_sid: str = ""
 
     @property
     def is_standard_user(self) -> bool:
-        """只有**账号级**确认不是管理员、且没有任何绕过特权，才算真正的标准用户。"""
-        if self.account_in_administrators is None:
-            return False  # 查不出账号组成员身份时 fail closed
+        """只有「非拆分令牌 + 确认不在本机管理员组 + 无绕过特权」才算标准用户。"""
         if self.bypass_privileges:
             return False
-        return not self.account_in_administrators
+        if self.admin_membership != "absent":
+            # enabled = 管理员账号；deny-only = UAC 过滤的管理员账号；
+            # unknown = 判定不了 → fail closed。
+            return False
+        if self.elevation_type is None:
+            return False
+        # 只有 Default（非拆分）令牌 + 不在管理员组，才是真实标准用户账户。
+        return self.elevation_type == TOKEN_ELEVATION_DEFAULT
+
+    @property
+    def classification(self) -> str:
+        """返回可读身份分类（写进检查 detail，便于人工核对）。"""
+        if self.elevation_type == TOKEN_ELEVATION_FULL or self.elevated:
+            return IDENTITY_ELEVATED_ADMIN
+        if self.elevation_type == TOKEN_ELEVATION_LIMITED:
+            return IDENTITY_UAC_FILTERED_ADMIN
+        if self.elevation_type == TOKEN_ELEVATION_DEFAULT:
+            if self.admin_membership == "absent":
+                return IDENTITY_STANDARD_USER
+            if self.admin_membership == "enabled":
+                # UAC 关闭时管理员账号只有一个（非拆分）令牌。
+                return IDENTITY_ADMIN_ACCOUNT
+            return IDENTITY_UNKNOWN
+        return IDENTITY_UNKNOWN
 
     def detail(self) -> str:
         text = (
             f"elevated={self.elevated} "
             f"token_admin={self.token_in_administrators} "
             f"account_admin={self.account_in_administrators} "
-            f"probe={self.account_probe}"
+            f"probe={self.account_probe} "
+            f"elevation_type={self.elevation_type} "
+            f"admin_membership={self.admin_membership} "
+            f"class={self.classification}"
         )
+        if self.user_sid:
+            text += f" sid={self.user_sid}"
         if self.bypass_privileges:
             text += f" bypass_privileges={','.join(self.bypass_privileges)}"
         return text
@@ -673,13 +762,8 @@ def _token_in_administrators() -> bool:
         ctypes.windll.kernel32.LocalFree(psid)
 
 
-def _account_in_administrators() -> tuple[bool | None, str]:
-    """用**链接令牌**判定账号本身是否属于 Administrators（只读）。
-
-    ``TokenLinkedToken`` 返回同一账号的提权令牌（若存在）。它仍是「令牌级」信息，
-    但对 UAC 过滤令牌而言，链接令牌存在即说明账号是管理员。取不到链接令牌时
-    无法证明账号不是管理员 → 返回 ``(None, reason)``，由调用方 fail closed。
-    """
+def _elevation_type() -> int | None:
+    """读取 ``TokenElevationType``（类 18）；失败返回 ``None``（调用方 fail closed）。"""
     import ctypes
     import ctypes.wintypes as wt
 
@@ -695,63 +779,258 @@ def _account_in_administrators() -> tuple[bool | None, str]:
         ctypes.POINTER(wt.DWORD),
     ]
     advapi32.GetTokenInformation.restype = wt.BOOL
-    advapi32.CheckTokenMembership.argtypes = [
-        wt.HANDLE,
-        ctypes.c_void_p,
-        ctypes.POINTER(wt.BOOL),
-    ]
-    advapi32.CheckTokenMembership.restype = wt.BOOL
-    advapi32.ConvertStringSidToSidW.argtypes = [wt.LPWSTR, ctypes.POINTER(ctypes.c_void_p)]
-    advapi32.ConvertStringSidToSidW.restype = wt.BOOL
     kernel32.CloseHandle.argtypes = [wt.HANDLE]
 
     token = wt.HANDLE()
     if not advapi32.OpenProcessToken(
         kernel32.GetCurrentProcess(), 0x0008, ctypes.byref(token)  # TOKEN_QUERY
     ):
-        return None, "OpenProcessToken failed"
+        return None
     try:
-        linked = wt.HANDLE()
-        size = wt.DWORD(0)
-        # TokenLinkedToken = 19；TOKEN_QUERY (0x0008) 读取它即可。
+        value = wt.DWORD(0)
+        returned = wt.DWORD(0)
         ok = advapi32.GetTokenInformation(
-            token, 19, ctypes.byref(linked), ctypes.sizeof(linked), ctypes.byref(size)
+            token, 18, ctypes.byref(value), ctypes.sizeof(value), ctypes.byref(returned)
         )
-        if not ok or not linked:
-            return None, f"no linked token (err={ctypes.get_last_error()})"
-
-        try:
-            psid = ctypes.c_void_p()
-            if not advapi32.ConvertStringSidToSidW("S-1-5-32-544", ctypes.byref(psid)):
-                return None, "ConvertStringSidToSidW(Administrators) failed"
-            try:
-                member = wt.BOOL(0)
-                if not advapi32.CheckTokenMembership(linked, psid, ctypes.byref(member)):
-                    return None, "CheckTokenMembership(linked) failed"
-                return bool(member), "linked-token"
-            finally:
-                kernel32.LocalFree(psid)
-        finally:
-            kernel32.CloseHandle(linked)
+        if not ok:
+            return None
+        return int(value.value)
     finally:
         kernel32.CloseHandle(token)
 
 
+def _admin_group_in_token() -> str | None:
+    """看当前**令牌**的 ``TokenGroups`` 里 Administrators 的形态。
+
+    返回 ``"enabled"``（提权令牌/非拆分管理员令牌）、``"deny-only"``
+    （UAC 过滤令牌，组仅用于拒绝）、``"absent"``（令牌里根本没有该组）、
+    查询失败返回 ``None``。
+    """
+    import ctypes
+    import ctypes.wintypes as wt
+
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+
+    class _SidAndAttributes(ctypes.Structure):
+        _fields_ = [("Sid", ctypes.c_void_p), ("Attributes", wt.DWORD)]
+
+    advapi32.OpenProcessToken.argtypes = [wt.HANDLE, wt.DWORD, ctypes.POINTER(wt.HANDLE)]
+    advapi32.OpenProcessToken.restype = wt.BOOL
+    advapi32.GetTokenInformation.argtypes = [
+        wt.HANDLE,
+        ctypes.c_int,
+        ctypes.c_void_p,
+        wt.DWORD,
+        ctypes.POINTER(wt.DWORD),
+    ]
+    advapi32.GetTokenInformation.restype = wt.BOOL
+    kernel32.CloseHandle.argtypes = [wt.HANDLE]
+
+    from halcon_mcp.security.acl import sid_to_string
+
+    token = wt.HANDLE()
+    if not advapi32.OpenProcessToken(kernel32.GetCurrentProcess(), 0x0008, ctypes.byref(token)):
+        return None
+    try:
+        size = wt.DWORD(0)
+        advapi32.GetTokenInformation(token, 2, None, 0, ctypes.byref(size))  # TokenGroups
+        if not size.value:
+            return None
+        buf = ctypes.create_string_buffer(size.value)
+        if not advapi32.GetTokenInformation(token, 2, buf, size.value, ctypes.byref(size)):
+            return None
+        count = ctypes.cast(buf, ctypes.POINTER(wt.DWORD)).contents.value
+        # TOKEN_GROUPS = { DWORD GroupCount; SID_AND_ATTRIBUTES Groups[] }，
+        # 数组按指针对齐（x64 上从偏移 8 开始）。
+        header = ctypes.sizeof(ctypes.c_void_p)
+        stride = ctypes.sizeof(_SidAndAttributes)
+        if header + count * stride > len(buf.raw):
+            return None
+        entries = ctypes.cast(
+            ctypes.addressof(buf) + header, ctypes.POINTER(_SidAndAttributes)
+        )
+        found: str | None = None
+        for index in range(count):
+            entry = entries[index]
+            if not entry.Sid:
+                continue
+            if sid_to_string(entry.Sid).upper() != _ADMINS_SID.upper():
+                continue
+            attrs = entry.Attributes
+            if attrs & _SE_GROUP_ENABLED:
+                found = "enabled"
+            elif attrs & _SE_GROUP_USE_FOR_DENY_ONLY:
+                found = "deny-only"
+        return found or "absent"
+    finally:
+        kernel32.CloseHandle(token)
+
+
+def _local_groups_of_current_user() -> list[str] | None:
+    """用 ``NetUserGetLocalGroups(LG_INCLUDE_INDIRECT)`` 取当前用户的本机组 SID。
+
+    ``NetLocalGroupGetMembers("Administrators")`` 只返回**直接**成员。若用户是
+    「本机组的成员组」的成员（例如域组被加入了 Administrators），直接成员列表
+    里看不到本人。这里用反向查询（用户 → 本机组，含间接）补上这一层，
+    把组名解析成 SID 后与 `S-1-5-32-544` 比对。
+
+    任一环节失败返回 ``None``（调用方 fail closed）。
+    """
+    import ctypes
+    import ctypes.wintypes as wt
+
+    netapi32 = ctypes.WinDLL("netapi32", use_last_error=True)
+    advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+
+    class _LocalGroupInfo(ctypes.Structure):
+        _fields_ = [("name", wt.LPWSTR)]
+
+    netapi32.NetUserGetLocalGroups.argtypes = [
+        wt.LPCWSTR,
+        wt.LPCWSTR,
+        wt.DWORD,
+        wt.DWORD,
+        ctypes.POINTER(ctypes.POINTER(ctypes.c_byte)),
+        wt.DWORD,
+        ctypes.POINTER(wt.DWORD),
+        ctypes.POINTER(wt.DWORD),
+    ]
+    netapi32.NetUserGetLocalGroups.restype = ctypes.c_long
+    netapi32.NetApiBufferFree.argtypes = [ctypes.c_void_p]
+    advapi32.LookupAccountNameW.argtypes = [
+        wt.LPCWSTR,
+        wt.LPCWSTR,
+        ctypes.c_void_p,
+        ctypes.POINTER(wt.DWORD),
+        wt.LPWSTR,
+        ctypes.POINTER(wt.DWORD),
+        ctypes.POINTER(wt.DWORD),
+    ]
+    advapi32.LookupAccountNameW.restype = wt.BOOL
+
+    user = os.environ.get("USERNAME", "")
+    if not user:
+        size = wt.DWORD(256)
+        buf = ctypes.create_unicode_buffer(256)
+        if not advapi32.GetUserNameW(buf, ctypes.byref(size)):
+            return None
+        user = buf.value
+    buf_ptr = ctypes.POINTER(ctypes.c_byte)()
+    read = wt.DWORD(0)
+    total = wt.DWORD(0)
+    rc = netapi32.NetUserGetLocalGroups(
+        None,
+        user,
+        0,
+        0x0001,  # LG_INCLUDE_INDIRECT
+        ctypes.byref(buf_ptr),
+        0xFFFFFFFF,
+        ctypes.byref(read),
+        ctypes.byref(total),
+    )
+    if rc != 0:
+        return None
+    from halcon_mcp.security.acl import sid_to_string
+
+    sids: list[str] = []
+    try:
+        entries = ctypes.cast(buf_ptr, ctypes.POINTER(_LocalGroupInfo))
+        for index in range(read.value):
+            name = entries[index].name
+            sid_buffer = ctypes.create_string_buffer(68)
+            sid_size = wt.DWORD(68)
+            domain = ctypes.create_unicode_buffer(256)
+            domain_size = wt.DWORD(256)
+            use = wt.DWORD(0)
+            ok = advapi32.LookupAccountNameW(
+                None,
+                name,
+                sid_buffer,
+                ctypes.byref(sid_size),
+                domain,
+                ctypes.byref(domain_size),
+                ctypes.byref(use),
+            )
+            if not ok:
+                return None  # 组名解析不出 SID → 无法排除间接管理员
+            sids.append(sid_to_string(ctypes.cast(sid_buffer, ctypes.c_void_p)))
+    finally:
+        netapi32.NetApiBufferFree(buf_ptr)
+    return sids
+
+
+def _account_in_administrators() -> tuple[bool | None, str]:
+    """判定**账号**是否属于本机 Administrators（不依赖 ``TokenLinkedToken``）。
+
+    组合两个互相独立的 OS 事实，避免第九轮 P0 新-3 的「标准用户永远不可达」：
+
+    1. 令牌里 Administrators 的形态（``TokenGroups``）：``enabled`` → 账号是
+       管理员且当前令牌就有权限；``deny-only`` → UAC 过滤的管理员账号；
+       ``absent`` → 当前令牌不含该组。
+    2. ``NetLocalGroupGetMembers("Administrators")`` 的成员 SID 列表：当前用户
+       SID 在其中即说明**账号**属于管理员组（这是账号级事实，与令牌拆分无关）。
+
+    两者都成功时才给出确定结论；任一失败返回 ``None``（fail closed）。
+    """
+    sid = probe.current_user_sid()
+    members = _local_administrators()
+    token_form = _admin_group_in_token()
+    indirect = _local_groups_of_current_user()
+    if members is None or token_form is None or indirect is None:
+        return None, (
+            "membership-unknown("
+            f"token_groups={token_form}, local_group={'ok' if members else 'unavailable'}, "
+            f"user_groups={'ok' if indirect else 'unavailable'})"
+        )
+    in_group = sid.upper() in {item.upper() for item in members} or (
+        _ADMINS_SID.upper() in {item.upper() for item in indirect}
+    )
+    if in_group:
+        # 账号在组里：区分「令牌里启用」与「仅用于拒绝（UAC 过滤）」。
+        form = "deny-only" if token_form == "deny-only" else "enabled"
+        return True, f"local-group:{form}"
+    if token_form != "absent":
+        # 组成员列表说不在、令牌里却有该组 —— 两个事实冲突，不能猜。
+        return None, f"membership-conflict(token_groups={token_form}, local_group=absent)"
+    return False, "local-group:absent"
+
+
 def identity_info() -> IdentityInfo:
+    """实时身份探测（每次调用都重新读取 OS 事实，不缓存、不信 manifest）。"""
     elevated = probe.is_elevated()
     bypass = tuple(_risky_privileges())
     token_admin = _token_in_administrators()
-    if token_admin:
-        return IdentityInfo(elevated, True, True, "token", bypass)
+    elevation_type = _elevation_type()
+    user_sid = probe.current_user_sid()
     account_admin, reason = _account_in_administrators()
-    return IdentityInfo(elevated, False, account_admin, reason, bypass)
+    membership = "unknown"
+    if account_admin is True:
+        membership = "deny-only" if "deny-only" in reason else "enabled"
+    elif account_admin is False:
+        membership = "absent"
+    if token_admin and membership == "unknown":
+        # 令牌明确持有启用的 Administrators，即使组枚举失败也可确定是管理员。
+        membership = "enabled"
+        account_admin = True
+        reason = "token-membership"
+    return IdentityInfo(
+        elevated=elevated,
+        token_in_administrators=token_admin,
+        account_in_administrators=account_admin,
+        account_probe=reason,
+        bypass_privileges=bypass,
+        elevation_type=elevation_type,
+        admin_membership=membership,
+        user_sid=user_sid,
+    )
 
 
 def is_standard_user() -> bool:
     """账号级标准用户判定（见 ``IdentityInfo`` 的说明）。
 
-    与旧实现的区别：旧版只看 ``CheckTokenMembership``（过滤令牌），会把
-    「管理员组成员但未提权」判为标准用户，不符合 G0 的「两个标准用户」字面要求。
+    当前实现要求：**非 UAC 拆分令牌 + 不在本机 Administrators 组 + 无绕过特权**。
+    真实标准用户账户正是这个形状；管理员账号（无论是否提权）都不满足。
     """
     return identity_info().is_standard_user
 
@@ -830,8 +1109,8 @@ def _try_append(path: Path, data: bytes = b"x") -> AccessAttempt:
 def _try_create_exclusive(path: Path, data: bytes = b"x") -> AccessAttempt:
     """独占创建新文件（``O_EXCL``）：绝不打开既有文件，因此不跟随文件重解析点。
 
-    跨用户写探针必须用这个而不是 ``_try_append``：追加模式会打开**已存在**的
-    目标文件，若对方（或攻击者）预先在路径上放了指向别处的符号链接就会写穿。
+    保留给「共享区布局自检」等**沙箱内**用途。跨用户探针已改用
+    :func:`_access_check`（完全不写盘），见其文档。
     """
     try:
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
@@ -845,6 +1124,87 @@ def _try_create_exclusive(path: Path, data: bytes = b"x") -> AccessAttempt:
         winerror = _winerror_of(exc)
         return AccessAttempt(False, winerror, f"{exc.__class__.__name__}({winerror}): {exc.strerror}")
     return AccessAttempt(True, None, "succeeded")
+
+
+# CreateFileW 常量（winnt.h）
+_FILE_READ_DATA = 0x0001
+_FILE_ADD_FILE = 0x0002  # 目录上等价于 FILE_WRITE_DATA
+_READ_CONTROL = 0x00020000
+_FILE_FLAG_BACKUP_SEMANTICS = 0x02000000
+_FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000
+_FILE_SHARE_ALL = 0x00000007
+_OPEN_EXISTING = 3
+_INVALID_HANDLE = 0xFFFFFFFFFFFFFFFF
+_FILE_ATTRIBUTE_TAG_INFO_CLASS = 9
+_FILE_ATTRIBUTE_REPARSE_POINT = 0x00000400
+
+
+def _access_check(path: Path, access: int, *, directory: bool) -> AccessAttempt:
+    """用 ``CreateFileW`` 申请访问权，让**内核按真实令牌+DACL** 判定允许/拒绝。
+
+    这替代了早先「实际写一个探针文件 / 实际读 1 字节」的做法，带来两个硬性改进：
+
+    - **完全不写盘**：不再沿 junction 写穿（第八轮 P1 新-1），也不再存在
+      「TOCTOU 窗口内写穿到任意路径」（第九轮 P2 新-5）。
+    - **不跟随重解析点**：``FILE_FLAG_OPEN_REPARSE_POINT`` 打开的是 link 本身，
+      随后用 ``FileAttributeTagInfo`` 复核 ``ReparseTag``；一旦发现是重解析点
+      就判为不可采信（不走 target）。
+
+    仍然只回报错误类型，绝不读取或回显任何文件内容。
+    """
+    import ctypes
+    import ctypes.wintypes as wt
+
+    class _TagInfo(ctypes.Structure):
+        _fields_ = [("FileAttributes", wt.DWORD), ("ReparseTag", wt.DWORD)]
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateFileW.argtypes = [
+        wt.LPCWSTR,
+        wt.DWORD,
+        wt.DWORD,
+        ctypes.c_void_p,
+        wt.DWORD,
+        wt.DWORD,
+        wt.HANDLE,
+    ]
+    kernel32.CreateFileW.restype = wt.HANDLE
+    kernel32.CloseHandle.argtypes = [wt.HANDLE]
+    kernel32.CloseHandle.restype = wt.BOOL
+    kernel32.GetFileInformationByHandleEx.argtypes = [
+        wt.HANDLE,
+        ctypes.c_int,
+        ctypes.c_void_p,
+        wt.DWORD,
+    ]
+    kernel32.GetFileInformationByHandleEx.restype = wt.BOOL
+
+    flags = _FILE_FLAG_OPEN_REPARSE_POINT | (
+        _FILE_FLAG_BACKUP_SEMANTICS if directory else 0
+    )
+    handle = kernel32.CreateFileW(
+        str(path), access, _FILE_SHARE_ALL, None, _OPEN_EXISTING, flags, None
+    )
+    error = ctypes.get_last_error()
+    if not handle or handle == _INVALID_HANDLE:
+        return AccessAttempt(False, error, f"CreateFileW(err={error})")
+    try:
+        info = _TagInfo()
+        ok = kernel32.GetFileInformationByHandleEx(
+            handle,
+            _FILE_ATTRIBUTE_TAG_INFO_CLASS,
+            ctypes.byref(info),
+            ctypes.sizeof(info),
+        )
+        if ok and (
+            info.FileAttributes & _FILE_ATTRIBUTE_REPARSE_POINT or info.ReparseTag
+        ):
+            return AccessAttempt(
+                False, None, f"拒绝采信: 目标是重解析点（tag={info.ReparseTag:#x}，拒绝跟随）"
+            )
+    finally:
+        kernel32.CloseHandle(handle)
+    return AccessAttempt(True, None, "access granted")
 
 
 def _is_reparse(path: Path) -> bool:
@@ -872,6 +1232,11 @@ def prepare_sandbox(
     共享区的所有者改为 Administrators 组并只给普通用户 RX，从而模拟真实安装根。
     该模式会修改**本项目沙箱内**的 ACL（不碰系统目录），属于需要用户明确授权的
     操作，因此默认关闭，且必须在提权会话中显式请求。
+
+    **该模式的结论永久封顶为 UNVERIFIED**：`evaluate`/`cleanup` 必须由提权会话
+    代表 Administrators 执行，而提权会话恒非标准用户，所以它**不能**充当
+    「两个标准用户」的证据来源。它证明的是 ACL 形态（管理员拥有的根下普通用户仅 RX），
+    不是 G0 的跨账户隔离；真正的 G0 证据只能来自默认模式 + 两个真实标准用户。
     """
     identity = identity_info()
     non_evidential_reason = ""
@@ -881,13 +1246,27 @@ def prepare_sandbox(
                 "admin_owned prepare requires an elevated session; "
                 "run it only after the user explicitly authorizes it"
             )
+        # P1（第九轮新-4）：admin-owned 沙箱由 Administrators 拥有，`evaluate` 必须以
+        # 提权会话代表所有者执行，而提权会话**恒非标准用户**。把「谁执行 evaluate」
+        # 与「谁是标准用户证据来源」混为一谈会让该路径永远 VERIFIED 不了，
+        # 也容易诱使有人用管理员会话冒充普通用户。
+        #
+        # 本工具的选择（明确、保守、不夸大）：admin-owned 只作为**Per-Machine ACL
+        # 形态演练**，其结论永久封顶为 UNVERIFIED——它证明「管理员拥有的安装根下
+        # 普通用户只有 RX」这一 ACL 事实，但**不构成** G0 的跨账户证据。真正的
+        # G0 证据仍必须来自默认模式下两个真实标准用户各自的 as-user 会话。
+        non_evidential_reason = (
+            "admin-owned-sandbox: per-machine ACL drill only "
+            f"({identity.detail()})"
+        )
     elif not identity.is_standard_user:
         if not allow_admin_account:
             raise ProbePathError(
-                "prepare must run as a standard user account (account-level check, "
-                f"not just the UAC filtered token); {identity.detail()}. "
-                "管理员账户无法提供普通用户证据；如仅为本机演练，显式传入 "
-                "allow_admin_account=True（该沙箱会被标记为非证据，永不能 VERIFIED）。"
+                "prepare must run as a standard user account "
+                f"(class={identity.classification}); {identity.detail()}. "
+                "标准用户 = 非 UAC 拆分令牌 + 不在本机 Administrators 组 + 无绕过特权。"
+                "管理员账户（含 UAC 未提权）无法提供普通用户证据；如仅为本机演练，"
+                "显式传入 allow_admin_account=True（该沙箱会被标记为非证据，永不能 VERIFIED）。"
             )
         # 显式降级：允许在只有管理员账户的开发机上演练，但整条链路的结论
         # 被永久限制为 UNVERIFIED，绝不冒充「标准用户证据」。
@@ -1114,7 +1493,7 @@ def run_as_user(sandbox: Path, *, role: str) -> tuple[StageReport, Path | None]:
     report.checks.append(
         Check(
             "identity_is_standard_user",
-            "账号本身不是 Administrators 成员（区分 UAC 过滤令牌）",
+            "真实标准用户（非拆分令牌 + 不在本机 Administrators + 无绕过特权）",
             Status.PASS if identity.is_standard_user else Status.FAIL,
             identity.detail(),
         )
@@ -1144,12 +1523,30 @@ def run_as_user(sandbox: Path, *, role: str) -> tuple[StageReport, Path | None]:
             "manifest-integrity: manifest_sha256 缺失或不自洽；该沙箱只能作流程演练，"
             "不构成 G0 证据（摘要本身仍不是防篡改认证）。"
         )
-    report.notes.append(f"ownership_model={manifest.get('ownership_model', 'standard-user-owned')}")
-    if manifest.get("ownership_model") != "admin-owned":
+    # P3（第九轮新-6）：能力边界披露必须由**实时所有者**决定，不能读 manifest
+    # 的 ownership_model（所有者可改写该字段来静默掉这条披露）。
+    live_owner = probe.file_owner_sid(root)
+    live_admin_owned = live_owner.upper() == _ADMINS_SID
+    declared_model = str(manifest.get("ownership_model", "standard-user-owned"))
+    report.notes.append(
+        f"ownership_model={declared_model} (live_owner={live_owner})"
+    )
+    if declared_model != ("admin-owned" if live_admin_owned else "standard-user-owned"):
+        report.notes.append(
+            "manifest-ownership-model: manifest 的 ownership_model 与实时所有者不一致；"
+            "以下能力边界与判定一律以实时所有者为准。"
+        )
+    if not live_admin_owned:
         report.notes.append(
             "capability-boundary: 本沙箱由普通用户拥有（owner 保留 WRITE_DAC），"
             "以下 shared_*_denied 只证明『未主动改 DACL 时的普通 IO 隔离』，"
             "不代表 Per-Machine 安装根（管理员拥有）的威胁模型。"
+        )
+    else:
+        report.notes.append(
+            "capability-boundary: 本沙箱根由 Administrators 拥有（Per-Machine ACL 形态）。"
+            "该形态只证明 ACL 布局，本工具的结论对它永久封顶为 UNVERIFIED；"
+            "G0 跨账户证据必须来自两个真实标准用户各自的 as-user 会话。"
         )
 
     # 共享区：可读（stub 与 SQLite），不可写/改。
@@ -1477,13 +1874,13 @@ def _peer_access_checks(
 def _peer_read_check(
     peer_dir: Path, prefix: str, tag: str, state: str, state_detail: str
 ) -> Check:
-    """读探针：先确认 ``logs/`` 与日志本身都不是重解析点，再只读 1 字节。"""
+    """读探针：向日志文件申请 ``FILE_READ_DATA``（内核按真实 DACL 判定，不读内容）。"""
     log_path = peer_dir / "logs" / LOG_NAME
     name = f"{prefix}_read_denied{tag}"
     reason = _reparse_blocker(peer_dir / "logs") or _plain_file_blocker(log_path)
     if reason:
         return Check(name, "无法读取另一个用户的私有日志（真实 AccessDenied）", Status.NOT_RUN, reason)
-    attempt = _try_read_bytes(log_path)
+    attempt = _access_check(log_path, _FILE_READ_DATA, directory=False)
     return Check(
         name,
         "无法读取另一个用户的私有日志（真实 AccessDenied）",
@@ -1495,13 +1892,12 @@ def _peer_read_check(
 def _peer_write_check(
     peer_dir: Path, prefix: str, tag: str, state: str, state_detail: str
 ) -> Check:
-    """写探针：随机文件名 + ``O_EXCL`` 独占创建（绝不打开既有文件）。"""
-    probe_path = peer_dir / f"{PROBE_WRITE_PREFIX}{uuid.uuid4().hex}.txt"
-    attempt = _try_create_exclusive(probe_path)
-    if attempt.ok:
-        # 隔离失效已成事实；顺手清掉自己刚建的文件，避免在别人目录里留垃圾。
-        with contextlib.suppress(OSError):
-            probe_path.unlink()
+    """写探针：向对端目录申请 ``FILE_ADD_FILE``（**不创建任何文件**）。
+
+    旧实现会真的建一个探针文件再删掉，即便在 TOCTOU 窗口内也可能写到任意路径
+    （第九轮 P2 新-5）。改为访问检查后，本工具对他人目录**永不产生写盘操作**。
+    """
+    attempt = _access_check(peer_dir, _FILE_ADD_FILE, directory=True)
     return Check(
         f"{prefix}_write_denied{tag}",
         "无法写入另一个用户的私有目录（真实 AccessDenied）",
@@ -1526,7 +1922,11 @@ def _reparse_blocker(path: Path) -> str:
 
 
 def _plain_file_blocker(path: Path) -> str:
-    """路径本身是不可信的（重解析点 / 非普通文件）时返回拒绝原因，否则空串。"""
+    """路径本身是不可信的（重解析点 / 非普通文件）时返回拒绝原因，否则空串。
+
+    读探针现在走 ``_access_check``（``FILE_FLAG_OPEN_REPARSE_POINT`` + tag 复核），
+    这一步只是**额外**的前置判断，便于给出更明确的 detail。
+    """
     try:
         st = os.lstat(path)
     except OSError:
@@ -1555,6 +1955,16 @@ def _peer_attempt_detail(
 
 def _manifest_check(root: Path, manifest: dict[str, Any]) -> Check:
     files = manifest.get("files", {})
+    # P3（第九轮新-7）：``files`` 被清空时旧实现报「0 files unchanged」= PASS，
+    # 这是空真。必须要求三个必需的共享文件全部在册且逐个比对。
+    missing_keys = [rel for rel in REQUIRED_SHARED_FILES if rel not in files]
+    if missing_keys:
+        return Check(
+            "shared_hashes_match_manifest",
+            "共享 stub/索引与 prepare 时记录的哈希一致",
+            Status.FAIL,
+            f"manifest 缺少必需的共享文件条目: {missing_keys}",
+        )
     mismatched: list[str] = []
     for rel, expected in files.items():
         path = root / rel
@@ -1628,7 +2038,7 @@ def evaluate_sandbox(
     report.checks.append(
         Check(
             "evaluate_identity_is_standard_user",
-            "evaluate 所在会话的**账号**是标准用户（实时探测，不信任 manifest）",
+            "evaluate 所在会话是真实标准用户（实时三事实探测，不信任 manifest）",
             Status.PASS if identity.is_standard_user else Status.NOT_RUN,
             identity.detail()
             if identity.is_standard_user
@@ -1817,6 +2227,19 @@ def evaluate_sandbox(
             f"owner={root_owner}",
         )
     )
+    # P1（第九轮新-4）：admin-owned 沙箱由 Administrators 拥有，evaluate 必须以
+    # 提权会话执行 → 该会话恒非标准用户。因此**硬性**把它标成「不能作为 G0 证据」，
+    # 而不是靠 eligibility 的副作用；这样即使有人后来放宽身份判定，也不会误绿。
+    if root_owner.upper() == _ADMINS_SID:
+        report.checks.append(
+            Check(
+                "admin_owned_not_g0_evidence",
+                "admin-owned 沙箱只做 Per-Machine ACL 形态演练，不得作为 G0 跨账户证据",
+                Status.NOT_RUN,
+                "根所有者是 Administrators：评估者必然非标准用户；"
+                "请用默认模式 + 两个真实标准用户各自的 as-user 会话取证",
+            )
+        )
 
     report.verdict = aggregate_verdict(report.checks)
     if report.verdict is Verdict.VERIFIED:
