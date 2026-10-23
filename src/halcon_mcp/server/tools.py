@@ -53,9 +53,11 @@ USAGE_GUIDE: dict[str, dict[str, str]] = {
             "- read_example：按示例 ID + 行号读取原始 HDevelop 片段；\n"
             "- get_guide_links：按主题找官方指南与章节/页码；\n"
             "- read_guide_section：读取指南章节或 PDF 页文本；\n"
-            "- halcon_usage_guide：本说明。\n\n"
+            "- halcon_usage_guide：本说明（topic=generating 提供 .hdev XML 模板）。\n\n"
             "所有结果都带 halcon_version 与来源路径；查不到时返回 unavailable，"
-            "不要凭记忆补全签名。"
+            "不要凭记忆补全签名。\n"
+            "需要交付**可运行**的 .hdev 时，先看 topic=generating：HALCON 24.11 的 "
+            ".hdev 是 XML，不能把纯文本代码改名成 .hdev。"
         ),
     },
     "workflow": {
@@ -68,7 +70,9 @@ USAGE_GUIDE: dict[str, dict[str, str]] = {
             "3. 涉及标定、匹配、测量、深度学习等流程时，用 get_guide_links 找到官方指南，"
             "必要时 read_guide_section 读取章节。\n"
             "4. 回答用户时附上 citation（本地路径或官方链接）与 halcon_version。\n"
-            "5. 不要声称已运行过这些代码——本服务从不执行 .hdev。"
+            "5. 不要声称已运行过这些代码——本服务从不执行 .hdev。\n"
+            "6. 要落地脚本时先读 topic=generating：用 XML 模板或 `halcon-mcp hdev new` "
+            "生成骨架，用 `hrun.exe -b -P` 确认能加载，再扩展算法。"
         ),
     },
     "version_policy": {
@@ -86,7 +90,56 @@ USAGE_GUIDE: dict[str, dict[str, str]] = {
             "read_example 的 line 编号方案是 **procedure_body_flattened**："
             "把文件内所有 procedure 的 body 行按文档顺序展平后从 1 开始编号。"
             "它不等于 HDevelop 显示的行号，也不等于文件物理行号；引用时请一并说明。\n"
-            "每次最多返回 500 行，超出的部分用 next_start_line 继续读取。"
+            "每次最多返回 500 行，超出的部分用 next_start_line 继续读取。\n\n"
+            "**展开的代码行 ≠ 磁盘上的原始 XML 文件。** read_example 返回的是从 "
+            "<l> / <c> 节点里取出的纯文本行，可以直接阅读和引用，但不能把这段纯文本"
+            "改名保存成 .hdev —— HALCON 24.11 的 .hdev 是 XML 文档，纯文本会被拒绝"
+            "加载（'The file is not a valid XML file'）。要生成可加载脚本，请用 "
+            "halcon_usage_guide(topic=\"generating\") 里的模板或 `halcon-mcp hdev new`。"
+        ),
+    },
+    "generating": {
+        "title": "生成可加载的 .hdev（M7）",
+        "body": (
+            "HALCON 24.11 的 .hdev / .hdvp 是 **UTF-8 XML**，结构如下"
+            "（本机 24.11.1.0 用 `hrun -b -P` 实测可加载，退出码 0）：\n\n"
+            "<?xml version='1.0' encoding='utf-8'?>\n"
+            '<hdevelop file_version="1.2" halcon_version="24.11.1.0">\n'
+            '  <procedure name="main">\n'
+            "    <interface />\n"
+            "    <body>\n"
+            "      <c>* 中文注释 &lt;x&gt; &amp; y</c>\n"
+            "      <l>dev_update_off ()</l>\n"
+            "      <l>dev_update_on ()</l>\n"
+            "    </body>\n"
+            '    <docu id="main">\n'
+            "      <parameters />\n"
+            "    </docu>\n"
+            "  </procedure>\n"
+            "</hdevelop>\n\n"
+            "不要把纯文本 HDevelop 语句直接改名成 .hdev：HALCON 会报 "
+            "'The file is not a valid XML file'。\n\n"
+            "规则（逐条来自 HALCON 24.11 实测，违反即加载失败）：\n"
+            "- 语句进 <l>，注释进 <c>；**<c> 的文本必须以 * 开头**，否则报 "
+            "invalid program line；\n"
+            "- 一个 <l> 只放一条语句：单条语句折行 HALCON 可以加载，但两条语句塞进"
+            "同一个 <l> 会报 invalid program line，生成器因此直接拒绝含换行的语句；\n"
+            "- 文本按 XML 规则转义：& → &amp;，< → &lt;，> → &gt;；\n"
+            "- 可执行入口是名为 main 的 procedure；.hdvp 是被 import 的库文件，"
+            "不能直接当脚本执行；\n"
+            "- 同文件可以放多个 procedure（先 main，后其它），实测可加载。\n\n"
+            "生成方式（二选一，都不需要手写 XML）：\n"
+            "  halcon-mcp hdev new out.hdev                  # 最小可加载脚本\n"
+            "  halcon-mcp hdev new lib.hdvp --procedure foo  # procedure 骨架\n"
+            "  Python: halcon_mcp.writers.hdevelop.render_program(...)\n\n"
+            "**真实验证命令**（必须先跑，再改算法）：\n"
+            '  hrun.exe -b -P "out.hdev"        # 退出码 0 = 严格加载通过\n'
+            '  hrun.exe -b -P --dump=CoinCount "out.hdev"   # 需要变量值就加 --dump\n'
+            "注意 `-d` 是短选项、需要紧跟变量名的方式与版本相关，建议直接用 "
+            "--dump=<变量名>。\n\n"
+            "**未真实运行不得称 PASS**：结构检查（halcon-mcp hdev check）只证明 XML "
+            "与节点结构没问题，不证明算子调用合法、更不证明算法结果正确。"
+            "没有 hrun 退出码 0 与变量输出，就如实说“未在 HALCON 运行过”。"
         ),
     },
 }
@@ -351,6 +404,17 @@ def read_example(
             "title": row.get("title"),
             "source": str(path),
             "halcon_version": parsed.halcon_version,
+            # 这里的 lines[] 是从 <l>/<c> 节点里取出的纯文本；磁盘上的原文件是
+            # XML。两者不能互换：把纯文本另存成 .hdev 会被 HALCON 拒绝加载。
+            "source_format": "hdevelop_xml",
+            "code_view": "flattened_procedure_body",
+            "raw_xml_note": (
+                "lines[] 是解析后的纯文本代码行，不是可直接保存的源文件。"
+                "原始文件是 XML（<l> 语句 / <c> 注释，注释文本以 * 开头），"
+                "位于 source 给出的路径。要生成新的可加载脚本，请用 "
+                'halcon_usage_guide(topic="generating") 的模板或 `halcon-mcp hdev new`，'
+                "不要把这些代码行直接改名成 .hdev。"
+            ),
             "line_scheme": "procedure_body_flattened",
             "physical_line_scheme": "xml_file_line",
             "procedures": [proc.name for proc in parsed.procedures],

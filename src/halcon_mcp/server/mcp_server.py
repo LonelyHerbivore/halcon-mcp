@@ -159,8 +159,9 @@ def create_server(ctx: tools.ToolContext | None = None) -> MCPServer:
 
     @server.tool(
         description=(
-            "返回本 MCP 的使用说明：何时查签名、如何组合示例、如何引用来源。"
-            "topic 可选 overview/workflow/version_policy/examples。"
+            "返回本 MCP 的使用说明：何时查签名、如何组合示例、如何引用来源，"
+            "以及如何生成可被 HALCON 加载的 .hdev（含 XML 模板与真实验证命令）。"
+            "topic 可选 overview/workflow/version_policy/examples/generating。"
         )
     )
     def halcon_usage_guide(topic: str = "overview") -> str:

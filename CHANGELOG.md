@@ -2,6 +2,34 @@
 
 本项目更新记录使用中文。版本遵循语义化版本号；以下测试状态均以仓库内验收报告为依据。
 
+## [Unreleased] — M7：合法 .hdev 模板与生成规范（2026-10-24）
+
+### 新增
+- Python 原生 HDevelop XML 生成器 `halcon_mcp.writers.hdevelop`：主程序与 procedure
+  两种骨架，语句进 `<l>`、注释进 `<c>`（自动补 `*`），XML 转义，重复生成逐字节一致。
+- 静态结构校验 `halcon_mcp.writers.validate`：给出 `physical_line`（文件行）与
+  `body_line`（procedure body 展平行）双定位，可区分纯文本假 `.hdev`、坏 XML、
+  注释缺 `*`、缺 `main` 等问题。
+- CLI `halcon-mcp hdev new|check`：一条命令产出可加载脚本并打印真实验证命令。
+- `halcon_usage_guide(topic="generating")`：XML 模板、实测规则、`hrun.exe -b -P`
+  验证命令，以及「未真实运行不得称 PASS」的强制说明。
+- `read_example` 新增 `source_format` / `code_view` / `raw_xml_note`，明确展开的代码行
+  ≠ 磁盘上的原始 XML 文件。
+- `scripts/e2e_m7_hdev.py`：真实 HALCON 严格加载验证；无 HALCON 时打印 SKIP。
+
+### 本机验证
+- HALCON 24.11.1.0 + `hrun.exe -b -P`：生成的最小脚本、含中文/尖括号/`&` 的脚本、
+  生成的 `.hdvp`（被 `import` 调用）均退出码 0；纯文本假 `.hdev` 退出码非 0 且报
+  `not a valid XML file`；重复生成 SHA-256 一致（`M7_REAL_HALCON: PASS`）。
+- 全量测试 312 项通过；ruff / mypy 干净；七个 MCP 工具契约与 stdio 往返无退化。
+
+### 边界
+- 旧知识 MCP 仍为七个只读工具，不执行 `.hdev`；本阶段不新增 Runtime MCP。
+- `hdev check` 只验证 XML/结构，不判定算子调用与算法结果；HDevEngine、对象检查、
+  Viewport 属 M8+，尚未实现。
+- `scripts/e2e_m7_hdev.py` 的「无 HALCON → SKIP」分支未在物理无 HALCON 机器上实测，
+  标注 **UNVERIFIED**。
+
 ## [0.1.0] — 2026-10-23（开发预览）
 
 ### 核心功能

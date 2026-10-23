@@ -1,0 +1,334 @@
+"""HALCON 24.11 原生 HDevelop XML 生成器。
+
+HALCON 24.11 的 ``.hdev`` / ``.hdvp`` 是 UTF-8 XML（本机官方示例实测）::
+
+    <hdevelop file_version="1.2" halcon_version="24.11.1.0">
+      <procedure name="main">
+        <interface />
+        <body>
+          <l>read_image (Image, 'part')</l>
+          <c>* 注释</c>
+        </body>
+        <docu id="main"><parameters /></docu>
+      </procedure>
+    </hdevelop>
+
+关键事实（本机 ``hrun.exe -b -P`` 实测）：
+
+- ``<l>`` 是语句行，``<c>`` 是注释行，且 ``<c>`` 的文本**必须**以 ``*`` 开头；
+  不带 ``*`` 的 ``<c>`` 会被判为 ``invalid program line``。
+- 纯文本文件改名成 ``.hdev`` 一律加载失败（``not a valid XML file``），
+  本模块因此只生成 XML，绝不提供"纯文本直写"的旁路。
+- 执行入口是名为 ``main`` 的 procedure；``.hdvp`` 存放单个可复用 procedure。
+- 一个语句一行：官方 916 个示例中 ``<l>`` 内没有换行，因此本生成器拒绝
+  含换行的语句，而不是把它折行后静默改变语义。
+
+生成结果是**确定性**的：同样的输入必然得到逐字节相同的输出（无时间戳、
+无随机顺序、固定缩进与行尾）。这可让"重复生成"成为可断言的契约。
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+# 本机官方示例与 version.txt 一致的版本号；调用方可覆盖。
+DEFAULT_HALCON_VERSION = "24.11.1.0"
+DEFAULT_FILE_VERSION = "1.2"
+XML_DECLARATION = "<?xml version='1.0' encoding='utf-8'?>\n"
+INDENT = "  "
+
+_IDENTIFIER = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
+_BASE_TYPES = ("ctrl", "iconic")
+_DIRECTIONS = ("in", "out")
+_BODY_KINDS = ("statement", "comment")
+
+
+class HDevelopWriteError(ValueError):
+    """生成参数不合法（会产出 HALCON 无法加载的文件）。
+
+    ``location`` 是可选的定位说明（procedure / 语句序号），便于 CLI 直接报给
+    Agent；不要把它塞进 XML，生成失败时文件根本不该落盘。
+    """
+
+    def __init__(self, message: str, *, location: str | None = None) -> None:
+        super().__init__(message)
+        self.location = location
+
+
+@dataclass(frozen=True)
+class Parameter:
+    """procedure 接口参数。``base_type`` 只有 ctrl / iconic 两种。"""
+
+    name: str
+    base_type: str = "ctrl"
+    direction: str = "in"
+    dimension: int = 0
+
+    def __post_init__(self) -> None:
+        if not _IDENTIFIER.match(self.name):
+            raise HDevelopWriteError(
+                f"参数名必须是合法标识符（字母/下划线开头）: {self.name!r}"
+            )
+        if self.base_type not in _BASE_TYPES:
+            raise HDevelopWriteError(
+                f"base_type 必须是 {'/'.join(_BASE_TYPES)}: {self.base_type!r}"
+            )
+        if self.direction not in _DIRECTIONS:
+            raise HDevelopWriteError(
+                f"direction 必须是 {'/'.join(_DIRECTIONS)}: {self.direction!r}"
+            )
+        if self.dimension < 0:
+            raise HDevelopWriteError(f"dimension 不能为负: {self.dimension}")
+
+
+@dataclass(frozen=True)
+class BodyItem:
+    """一行程序内容：``kind="statement"`` 进 ``<l>``，``comment`` 进 ``<c>``。"""
+
+    kind: str
+    text: str
+
+    def __post_init__(self) -> None:
+        if self.kind not in _BODY_KINDS:
+            raise HDevelopWriteError(
+                f"kind 必须是 {'/'.join(_BODY_KINDS)}: {self.kind!r}"
+            )
+
+
+@dataclass(frozen=True)
+class ProcedureSpec:
+    """一个 procedure 的完整描述。"""
+
+    name: str
+    parameters: tuple[Parameter, ...] = ()
+    body: tuple[BodyItem, ...] = ()
+
+    def __post_init__(self) -> None:
+        if not _IDENTIFIER.match(self.name):
+            raise HDevelopWriteError(
+                f"procedure 名必须是合法标识符（字母/下划线开头）: {self.name!r}"
+            )
+        seen: set[str] = set()
+        for parameter in self.parameters:
+            if parameter.name in seen:
+                raise HDevelopWriteError(f"参数名重复: {parameter.name!r}")
+            seen.add(parameter.name)
+
+
+@dataclass
+class _Sections:
+    """按 HDevelop 的固定顺序分组的 interface 参数。"""
+
+    iconic_in: list[Parameter] = field(default_factory=list)
+    iconic_out: list[Parameter] = field(default_factory=list)
+    ctrl_in: list[Parameter] = field(default_factory=list)
+    ctrl_out: list[Parameter] = field(default_factory=list)
+
+
+def _escape_text(value: str) -> str:
+    """XML 文本节点转义（与 ElementTree 一致：& < >，引号在文本节点可留原样）。"""
+    return value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def _escape_attr(value: str) -> str:
+    return _escape_text(value).replace('"', "&quot;")
+
+
+def _sections(parameters: tuple[Parameter, ...]) -> _Sections:
+    grouped = _Sections()
+    for parameter in parameters:
+        target = {
+            ("iconic", "in"): grouped.iconic_in,
+            ("iconic", "out"): grouped.iconic_out,
+            ("ctrl", "in"): grouped.ctrl_in,
+            ("ctrl", "out"): grouped.ctrl_out,
+        }[(parameter.base_type, parameter.direction)]
+        target.append(parameter)
+    return grouped
+
+
+def _interface_lines(parameters: tuple[Parameter, ...], pad: str) -> list[str]:
+    if not parameters:
+        return [f"{pad}<interface />"]
+    grouped = _sections(parameters)
+    lines = [f"{pad}<interface>"]
+    # 段顺序与官方 HDevelop 保存的 .hdvp 一致（detect_datacode.hdvp 实测）：
+    # 输入对象 → 输出对象 → 输入控制 → 输出控制。段顺序不影响调用签名顺序，
+    # 调用签名始终按 io, oo, ic, oc 展开，这里只是保持文件风格可预期。
+    for tag, group in (
+        ("io", grouped.iconic_in),
+        ("oo", grouped.iconic_out),
+        ("ic", grouped.ctrl_in),
+        ("oc", grouped.ctrl_out),
+    ):
+        if not group:
+            continue
+        lines.append(f"{pad}{INDENT}<{tag}>")
+        for parameter in group:
+            lines.append(
+                f"{pad}{INDENT}{INDENT}"
+                f'<par name="{_escape_attr(parameter.name)}" '
+                f'base_type="{parameter.base_type}" '
+                f'dimension="{parameter.dimension}" />'
+            )
+        lines.append(f"{pad}{INDENT}</{tag}>")
+    lines.append(f"{pad}</interface>")
+    return lines
+
+
+def _body_lines(procedure: ProcedureSpec, pad: str) -> list[str]:
+    if not procedure.body:
+        return [f"{pad}<body />"]
+    lines = [f"{pad}<body>"]
+    for index, item in enumerate(procedure.body, start=1):
+        location = f"{procedure.name} 第 {index} 行"
+        if item.kind == "statement":
+            if "\n" in item.text or "\r" in item.text:
+                # HALCON 允许单条语句折行（换行当空白），但无法从字符串区分
+                # 「一条语句折行」与「两条语句写进同一 <l>」——后者会报
+                # invalid program line。生成器宁可显式拒绝，保证产出必可加载。
+                raise HDevelopWriteError(
+                    "一条语句不能包含换行：请把折行合并成一行，"
+                    "多条语句请拆成多个 statements 条目",
+                    location=location,
+                )
+            text = item.text.strip()
+            if not text:
+                raise HDevelopWriteError("语句不能为空", location=location)
+            lines.append(f"{pad}{INDENT}<l>{_escape_text(text)}</l>")
+        else:
+            # 注释：去掉调用方可能自带的星号前缀，统一由生成器加 "* "，
+            # 空注释渲染成 "*"（HDevelop 允许，且与官方示例的空白注释一致）。
+            body = item.text.replace("\r\n", "\n").replace("\r", "\n")
+            for raw in body.split("\n"):
+                content = raw.strip()
+                while content.startswith("*"):
+                    content = content[1:].lstrip()
+                rendered = f"* {content}" if content else "*"
+                lines.append(f"{pad}{INDENT}<c>{_escape_text(rendered)}</c>")
+    lines.append(f"{pad}</body>")
+    return lines
+
+
+def _procedure_lines(procedure: ProcedureSpec) -> list[str]:
+    pad = INDENT
+    lines = [f'{pad}<procedure name="{_escape_attr(procedure.name)}">']
+    lines.extend(_interface_lines(procedure.parameters, pad + INDENT))
+    lines.extend(_body_lines(procedure, pad + INDENT))
+    lines.append(f"{pad}{INDENT}<docu id=\"{_escape_attr(procedure.name)}\">")
+    if procedure.parameters:
+        lines.append(f"{pad}{INDENT}{INDENT}<parameters>")
+        for parameter in procedure.parameters:
+            lines.append(
+                f"{pad}{INDENT}{INDENT}{INDENT}"
+                f'<parameter id="{_escape_attr(parameter.name)}" />'
+            )
+        lines.append(f"{pad}{INDENT}{INDENT}</parameters>")
+    else:
+        lines.append(f"{pad}{INDENT}{INDENT}<parameters />")
+    lines.extend([f"{pad}{INDENT}</docu>", f"{pad}</procedure>"])
+    return lines
+
+
+def render(
+    procedures: tuple[ProcedureSpec, ...],
+    *,
+    halcon_version: str = DEFAULT_HALCON_VERSION,
+    file_version: str = DEFAULT_FILE_VERSION,
+) -> str:
+    """把若个 procedure 渲染成完整的 .hdev/.hdvp 文本（末尾带换行）。"""
+    if not procedures:
+        raise HDevelopWriteError("至少需要一个 procedure")
+    for version in (halcon_version, file_version):
+        if not re.match(r"^\d+\.\d+(?:\.\d+)*$", version):
+            raise HDevelopWriteError(f"版本号格式不合法: {version!r}")
+    lines = [XML_DECLARATION.rstrip("\n")]
+    lines.append(
+        f'<hdevelop file_version="{_escape_attr(file_version)}" '
+        f'halcon_version="{_escape_attr(halcon_version)}">'
+    )
+    for procedure in procedures:
+        lines.extend(_procedure_lines(procedure))
+    lines.append("</hdevelop>")
+    return "\n".join(lines) + "\n"
+
+
+def render_program(
+    *,
+    statements: tuple[str, ...] = (),
+    comments: tuple[str, ...] = (),
+    procedure_name: str = "main",
+    extra_procedures: tuple[ProcedureSpec, ...] = (),
+    halcon_version: str = DEFAULT_HALCON_VERSION,
+    file_version: str = DEFAULT_FILE_VERSION,
+) -> str:
+    """生成一个可直接由 ``hrun`` 执行的脚本（含 ``main``）。"""
+    body = tuple(BodyItem("comment", text) for text in comments) + tuple(
+        BodyItem("statement", text) for text in statements
+    )
+    main = ProcedureSpec(name=procedure_name, body=body)
+    return render(
+        (main, *extra_procedures),
+        halcon_version=halcon_version,
+        file_version=file_version,
+    )
+
+
+def render_procedure(
+    spec: ProcedureSpec,
+    *,
+    halcon_version: str = DEFAULT_HALCON_VERSION,
+    file_version: str = DEFAULT_FILE_VERSION,
+) -> str:
+    """生成 ``.hdvp``：单个 procedure，不含 ``main``，供 ``import`` 或 ``-p`` 引用。"""
+    if spec.name == "main":
+        raise HDevelopWriteError(
+            "独立的 .hdvp 不应命名为 main；主程序请用 render_program() 写入 .hdev"
+        )
+    return render((spec,), halcon_version=halcon_version, file_version=file_version)
+
+
+def minimal_program(
+    *,
+    halcon_version: str = DEFAULT_HALCON_VERSION,
+    extra_procedures: tuple[ProcedureSpec, ...] = (),
+) -> str:
+    """最小可加载脚本：只做 ``dev_update_off`` / ``dev_update_on`` 与一句注释。
+
+    这里刻意不调用任何需要图像或窗口的算子，保证在无 GUI、无样例图的机器上
+    也能通过 ``hrun -b -P`` 的严格加载检查。需要先建好 procedure 骨架时，
+    用 ``extra_procedures`` 一并写入同一文件（同文件多 procedure 已实测可加载）。
+    """
+    return render_program(
+        statements=("dev_update_off ()", "dev_update_on ()"),
+        comments=("HALCON 最小脚本骨架：先确认它可加载，再逐步扩展算法。",),
+        extra_procedures=extra_procedures,
+        halcon_version=halcon_version,
+    )
+
+
+def write_source(path: Path, text: str, *, overwrite: bool = False) -> Path:
+    """以 UTF-8（无 BOM）+ LF 写盘；``overwrite=False`` 时拒绝覆盖已有文件。"""
+    if path.exists() and not overwrite:
+        raise HDevelopWriteError(f"目标文件已存在: {path}（需要覆盖请显式指定）")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8", newline="\n") as handle:
+        handle.write(text)
+    return path
+
+
+__all__ = [
+    "DEFAULT_FILE_VERSION",
+    "DEFAULT_HALCON_VERSION",
+    "BodyItem",
+    "HDevelopWriteError",
+    "Parameter",
+    "ProcedureSpec",
+    "minimal_program",
+    "render",
+    "render_procedure",
+    "render_program",
+    "write_source",
+]

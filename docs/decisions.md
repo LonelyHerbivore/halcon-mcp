@@ -50,3 +50,35 @@
 ## 非阻塞实现假设（可以在测试中调整）
 - Python 冻结/打包工具可在实现阶段通过实际兼容性试验选择；不把构建工具偶然选择固化为产品要求。
 - Index schema、具体 Tool 参数可在 docs/mcp-interface.md 的契约下细化，但不可背离上述产品边界。
+
+## 2026-10-24 决策变更：M7 合法 .hdev 生成规范（Runtime 路线第一步）
+
+背景：`halcon test/ClaudeCode会话分析/03_复盘与改进建议.md` 记录的直接根因是——Agent
+能查到算子签名，却把纯文本 HDevelop 语句保存成 `.hdev`，`hrun.exe` 报
+`The file is not a valid XML file`，任务因此无法闭环。
+
+1. **新增 Python 原生生成器**（`src/halcon_mcp/writers/`）：只生成 HALCON 24.11 的
+   原生 HDevelop XML，代码进 `<l>`、注释进 `<c>`，按 XML 规则转义；同时提供静态
+   结构校验与错误定位。**禁止**把纯文本改名成 `.hdev`，也不提供这条旁路。
+2. **旧的只读知识 MCP 契约不变**：仍为七个工具、只读、不执行 `.hdev`。M7 不新增
+   MCP 工具；生成与校验只经 CLI（`halcon-mcp hdev new|check`）或库调用。生成指南
+   通过既有工具 `halcon_usage_guide(topic="generating")` 暴露。
+3. **`read_example` 语义澄清**：返回的 `lines[]` 是从 XML 节点取出的**纯文本代码行**，
+   不是可直接保存的源文件；结果新增 `source_format` / `code_view` / `raw_xml_note`
+   三个字段，避免被误当成完整 `.hdev`。
+4. **验证纪律**：结构检查（`hdev check`）只覆盖 XML 与节点结构，不覆盖算子调用
+   合法性，更不覆盖算法正确性。没有 `hrun.exe -b -P` 退出码 0 与变量输出，就不得
+   在任何文档或报告里称该脚本「已通过/PASS」，只能写「未在 HALCON 运行过」。
+   HALCON 不可用时统一标 SKIP/UNVERIFIED。
+5. **执行能力仍不在本阶段**：M7 不实现 HDevEngine、不运行脚本、不做对象观察；
+   这些属于 M8 及之后，且届时须为独立的可选 Runtime MCP 契约
+   （`docs/runtime-mcp-interface.md`），与只读知识 MCP 进程/权限分离。
+6. 冻结范围不变：HALCON 24.11.x / HDevelop、MVTec 官方资料、SQLite FTS5、stdio、
+   单安装根、手动接入；不修改 HALCON 安装目录与用户原始图像。
+
+本机实测依据（2026-10-24，HALCON 24.11.1.0，`hrun.exe -b -P`）：
+- 生成的最小脚本退出码 0；中文注释与 `&lt;`/`&amp;`/`&gt;` 转义后可加载并可 `--dump` 取值；
+- 生成的 `.hdvp` 被 `import` 后调用成功；
+- 纯文本改名 `.hdev` 退出码 127 且报 `not a valid XML file`；
+- `<c>` 文本不带 `*` 会导致 `invalid program line`；`<l>` 内换行会被视为单行语句；
+- 执行入口是 `main`；`.hdvp` 不能直接当脚本运行；`-p` 目录下文件名须与 procedure 名一致。

@@ -36,9 +36,17 @@
 8. Python 依赖版本锁定、格式化/静态检查、单元与集成测试、安装/卸载/升级回归测试。
 9. 任何实现不得扩大用户确认的 v1 功能范围；有架构冲突时先指出风险并记录文档，再选择保守方案。
 
-## 当前开发优先级（2026-10-23 更新）
-- **M1–M5 已完成**：资源发现、算子签名解析、SQLite FTS5 索引、官方示例/指南读取、七个 MCP 工具、索引版本化发布与并发更新恢复，以及 Setup.exe 安装/升级/卸载与安装后自动初始化。
-- 下一步是 **M6（完整回归与发布）**：清洁机验证、真实运行 Setup.exe 的安装/升级/卸载回归。
+## 当前开发优先级（2026-10-24 更新）
+- **M1–M6 已完成**：资源发现、算子签名解析、SQLite FTS5 索引、官方示例/指南读取、七个 MCP 工具、索引版本化发布与并发更新恢复，以及 Setup.exe 安装/升级/卸载与安装后自动初始化。
+- **M7 已完成**：Python 原生 HDevelop XML 生成器（`src/halcon_mcp/writers/`）、CLI `hdev new|check`、`halcon_usage_guide(topic="generating")` 生成指南与 `read_example` 的原始 XML/展开代码区分。详见 `docs/runtime-acceptance/M7-development.md`。
+- 下一步是 **M8（Python HDevEngine 可行性探针）**：新增执行能力必须以**独立可选 Runtime MCP** 形态出现，与只读知识 MCP 进程/权限分离，契约另立 `docs/runtime-mcp-interface.md`。
+
+## M7 生成规范（强制）
+- HALCON 24.11 的 `.hdev` / `.hdvp` 是 UTF-8 XML：语句进 `<l>`、注释进 `<c>`（**注释文本必须以 `*` 开头**），文本按 XML 规则转义。
+- **禁止**把纯文本 HDevelop 语句改名为 `.hdev`；也不得为这种写法提供旁路。生成一律走 `halcon_mcp.writers.hdevelop` 或 CLI。
+- 执行入口是名为 `main` 的 procedure；`.hdvp` 只能被 `import` / `-p` 引用，不能直接当脚本执行；`-p` 目录下文件名须与 procedure 名一致。
+- 结构检查（`halcon-mcp hdev check`）**不等于**验证：它不判定算子调用合法性，也不判定算法正确性。没有 `hrun.exe -b -P` 退出码 0 与变量输出，就不得在任何文档/报告/提交说明里写「已通过 / PASS」，只能写「未在 HALCON 运行过」；HALCON 不可用时标 SKIP/UNVERIFIED。
+- 旧七工具契约、只读边界与 stdio 纯净性不得因生成能力退化。
 - 保留的安全范围仅限：路径边界（官方源根内）、拒绝路径穿越/重解析点、只读官方源目录、查询大小/页数与超时上限、stdio stdout 纯协议、结构化错误与准确的状态披露。
 - **永久移除**：Windows 多用户 / SID / ACL 的自动化测试与一切相关阻塞门禁（用户决策，2026-10-23）。不再有 G0 双账户门禁。相应安全能力一律标注 **UNVERIFIED**，不得宣称已验证。
 - 任何涉及真实账户、系统 ACL、安装器或提权的操作仍需事先授权；开发 Agent 不得借范围调整扩大权限范围，也不得运行 Setup.exe 或修改 HALCON 安装内容。

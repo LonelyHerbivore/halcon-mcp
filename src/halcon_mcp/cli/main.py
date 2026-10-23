@@ -1,15 +1,17 @@
-"""CLI 入口：init / doctor / index update|verify / serve。
+"""CLI 入口：init / doctor / index update|verify / serve / hdev。
 
 约定：
 - 诊断信息一律走 stderr；``serve`` 的 stdout 只输出 MCP 协议消息；
 - 普通命令成功返回 0，失败返回非 0 并给出可操作原因；
-- 不自动修改任何 Agent 客户端配置，不写系统环境变量。
+- 不自动修改任何 Agent 客户端配置，不写系统环境变量；
+- ``hdev`` 只生成/校验 HDevelop XML 文件，不执行 HALCON、不改官方资源。
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sqlite3
 import sys
 from collections.abc import Sequence
@@ -21,8 +23,9 @@ from halcon_mcp.discovery import discover, probe_root
 from halcon_mcp.knowledge.build import BuildError, build_index
 from halcon_mcp.knowledge.publish import index_status, resolve_db_path
 from halcon_mcp.knowledge.schema import KnowledgeError, connect_readonly
+from halcon_mcp.writers.hdevelop import ProcedureSpec
 
-COMMANDS = ("init", "doctor", "serve", "index", "setup")
+COMMANDS = ("init", "doctor", "serve", "index", "setup", "hdev")
 
 
 def _err(message: str) -> None:
@@ -91,6 +94,37 @@ def build_parser() -> argparse.ArgumentParser:
         help="保留多少个索引版本（默认 2；含当前版本）",
     )
     index_parser.add_argument("--json", action="store_true", help="以 JSON 输出结果")
+
+    hdev_parser = sub.add_parser(
+        "hdev", help="生成/校验 HALCON 24.11 原生 .hdev / .hdvp XML（不执行）"
+    )
+    hdev_sub = hdev_parser.add_subparsers(dest="hdev_action", required=True)
+
+    new_parser = hdev_sub.add_parser(
+        "new", help="生成最小可加载脚本（含 main），随后可逐步扩展算法"
+    )
+    new_parser.add_argument("output", type=Path, help="输出 .hdev 路径")
+    new_parser.add_argument(
+        "--halcon-version",
+        default=None,
+        help="写入的 halcon_version（默认取本机安装版本，未安装时用 24.11.1.0）",
+    )
+    new_parser.add_argument(
+        "--procedure", action="append", default=None, help="额外写入一个 procedure 骨架"
+    )
+    new_parser.add_argument("--overwrite", action="store_true", help="允许覆盖已有文件")
+    new_parser.add_argument("--json", action="store_true", help="以 JSON 输出到 stdout")
+
+    check_parser = hdev_sub.add_parser(
+        "check", help="校验已有 .hdev/.hdvp 的 XML 与结构，并给出错误定位"
+    )
+    check_parser.add_argument("path", type=Path, help="待检查文件")
+    check_parser.add_argument(
+        "--require-main",
+        action="store_true",
+        help="要求存在 main procedure（用于可执行脚本，而不是 .hdvp 库）",
+    )
+    check_parser.add_argument("--json", action="store_true", help="以 JSON 输出到 stdout")
     return parser
 
 
@@ -543,6 +577,113 @@ def _verify_index(config: AppConfig, *, json_output: bool) -> int:
     return 0 if ok else 1
 
 
+def _installed_halcon_version(config: AppConfig) -> str | None:
+    """读配置指向的 HALCON 安装的实际版本；读不到返回 None（不猜）。"""
+    from halcon_mcp.discovery import read_version_file
+
+    roots = [config.halcon_root]
+    env_root = os.environ.get("HALCONROOT")
+    if env_root and env_root.strip():
+        roots.append(Path(env_root.strip()))
+    for root in roots:
+        if root is None:
+            continue
+        version = read_version_file(root)
+        if version is not None and version.is_supported:
+            return str(version)
+    return None
+
+
+def _procedure_skeleton(name: str) -> ProcedureSpec:
+    from halcon_mcp.writers.hdevelop import BodyItem
+
+    return ProcedureSpec(
+        name=name,
+        body=(
+            BodyItem(
+                "comment",
+                f"{name} 骨架：先把这里的注释替换成真实算法，再用 hrun 验证。",
+            ),
+            BodyItem("statement", "return ()"),
+        ),
+    )
+
+
+def cmd_hdev(args: argparse.Namespace) -> int:
+    from halcon_mcp.writers.hdevelop import (
+        HDevelopWriteError,
+        minimal_program,
+        render_procedure,
+        write_source,
+    )
+    from halcon_mcp.writers.validate import validate_file, validate_text
+
+    if args.hdev_action == "check":
+        result = validate_file(args.path, require_main=args.require_main)
+        payload = {"ok": result.ok, "path": str(args.path), **result.as_dict()}
+        if args.json:
+            print(json.dumps(payload, ensure_ascii=False, indent=2))
+        else:
+            for item in result.errors:
+                _err(f"[{item.code}] {item.message}  ({item.describe()})")
+            for item in result.warnings:
+                _info(f"[{item.code}] {item.message}  ({item.describe()})")
+            _info(
+                f"procedures={list(result.procedures)} body_lines={result.body_lines} "
+                f"has_main={result.has_main}"
+            )
+            if result.ok:
+                _info(
+                    "结构检查通过。注意：这不等于 HALCON 能执行——"
+                    "请在装有 HALCON 24.11 的机器上运行 "
+                    f'`hrun.exe -b -P "{args.path}"` 并核对退出码为 0。'
+                )
+        return 0 if result.ok else 1
+
+    output: Path = args.output
+    config = _resolve_config(args)
+    version = args.halcon_version or _installed_halcon_version(config) or "24.11.1.0"
+    is_library = output.suffix.lower() == ".hdvp"
+    try:
+        if is_library:
+            names = list(args.procedure or [])
+            if len(names) != 1:
+                _err("生成 .hdvp 时必须用 --procedure 指定且仅指定一个 procedure 名")
+                return 2
+            text = render_procedure(_procedure_skeleton(names[0]), halcon_version=version)
+        else:
+            extra = tuple(_procedure_skeleton(name) for name in (args.procedure or []))
+            text = minimal_program(halcon_version=version, extra_procedures=extra)
+        write_source(output, text, overwrite=args.overwrite)
+    except HDevelopWriteError as exc:
+        location = f" [{exc.location}]" if getattr(exc, "location", None) else ""
+        _err(f"生成失败: {exc}{location}")
+        return 1
+
+    check = validate_text(
+        text, require_main=not is_library, source=str(output)
+    )
+    payload = {
+        "ok": check.ok,
+        "path": str(output),
+        "halcon_version": version,
+        "kind": "hdvp" if is_library else "hdev",
+        "bytes": len(text.encode("utf-8")),
+        "procedures": list(check.procedures),
+        "verification_command": f'hrun.exe -b -P "{output}"',
+    }
+    if args.json:
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    else:
+        _info(f"已生成: {output}（HALCON {version}，{payload['bytes']} 字节）")
+        _info(
+            "下一步：先用 HALCON 严格加载确认退出码 0，再扩展算法：\n"
+            f"  {payload['verification_command']}\n"
+            "未真实运行过就不要声称脚本已通过验证。"
+        )
+    return 0 if check.ok else 1
+
+
 def cmd_serve(args: argparse.Namespace) -> int:
     from halcon_mcp.server.mcp_server import serve
 
@@ -558,6 +699,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "index": cmd_index,
         "setup": cmd_setup,
         "serve": cmd_serve,
+        "hdev": cmd_hdev,
     }
     handler = handlers.get(args.command)
     if handler is None:  # pragma: no cover - argparse 已限制

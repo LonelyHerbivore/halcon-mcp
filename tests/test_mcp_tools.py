@@ -175,6 +175,18 @@ def test_read_example_returns_lines_and_metadata(ctx: tools.ToolContext) -> None
     assert payload["next_start_line"] == 4
 
 
+def test_read_example_distinguishes_flattened_code_from_raw_xml(
+    ctx: tools.ToolContext,
+) -> None:
+    """T7-3：read_example 的代码行是解析结果，不是可直接保存的 .hdev 文件。"""
+    payload = tools.read_example(ctx, "threshold_demo", max_lines=2)
+    assert payload["source_format"] == "hdevelop_xml"
+    assert payload["code_view"] == "flattened_procedure_body"
+    assert "原始文件是 XML" in payload["raw_xml_note"]
+    # 代码行本身不含 XML 标签，正是它不能被当作 .hdev 直接保存的原因。
+    assert all("<l>" not in line["text"] for line in payload["lines"])
+
+
 def test_read_example_unknown_id(ctx: tools.ToolContext) -> None:
     payload = tools.read_example(ctx, "no_such_example")
     assert payload["error"]["code"] == "not_found"
@@ -312,12 +324,38 @@ def test_read_guide_section_clamps_max_chars(ctx: tools.ToolContext) -> None:
 # ---- usage guide ----
 
 
-@pytest.mark.parametrize("topic", ["overview", "workflow", "version_policy", "examples"])
+@pytest.mark.parametrize(
+    "topic", ["overview", "workflow", "version_policy", "examples", "generating"]
+)
 def test_usage_guide_topics(ctx: tools.ToolContext, topic: str) -> None:
     payload = tools.halcon_usage_guide(ctx, topic)
     assert payload["ok"] is True
     assert payload["topic"] == topic
     assert payload["content"]
+
+
+def test_usage_guide_generating_has_template_and_verification_command(
+    ctx: tools.ToolContext,
+) -> None:
+    """T7-3：生成指南必须给出可执行模板、真实验证命令，并禁止未运行称 PASS。"""
+    payload = tools.halcon_usage_guide(ctx, "generating")
+    content = payload["content"]
+    assert "<hdevelop" in content and "<procedure name=\"main\">" in content
+    assert "<c>*" in content and "<l>" in content
+    assert "hrun.exe -b -P" in content
+    assert "--dump=" in content
+    assert "未真实运行不得称 PASS" in content
+    # 纯文本改名成 .hdev 必须在指南里被明确否定。
+    assert "纯文本" in content
+    assert "halcon-mcp hdev new" in content
+
+
+def test_usage_guide_examples_warns_flattened_code_is_not_raw_xml(
+    ctx: tools.ToolContext,
+) -> None:
+    content = tools.halcon_usage_guide(ctx, "examples")["content"]
+    assert "展开的代码行 ≠ 磁盘上的原始 XML 文件" in content
+    assert "not a valid XML file" in content
 
 
 def test_usage_guide_rejects_unknown_topic(ctx: tools.ToolContext) -> None:

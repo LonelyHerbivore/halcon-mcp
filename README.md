@@ -43,6 +43,36 @@ python -m halcon_mcp.cli.main --home <安装根> serve
 本机验证命令：`bash scripts/check.sh`（依赖锁、ruff、mypy、pytest、
 MCP SDK 冒烟、CLI）；真实 HALCON 端到端：`python scripts/e2e_real_halcon.py`。
 
+### 生成可加载的 .hdev（M7）
+
+HALCON 24.11 的 `.hdev` / `.hdvp` 是 **UTF-8 XML**，把纯文本代码改名成 `.hdev`
+会被 `hrun.exe` 拒绝（`The file is not a valid XML file`）。CLI 提供生成与校验：
+
+```bash
+# 生成最小可加载脚本（含 main：注释 + dev_update_off/on）
+python -m halcon_mcp.cli.main hdev new coins.hdev
+
+# 生成 procedure 库骨架（.hdvp 只能被 import，不能直接当脚本执行）
+python -m halcon_mcp.cli.main hdev new lib.hdvp --procedure detect_blob
+
+# 在脚本里再带一个 procedure 骨架
+python -m halcon_mcp.cli.main hdev new coins.hdev --procedure helper
+
+# 校验已有文件：给出 XML 物理行 + body 展平行定位
+python -m halcon_mcp.cli.main hdev check coins.hdev --require-main
+```
+
+生成后**必须先真实加载**再接算法：
+
+```bash
+hrun.exe -b -P "coins.hdev"                  # 退出码 0 = 严格加载通过
+hrun.exe -b -P --dump=CoinCount "coins.hdev" # 需要变量值
+```
+
+`hdev check` 只证明 XML 与节点结构没问题，**不证明**算子调用合法，更不证明算法
+结果正确；没有 `hrun` 退出码 0 与变量输出，就应如实标注"未在 HALCON 运行过"。
+真实 HALCON 覆盖：`python scripts/e2e_m7_hdev.py`（无 HALCON 时打印 SKIP，不伪造 PASS）。
+
 ## v1 范围
 - Windows x64，HALCON 24.11.x，HDevelop
 - 本地 stdio MCP Server；官方知识本地优先，MVTec 官方在线来源补充
