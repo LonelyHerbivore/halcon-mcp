@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -256,3 +257,89 @@ def test_serve_context_degrades_on_corrupt_db(workdir: Path) -> None:
     payload = tools.search_knowledge(ctx, "threshold")
     assert payload["ok"] is False
     assert payload["error"]["code"] == "unavailable"
+
+
+def _write_sqlite(path: Path, script: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(path)
+    try:
+        conn.executescript(script)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize(
+    ("name", "maker", "expect"),
+    [
+        ("zero_byte", lambda p: p.write_bytes(b""), "缺少 meta"),
+        (
+            "no_meta_table",
+            lambda p: _write_sqlite(p, "CREATE TABLE unrelated(x INTEGER);"),
+            "缺少 meta",
+        ),
+        (
+            "wrong_schema_version",
+            lambda p: _write_sqlite(
+                p,
+                "CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);"
+                "INSERT INTO meta VALUES ('schema_version', '999');",
+            ),
+            "schema 版本不匹配",
+        ),
+    ],
+)
+def test_build_context_rejects_non_project_sqlite(
+    workdir: Path, name: str, maker: object, expect: str
+) -> None:
+    """0 字节 / 无 meta 表 / 错误 schema 都必须判为索引不可用，而不是崩溃。"""
+    from halcon_mcp.config import AppConfig
+    from halcon_mcp.server.mcp_server import build_context
+
+    db = workdir / name / "data" / "knowledge.db"
+    db.parent.mkdir(parents=True, exist_ok=True)
+    maker(db)  # type: ignore[operator]
+    ctx = build_context(AppConfig(home=workdir / name, db_path=db))
+    assert ctx.kb is None
+    assert expect in (ctx.unavailable_reason or "")
+
+
+def test_serve_logs_degradation_without_traceback(
+    workdir: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """坏库启动 serve 时日志行不得访问 kb.halcon_version 抛堆栈。"""
+    from halcon_mcp.config import AppConfig
+    from halcon_mcp.server import mcp_server
+
+    db = workdir / "home" / "data" / "knowledge.db"
+    _write_sqlite(db, "CREATE TABLE unrelated(x INTEGER);")
+
+    class _StubServer:
+        def run(self, transport: str) -> None:
+            assert transport == "stdio"
+
+    monkeypatch.setattr(mcp_server, "create_server", lambda ctx: _StubServer())
+    rc = mcp_server.serve(AppConfig(home=workdir / "home", db_path=db))
+    captured = capsys.readouterr()
+    assert rc == 0
+    assert "Traceback" not in captured.err
+    assert "缺少 meta" in captured.err
+    assert captured.out == "", "启动诊断只能走 stderr"
+
+
+def test_usage_guide_stays_structured_on_broken_index(workdir: Path) -> None:
+    """halcon_usage_guide 在坏库下返回结构化结果，不抛 KnowledgeError。"""
+    from halcon_mcp.config import AppConfig
+    from halcon_mcp.server import tools
+    from halcon_mcp.server.mcp_server import build_context
+
+    db = workdir / "home" / "data" / "knowledge.db"
+    db.parent.mkdir(parents=True, exist_ok=True)
+    db.write_bytes(b"")
+    ctx = build_context(AppConfig(home=workdir / "home", db_path=db))
+    assert ctx.kb is None
+    payload = tools.halcon_usage_guide(ctx, "overview")
+    assert payload["ok"] is True
+    assert payload["content"]
+    assert payload["knowledge_index"]["available"] is False
+    assert payload["knowledge_index"]["reason"]

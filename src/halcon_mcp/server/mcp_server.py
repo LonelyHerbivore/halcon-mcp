@@ -14,7 +14,7 @@ from mcp.server.mcpserver import MCPServer
 from halcon_mcp import __version__
 from halcon_mcp.config import AppConfig, load_config
 from halcon_mcp.knowledge.query import KnowledgeBase
-from halcon_mcp.knowledge.schema import KnowledgeError
+from halcon_mcp.knowledge.schema import KnowledgeError, validate_schema
 from halcon_mcp.server import tools
 
 SERVER_NAME = "halcon-knowledge"
@@ -49,7 +49,11 @@ def build_context(config: AppConfig | None = None) -> tools.ToolContext:
         candidate = KnowledgeBase(db_path)
         try:
             candidate.open()
+            # 0 字节文件与别的 SQLite 库都能通过 connect_readonly 的探针，
+            # 必须再验证 meta/schema_version 才算是本项目的索引。
+            validate_schema(candidate.open())
         except KnowledgeError as exc:
+            candidate.close()
             reason = str(exc)
         else:
             kb = candidate
@@ -165,16 +169,19 @@ def serve(config: AppConfig | None = None) -> int:
     if ctx.kb is None:
         _log(ctx.unavailable_reason or "知识库不可用")
     else:
-        counts = {}
         try:
             counts = ctx.kb.counts()
+            version = ctx.kb.halcon_version
         except KnowledgeError as exc:
-            _log(f"知识库统计失败: {exc}")
-        _log(
-            f"HALCON {ctx.kb.halcon_version} 索引已加载 "
-            f"(operators={counts.get('operators', 0)}, "
-            f"examples={counts.get('examples', 0)}, guides={counts.get('guides', 0)})"
-        )
+            # 扫描日志句同样不能变成堆栈：这里只报告可读原因，服务继续以
+            # 工具层的结构化 unavailable 降级运行。
+            _log(f"知识库读取失败，索引按不可用处理: {exc}")
+        else:
+            _log(
+                f"HALCON {version} 索引已加载 "
+                f"(operators={counts.get('operators', 0)}, "
+                f"examples={counts.get('examples', 0)}, guides={counts.get('guides', 0)})"
+            )
     create_server(ctx).run("stdio")
     return 0
 

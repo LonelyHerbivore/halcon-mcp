@@ -99,12 +99,23 @@ def _error(code: str, message: str) -> dict[str, Any]:
 def _base(kb: KnowledgeBase | None) -> dict[str, Any]:
     if kb is None:
         return {"ok": True, "halcon_version": "", "index_built_at": "", "origin": "local"}
-    return {
-        "ok": True,
-        "halcon_version": kb.halcon_version,
-        "index_built_at": kb.built_at,
-        "origin": "local",
-    }
+    try:
+        return {
+            "ok": True,
+            "halcon_version": kb.halcon_version,
+            "index_built_at": kb.built_at,
+            "origin": "local",
+        }
+    except KnowledgeError as exc:
+        # 元数据读不出来时（库在运行中被替换/损坏）不能让异常穿透成堆栈：
+        # 返回空版本并披露原因，工具层仍给出结构化结果。
+        return {
+            "ok": True,
+            "halcon_version": "",
+            "index_built_at": "",
+            "origin": "local",
+            "metadata_unavailable": str(exc),
+        }
 
 
 def _clamp_limit(limit: int | None, default: int = DEFAULT_LIMIT) -> int:
@@ -528,6 +539,14 @@ def halcon_usage_guide(ctx: ToolContext, topic: str = "overview") -> dict[str, A
             "topics": list(USAGE_GUIDE),
         }
     )
+    # 使用说明本身不依赖索引（静态文本），因此仍返回 ok=True；但必须把索引
+    # 不可用这一事实结构化披露，避免调用方以为查询结果是基于本机官方资料。
+    if ctx.kb is None:
+        payload["knowledge_index"] = {
+            "available": False,
+            "reason": ctx.unavailable_reason
+            or "知识库不可用：请先运行 `halcon-mcp index update`",
+        }
     return payload
 
 

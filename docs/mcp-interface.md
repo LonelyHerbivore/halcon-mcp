@@ -102,6 +102,11 @@ HTML 的 `section_or_page` 是**章节**——1 起始的序号或标题子串�
 索引不可用时，除 `halcon_usage_guide` 外的工具统一返回
 `error.code="unavailable"` 并说明如何生成索引。索引文件损坏（不是 SQLite 库）
 也走这条降级路径：连接阶段就把 `sqlite3.DatabaseError` 转成可读原因，不打印堆栈。
+「能打开但不是本项目的库」（0 字节文件、缺少 `meta` 表、`meta.schema_version`
+不等于当前 `SCHEMA_VERSION`）在启动阶段同样判为不可用。`halcon_usage_guide`
+的正文是静态文本，仍返回 `ok=true`，但会附带
+`knowledge_index: {available, reason}` 说明索引状态。`serve` 的启动日志只输出
+可读原因，不打印堆栈，也不会污染 stdout。
 
 ## 工具返回原则
 - 完整长文本由分页/游标读取；不一次性倾倒所有官方文件。

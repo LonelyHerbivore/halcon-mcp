@@ -168,6 +168,28 @@ def create_schema(conn: sqlite3.Connection) -> None:
     conn.commit()
 
 
+def validate_schema(conn: sqlite3.Connection) -> None:
+    """确认连接指向本项目生成的索引。
+
+    ``connect_readonly`` 只能识别「不是 SQLite」的坏文件；0 字节文件与别的
+    SQLite 库都能正常打开，``PRAGMA schema_version`` 也不会报错。这里补上
+    结构校验：没有 ``meta`` 表、或 ``schema_version`` 与当前版本不符，都
+    转成 :class:`KnowledgeError`，让调用方走同一条结构化降级路径。
+    """
+    try:
+        rows = dict(conn.execute("SELECT key, value FROM meta").fetchall())
+    except sqlite3.Error as exc:
+        raise KnowledgeError(
+            f"知识库不是有效的 HALCON MCP 索引（缺少 meta 表）: {exc}"
+        ) from exc
+    found = rows.get("schema_version")
+    if found != str(SCHEMA_VERSION):
+        raise KnowledgeError(
+            f"知识库 schema 版本不匹配: 期望 {SCHEMA_VERSION}，实际 {found or '缺失'}。"
+            "请重新运行 `halcon-mcp index update` 生成索引。"
+        )
+
+
 def read_meta(conn: sqlite3.Connection) -> dict[str, str]:
     rows = conn.execute("SELECT key, value FROM meta").fetchall()
     return {row["key"]: row["value"] for row in rows}
