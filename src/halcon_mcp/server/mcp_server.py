@@ -123,11 +123,14 @@ def create_server(ctx: tools.ToolContext | None = None) -> MCPServer:
     @server.tool(
         description=(
             "按主题查找 HALCON 官方技术指南（Solution Guide、用户指南等）的章节与页码，"
-            "返回本地 PDF/HTML 路径与可读性标记。"
+            "返回本地 PDF/HTML 路径与可读性标记。总条数由 total 给出；"
+            "has_more 为 true 时用 next_offset 继续翻页。"
         )
     )
-    def get_guide_links(topic: str, limit: int = 10) -> str:
-        return tools.dumps(tools.get_guide_links(context, topic, limit=limit))
+    def get_guide_links(topic: str, limit: int = 10, offset: int = 0) -> str:
+        return tools.dumps(
+            tools.get_guide_links(context, topic, limit=limit, offset=offset)
+        )
 
     @server.tool(
         description=(

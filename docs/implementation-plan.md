@@ -179,3 +179,19 @@ Agent（用户手动配置）
 - 未做 Setup.exe、未做升级/卸载回归、未在清洁机器验证无 Python 安装；
 - 索引共享只读发布、管理员受控更新与并发读者回归尚未实现（M4）；
 - 指南仅提取文本，PDF 图表/公式不可提取；中文检索依赖人工维护的同义词表。
+
+### 9.1 验收整改（2026-10-23，第二轮）
+
+针对独立验收报告 `tmp/m1-m3-acceptance.md` 的两个 P1 缺陷修复：
+
+| 缺陷 | 根因 | 修复 |
+| --- | --- | --- |
+| 234 个 `(input_control, state is modified)` 参数被整条丢弃 | 参数种类按 `"(input_control)"` 全等匹配，带修饰写法不命中 | `readers/operators.py` 改为解析括号组首个词元（`_param_kind`），类型字段从括号组结束位置截取 |
+| `get_guide_links` 的 `total` 恒等于本页条数、无 `offset` | 工具层直接 `len(results)` 且未暴露偏移 | `knowledge/query.py` 的 `guides_for_topic` 返回库内真实 `count` 并支持 `offset`；工具与 MCP schema 增加 `offset`、`has_more`、`next_offset` |
+
+修复后真实索引：`params=10052`（原 9818），全库「签名参数名 ⊆ 参数表」不一致 0 处；
+指南 `matching` 主题 `total=8, has_more=true`（原 `total=1`）。回归命令：
+`HALCON_MCP_STRICT_SKIPS=1 pytest -q` → 325 passed；`bash scripts/check.sh` →
+ALL CHECKS PASSED；`python scripts/e2e_real_halcon.py` → REAL_HALCON_E2E: PASS。
+`scripts/e2e_real_halcon.py` 增加两项断言：签名参数必须都在参数表内、指南 `total`
+必须大于单页条数且 `has_more=true`。验收报告中的 3 项 P2、4 项 P3 未在本轮处理。

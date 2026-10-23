@@ -67,6 +67,12 @@ def probe_queries(home: Path) -> tuple[bool, str]:
         checks.append(f"threshold.signature={op['signature'] if op else None}")
         if not op or "threshold(" not in str(op.get("signature")):
             return False, "threshold 签名缺失: " + "; ".join(checks)
+        # 签名里的参数名必须都能在参数表里找到（24.11 的 `state is modified`
+        # 写法曾导致整条参数被丢弃，响应自相矛盾）。
+        mismatched = _signature_params_missing(kb)
+        checks.append(f"signature_params_missing={len(mismatched)}")
+        if mismatched:
+            return False, f"签名参数未进参数表: {mismatched[:5]}"
         examples, total = kb.examples_for_operator("threshold", limit=3)
         checks.append(f"examples_for_threshold={total}")
         if not examples:
@@ -75,6 +81,11 @@ def probe_queries(home: Path) -> tuple[bool, str]:
         checks.append(f"cn_query_hits={[hit.id for hit in cn_hits][:5]}")
         if not cn_hits:
             return False, "中文检索无命中"
+        # 指南分页：total 必须是真实总量，不能恒等于本页条数。
+        rows, guide_total = kb.guides_for_topic("matching", limit=1)
+        checks.append(f"guide_total={guide_total} page={len(rows)}")
+        if guide_total <= 1 or len(rows) != 1:
+            return False, f"指南分页语义可疑: total={guide_total} page={len(rows)}"
         pdf = kb._rows(
             "SELECT id, page FROM guides WHERE format='PDF' AND page IS NOT NULL"
             " AND abs_path IS NOT NULL LIMIT 1"
@@ -83,6 +94,25 @@ def probe_queries(home: Path) -> tuple[bool, str]:
         return True, "; ".join(checks)
     finally:
         kb.close()
+
+
+def _signature_params_missing(kb: KnowledgeBase) -> list[str]:
+    """返回「签名里有参数名、参数表里却没有」的算子名。"""
+    mismatched: list[str] = []
+    for row in kb._rows("SELECT name, signature, image_params, control_params FROM operators"):
+        declared = set((row["image_params"] or "").split())
+        declared |= set((row["control_params"] or "").split())
+        if not declared:
+            continue
+        indexed = {
+            param["name"]
+            for param in kb._rows(
+                "SELECT name FROM operator_params WHERE operator = ?", (row["name"],)
+            )
+        }
+        if not declared <= indexed:
+            mismatched.append(row["name"])
+    return mismatched
 
 
 async def _stdio_roundtrip(home: Path) -> tuple[bool, str]:
@@ -120,7 +150,11 @@ async def _stdio_roundtrip(home: Path) -> tuple[bool, str]:
         if not readback.get("lines"):
             return False, "read_example 未返回代码行"
         guides = await call("get_guide_links", {"topic": "calibration", "limit": 1})
-        notes.append(f"guides={len(guides.get('results', []))}")
+        notes.append(
+            f"guides={len(guides.get('results', []))}/{guides.get('total')}"
+        )
+        if not guides.get("has_more") or int(guides.get("total") or 0) <= 1:
+            return False, f"get_guide_links 分页语义错误: {guides.get('total')}"
         usage = await call("halcon_usage_guide", {})
         notes.append(f"usage={len(usage.get('content', ''))}chars")
         search = await call("search_knowledge", {"query": "threshold", "limit": 3})

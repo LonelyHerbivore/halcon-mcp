@@ -156,6 +156,42 @@ def test_get_guide_links_pdf_and_html(ctx: tools.ToolContext) -> None:
     assert row["readable"] is True
 
 
+def test_get_guide_links_reports_real_total_and_has_more(ctx: tools.ToolContext) -> None:
+    """静默截断是 P1：limit 小于真实条数时必须给出 total/has_more/next_offset。"""
+    payload = tools.get_guide_links(ctx, "Matching", limit=1)
+    assert payload["total"] == 3
+    assert len(payload["results"]) == 1
+    assert payload["has_more"] is True
+    assert payload["next_offset"] == 1
+
+
+def test_get_guide_links_pages_through_all_results(ctx: tools.ToolContext) -> None:
+    seen: list[str] = []
+    offset = 0
+    for _ in range(10):
+        payload = tools.get_guide_links(ctx, "Matching", limit=1, offset=offset)
+        seen.extend(row["guide_id"] for row in payload["results"])
+        if not payload["has_more"]:
+            break
+        offset = payload["next_offset"]
+    assert len(seen) == 3
+    assert len(set(seen)) == 3
+
+
+def test_get_guide_links_last_page_has_no_more(ctx: tools.ToolContext) -> None:
+    payload = tools.get_guide_links(ctx, "Matching", limit=3)
+    assert payload["total"] == 3
+    assert payload["has_more"] is False
+    assert payload["next_offset"] is None
+
+
+def test_get_guide_links_offset_past_end_keeps_total(ctx: tools.ToolContext) -> None:
+    payload = tools.get_guide_links(ctx, "Matching", limit=1, offset=99)
+    assert payload["results"] == []
+    assert payload["total"] == 3
+    assert payload["has_more"] is False
+
+
 def test_read_guide_section_html(ctx: tools.ToolContext) -> None:
     payload = tools.read_guide_section(ctx, "Calibration#0", max_chars=500)
     assert payload["status"] == "ok"

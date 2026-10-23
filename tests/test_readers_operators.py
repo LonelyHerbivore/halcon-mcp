@@ -99,3 +99,50 @@ def test_page_without_operator_has_no_signature() -> None:
 def test_parse_error_when_name_undeterminable() -> None:
     with pytest.raises(OperatorParseError):
         parse_operator_html("<html><body></body></html>")
+
+
+# 24.11 官方页面存在带修饰的参数头 `(input_control, state is modified)`，
+# 结构照 abs_matrix_mod.html 精简；不能因为不是 `(input_control)` 全等就丢弃。
+MODIFIED_STATE_PAGE = """<!DOCTYPE html><html><head>
+<title>abs_matrix_mod [HALCON Operator Reference / Version 24.11.1.0]</title></head>
+<body><div class="body_main">
+<h1 id="sec_name">abs_matrix_mod (Operator)</h1>
+<h2>Name</h2>
+<p><code>abs_matrix_mod</code> — Absolute values of a matrix.</p>
+<h2 id="sec_synopsis">Signature</h2>
+<div data-if="hdevelop"><p><code><b>abs_matrix_mod</b>( : : <a href="#MatrixID"><i>MatrixID</i></a> : )</code></p></div>
+<h2 id="sec_parameters">Parameters</h2>
+<div class="par"><div class="parhead">
+<span id="MatrixID" class="parname"><b><code>MatrixID</code></b>
+ (input_control, state is modified) </span><span>matrix <code>→</code> (handle)</span></div>
+<p class="pardesc">Matrix handle of the input matrix.</p></div>
+<div class="par"><div class="parhead">
+<span id="ResultID" class="parname"><b><code>ResultID</code></b>
+ (output_control, state is modified) </span><span>matrix <code>→</code> (handle)</span></div>
+<p class="pardesc">Matrix handle of the output matrix.</p></div>
+</div></body></html>"""
+
+
+def test_modified_state_parameters_are_not_dropped() -> None:
+    doc = parse_operator_html(MODIFIED_STATE_PAGE)
+    kinds = [(param.name, param.kind) for param in doc.parameters]
+    assert kinds == [("MatrixID", "input_control"), ("ResultID", "output_control")]
+
+
+def test_modified_state_param_type_excludes_modifier() -> None:
+    doc = parse_operator_html(MODIFIED_STATE_PAGE)
+    matrix_id = doc.parameters[0]
+    assert matrix_id.type_name == "matrix"
+    assert "state is modified" not in matrix_id.type_name
+    assert matrix_id.description == "Matrix handle of the input matrix."
+
+
+def test_signature_names_match_param_names() -> None:
+    """签名里的参数名必须都能在参数表里找到，不能出现「签名有、参数表没有」。"""
+    doc = parse_operator_html(MODIFIED_STATE_PAGE)
+    assert doc.control_params == ("MatrixID",)
+    indexed = {param.name for param in doc.parameters}
+    assert set(doc.control_params) <= indexed
+    assert {param.name for param in doc.parameters if param.kind == "input_control"} == {
+        "MatrixID"
+    }

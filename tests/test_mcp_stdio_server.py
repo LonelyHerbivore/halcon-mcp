@@ -101,6 +101,8 @@ def test_stdio_server_end_to_end(server_home: Path) -> None:
     schemas = captured["schemas"]
     assert schemas["get_operator"] == ["name"]
     assert schemas["read_example"] == ["example_id", "max_lines", "start_line"]
+    # 分页参数必须真的暴露在协议 schema 上，否则客户端无法翻页。
+    assert schemas["get_guide_links"] == ["limit", "offset", "topic"]
 
     operator = captured["operator"]
     assert operator["status"] == "ok"

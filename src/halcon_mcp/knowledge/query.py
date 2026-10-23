@@ -340,14 +340,24 @@ class KnowledgeBase:
         return dict(rows[0]) if rows else None
 
     def guides_for_topic(
-        self, topic: str, *, limit: int = DEFAULT_LIMIT
-    ) -> list[dict[str, object]]:
+        self, topic: str, *, limit: int = DEFAULT_LIMIT, offset: int = 0
+    ) -> tuple[list[dict[str, object]], int]:
+        """按 topic_id / topic_name 精确匹配指南，返回 (当页行, 真实总数)。
+
+        总数必须来自库内 count 而不是本页长度，否则调用方会把「翻页」误当成
+        「只有这么多指南」。
+        """
+        name = topic.strip()
+        total = self._rows(
+            "SELECT count(*) AS c FROM guides WHERE topic_id = ? OR topic_name = ?",
+            (name, name),
+        )[0]["c"]
         rows = self._rows(
             "SELECT * FROM guides WHERE topic_id = ? OR topic_name = ?"
-            " ORDER BY id LIMIT ?",
-            (topic.strip(), topic.strip(), max(1, min(limit, MAX_LIMIT))),
+            " ORDER BY id LIMIT ? OFFSET ?",
+            (name, name, max(1, min(limit, MAX_LIMIT)), max(0, offset)),
         )
-        return [dict(row) for row in rows]
+        return [dict(row) for row in rows], int(total)
 
     def counts(self) -> dict[str, int]:
         conn = self.open()

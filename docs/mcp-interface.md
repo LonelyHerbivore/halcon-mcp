@@ -32,7 +32,7 @@
 规则：示例 ID 由内部索引产生，禁止用户传入任意绝对路径；UTF-8/编码兼容、安全分页。
 
 ### 5. get_guide_links
-输入：`topic: str`；`limit?: int`。
+输入：`topic: str`；`limit?: int`；`offset?: int`。
 输出：匹配官方指南/章节的名称、相关度说明、HALCON 版本、已发现的本地 PDF/HTML 路径和 MVTec 官方 URL。
 规则：在线资源只作为官方知识补充，不把另一版本内容伪装为 24.11 支持。
 
@@ -81,6 +81,8 @@ default_value/suggested/value_range`）。未命中返回 `status="unavailable"`
 
 **get_guide_links**：条目含 `guide_id`（形如 `TopicId#序号`）、`topic`、`manual`、
 `format`（PDF/HTML）、`path`、`rel_path`、`page`、`summary`、`readable`。
+`total` 是库内真实匹配条数，`has_more` / `next_offset` 支持逐页取回全部结果
+（先按 topic 精确匹配，仅当精确匹配为 0 时才退回 FTS 排序）。
 本地文件缺失时 `readable=false`，仍给出 `rel_path` 供人工核对。
 
 **read_guide_section**：PDF 需页码（缺省时用索引里的 `page`），HTML 读取页面正文；

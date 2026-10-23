@@ -81,6 +81,29 @@ MANUALS_XML = """<?xml version="1.0" encoding="UTF-8"?>
       <desc>Calibration chapter</desc>
     </entry>
   </topic>
+  <topic id="Matching" name="matching">
+    <entry>
+      <manual>Solution Guide II</manual>
+      <path>doc/pdf/solution_guide/solution_guide_ii.pdf</path>
+      <format>PDF</format>
+      <page>10</page>
+      <desc>Matching basics</desc>
+    </entry>
+    <entry>
+      <manual>Solution Guide II</manual>
+      <path>doc/pdf/solution_guide/solution_guide_ii.pdf</path>
+      <format>PDF</format>
+      <page>18</page>
+      <desc>Shape based matching</desc>
+    </entry>
+    <entry>
+      <manual>Solution Guide II</manual>
+      <path>doc/pdf/solution_guide/solution_guide_ii.pdf</path>
+      <format>PDF</format>
+      <page>26</page>
+      <desc>Matching with descriptors</desc>
+    </entry>
+  </topic>
 </topics>"""
 
 
@@ -111,6 +134,7 @@ def _build_tree(root: Path) -> Path:
     pdf_dir = halcon / "doc" / "pdf" / "solution_guide"
     pdf_dir.mkdir(parents=True)
     (pdf_dir / "solution_guide_i.pdf").write_bytes(b"%PDF-1.4 not a real pdf")
+    (pdf_dir / "solution_guide_ii.pdf").write_bytes(b"%PDF-1.4 not a real pdf")
 
     examples = root / "AppData" / "examples"
     ex_dir = examples / "hdevelop" / "Image" / "Segmentation"
@@ -137,7 +161,7 @@ def index(workdir: Path) -> tuple[KnowledgeBase, Path]:
 def test_build_stats_and_counts(index: tuple[KnowledgeBase, Path]) -> None:
     kb, _ = index
     counts = kb.counts()
-    assert counts == {"operators": 2, "examples": 1, "guides": 2}
+    assert counts == {"operators": 2, "examples": 1, "guides": 5}
     assert kb.halcon_version == "24.11.1.0"
 
 
@@ -198,10 +222,24 @@ def test_examples_for_operator(index: tuple[KnowledgeBase, Path]) -> None:
 
 def test_guide_lookup(index: tuple[KnowledgeBase, Path]) -> None:
     kb, _ = index
-    rows = kb.guides_for_topic("Calibration")
+    rows, total = kb.guides_for_topic("Calibration")
+    assert total == 1
     assert rows and rows[0]["format"] == "HTML"
-    pdf_rows = kb.guides_for_topic("Thresholding")
+    pdf_rows, pdf_total = kb.guides_for_topic("Thresholding")
+    assert pdf_total == 1
     assert pdf_rows and pdf_rows[0]["page"] == 24
+
+
+def test_guides_for_topic_pages_with_real_total(index: tuple[KnowledgeBase, Path]) -> None:
+    """total 必须是库内真实条数，不能等于本页长度。"""
+    kb, _ = index
+    page, total = kb.guides_for_topic("Matching", limit=1, offset=0)
+    assert total == 3 and len(page) == 1
+    tail, still_total = kb.guides_for_topic("Matching", limit=1, offset=2)
+    assert len(tail) == 1 and still_total == 3
+    # 越过尾部：本页为空，但总数仍是真实值，调用方才能判断「翻完了」。
+    empty, empty_total = kb.guides_for_topic("Matching", limit=1, offset=9)
+    assert empty == [] and empty_total == 3
 
 
 def test_rebuild_is_idempotent(workdir: Path) -> None:

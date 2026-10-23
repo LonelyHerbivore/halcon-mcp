@@ -351,17 +351,26 @@ def read_example(
     return payload
 
 
-def get_guide_links(ctx: ToolContext, topic: str, limit: int | None = None) -> dict[str, Any]:
+def get_guide_links(
+    ctx: ToolContext,
+    topic: str,
+    limit: int | None = None,
+    offset: int | None = None,
+) -> dict[str, Any]:
     text = _clean_query(topic)
     if text is None:
         return _error("invalid_argument", "topic 不能为空")
     if ctx.kb is None:
         return _unavailable(ctx)
     limited = _clamp_limit(limit)
+    start = _clamp_offset(offset)
     try:
-        rows = ctx.kb.guides_for_topic(text, limit=limited)
-        if not rows:
-            hits, _ = ctx.kb.search(text, kind="guide", limit=limited, offset=0)
+        # 先按 topic 精确匹配；命中数为 0 才退回 FTS 检索。
+        # 注意判据是「总数」而不是「本页是否为空」：否则翻到尾部时会误触发
+        # FTS 兜底，把两套排序混在一起，分页就不可复现了。
+        rows, total = ctx.kb.guides_for_topic(text, limit=limited, offset=start)
+        if total == 0:
+            hits, total = ctx.kb.search(text, kind="guide", limit=limited, offset=start)
             found = [ctx.kb.guide(hit.id) for hit in hits]
             rows = [row for row in found if row is not None]
     except KnowledgeError as exc:
@@ -382,13 +391,15 @@ def get_guide_links(ctx: ToolContext, topic: str, limit: int | None = None) -> d
         }
         for row in rows
     ]
+    seen = start + len(results)
     payload = _base(ctx.kb)
     payload.update(
         {
             "topic": text,
             "results": results,
-            "total": len(results),
-            "has_more": False,
+            "total": total,
+            "has_more": seen < total,
+            "next_offset": seen if seen < total else None,
         }
     )
     if not results:

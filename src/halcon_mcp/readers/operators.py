@@ -34,6 +34,7 @@ from halcon_mcp.readers.html import (
 PARAM_KINDS = ("input_object", "output_object", "input_control", "output_control")
 
 _SIGNATURE_RE = re.compile(r"^([a-zA-Z_][a-zA-Z0-9_]*)\s*\((.*)\)\s*$", re.S)
+_PAREN_GROUP_RE = re.compile(r"\(([^()]*)\)")
 _PARDESC_PREFIXES = ("Default:", "Suggested values:", "Value range:", "List of values:")
 
 
@@ -99,6 +100,20 @@ def _linked_operators(nodes: list[Node]) -> tuple[str, ...]:
     return tuple(dict.fromkeys(names))
 
 
+def _param_kind(head_text: str) -> tuple[str, int] | None:
+    """从 parhead 里取参数种类与括号组结束位置。
+
+    24.11 存在带修饰的写法：``(input_control, state is modified)``，
+    因此不能按 ``"(input_control)"`` 全等匹配，只取括号组里的第一个词元。
+    返回 ``(kind, 右括号下标)``；没有可识别的种类时返回 ``None``。
+    """
+    for match in _PAREN_GROUP_RE.finditer(head_text):
+        tokens = [token.strip() for token in match.group(1).split(",")]
+        if tokens and tokens[0] in PARAM_KINDS:
+            return tokens[0], match.end()
+    return None
+
+
 def _param_from_div(div: Node) -> OperatorParam | None:
     name_span = None
     kind = ""
@@ -119,16 +134,14 @@ def _param_from_div(div: Node) -> OperatorParam | None:
 
     head = div.find_all("div")
     head_text = normalize_space(head[0].text()) if head else normalize_space(div.text())
-    for candidate in PARAM_KINDS:
-        if f"({candidate})" in head_text:
-            kind = candidate
-            break
-    if not kind:
+    detected = _param_kind(head_text)
+    if detected is None:
         return None
+    kind, kind_end = detected
 
-    # 类型：parhead 里 "(kind)" 与 "→" 之间的是 HALCON 类型（如 number(-array)），
+    # 类型：parhead 里种类括号组与 "→" 之间的是 HALCON 类型（如 number(-array)），
     # "→" 之后是 HDevelop 侧类型（object 等）；这里保留前者。
-    tail = head_text.split(f"({kind})", 1)[-1].strip()
+    tail = head_text[kind_end:].strip()
     type_name = normalize_space(tail.split("→", 1)[0])
 
     description = ""
