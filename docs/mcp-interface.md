@@ -49,6 +49,48 @@
 ## Server Instructions（开发实现应表达以下意图）
 在编写 HALCON 24.11 的 HDevelop 代码前，优先查目标算子的当前版本签名；方案涉及多个算子时查官方示例；涉及标定/匹配/测量/深度学习流程时查询官方技术指南；保留来源；不得声称已实际运行或验证代码。
 
+## 实现状态（2026-10-23，M1–M3 已实现）
+
+七个工具已按本契约在 `src/halcon_mcp/server/` 落地，配套 CLI：
+`init` / `doctor` / `index update|verify` / `serve`。以下为实现时确定的具体字段，
+后续变更需同步本文件。
+
+**公共字段**：所有工具结果都带 `ok`、`halcon_version`、`index_built_at`、`origin`
+（当前恒为 `local`）。失败时返回 `{"ok": false, "error": {"code", "message"}}`，
+`code` 取值：`invalid_argument` / `not_found` / `unavailable` / `unsafe_path` /
+`parse_failed` / `read_failed` / `query_failed`。
+
+**search_knowledge**：`kind=all` 时按 operator→example→guide 合并，再对合并序列
+统一切片，保证分页可复现；`limit` 上限 30；返回 `total`、`has_more`、
+`next_offset`、`match_terms`（实际送入 FTS 的 OR 表达式）。
+
+**get_operator**：命中返回 `status="ok"` 与 `name/signature/one_liner/description/
+module/version/help_path/image_params/control_params/see_also/predecessors/
+successors/alternatives` 及 `params[]`（`name/kind/type_name/description/
+default_value/suggested/value_range`）。未命中返回 `status="unavailable"`（`ok`
+仍为 `true`），不含任何签名——**不猜测**。
+
+**search_examples**：`query` 与 `operator` 至少给一个；条目含 `example_id`、
+`title`、`summary`、`category`、`operators`、`source`（绝对路径）、
+`halcon_version`、`line_count`。
+
+**read_example**：只能传索引中的 `example_id`，绝不接受路径。行号方案为
+`procedure_body_flattened`（所有 procedure 的 body 行按文档顺序展平，从 1 起）。
+返回 `start_line`/`end_line`/`total_lines`/`remaining_lines`/`truncated`/
+`next_start_line`/`lines[]`；`max_lines` 上限 500。
+
+**get_guide_links**：条目含 `guide_id`（形如 `TopicId#序号`）、`topic`、`manual`、
+`format`（PDF/HTML）、`path`、`rel_path`、`page`、`summary`、`readable`。
+本地文件缺失时 `readable=false`，仍给出 `rel_path` 供人工核对。
+
+**read_guide_section**：PDF 需页码（缺省时用索引里的 `page`），HTML 读取页面正文；
+`max_chars` 上限 20000。图表/扫描页无法提取时返回 `extraction_note`，不编造内容。
+
+**halcon_usage_guide**：`topic` 取 `overview|workflow|version_policy|examples`。
+
+索引不可用时，除 `halcon_usage_guide` 外的工具统一返回
+`error.code="unavailable"` 并说明如何生成索引。
+
 ## 工具返回原则
 - 完整长文本由分页/游标读取；不一次性倾倒所有官方文件。
 - 结果统一附带 `origin: local|official_web` 和 `halcon_version`，以及 `citation_path_or_url`。

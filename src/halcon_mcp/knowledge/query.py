@@ -1,0 +1,358 @@
+"""只读查询层：FTS5 检索、精确算子查询、示例与指南元数据。
+
+安全与可靠性约束：
+- 连接一律只读（``mode=ro``），不写共享索引目录；
+- 所有 FTS 查询都对用户输入做**引号化**处理，避免 FTS5 语法注入与 MATCH 报错；
+- 分页稳定：按固定 ``ORDER BY`` 排序并限制 ``limit`` 上限；
+- 查不到就返回空结果，绝不猜测签名。
+"""
+
+from __future__ import annotations
+
+import re
+import sqlite3
+import threading
+from dataclasses import dataclass
+from pathlib import Path
+
+from halcon_mcp.knowledge.schema import KnowledgeError, connect_readonly
+
+MAX_LIMIT = 30
+DEFAULT_LIMIT = 10
+
+_OP_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
+_TOKEN = re.compile(r"[\w一-鿿]+", re.UNICODE)
+
+# 中文技术词 → 官方英文术语。人工维护的小表（docs/acceptance.md 验收项 6）：
+# FTS5 的 unicode61 不会做中文分词，也不做语义映射，必须有这一层。
+CN_TERMS: dict[str, tuple[str, ...]] = {
+    "阈值": ("threshold", "bin_threshold", "dyn_threshold"),
+    "分割": ("segmentation", "threshold", "regiongrowing", "watersheds"),
+    "边缘": ("edges", "edges_sub_pix", "edge"),
+    "亚像素": ("sub_pix", "subpixel"),
+    "轮廓": ("contour", "xld", "gen_contour"),
+    "区域": ("region", "connection", "select_shape"),
+    "形状": ("shape", "select_shape", "shape_trans"),
+    "模板匹配": ("matching", "find_shape_model", "create_shape_model"),
+    "匹配": ("matching", "match"),
+    "标定": ("calibration", "calibrate_cameras", "camera_calibration"),
+    "相机标定": ("camera_calibration", "calibrate_cameras"),
+    "测量": ("measure", "measure_pos", "metrology"),
+    "一维测量": ("measure", "measure_pos", "1d_measuring"),
+    "二维测量": ("metrology", "2d_metrology"),
+    "形态学": ("morphology", "opening", "closing", "erosion1", "dilation1"),
+    "腐蚀": ("erosion", "erosion1"),
+    "膨胀": ("dilation", "dilation1"),
+    "开运算": ("opening",),
+    "闭运算": ("closing",),
+    "滤波": ("filter", "gauss_filter", "mean_image", "median_image"),
+    "平滑": ("smooth", "gauss_filter", "mean_image"),
+    "图像": ("image", "read_image"),
+    "读取图像": ("read_image",),
+    "灰度": ("gray", "rgb1_to_gray", "min_max_gray"),
+    "彩色": ("color", "rgb", "decompose3"),
+    "二值化": ("threshold", "bin_threshold", "binary_threshold"),
+    "连通域": ("connection", "connected", "regions"),
+    "特征": ("features", "region_features"),
+    "面积": ("area", "area_center"),
+    "中心": ("center", "area_center"),
+    "仿射变换": ("affine", "affine_trans_image", "vector_to_hom_mat2d"),
+    "变换": ("transform", "affine_trans_image"),
+    "深度学习": ("deep", "dl_", "deep_learning"),
+    "分类": ("classification", "classify", "create_class"),
+    "条码": ("bar_code", "barcode", "find_bar_code"),
+    "二维码": ("data_code", "data_code_2d", "find_data_code_2d"),
+    "光学字符识别": ("ocr", "read_ocr"),
+    "字符识别": ("ocr", "read_ocr"),
+    "三维": ("3d", "xyz", "surface"),
+    "点云": ("point_cloud", "xyz"),
+    "立体视觉": ("stereo", "binocular_disparity"),
+    "手眼标定": ("hand_eye", "calibrate_hand_eye"),
+}
+
+# 中文查询若在映射表里没有命中，直接把这些词也塞进 FTS 只会把结果变成噪音，
+# 因此只保留 ASCII 词元 + 中英映射结果。
+
+
+def _quote(token: str) -> str:
+    return '"' + token.replace('"', '""') + '"'
+
+
+def build_match_query(text: str) -> str:
+    """把用户输入转成安全的 FTS5 MATCH 表达式（OR 连接各词元）。"""
+    tokens = [t.lower() for t in _TOKEN.findall(text)]
+    expanded: list[str] = []
+    for token in tokens:
+        if token in CN_TERMS:
+            expanded.extend(CN_TERMS[token])
+        elif re.fullmatch(r"[a-z0-9_]+", token):
+            expanded.append(token)
+        else:
+            # 未登记的中文词不做逐字拆分：unicode61 不切分中文，
+            # 硬拆成单字只会制造误命中。
+            continue
+    seen: dict[str, None] = {}
+    for token in expanded:
+        seen.setdefault(token, None)
+    return " OR ".join(_quote(token) for token in seen)
+
+
+def expand_terms(text: str) -> tuple[list[str], list[str]]:
+    """返回 (保留的 ASCII 词元, 命中的中文映射英文词)。"""
+    ascii_terms = [t.lower() for t in _TOKEN.findall(text) if re.fullmatch(r"[a-z0-9_]+", t)]
+    mapped: list[str] = []
+    for token in _TOKEN.findall(text):
+        mapped.extend(CN_TERMS.get(token, ()))
+    return ascii_terms, mapped
+
+
+@dataclass(frozen=True)
+class SearchHit:
+    id: str
+    kind: str
+    title: str
+    summary: str
+    source: str
+    version: str | None
+    score: float
+
+
+class KnowledgeBase:
+    """只读知识库句柄。
+
+    sqlite3 连接不能跨线程使用，而 MCP SDK 会把同步工具放到工作线程执行。
+    因此这里按线程缓存连接（``threading.local``），每个线程各持一个只读连接；
+    meta 只在首次读取时取一次，之后跨线程共享。
+    """
+
+    def __init__(self, db_path: Path) -> None:
+        self.db_path = db_path
+        self._local = threading.local()
+        self._meta: dict[str, str] | None = None
+        self._meta_lock = threading.Lock()
+
+    def open(self) -> sqlite3.Connection:
+        conn = getattr(self._local, "conn", None)
+        if conn is None:
+            conn = connect_readonly(self.db_path)
+            self._local.conn = conn
+        return conn
+
+    def _load_meta(self) -> dict[str, str]:
+        with self._meta_lock:
+            if self._meta is None:
+                rows = self.open().execute("SELECT key, value FROM meta").fetchall()
+                self._meta = {row["key"]: row["value"] for row in rows}
+            return self._meta
+
+    def close(self) -> None:
+        conn = getattr(self._local, "conn", None)
+        if conn is not None:
+            conn.close()
+            self._local.conn = None
+
+    @property
+    def halcon_version(self) -> str:
+        return self._load_meta().get("halcon_version", "")
+
+    @property
+    def built_at(self) -> str:
+        return self._load_meta().get("built_at", "")
+
+    def _rows(self, sql: str, params: tuple[object, ...] = ()) -> list[sqlite3.Row]:
+        try:
+            return list(self.open().execute(sql, params).fetchall())
+        except sqlite3.Error as exc:
+            raise KnowledgeError(f"查询失败: {exc}") from exc
+
+    # ---- 检索 ----
+
+    def search(
+        self,
+        query: str,
+        *,
+        kind: str = "all",
+        limit: int = DEFAULT_LIMIT,
+        offset: int = 0,
+    ) -> tuple[list[SearchHit], int]:
+        """按类别检索。``kind="all"`` 时按 operator→example→guide 顺序合并，
+        再对合并序列做统一的 offset/limit 切片，保证分页可复现。"""
+        match = build_match_query(query)
+        if not match:
+            return [], 0
+        limit = max(1, min(limit, MAX_LIMIT))
+        offset = max(0, offset)
+        if kind == "operator":
+            hits, total = self._search_operators(match, limit, offset)
+            return hits, total
+        if kind == "example":
+            hits, total = self._search_examples(match, limit, offset)
+            return hits, total
+        if kind == "guide":
+            hits, total = self._search_guides(match, limit, offset)
+            return hits, total
+        if kind != "all":
+            raise KnowledgeError(f"未知的检索类别: {kind}")
+
+        # 合并检索：每类各取 offset+limit 条，拼成一个确定性序列后再切片。
+        want = offset + limit
+        operators, op_total = self._search_operators(match, want, 0)
+        examples, ex_total = self._search_examples(match, want, 0)
+        guides, gd_total = self._search_guides(match, want, 0)
+        merged = [*operators, *examples, *guides]
+        return merged[offset : offset + limit], op_total + ex_total + gd_total
+
+    def _search_operators(
+        self, match: str, limit: int, offset: int
+    ) -> tuple[list[SearchHit], int]:
+        total = self._rows(
+            "SELECT count(*) AS c FROM operator_fts WHERE operator_fts MATCH ?", (match,)
+        )[0]["c"]
+        rows = self._rows(
+            "SELECT f.operator_name AS name, o.one_liner, o.signature, o.version,"
+            " o.help_path, bm25(operator_fts) AS score"
+            " FROM operator_fts f JOIN operators o ON o.name = f.operator_name"
+            " WHERE operator_fts MATCH ?"
+            " ORDER BY score, f.operator_name LIMIT ? OFFSET ?",
+            (match, limit, offset),
+        )
+        return [
+            SearchHit(
+                id=row["name"],
+                kind="operator",
+                title=row["name"],
+                summary=row["one_liner"] or row["signature"] or "",
+                source=row["help_path"],
+                version=row["version"],
+                score=float(row["score"]),
+            )
+            for row in rows
+        ], int(total)
+
+    def _search_examples(
+        self, match: str, limit: int, offset: int
+    ) -> tuple[list[SearchHit], int]:
+        total = self._rows(
+            "SELECT count(*) AS c FROM example_fts WHERE example_fts MATCH ?", (match,)
+        )[0]["c"]
+        rows = self._rows(
+            "SELECT f.example_id, e.title, e.summary, e.abs_path, e.halcon_version,"
+            " bm25(example_fts) AS score"
+            " FROM example_fts f JOIN examples e ON e.id = f.example_id"
+            " WHERE example_fts MATCH ?"
+            " ORDER BY score, f.example_id LIMIT ? OFFSET ?",
+            (match, limit, offset),
+        )
+        return [
+            SearchHit(
+                id=row["example_id"],
+                kind="example",
+                title=row["title"],
+                summary=row["summary"] or "",
+                source=row["abs_path"],
+                version=row["halcon_version"] or self.halcon_version,
+                score=float(row["score"]),
+            )
+            for row in rows
+        ], int(total)
+
+    def _search_guides(
+        self, match: str, limit: int, offset: int
+    ) -> tuple[list[SearchHit], int]:
+        total = self._rows(
+            "SELECT count(*) AS c FROM guide_fts WHERE guide_fts MATCH ?", (match,)
+        )[0]["c"]
+        rows = self._rows(
+            "SELECT f.guide_key, g.topic_name, g.manual, g.rel_path, g.abs_path,"
+            " g.halcon_version, bm25(guide_fts) AS score"
+            " FROM guide_fts f JOIN guides g ON g.id = f.guide_key"
+            " WHERE guide_fts MATCH ?"
+            " ORDER BY score, f.guide_key LIMIT ? OFFSET ?",
+            (match, limit, offset),
+        )
+        return [
+            SearchHit(
+                id=row["guide_key"],
+                kind="guide",
+                title=row["topic_name"],
+                summary=f"{row['manual']} — {row['rel_path']}".strip(" —"),
+                source=row["abs_path"] or row["rel_path"],
+                version=row["halcon_version"],
+                score=float(row["score"]),
+            )
+            for row in rows
+        ], int(total)
+
+    # ---- 精确查询 ----
+
+    def get_operator(self, name: str) -> dict[str, object] | None:
+        normalized = name.strip().lower()
+        if not _OP_NAME.match(normalized):
+            return None
+        rows = self._rows("SELECT * FROM operators WHERE name = ?", (normalized,))
+        if not rows:
+            return None
+        row = rows[0]
+        params = self._rows(
+            "SELECT name, kind, type_name, description, default_value, suggested, value_range"
+            " FROM operator_params WHERE operator = ? ORDER BY position",
+            (normalized,),
+        )
+        return {
+            "name": row["name"],
+            "signature": row["signature"],
+            "one_liner": row["one_liner"],
+            "description": row["description"],
+            "module": row["module"],
+            "version": row["version"],
+            "help_path": row["help_path"],
+            "image_params": row["image_params"].split(),
+            "control_params": row["control_params"].split(),
+            "see_also": row["see_also"].split(),
+            "predecessors": row["predecessors"].split(),
+            "successors": row["successors"].split(),
+            "alternatives": row["alternatives"].split(),
+            "extras": row["extras"],
+            "params": [dict(param) for param in params],
+        }
+
+    def example(self, example_id: str) -> dict[str, object] | None:
+        rows = self._rows("SELECT * FROM examples WHERE id = ?", (example_id.strip(),))
+        return dict(rows[0]) if rows else None
+
+    def examples_for_operator(
+        self, operator: str, *, limit: int = DEFAULT_LIMIT, offset: int = 0
+    ) -> tuple[list[dict[str, object]], int]:
+        operator = operator.strip().lower()
+        total = self._rows(
+            "SELECT count(*) AS c FROM example_operators WHERE operator = ?", (operator,)
+        )[0]["c"]
+        rows = self._rows(
+            "SELECT e.* FROM examples e"
+            " JOIN example_operators eo ON eo.example_id = e.id"
+            " WHERE eo.operator = ? ORDER BY e.id LIMIT ? OFFSET ?",
+            (operator, max(1, min(limit, MAX_LIMIT)), max(0, offset)),
+        )
+        return [dict(row) for row in rows], int(total)
+
+    def guide(self, guide_key: str) -> dict[str, object] | None:
+        rows = self._rows("SELECT * FROM guides WHERE id = ?", (guide_key.strip(),))
+        return dict(rows[0]) if rows else None
+
+    def guides_for_topic(
+        self, topic: str, *, limit: int = DEFAULT_LIMIT
+    ) -> list[dict[str, object]]:
+        rows = self._rows(
+            "SELECT * FROM guides WHERE topic_id = ? OR topic_name = ?"
+            " ORDER BY id LIMIT ?",
+            (topic.strip(), topic.strip(), max(1, min(limit, MAX_LIMIT))),
+        )
+        return [dict(row) for row in rows]
+
+    def counts(self) -> dict[str, int]:
+        conn = self.open()
+        return {
+            "operators": conn.execute("SELECT count(*) FROM operators").fetchone()[0],
+            "examples": conn.execute("SELECT count(*) FROM examples").fetchone()[0],
+            "guides": conn.execute("SELECT count(*) FROM guides").fetchone()[0],
+        }

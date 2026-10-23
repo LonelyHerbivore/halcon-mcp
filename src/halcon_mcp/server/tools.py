@@ -1,0 +1,501 @@
+"""七个 MCP 工具的实现（与协议注册分离，便于单元测试）。
+
+所有工具返回 **JSON-able dict**，统一带：
+- ``ok``：是否成功；
+- ``halcon_version``、``index_built_at``：数据版本与索引时间；
+- ``origin``：``local``（本机官方资料）；
+- ``truncated`` / ``has_more`` / ``next_offset``：分页与截断；
+- 失败时 ``error`` 为结构化原因（``code`` + ``message``），不返回无说明的空结果。
+
+安全边界：
+- 只接受内部索引 ID，绝不接受文件路径；
+- 读取前经 :func:`halcon_mcp.security.paths.validate_child_path` 复核；
+- 输入有长度上限，输出有字符/条数上限。
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from halcon_mcp.config import AppConfig
+from halcon_mcp.knowledge.query import (
+    DEFAULT_LIMIT,
+    MAX_LIMIT,
+    KnowledgeBase,
+    build_match_query,
+)
+from halcon_mcp.knowledge.schema import KnowledgeError
+from halcon_mcp.readers import guides as guide_reader
+from halcon_mcp.readers.hdevelop import HDevelopParseError, read_hdevelop
+from halcon_mcp.security.paths import UnsafePathError, validate_child_path
+
+MAX_QUERY_CHARS = 200
+MAX_EXAMPLE_LINES = 500
+MAX_GUIDE_CHARS = guide_reader.MAX_MAX_CHARS
+DEFAULT_GUIDE_CHARS = guide_reader.DEFAULT_MAX_CHARS
+
+USAGE_GUIDE: dict[str, dict[str, str]] = {
+    "overview": {
+        "title": "HALCON Knowledge MCP 使用总览",
+        "body": (
+            "本服务提供 HALCON 24.11（HDevelop）的**本机官方资料**检索：算子签名、"
+            "官方示例、官方指南。它不执行 HALCON 代码，也不做图像推理。\n\n"
+            "可用工具：\n"
+            "- search_knowledge：跨算子/示例/指南统一检索；\n"
+            "- get_operator：按精确算子名取签名与参数；\n"
+            "- search_examples：按关键词或算子找官方示例；\n"
+            "- read_example：按示例 ID + 行号读取原始 HDevelop 片段；\n"
+            "- get_guide_links：按主题找官方指南与章节/页码；\n"
+            "- read_guide_section：读取指南章节或 PDF 页文本；\n"
+            "- halcon_usage_guide：本说明。\n\n"
+            "所有结果都带 halcon_version 与来源路径；查不到时返回 unavailable，"
+            "不要凭记忆补全签名。"
+        ),
+    },
+    "workflow": {
+        "title": "推荐的查询流程",
+        "body": (
+            "1. 写与 HALCON 相关的代码前，先用 get_operator 核对目标算子的 HDevelop 签名"
+            "与参数（精确名称优先，别用模糊结果当签名）。\n"
+            "2. 方案涉及多个算子时，用 search_examples(operator=...) 找官方示例，"
+            "再用 read_example 按行段读取真实代码。\n"
+            "3. 涉及标定、匹配、测量、深度学习等流程时，用 get_guide_links 找到官方指南，"
+            "必要时 read_guide_section 读取章节。\n"
+            "4. 回答用户时附上 citation（本地路径或官方链接）与 halcon_version。\n"
+            "5. 不要声称已运行过这些代码——本服务从不执行 .hdev。"
+        ),
+    },
+    "version_policy": {
+        "title": "版本与来源策略",
+        "body": (
+            "索引只来自本机安装的 HALCON 24.11.x 官方资源。若本机版本不是 24.11，"
+            "服务会拒绝建索引，也不会拿其他版本的签名顶替。\n"
+            "结果里的 version 来自该算子帮助页的标题（如 24.11.1.0）；"
+            "缺失时退回安装版本并标注。在线 MVTec 链接仅作补充，离线时本地查询保持可用。"
+        ),
+    },
+    "examples": {
+        "title": "示例读取约定",
+        "body": (
+            "read_example 的 line 编号方案是 **procedure_body_flattened**："
+            "把文件内所有 procedure 的 body 行按文档顺序展平后从 1 开始编号。"
+            "它不等于 HDevelop 显示的行号，也不等于文件物理行号；引用时请一并说明。\n"
+            "每次最多返回 500 行，超出的部分用 next_start_line 继续读取。"
+        ),
+    },
+}
+
+
+def _error(code: str, message: str) -> dict[str, Any]:
+    return {"ok": False, "error": {"code": code, "message": message}}
+
+
+def _base(kb: KnowledgeBase | None) -> dict[str, Any]:
+    if kb is None:
+        return {"ok": True, "halcon_version": "", "index_built_at": "", "origin": "local"}
+    return {
+        "ok": True,
+        "halcon_version": kb.halcon_version,
+        "index_built_at": kb.built_at,
+        "origin": "local",
+    }
+
+
+def _clamp_limit(limit: int | None, default: int = DEFAULT_LIMIT) -> int:
+    if limit is None:
+        return default
+    return max(1, min(int(limit), MAX_LIMIT))
+
+
+def _clamp_offset(offset: int | None) -> int:
+    return max(0, int(offset or 0))
+
+
+def _clean_query(query: str | None) -> str | None:
+    if query is None:
+        return None
+    text = query.strip()
+    if not text:
+        return None
+    return text[:MAX_QUERY_CHARS]
+
+
+@dataclass
+class ToolContext:
+    """工具运行所需的环境快照。"""
+
+    config: AppConfig
+    kb: KnowledgeBase | None
+    unavailable_reason: str | None = None
+
+    def resources_roots(self) -> list[Path]:
+        """允许读取的官方资源根：HALCON 安装根 + 示例根（通常是两个目录）。"""
+        roots: list[Path] = []
+        for candidate in (self.config.halcon_root, self.config.examples_root):
+            if candidate is not None:
+                roots.append(candidate)
+        return roots
+
+
+def _unavailable(ctx: ToolContext) -> dict[str, Any]:
+    return _error(
+        "unavailable",
+        ctx.unavailable_reason or "知识库不可用：请先运行 `halcon-mcp index update`",
+    )
+
+
+def search_knowledge(
+    ctx: ToolContext,
+    query: str,
+    kind: str = "all",
+    limit: int | None = None,
+    offset: int | None = None,
+) -> dict[str, Any]:
+    text = _clean_query(query)
+    if text is None:
+        return _error("invalid_argument", "query 不能为空")
+    if kind not in ("all", "operator", "example", "guide"):
+        return _error("invalid_argument", "kind 必须是 all/operator/example/guide")
+    if ctx.kb is None:
+        return _unavailable(ctx)
+    limited = _clamp_limit(limit)
+    start = _clamp_offset(offset)
+    try:
+        hits, total = ctx.kb.search(text, kind=kind, limit=limited, offset=start)
+    except KnowledgeError as exc:
+        return _error("query_failed", str(exc))
+    results = [
+        {
+            "id": hit.id,
+            "kind": hit.kind,
+            "title": hit.title,
+            "summary": hit.summary,
+            "source": hit.source,
+            "version": hit.version,
+        }
+        for hit in hits
+    ]
+    payload = _base(ctx.kb)
+    payload.update(
+        {
+            "query": text,
+            "kind": kind,
+            "results": results,
+            "total": total,
+            "has_more": start + len(results) < total,
+            "next_offset": start + len(results) if start + len(results) < total else None,
+            "match_terms": build_match_query(text),
+        }
+    )
+    if not results:
+        payload["note"] = (
+            "没有命中。可尝试英文官方术语（如 threshold、matching、calibration），"
+            "或改用 search_examples(operator=...)。"
+        )
+    return payload
+
+
+def get_operator(ctx: ToolContext, name: str) -> dict[str, Any]:
+    normalized = (name or "").strip()
+    if not normalized:
+        return _error("invalid_argument", "name 不能为空")
+    if ctx.kb is None:
+        return _unavailable(ctx)
+    try:
+        operator = ctx.kb.get_operator(normalized)
+    except KnowledgeError as exc:
+        return _error("query_failed", str(exc))
+    if operator is None:
+        payload = _base(ctx.kb)
+        payload.update(
+            {
+                "status": "unavailable",
+                "name": normalized.lower(),
+                "message": (
+                    "本机索引中没有该算子。注意：只支持 HALCON 24.11 的 HDevelop 签名；"
+                    "参数不会被猜测。可用 search_knowledge 确认名称。"
+                ),
+            }
+        )
+        return payload
+    payload = _base(ctx.kb)
+    payload.update({"status": "ok", **operator})
+    return payload
+
+
+def search_examples(
+    ctx: ToolContext,
+    query: str | None = None,
+    operator: str | None = None,
+    limit: int | None = None,
+    offset: int | None = None,
+) -> dict[str, Any]:
+    text = _clean_query(query)
+    op = (operator or "").strip().lower() or None
+    if text is None and op is None:
+        return _error("invalid_argument", "query 与 operator 至少提供一个")
+    if ctx.kb is None:
+        return _unavailable(ctx)
+    limited = _clamp_limit(limit)
+    start = _clamp_offset(offset)
+    try:
+        if op is not None:
+            rows, total = ctx.kb.examples_for_operator(op, limit=limited, offset=start)
+            results = [_example_summary(row) for row in rows]
+        else:
+            assert text is not None
+            hits, total = ctx.kb.search(text, kind="example", limit=limited, offset=start)
+            found = [ctx.kb.example(hit.id) for hit in hits]
+            results = [_example_summary(row) for row in found if row is not None]
+    except KnowledgeError as exc:
+        return _error("query_failed", str(exc))
+
+    payload = _base(ctx.kb)
+    payload.update(
+        {
+            "results": results,
+            "total": total,
+            "has_more": start + len(results) < total,
+            "next_offset": start + len(results) if start + len(results) < total else None,
+        }
+    )
+    if not results:
+        payload["note"] = (
+            "没有匹配的官方示例。示例能力依赖本机 HALCONEXAMPLES 目录；"
+            "若未安装示例，算子查询仍然可用。"
+        )
+    return payload
+
+
+def _example_summary(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "example_id": row.get("id"),
+        "title": row.get("title"),
+        "summary": row.get("summary") or row.get("description") or "",
+        "category": row.get("category"),
+        "operators": (row.get("operators") or "").split()[:30],
+        "source": row.get("abs_path"),
+        "halcon_version": row.get("halcon_version"),
+        "line_count": row.get("line_count"),
+    }
+
+
+def read_example(
+    ctx: ToolContext,
+    example_id: str,
+    start_line: int | None = None,
+    max_lines: int | None = None,
+) -> dict[str, Any]:
+    eid = (example_id or "").strip()
+    if not eid:
+        return _error("invalid_argument", "example_id 不能为空")
+    if ctx.kb is None:
+        return _unavailable(ctx)
+    try:
+        row = ctx.kb.example(eid)
+    except KnowledgeError as exc:
+        return _error("query_failed", str(exc))
+    if row is None:
+        return _error("not_found", f"未知的 example_id: {eid}（只能使用索引中的 ID）")
+
+    path_text = row.get("abs_path")
+    if not path_text:
+        return _error("unavailable", "该示例没有可用源文件")
+    try:
+        path = validate_child_path(ctx.resources_roots(), Path(str(path_text)))
+    except UnsafePathError as exc:
+        return _error("unsafe_path", str(exc))
+    try:
+        parsed = read_hdevelop(path)
+    except HDevelopParseError as exc:
+        return _error("parse_failed", str(exc))
+
+    total = len(parsed.lines)
+    start = max(1, int(start_line or 1))
+    if start > total and total > 0:
+        return _error("invalid_argument", f"start_line {start} 超出范围（共 {total} 行）")
+    span = max(1, min(int(max_lines or 200), MAX_EXAMPLE_LINES))
+    end = min(total, start + span - 1)
+    selected = [line for line in parsed.lines if start <= line.number <= end]
+    remaining = max(0, total - end)
+
+    payload = _base(ctx.kb)
+    payload.update(
+        {
+            "example_id": eid,
+            "title": row.get("title"),
+            "source": str(path),
+            "halcon_version": parsed.halcon_version,
+            "line_scheme": "procedure_body_flattened",
+            "procedures": [proc.name for proc in parsed.procedures],
+            "start_line": start,
+            "end_line": end,
+            "total_lines": total,
+            "remaining_lines": remaining,
+            "truncated": remaining > 0,
+            "next_start_line": end + 1 if remaining > 0 else None,
+            "lines": [
+                {
+                    "line": line.number,
+                    "kind": line.kind,
+                    "text": line.text,
+                    "procedure": line.procedure,
+                }
+                for line in selected
+            ],
+        }
+    )
+    return payload
+
+
+def get_guide_links(ctx: ToolContext, topic: str, limit: int | None = None) -> dict[str, Any]:
+    text = _clean_query(topic)
+    if text is None:
+        return _error("invalid_argument", "topic 不能为空")
+    if ctx.kb is None:
+        return _unavailable(ctx)
+    limited = _clamp_limit(limit)
+    try:
+        rows = ctx.kb.guides_for_topic(text, limit=limited)
+        if not rows:
+            hits, _ = ctx.kb.search(text, kind="guide", limit=limited, offset=0)
+            found = [ctx.kb.guide(hit.id) for hit in hits]
+            rows = [row for row in found if row is not None]
+    except KnowledgeError as exc:
+        return _error("query_failed", str(exc))
+
+    results = [
+        {
+            "guide_id": row.get("id"),
+            "topic": row.get("topic_name"),
+            "manual": row.get("manual"),
+            "format": row.get("format"),
+            "path": row.get("abs_path"),
+            "rel_path": row.get("rel_path"),
+            "page": row.get("page"),
+            "summary": row.get("description"),
+            "halcon_version": row.get("halcon_version"),
+            "readable": bool(row.get("abs_path")),
+        }
+        for row in rows
+    ]
+    payload = _base(ctx.kb)
+    payload.update(
+        {
+            "topic": text,
+            "results": results,
+            "total": len(results),
+            "has_more": False,
+        }
+    )
+    if not results:
+        payload["note"] = (
+            "没有匹配的官方指南。指南依赖本机 doc/pdf 与 help/index_manuals_*.xml；"
+            "缺失时算子与示例查询仍可用。"
+        )
+    return payload
+
+
+def read_guide_section(
+    ctx: ToolContext,
+    guide_id: str,
+    section_or_page: str | int | None = None,
+    max_chars: int | None = None,
+) -> dict[str, Any]:
+    gid = (guide_id or "").strip()
+    if not gid:
+        return _error("invalid_argument", "guide_id 不能为空")
+    if ctx.kb is None:
+        return _unavailable(ctx)
+    try:
+        row = ctx.kb.guide(gid)
+    except KnowledgeError as exc:
+        return _error("query_failed", str(exc))
+    if row is None:
+        return _error("not_found", f"未知的 guide_id: {gid}")
+
+    fmt = str(row.get("format") or "").upper()
+    raw_page = row.get("page")
+    page: int | None = int(raw_page) if isinstance(raw_page, int) else None
+    if section_or_page is not None and str(section_or_page).strip():
+        requested = str(section_or_page).strip()
+        if not requested.isdigit():
+            return _error("invalid_argument", "section_or_page 需为页码（正整数）")
+        page = int(requested)
+    chars = guide_reader.clamp_max_chars(max_chars)
+
+    path_text = row.get("abs_path")
+    if not path_text:
+        payload = _base(ctx.kb)
+        payload.update(
+            {
+                "status": "unavailable",
+                "guide_id": gid,
+                "path": None,
+                "rel_path": row.get("rel_path"),
+                "message": (
+                    "该指南的本地文件不存在，无法提取正文。"
+                    "请按 rel_path 对照本机 HALCON 安装目录，或参考 MVTec 官方在线资料。"
+                ),
+            }
+        )
+        return payload
+
+    try:
+        path = validate_child_path(ctx.resources_roots(), Path(str(path_text)))
+    except UnsafePathError as exc:
+        return _error("unsafe_path", str(exc))
+
+    try:
+        if fmt == "PDF":
+            if page is None:
+                return _error("invalid_argument", "PDF 指南需要具体页码 section_or_page")
+            text_result = guide_reader.read_pdf_page(path, page, max_chars=chars)
+        else:
+            text_result = guide_reader.read_html_section(path, max_chars=chars)
+    except guide_reader.GuideReadError as exc:
+        return _error("read_failed", str(exc))
+
+    payload = _base(ctx.kb)
+    payload.update(
+        {
+            "status": "ok",
+            "guide_id": gid,
+            "title": text_result.title,
+            "manual": row.get("manual"),
+            "format": fmt,
+            "path": str(text_result.path),
+            "page": text_result.page,
+            "text": text_result.text,
+            "truncated": text_result.truncated,
+            "max_chars": chars,
+        }
+    )
+    if text_result.extraction_note:
+        payload["extraction_note"] = text_result.extraction_note
+    return payload
+
+
+def halcon_usage_guide(ctx: ToolContext, topic: str = "overview") -> dict[str, Any]:
+    key = (topic or "overview").strip()
+    entry = USAGE_GUIDE.get(key)
+    if entry is None:
+        return _error("invalid_argument", f"topic 必须是 {', '.join(USAGE_GUIDE)}")
+    payload = _base(ctx.kb)
+    payload.update(
+        {
+            "topic": key,
+            "title": entry["title"],
+            "content": entry["body"],
+            "topics": list(USAGE_GUIDE),
+        }
+    )
+    return payload
+
+
+def dumps(payload: dict[str, Any]) -> str:
+    """工具结果的统一序列化（UTF-8，不转义中文）。"""
+    return json.dumps(payload, ensure_ascii=False, indent=2)

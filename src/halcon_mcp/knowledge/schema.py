@@ -1,0 +1,172 @@
+"""知识库 schema 定义与连接辅助。
+
+设计要点：
+- 结构化表保存**元数据与来源指针**，不复制官方原文（版权边界见
+  docs/knowledge-sources.md）；原文在查询时按需从官方目录读取；
+- FTS5 虚表只索引检索所需的短文本与关键词；
+- 查询连接一律 ``mode=ro``（只读 URI），不会在共享目录写 WAL/SHM 侧车文件。
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+
+SCHEMA_VERSION = 1
+DB_FILENAME = "knowledge.db"
+
+SCHEMA_SQL = """
+PRAGMA journal_mode=DELETE;
+PRAGMA foreign_keys=OFF;
+
+CREATE TABLE IF NOT EXISTS meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sources (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL,
+    path TEXT NOT NULL,
+    version TEXT,
+    sha256 TEXT,
+    mtime REAL,
+    size INTEGER,
+    indexed_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_sources_path ON sources(kind, path);
+
+CREATE TABLE IF NOT EXISTS operators (
+    name TEXT PRIMARY KEY,
+    signature TEXT,
+    one_liner TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    module TEXT NOT NULL DEFAULT '',
+    version TEXT,
+    help_path TEXT NOT NULL,
+    image_params TEXT NOT NULL DEFAULT '',
+    control_params TEXT NOT NULL DEFAULT '',
+    see_also TEXT NOT NULL DEFAULT '',
+    predecessors TEXT NOT NULL DEFAULT '',
+    successors TEXT NOT NULL DEFAULT '',
+    alternatives TEXT NOT NULL DEFAULT '',
+    extras TEXT NOT NULL DEFAULT '{}',
+    source_id INTEGER REFERENCES sources(id)
+);
+
+CREATE TABLE IF NOT EXISTS operator_params (
+    operator TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    type_name TEXT NOT NULL DEFAULT '',
+    description TEXT NOT NULL DEFAULT '',
+    default_value TEXT,
+    suggested TEXT,
+    value_range TEXT,
+    PRIMARY KEY (operator, position)
+);
+
+CREATE TABLE IF NOT EXISTS examples (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    summary TEXT NOT NULL DEFAULT '',
+    rel_path TEXT NOT NULL,
+    abs_path TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT '',
+    operators TEXT NOT NULL DEFAULT '',
+    industry TEXT NOT NULL DEFAULT '',
+    applarea TEXT NOT NULL DEFAULT '',
+    method TEXT NOT NULL DEFAULT '',
+    new_in_version TEXT NOT NULL DEFAULT '',
+    halcon_version TEXT,
+    sha256 TEXT,
+    mtime REAL,
+    line_count INTEGER NOT NULL DEFAULT 0,
+    source_id INTEGER REFERENCES sources(id)
+);
+CREATE INDEX IF NOT EXISTS idx_examples_rel_path ON examples(rel_path);
+
+CREATE TABLE IF NOT EXISTS example_operators (
+    example_id TEXT NOT NULL,
+    operator TEXT NOT NULL,
+    PRIMARY KEY (example_id, operator)
+);
+CREATE INDEX IF NOT EXISTS idx_example_operators_op ON example_operators(operator);
+
+CREATE TABLE IF NOT EXISTS guides (
+    id TEXT PRIMARY KEY,
+    topic_id TEXT NOT NULL,
+    topic_name TEXT NOT NULL DEFAULT '',
+    manual TEXT NOT NULL DEFAULT '',
+    format TEXT NOT NULL,
+    rel_path TEXT NOT NULL,
+    abs_path TEXT,
+    url TEXT,
+    page INTEGER,
+    description TEXT NOT NULL DEFAULT '',
+    halcon_version TEXT,
+    source_id INTEGER REFERENCES sources(id)
+);
+CREATE INDEX IF NOT EXISTS idx_guides_topic ON guides(topic_id);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS operator_fts USING fts5(
+    operator_name UNINDEXED, name, one_liner, signature, keywords,
+    tokenize = 'unicode61 remove_diacritics 2'
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS example_fts USING fts5(
+    example_id UNINDEXED, title, description, keywords,
+    tokenize = 'unicode61 remove_diacritics 2'
+);
+CREATE VIRTUAL TABLE IF NOT EXISTS guide_fts USING fts5(
+    guide_key UNINDEXED, topic, manual, description, keywords,
+    tokenize = 'unicode61 remove_diacritics 2'
+);
+"""
+
+# FTS 与主表用业务主键 JOIN（operator 名、example id、guide key）。
+# 不使用隐式 rowid：重建/增量更新后 rowid 会漂移，JOIN 会静默错位。
+
+
+class KnowledgeError(Exception):
+    """知识库不可用或查询非法。"""
+
+
+def connect_readonly(db_path: Path) -> sqlite3.Connection:
+    """以只读 URI 打开知识库；不创建任何旁路文件。"""
+    if not db_path.is_file():
+        raise KnowledgeError(f"知识库不存在: {db_path}")
+    uri = db_path.resolve().as_uri() + "?mode=ro"
+    try:
+        conn = sqlite3.connect(uri, uri=True, timeout=5.0)
+    except sqlite3.Error as exc:
+        raise KnowledgeError(f"无法打开知识库 {db_path}: {exc}") from exc
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def connect_write(db_path: Path) -> sqlite3.Connection:
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(db_path, timeout=30.0)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def create_schema(conn: sqlite3.Connection) -> None:
+    conn.executescript(SCHEMA_SQL)
+    conn.execute(
+        "INSERT OR REPLACE INTO meta(key, value) VALUES ('schema_version', ?)",
+        (str(SCHEMA_VERSION),),
+    )
+    conn.commit()
+
+
+def read_meta(conn: sqlite3.Connection) -> dict[str, str]:
+    rows = conn.execute("SELECT key, value FROM meta").fetchall()
+    return {row["key"]: row["value"] for row in rows}
+
+
+def schema_version(conn: sqlite3.Connection) -> int:
+    row = conn.execute("PRAGMA user_version").fetchone()
+    return int(row[0]) if row else 0

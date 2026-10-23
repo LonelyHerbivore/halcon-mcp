@@ -12,6 +12,7 @@ license = { text = "Proprietary" }
 authors = [{ name = "HALCON MCP Project" }]
 dependencies = [
     "mcp==2.3.0",
+    "pypdf==6.21.2",
 ]
 
 [project.optional-dependencies]

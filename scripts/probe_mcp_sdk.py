@@ -71,6 +71,10 @@ async def _run_client(workspace: Path) -> dict[str, object]:
 
 
 def main() -> int:
+    # 探针回显含中文；控制台代码页为 cp950 时直接 print 会 UnicodeEncodeError，
+    # 让门禁因「终端编码」而非「SDK 不可用」失败。显式固定 stdout 为 UTF-8。
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
     # 每次运行用唯一子目录：并发跑本探针（或并发 check.sh）时，两个进程不会
     # 争用同一个 probe_server.py（一个在写、另一个的子进程在读）。
     workspace = (

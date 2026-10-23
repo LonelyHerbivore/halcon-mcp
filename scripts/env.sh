@@ -16,6 +16,10 @@ export TEMP="$(to_win "$PROJECT_ROOT/tmp")"
 export TMP="$TEMP"
 export TMPDIR="$TEMP"
 export PYTHONPYCACHEPREFIX="$(to_win "$PROJECT_ROOT/.cache/pycache")"
+# 项目自检脚本与 pytest 的提示文本是中文；Windows 控制台默认代码页（如 cp950 /
+# cp936）会让 print 抛 UnicodeEncodeError，把「编码问题」伪装成「测试失败」。
+# 统一固定 Python 的 stdio 编码，避免门禁结果依赖终端代码页。
+export PYTHONIOENCODING="utf-8"
 export PIP_CACHE_DIR="$(to_win "$PROJECT_ROOT/.cache/pip")"
 export UV_CACHE_DIR="$(to_win "$PROJECT_ROOT/.cache/uv")"
 export PLAYWRIGHT_BROWSERS_PATH="$(to_win "$PROJECT_ROOT/.cache/ms-playwright")"

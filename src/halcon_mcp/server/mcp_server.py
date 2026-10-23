@@ -1,0 +1,183 @@
+"""stdio MCP Server：注册七个工具并启动。
+
+stdout 只允许 MCP 协议消息：任何诊断都必须走 stderr（AGENTS.md）。
+工具返回 ``str``（序列化后的 JSON），失败也用结构化 JSON 表达，避免客户端把
+正常业务错误当成协议错误。
+"""
+
+from __future__ import annotations
+
+import sys
+
+from mcp.server.mcpserver import MCPServer
+
+from halcon_mcp import __version__
+from halcon_mcp.config import AppConfig, load_config
+from halcon_mcp.knowledge.query import KnowledgeBase
+from halcon_mcp.knowledge.schema import KnowledgeError
+from halcon_mcp.server import tools
+
+SERVER_NAME = "halcon-knowledge"
+
+INSTRUCTIONS = (
+    "本服务提供 HALCON 24.11（HDevelop）的本机官方知识，只读、离线优先。\n"
+    "编写 HALCON 代码前：用 get_operator 核对目标算子的当前签名；"
+    "涉及多个算子时用 search_examples 找官方示例并用 read_example 读取；"
+    "涉及标定/匹配/测量/深度学习流程时用 get_guide_links 与 read_guide_section。\n"
+    "所有结果都带 halcon_version 与来源路径，引用时请一并给出；"
+    "查询失败会返回 status=unavailable 的结构化说明，不要据此臆测签名。\n"
+    "本服务不执行 .hdev、不调试代码、不做图像推理。"
+)
+
+
+def _log(message: str) -> None:
+    print(f"[halcon-mcp] {message}", file=sys.stderr, flush=True)
+
+
+def build_context(config: AppConfig | None = None) -> tools.ToolContext:
+    """加载配置与只读知识库；失败时返回带原因的降级上下文（服务仍可启动）。"""
+    cfg = config or load_config()
+    kb: KnowledgeBase | None = None
+    reason: str | None = None
+    db_path = cfg.db_path
+    if not db_path.is_file():
+        reason = (
+            f"知识库不存在: {db_path}。请以管理员身份运行 `halcon-mcp index update` "
+            "生成索引（需要本机 HALCON 24.11 官方资料）。"
+        )
+    else:
+        candidate = KnowledgeBase(db_path)
+        try:
+            candidate.open()
+        except KnowledgeError as exc:
+            reason = str(exc)
+        else:
+            kb = candidate
+    return tools.ToolContext(config=cfg, kb=kb, unavailable_reason=reason)
+
+
+def create_server(ctx: tools.ToolContext | None = None) -> MCPServer:
+    context = ctx or build_context()
+    server = MCPServer(
+        name=SERVER_NAME,
+        version=__version__,
+        instructions=INSTRUCTIONS,
+    )
+
+    @server.tool(
+        description=(
+            "统一检索 HALCON 24.11 官方知识（算子/示例/指南）。"
+            "写代码前可先用它确认存在哪些相关条目；精确签名请再用 get_operator 核对。"
+        )
+    )
+    def search_knowledge(
+        query: str, kind: str = "all", limit: int = 10, offset: int = 0
+    ) -> str:
+        return tools.dumps(
+            tools.search_knowledge(context, query, kind=kind, limit=limit, offset=offset)
+        )
+
+    @server.tool(
+        description=(
+            "按精确算子名返回 HALCON 24.11 的 HDevelop 签名、输入输出参数、"
+            "默认值、关联算子和帮助文档来源。名称不存在时返回 status=unavailable，"
+            "绝不猜测参数。"
+        )
+    )
+    def get_operator(name: str) -> str:
+        return tools.dumps(tools.get_operator(context, name))
+
+    @server.tool(
+        description=(
+            "检索本机官方 HDevelop 示例：可按关键词、也可按算子名过滤。"
+            "返回示例 ID（配合 read_example 读取源码）、标题、类别与引用算子。"
+        )
+    )
+    def search_examples(
+        query: str | None = None,
+        operator: str | None = None,
+        limit: int = 10,
+        offset: int = 0,
+    ) -> str:
+        return tools.dumps(
+            tools.search_examples(
+                context, query=query, operator=operator, limit=limit, offset=offset
+            )
+        )
+
+    @server.tool(
+        description=(
+            "按示例 ID 读取官方 .hdev/.hdvp 源码片段。只能使用索引中的 example_id，"
+            "不接受文件路径。行号方案为 procedure_body_flattened，结果会明确标注。"
+        )
+    )
+    def read_example(
+        example_id: str, start_line: int = 1, max_lines: int = 200
+    ) -> str:
+        return tools.dumps(
+            tools.read_example(
+                context, example_id, start_line=start_line, max_lines=max_lines
+            )
+        )
+
+    @server.tool(
+        description=(
+            "按主题查找 HALCON 官方技术指南（Solution Guide、用户指南等）的章节与页码，"
+            "返回本地 PDF/HTML 路径与可读性标记。"
+        )
+    )
+    def get_guide_links(topic: str, limit: int = 10) -> str:
+        return tools.dumps(tools.get_guide_links(context, topic, limit=limit))
+
+    @server.tool(
+        description=(
+            "读取指南的具体章节（HTML）或页（PDF）文本，长度受限。"
+            "图表/公式可能无法提取，此时会返回 extraction_note 提示查阅原始页面。"
+        )
+    )
+    def read_guide_section(
+        guide_id: str, section_or_page: str | int | None = None, max_chars: int = 4000
+    ) -> str:
+        return tools.dumps(
+            tools.read_guide_section(
+                context, guide_id, section_or_page=section_or_page, max_chars=max_chars
+            )
+        )
+
+    @server.tool(
+        description=(
+            "返回本 MCP 的使用说明：何时查签名、如何组合示例、如何引用来源。"
+            "topic 可选 overview/workflow/version_policy/examples。"
+        )
+    )
+    def halcon_usage_guide(topic: str = "overview") -> str:
+        return tools.dumps(tools.halcon_usage_guide(context, topic))
+
+    return server
+
+
+def serve(config: AppConfig | None = None) -> int:
+    cfg = config or load_config()
+    ctx = build_context(cfg)
+    if ctx.kb is None:
+        _log(ctx.unavailable_reason or "知识库不可用")
+    else:
+        counts = {}
+        try:
+            counts = ctx.kb.counts()
+        except KnowledgeError as exc:
+            _log(f"知识库统计失败: {exc}")
+        _log(
+            f"HALCON {ctx.kb.halcon_version} 索引已加载 "
+            f"(operators={counts.get('operators', 0)}, "
+            f"examples={counts.get('examples', 0)}, guides={counts.get('guides', 0)})"
+        )
+    create_server(ctx).run("stdio")
+    return 0
+
+
+def main(config: AppConfig | None = None) -> int:
+    return serve(config)
+
+
+__all__ = ["build_context", "create_server", "serve", "main"]
