@@ -164,6 +164,17 @@ def test_probe_result_serializes_evidence() -> None:
             probes.KIND_DEV_OPERATOR,
         ),
         (
+            # D2 本机实测原文：dev_clear_window 未被覆盖时基类抛 not implemented，
+            # HALCON 包成 #5。
+            HDevEngineError(
+                "HDevEngine error #5: User defined error during execution  "
+                "in procedure: 'main' line: 7, dev_clear_window: \n"
+                "Operator failed (FAIL)",
+                error_code=5,
+            ),
+            probes.KIND_DEV_OPERATOR,
+        ),
+        (
             HDevEngineError("something entirely new", error_code=4),
             probes.KIND_UNKNOWN,
         ),
@@ -247,3 +258,55 @@ def test_worker_probe_defaults_are_documented_engine_attributes() -> None:
     """跨进程探针比较的是两个有官方文档的属性，且默认值来自实测。"""
     assert PROBE_ATTRIBUTES == ("ignore_invalid_lines", "debug_port")
     assert DEFAULT_ATTRIBUTES == {"ignore_invalid_lines": 0, "debug_port": 57786}
+
+
+def test_recording_dev_operators_cover_every_declared_name() -> None:
+    """D2 回归：``DEV_OPERATOR_NAMES`` 里的每一项都必须真的有实现。
+
+    少一个就会在运行期落到基类的 ``not implemented``，被 HALCON 包成 #5——
+    整份 HDevelop 程序在那一行失败。这条不依赖 HALCON，守住静态覆盖。
+    """
+    missing = [
+        name for name in probes.DEV_OPERATOR_NAMES
+        if not callable(getattr(probes.RecordingDevOperators, name, None))
+    ]
+    assert missing == []
+
+
+def test_recording_dev_operators_include_clear_window() -> None:
+    """D2 的核心：``dev_clear_window`` 必须在覆盖清单里。"""
+    assert "dev_clear_window" in probes.DEV_OPERATOR_NAMES
+    recorder = probes.RecordingDevOperators()
+    recorder.dev_clear_window()
+    assert [name for name, _ in recorder.calls] == ["dev_clear_window"]
+
+
+def test_official_dev_examples_list_is_non_empty_and_unique() -> None:
+    """D2 的真实 HALCON 证据来自这批官方示例；清单不能被清空或重复。"""
+    examples = probes.OFFICIAL_DEV_EXAMPLES
+    assert len(examples) >= 10
+    assert len(set(examples)) == len(examples)
+    assert all(path.endswith(".hdev") for path in examples)
+
+
+def test_dev_operator_names_match_binding_base_class() -> None:
+    """D2 回归（需 HALCON）：清单必须与绑定基类声明的方法一一对应。
+
+    绑定升级后若新增 ``dev_*``，这条会失败，提醒补齐实现而不是等运行期 #5。
+    """
+    pytest.importorskip("halcon")
+    coverage = probes.dev_operator_coverage()
+    assert coverage["missing"] == []
+    assert coverage["unexpected"] == []
+    assert coverage["covered"] is True
+
+
+def test_make_dev_operator_impl_rejects_incomplete_recorder() -> None:
+    """D2 回归（需 HALCON）：漏实现时立刻报错，而不是等 HALCON 包成 #5。"""
+    pytest.importorskip("halcon")
+
+    class _Incomplete:
+        pass
+
+    with pytest.raises(TypeError, match="缺少 dev_"):
+        probes.make_dev_operator_impl(_Incomplete())  # type: ignore[arg-type]

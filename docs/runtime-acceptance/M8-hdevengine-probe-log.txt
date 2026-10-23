@@ -7,6 +7,9 @@
 [PASS] T8-1 Procedure 调用 — Image 输入 + 控制输入 -> Region/HTuple 输出，逐项与重算核对
 [PASS] T8-2 Program 调用 — 直接执行 detect_coins.hdev 后按名称读到 CoinCount=16 / Area 16 项 / SelectedRegions 16 个 region
 [PASS] T8-2b dev_* 行为 — 未注册 HDevOperatorBase 时 dev_* 会失败；注册替代实现后可完整执行
+[PASS] T8-2c 官方示例 dev_* 覆盖 — 官方示例（含 dev_clear_window）全部执行成功，无 HALCON error #5
+[PASS] T8-2d 路径解析边界 — 相对路径按 CWD 解析（换 CWD 即失败），绝对路径稳定；路径不存在是独立归因
+[PASS] T8-2e 失败后读 iconic — 失败后读 iconic 抛原生访问违例，但进程仍存活、可继续调用算子
 [PASS] T8-3 失败归因 — 8 类失败各自抛出可区分异常并归因正确
 [PASS] T8-3b 安装/版本类失败 — 缺包、缺 DLL、版本不匹配各自给出可归因错误
 [UNVERIFIED] T8-3c 授权状态 — 本机无 license_*.dat 且 get_system('license') 为空，但算子调用全程成功；无授权失败样本，故『授权异常归因』未经验证
@@ -14,7 +17,7 @@
 [PASS] G8 主路线判定 — Python 能真实取到控制变量与 Iconic Object，HDevEngine 可作为主路线
 
 === 汇总 ===
-PASS: 8
+PASS: 11
 UNVERIFIED: 1
 exit=0
-[info] JSON 证据 -> D:\Halcon MCP\tmp\m8\m8-probe.json
+[info] JSON 证据 -> D:\Halcon MCP\docs\runtime-acceptance\M8-hdevengine-evidence.json

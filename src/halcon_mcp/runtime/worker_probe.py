@@ -6,7 +6,10 @@
 角色：
 
 - ``set``：把引擎属性改掉，再执行一次 detect_coins（证明改配置的同时也能跑程序）；
-- ``observe``：只读属性，并新建一个 ProgramCall 看能否拿到上一个 Worker 的变量。
+- ``observe``：只读属性，并新建一个 ProgramCall 看能否拿到上一个 Worker 的变量；
+- ``count``：数默认已加载的外部 procedure 个数，再加载 1 个复测（D4 证据）；
+- ``post_failure``：execute 失败后分别读 iconic / 控制变量，并验证进程仍然存活
+  （D3 证据：访问违例抛 ``OSError``，但不会杀死进程）。
 """
 
 from __future__ import annotations
@@ -20,6 +23,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
 from halcon_mcp.runtime.probes import (  # noqa: E402
+    COIN_PROCEDURE_NAME,
     RecordingDevOperators,
     make_dev_operator_impl,
     require_binding,
@@ -91,10 +95,99 @@ def _run_observe() -> int:
     return 0
 
 
+def _run_count(procedure_dir: str | None) -> int:
+    """D4：干净进程里默认加载了多少个外部 procedure。"""
+    ha = require_binding()
+    engine = ha.HDevEngine()
+    before = len(engine.get_loaded_procedure_names())
+    after = before
+    sample: list[str] = []
+    if procedure_dir:
+        engine.set_procedure_path(procedure_dir)
+        # procedure 名 = 文件名 stem（M7 实测规则），不是目录名。
+        ha.HDevProcedure.load_external(COIN_PROCEDURE_NAME)
+        names = engine.get_loaded_procedure_names()
+        after = len(names)
+        sample = sorted(names)[:3]
+    _emit(
+        {
+            "pid": os.getpid(),
+            "role": "count",
+            "loaded_before": before,
+            "loaded_after_load_external": after,
+            "sample": sample,
+        }
+    )
+    return 0
+
+
+def _run_post_failure() -> int:
+    """D3：失败后读 iconic 会原生访问违例，但进程不会崩。
+
+    故意**不注册** dev_* 实现，让 ``execute()`` 在执行中途失败（#1201），与 D3
+    要纠正的表述场景一致；随后在同一个进程里验证它仍能继续调用算子——崩溃与否
+    只能靠"下一个调用是否成功"来证明，且必须在独立子进程里做。
+    """
+    ha = require_binding()
+    program_path = _detect_coins()
+    call = ha.HDevProgramCall(ha.HDevProgram(str(program_path)))
+    result: dict[str, object] = {}
+    try:
+        call.execute()
+        result["execute"] = "ok"
+    except Exception as exc:
+        result["execute"] = "failed"
+        result["execute_error_code"] = getattr(exc, "error_code", None)
+        result["execute_error_type"] = type(exc).__name__
+    iconic_errors: list[dict[str, object]] = []
+    for _ in range(2):
+        try:
+            call.get_iconic_var_by_name("Image")
+            iconic_errors.append({"raised": None})
+        except Exception as exc:
+            iconic_errors.append(
+                {
+                    "raised": type(exc).__name__,
+                    "message": str(exc)[:120],
+                    "is_access_violation": "access violation" in str(exc),
+                }
+            )
+    result["iconic_reads"] = iconic_errors
+    try:
+        result["control_after_failure"] = call.get_control_var_by_name("CoinCount")
+    except Exception as exc:
+        result["control_after_failure"] = {"raised": type(exc).__name__, "message": str(exc)[:120]}
+    # 进程存活证据：失败之后继续调用真实算子。
+    try:
+        image = ha.read_image(str(PROJECT_ROOT / "halcon test" / "test img.png"))
+        result["alive_image_size"] = list(ha.get_image_size_s(image))
+        result["alive_threshold_count"] = ha.count_obj(ha.threshold(image, 128, 255))
+        result["alive_new_engine_port"] = ha.HDevEngine().get_attribute("debug_port")
+    except Exception as exc:
+        result["alive_error"] = f"{type(exc).__name__}: {exc}"
+    _emit({"pid": os.getpid(), "role": "post_failure", **result})
+    return 0
+
+
 def main(argv: list[str]) -> int:
-    if len(argv) != 2 or argv[1] not in {"set", "observe"}:
-        print("usage: worker_probe.py set|observe", file=sys.stderr)
+    if len(argv) not in {2, 3} or argv[1] not in {
+        "set",
+        "observe",
+        "count",
+        "post_failure",
+    }:
+        print(
+            "usage: worker_probe.py set|observe|count [procedure_dir]|post_failure",
+            file=sys.stderr,
+        )
         return 2
+    if argv[1] == "count":
+        return _run_count(argv[2] if len(argv) == 3 else None)
+    if len(argv) != 2:
+        print("usage: worker_probe.py set|observe|post_failure", file=sys.stderr)
+        return 2
+    if argv[1] == "post_failure":
+        return _run_post_failure()
     return _run_set() if argv[1] == "set" else _run_observe()
 
 

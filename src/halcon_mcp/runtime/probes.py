@@ -13,7 +13,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -253,6 +255,49 @@ def write_broken_program(target_dir: Path) -> Path:
 # ---------------------------------------------------------------------------
 
 
+# 与 ``halcon.hdev_operator.HDevOperatorBase`` 声明的 17 个方法一一对应。
+# 任何一项漏实现，基类都会抛 ``not implemented``，被 HALCON 包成 #5，整份
+# HDevelop 程序当场失败（D2 实测：官方示例里含 ``dev_clear_window`` 的有 371 个）。
+DEV_OPERATOR_NAMES = (
+    "dev_clear_window",
+    "dev_close_window",
+    "dev_disp_text",
+    "dev_display",
+    "dev_get_window",
+    "dev_open_window",
+    "dev_set_color",
+    "dev_set_colored",
+    "dev_set_contour_style",
+    "dev_set_draw",
+    "dev_set_line_width",
+    "dev_set_lut",
+    "dev_set_paint",
+    "dev_set_part",
+    "dev_set_shape",
+    "dev_set_window",
+    "dev_set_window_extents",
+)
+
+
+# D2 回归样本：全部来自本机 HALCON 官方示例库，均含 ``dev_clear_window``，
+# 且不依赖交互式输入（draw_region / read_region / 抓帧）。覆盖一旦不全，
+# 第一个 ``dev_clear_window`` 就会以 HALCON error #5 失败。
+OFFICIAL_DEV_EXAMPLES = (
+    "Develop/dev_clear_window.hdev",
+    "Develop/dev_display.hdev",
+    "Regions/Creation/gen_random_regions.hdev",
+    "Regions/Creation/label_to_region.hdev",
+    "Regions/Transformations/background_seg.hdev",
+    "Control/stop.hdev",
+    "Segmentation/Threshold/threshold.hdev",
+    "Graphics/Text/write_string.hdev",
+    "Regions/Transformations/closest_point_transform.hdev",
+    "Graphics/Text/set_tposition.hdev",
+    "Regions/Transformations/expand_region.hdev",
+    "Segmentation/Region-Growing/regiongrowing.hdev",
+)
+
+
 class RecordingDevOperators:
     """把 HDevelop 的 ``dev_*`` 映射到"记录 + 不可见窗口"，不冒充图形窗口。
 
@@ -267,6 +312,11 @@ class RecordingDevOperators:
 
     def _record(self, name: str, *args: Any) -> None:
         self.calls.append((name, args))
+
+    def dev_clear_window(self) -> None:
+        # 不传窗口句柄：HDevelop 语义是"清空活动窗口"。没有活动窗口时只是记录，
+        # 绝不能让基类的 not implemented 冒到 HALCON 层变成 #5（D2）。
+        self._record("dev_clear_window")
 
     def dev_open_window(
         self, row: Any, column: Any, width: Any, height: Any, background: Any
@@ -345,47 +395,223 @@ def make_dev_operator_impl(recorder: RecordingDevOperators) -> Any:
     """把 recorder 包成 ``HDevOperatorBase`` 子类实例。
 
     绑定层按**方法名**回调，所以用一个继承基类的薄壳把 recorder 的静态方法
-    挂上去：未覆盖的 dev_* 仍走基类的显式异常，不会静默成功。
+    挂上去。基类声明的 17 个 ``dev_*`` 必须**全部**覆盖：漏一个就抛
+    ``not implemented``，HALCON 包成 #5，整份程序在那一行失败（D2）。
     """
     # mvtec-halcon 只装在独立 Runtime 环境；知识 MCP 的开发环境刻意不含它，
     # 所以静态检查阶段必须容忍这个可选依赖缺失（运行期缺包即 SKIP）。
     from halcon.hdev_operator import HDevOperatorBase  # type: ignore[import-not-found]
 
+    missing = [name for name in DEV_OPERATOR_NAMES if not hasattr(recorder, name)]
+    if missing:
+        raise TypeError(f"RecordingDevOperators 缺少 dev_* 实现: {missing}")
     return type(
         "_RecordingImpl",
         (HDevOperatorBase,),
-        {
-            name: staticmethod(getattr(recorder, name))
-            for name in (
-                "dev_open_window",
-                "dev_close_window",
-                "dev_set_window",
-                "dev_get_window",
-                "dev_display",
-                "dev_disp_text",
-                "dev_set_draw",
-                "dev_set_contour_style",
-                "dev_set_shape",
-                "dev_set_colored",
-                "dev_set_color",
-                "dev_set_lut",
-                "dev_set_paint",
-                "dev_set_part",
-                "dev_set_line_width",
-                "dev_set_window_extents",
-            )
-        },
+        {name: staticmethod(getattr(recorder, name)) for name in DEV_OPERATOR_NAMES},
     )()
 
 
-def _engine_with_dev_impl() -> tuple[Any, Any, RecordingDevOperators]:
+def _engine_with_dev_impl(
+    recorder: RecordingDevOperators | None = None,
+) -> tuple[Any, Any, RecordingDevOperators]:
     """创建 engine 并注册 dev_* 替代实现。"""
     ha = require_binding()
 
-    recorder = RecordingDevOperators()
+    recorder = recorder if recorder is not None else RecordingDevOperators()
     engine = ha.HDevEngine()
     engine.set_hdev_operator_impl(make_dev_operator_impl(recorder))
     return ha, engine, recorder
+
+
+def dev_operator_coverage() -> dict[str, Any]:
+    """运行期核对：绑定基类声明的 ``dev_*`` 是否被 100% 覆盖。
+
+    这条检查只能在这里做——知识 MCP 的开发环境不装 ``halcon``，纯单测无法
+    导入基类。``DEV_OPERATOR_NAMES`` 一旦落后于绑定，就会重现 D2 的 #5。
+    """
+    # 用 importlib 而不是 import 语句：知识 MCP 的开发环境没有 ``halcon``，
+    # 静态检查器对 ``from halcon... import`` 会产生一堆与运行期无关的告警。
+    base = importlib.import_module("halcon.hdev_operator").HDevOperatorBase
+    declared = sorted(name for name in dir(base) if name.startswith("dev_"))
+    implemented = sorted(name for name in dir(RecordingDevOperators) if name.startswith("dev_"))
+    missing = sorted(set(declared) - set(implemented))
+    unexpected = sorted(set(implemented) - set(declared))
+    return {
+        "declared": declared,
+        "implemented": implemented,
+        "missing": missing,
+        "unexpected": unexpected,
+        "covered": not missing,
+        "declared_count": len(declared),
+    }
+
+
+def run_official_examples(
+    example_dir: Path, relpaths: tuple[str, ...]
+) -> dict[str, Any]:
+    """在真实 HALCON 下执行官方示例（含 ``dev_clear_window``），记录 dev 调用。
+
+    返回结构里保留每条失败的错误码与消息——只有「全部成功」才允许说
+    「``dev_*`` 覆盖完整」，否则把失败样本原样交出去。
+    """
+    ha, engine, recorder = _engine_with_dev_impl()
+    results: list[dict[str, Any]] = []
+    for relpath in relpaths:
+        path = example_dir / relpath
+        recorder.calls.clear()
+        entry: dict[str, Any] = {"file": relpath, "exists": path.is_file()}
+        if not path.is_file():
+            entry["status"] = "missing"
+            results.append(entry)
+            continue
+        try:
+            call = ha.HDevProgramCall(ha.HDevProgram(str(path)))
+            call.execute()
+        except Exception as exc:
+            entry.update(
+                status="failed",
+                error_code=getattr(exc, "error_code", None),
+                error_type=type(exc).__name__,
+                message=str(exc).splitlines()[0],
+            )
+        else:
+            entry.update(status="ok", error_code=None)
+        entry["dev_calls"] = [name for name, _ in recorder.calls]
+        entry["uses_dev_clear_window"] = "dev_clear_window" in entry["dev_calls"]
+        results.append(entry)
+    with contextlib.suppress(Exception):
+        engine.unset_hdev_operator_impl()
+    return {
+        "example_dir": str(example_dir),
+        "results": results,
+        "ok_count": sum(1 for r in results if r["status"] == "ok"),
+        "failed_count": sum(1 for r in results if r["status"] != "ok"),
+        "dev_clear_window_ran": any(r.get("uses_dev_clear_window") for r in results),
+    }
+
+
+def run_path_resolution_probe(
+    procedure_dir: Path, program_path: Path, cwd_dir: Path, base_cwd: Path
+) -> dict[str, Any]:
+    """D1 的可复现边界：相对路径按**进程 CWD** 解析，位置一变就失败。
+
+    四个象限必须分开取证，避免再把「路径不存在」误归因成「相对路径不解析」：
+
+    1. 相对路径 + 文件存在 + CWD 正确 → 成功；
+    2. 相对路径 + 文件存在 + CWD 已切换到子目录 → 失败（#4）；
+    3. 绝对路径 + 文件存在 + 任意 CWD → 成功；
+    4. 路径不存在（相对/绝对）→ 失败（#4），与「相对」无关。
+
+    ``base_cwd`` 必须由调用方显式传入，不能取当前 ``Path.cwd()``：**执行
+    ``.hdev`` 会把进程 CWD 改成程序所在目录**（本机实测），若沿用当前 CWD，
+    这个探针自己就会被上一个用例带偏。
+    """
+    ha = require_binding()
+    original_cwd = Path.cwd()
+    result: dict[str, Any] = {
+        "original_cwd": str(original_cwd),
+        "base_cwd": str(base_cwd),
+        "cwd_drifted_before_probe": str(original_cwd) != str(base_cwd),
+        "procedure_dir_abs": str(procedure_dir),
+        "program_abs": str(program_path),
+        "cwd_dir": str(cwd_dir),
+    }
+
+    def attempt(label: str, action: Any) -> None:
+        try:
+            action()
+        except Exception as exc:
+            result[label] = {
+                "ok": False,
+                "kind": classify_failure(exc)[0],
+                "error_code": getattr(exc, "error_code", None),
+                "message": str(exc).splitlines()[0],
+            }
+        else:
+            result[label] = {"ok": True}
+        # 记录的是**这条调用之后**的 CWD，不在这里复位：HALCON 会在执行/装载时
+        # 自己改 CWD，若在每组断言之间偷偷复位，就会把「CWD 被带偏」这个
+        # D1 的真实根因掩盖掉。
+        result[label]["cwd_after"] = str(Path.cwd())
+
+    def load_rel(directory: str) -> None:
+        engine = ha.HDevEngine()
+        engine.set_procedure_path(directory)
+        try:
+            ha.HDevProcedure.load_external(COIN_PROCEDURE_NAME)
+        finally:
+            with contextlib.suppress(Exception):
+                engine.unset_hdev_operator_impl()
+
+    def open_rel(path: str) -> None:
+        ha.HDevProgram(path)
+
+    def at(label: str, directory: Path, action: Any) -> None:
+        """每条用例都显式设定起点目录，避免被上一条的 CWD 漂移污染。"""
+        os.chdir(directory)
+        attempt(label, action)
+
+    try:
+        cwd_dir.mkdir(parents=True, exist_ok=True)
+        rel_dir = os.path.relpath(procedure_dir, base_cwd)
+        rel_program = os.path.relpath(program_path, base_cwd)
+        result["relative_procedure_dir"] = rel_dir
+        result["relative_program"] = rel_program
+
+        # 1) 相对路径 + 正确 CWD
+        at("relative_at_original_cwd", base_cwd, lambda: load_rel(rel_dir))
+        at("relative_program_at_original_cwd", base_cwd, lambda: open_rel(rel_program))
+        # 1b) 关键一步：上一条用相对路径装载程序后 CWD 已被 HALCON 改到程序目录，
+        # 此时**不复位 CWD** 直接再用相对 procedure 目录加载 → 必然 #4。
+        # 这正是 M8 初版把「CWD 被改」误写成「相对路径不可用」的真实触发路径。
+        attempt("relative_after_relative_program_load", lambda: load_rel(rel_dir))
+
+        # 2) 切到子目录后，同一相对路径不再成立
+        at("relative_after_chdir", cwd_dir, lambda: load_rel(rel_dir))
+        at("relative_program_after_chdir", cwd_dir, lambda: open_rel(rel_program))
+
+        # 3) 绝对路径在子目录 CWD 下仍成立
+        at("absolute_after_chdir", cwd_dir, lambda: load_rel(str(procedure_dir)))
+        at("absolute_program_after_chdir", cwd_dir, lambda: open_rel(str(program_path)))
+
+        # 4) 路径不存在：相对 / 绝对各一条，用来与「相对」区分
+        at("missing_dir_relative", base_cwd, lambda: load_rel("tmp/__m8_absent_dir__"))
+        at(
+            "missing_dir_absolute",
+            base_cwd,
+            lambda: load_rel(str(base_cwd / "tmp" / "__m8_absent_dir__")),
+        )
+        at("missing_program_relative", base_cwd, lambda: open_rel("tmp/__m8_absent__.hdev"))
+        at(
+            "missing_program_absolute",
+            base_cwd,
+            lambda: open_rel(str(base_cwd / "tmp" / "__m8_absent__.hdev")),
+        )
+    finally:
+        os.chdir(base_cwd)
+
+    result["relative_resolves_against_cwd"] = (
+        result["relative_at_original_cwd"]["ok"]
+        and not result["relative_after_chdir"]["ok"]
+        and result["absolute_after_chdir"]["ok"]
+    )
+    result["missing_path_is_separate_cause"] = (
+        result["missing_dir_relative"]["ok"] is False
+        and result["missing_dir_absolute"]["ok"] is False
+    )
+    # 只认「调用前 CWD 正确、调用后 CWD 被改」为漂移证据；子目录用例的
+    # cwd_after 本来就不等于 base_cwd（那是我们自己切的），不能算进来。
+    result["cwd_changed_by_halcon"] = any(
+        result[key].get("cwd_after") not in (None, str(base_cwd))
+        for key in ("relative_program_at_original_cwd", "relative_at_original_cwd")
+    )
+    result["same_relative_path_flips_after_program_load"] = (
+        result["relative_at_original_cwd"]["ok"]
+        and result["relative_after_relative_program_load"]["ok"] is False
+        and result["relative_after_relative_program_load"].get("error_code") == 4
+    )
+    return result
 
 
 def run_program_file(program_path: Path) -> dict[str, Any]:

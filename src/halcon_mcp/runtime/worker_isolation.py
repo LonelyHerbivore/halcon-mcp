@@ -104,18 +104,19 @@ def _worker_python() -> str:
     return sys.executable
 
 
-def run_worker(role: str, *, timeout: float = 180.0) -> dict[str, Any]:
+def run_worker(role: str, *extra: str, timeout: float = 180.0) -> dict[str, Any]:
     """在**新进程**里运行一个 Worker 角色，返回它 JSON 输出的证据。
 
     角色：
 
     - ``set``：改配置并执行一次 detect_coins，然后退出；
     - ``observe``：只读配置，并检查自己新建的 ProgramCall 里有没有变量；
-    - ``execute``：执行 detect_coins 并输出变量值（用于与另一个 Worker 对照）。
+    - ``count``：在干净进程里数默认已加载的外部 procedure 个数（再加载 1 个后
+      复测一次），用来给 M8 报告里的数字提供可复现证据（见 D4）。
     """
     script = Path(__file__).resolve().parent / "worker_probe.py"
     process = subprocess.run(
-        [_worker_python(), str(script), role],
+        [_worker_python(), str(script), role, *extra],
         capture_output=True,
         text=True,
         timeout=timeout,
@@ -134,6 +135,48 @@ def run_worker(role: str, *, timeout: float = 180.0) -> dict[str, Any]:
             payload["data"] = json.loads(line[len(marker) :])
             break
     return payload
+
+
+def probe_native_crash_semantics(*, timeout: float = 180.0) -> dict[str, Any]:
+    """D3：失败后读 iconic 触发原生访问违例，但**进程不崩**。
+
+    用独立进程取证：只有"下一次算子调用仍成功"才能证明进程活着。
+    """
+    payload = run_worker("post_failure", timeout=timeout)
+    data = payload.get("data", {})
+    reads = data.get("iconic_reads") or []
+    return {
+        "returncode": payload.get("returncode"),
+        "pid": data.get("pid"),
+        "execute": data.get("execute"),
+        "execute_error_code": data.get("execute_error_code"),
+        "iconic_reads": reads,
+        "all_reads_access_violation": bool(reads)
+        and all(read.get("is_access_violation") for read in reads),
+        "control_after_failure": data.get("control_after_failure"),
+        "process_alive_after_failure": "alive_threshold_count" in data,
+        "alive_image_size": data.get("alive_image_size"),
+        "alive_threshold_count": data.get("alive_threshold_count"),
+    }
+
+
+def count_loaded_procedures(procedure_dir: Path, *, timeout: float = 180.0) -> dict[str, Any]:
+    """D4：在**新进程**里数默认已加载的外部 procedure 个数。
+
+    必须在干净进程里数——同进程跑过 ``load_external`` 之后数字会变。
+    """
+    payload = run_worker("count", str(procedure_dir), timeout=timeout)
+    data = payload.get("data", {})
+    before = data.get("loaded_before")
+    after = data.get("loaded_after_load_external")
+    return {
+        "pid": data.get("pid"),
+        "returncode": payload.get("returncode"),
+        "loaded_before": before,
+        "loaded_after_load_external": after,
+        "delta": (after - before) if isinstance(before, int) and isinstance(after, int) else None,
+        "sample": data.get("sample"),
+    }
 
 
 def probe_worker_isolation(program_path: Path, *, timeout: float = 180.0) -> dict[str, Any]:

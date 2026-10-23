@@ -43,6 +43,8 @@ EXPECTED_OFFSET12_COUNT = 5
 DEFAULT_PROGRAM = PROJECT_ROOT / "halcon test" / "detect_coins.hdev"
 DEFAULT_IMAGE = PROJECT_ROOT / "halcon test" / "test img.png"
 
+OFFICIAL_DEV_EXAMPLES = probes.OFFICIAL_DEV_EXAMPLES
+
 _results: list[probes.ProbeResult] = []
 
 
@@ -187,6 +189,10 @@ def probe_dev_operators() -> None:
         plain_evidence["plain_error_code"] = getattr(exc, "error_code", None)
 
     with_impl = probes.run_program_file(DEFAULT_PROGRAM)
+    try:
+        coverage = probes.dev_operator_coverage()
+    except Exception as exc:  # 绑定缺 HDevOperatorBase 时只记录，不伪造覆盖
+        coverage = {"error": f"{type(exc).__name__}: {exc}", "covered": False}
     record(
         "T8-2b dev_* 行为",
         probes.PASS,
@@ -194,6 +200,78 @@ def probe_dev_operators() -> None:
         plain=plain_evidence,
         with_impl_dev_calls=with_impl["dev_calls"],
         with_impl_coin_count=with_impl["control_vars"].get("CoinCount"),
+        coverage=coverage,
+    )
+
+
+def probe_dev_operator_examples() -> None:
+    """D2 回归：在真实官方示例上验证 dev_* 覆盖，不得出现 HALCON error #5。"""
+    try:
+        import halcon as ha
+    except Exception as exc:
+        record("T8-2c 官方示例 dev_* 覆盖", probes.SKIP, f"无法导入 halcon: {exc}")
+        return
+    example_dir = Path(ha.get_system_s("example_dir")) / "hdevelop"
+    if not example_dir.is_dir():
+        record(
+            "T8-2c 官方示例 dev_* 覆盖",
+            probes.SKIP,
+            f"官方示例目录不可用: {example_dir}",
+        )
+        return
+    evidence = probes.run_official_examples(example_dir, OFFICIAL_DEV_EXAMPLES)
+    not_ok = [r for r in evidence["results"] if r["status"] != "ok"]
+    coverage_error = any(r.get("error_code") == 5 for r in evidence["results"])
+    checks = {
+        "all_examples_ok": not not_ok,
+        "dev_clear_window_executed": evidence["dev_clear_window_ran"],
+        "no_halcon_error_5": not coverage_error,
+    }
+    failed = [name for name, ok in checks.items() if not ok]
+    record(
+        "T8-2c 官方示例 dev_* 覆盖",
+        probes.PASS if not failed else probes.FAIL,
+        "官方示例（含 dev_clear_window）全部执行成功，无 HALCON error #5"
+        if not failed
+        else f"以下断言未通过: {failed}",
+        checks=checks,
+        **evidence,
+    )
+
+
+def probe_path_resolution(assets: Path, program: Path, base_cwd: Path) -> None:
+    """D1 回归：相对路径按进程 CWD 解析，可成功但不可靠；与「路径不存在」分开。"""
+    try:
+        import halcon  # noqa: F401
+    except Exception as exc:
+        record("T8-2d 路径解析边界", probes.SKIP, f"无法导入 halcon: {exc}")
+        return
+    cwd_dir = assets.parent / "cwd-probe"
+    evidence = probes.run_path_resolution_probe(
+        assets.resolve(), program.resolve(), cwd_dir.resolve(), base_cwd.resolve()
+    )
+    checks = {
+        "relative_resolves_against_cwd": evidence["relative_resolves_against_cwd"],
+        "missing_path_is_separate_cause": evidence["missing_path_is_separate_cause"],
+        "absolute_works_from_any_cwd": evidence["absolute_after_chdir"]["ok"]
+        and evidence["absolute_program_after_chdir"]["ok"],
+        # 根因证据：HALCON 执行 .hdev 时会改进程 CWD，这正是「同一相对路径
+        # 一会儿能加载、一会儿 No external procedure」的来源。
+        "cwd_changed_by_halcon": evidence["cwd_changed_by_halcon"],
+        "same_relative_path_flips_after_program_load": evidence[
+            "same_relative_path_flips_after_program_load"
+        ],
+    }
+    failed = [name for name, ok in checks.items() if not ok]
+    record(
+        "T8-2d 路径解析边界",
+        probes.PASS if not failed else probes.FAIL,
+        "相对路径按 CWD 解析（换 CWD 即失败），绝对路径稳定；"
+        "路径不存在是独立归因"
+        if not failed
+        else f"以下断言未通过: {failed}",
+        checks=checks,
+        **evidence,
     )
 
 
@@ -390,6 +468,10 @@ def _license_state() -> dict[str, Any]:
 def probe_worker(program: Path, assets: Path) -> None:
     in_process = worker_isolation.probe_in_process_singleton(assets)
     cross = worker_isolation.probe_worker_isolation(program)
+    try:
+        procedures = worker_isolation.count_loaded_procedures(assets)
+    except Exception as exc:  # 计数失败不影响隔离结论，但必须留痕
+        procedures = {"error": f"{type(exc).__name__}: {exc}"}
     path_sharing = in_process.get("procedure_path_sharing", {})
     checks = {
         "in_process_shared": in_process["shared"],
@@ -398,6 +480,8 @@ def probe_worker(program: Path, assets: Path) -> None:
         "cross_process_config_independent": cross["cross_process_config_independent"],
         "restart_resets_config": cross["restart_resets_config"],
         "cross_process_context_not_shared": not cross["cross_process_context_shared"],
+        # D4：加载 1 个外部 procedure 恰好 +1，数字必须自洽。
+        "procedure_count_delta_is_one": procedures.get("delta") == 1,
     }
     failed = [name for name, ok in checks.items() if not ok]
     record(
@@ -409,6 +493,40 @@ def probe_worker(program: Path, assets: Path) -> None:
         checks=checks,
         in_process=in_process,
         cross_process=cross,
+        procedure_count=procedures,
+    )
+
+
+def probe_native_crash() -> None:
+    """D3 回归：失败后读 iconic 是原生访问违例，但进程不会崩。"""
+    try:
+        import halcon  # noqa: F401
+    except Exception as exc:
+        record("T8-2e 失败后读 iconic", probes.SKIP, f"无法导入 halcon: {exc}")
+        return
+    try:
+        evidence = worker_isolation.probe_native_crash_semantics()
+    except Exception as exc:
+        record(
+            "T8-2e 失败后读 iconic",
+            probes.FAIL,
+            f"探针执行失败: {type(exc).__name__}: {exc}",
+        )
+        return
+    checks = {
+        "execute_failed_first": evidence["execute"] == "failed",
+        "iconic_read_triggers_access_violation": evidence["all_reads_access_violation"],
+        "process_survives": evidence["process_alive_after_failure"] is True,
+    }
+    failed = [name for name, ok in checks.items() if not ok]
+    record(
+        "T8-2e 失败后读 iconic",
+        probes.PASS if not failed else probes.FAIL,
+        "失败后读 iconic 抛原生访问违例，但进程仍存活、可继续调用算子"
+        if not failed
+        else f"以下断言未通过: {failed}",
+        checks=checks,
+        **evidence,
     )
 
 
@@ -439,9 +557,13 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     _force_utf8_stdio()
-    # HALCON 侧（HDevEngine 的 procedure path / HDevProgram）不做相对路径解析，
-    # 传相对目录会表现成 "No external procedure" / "Unable to open file"，
-    # 把「路径没传对」误归因成「程序不存在」。这里统一转绝对路径。
+    # 必须在任何 `.hdev` 执行之前取 CWD：HALCON 会把进程 CWD 改成程序所在目录，
+    # D1 的相对路径探针必须从一个明确的基准目录出发（见 run_path_resolution_probe）。
+    base_cwd = Path.cwd()
+    # HALCON 侧（procedure path / HDevProgram）**会**按进程 CWD 解析相对路径，
+    # 但 CWD 会被 .hdev 执行过程改掉，同一条相对路径因此时好时坏，失败还表现成
+    # "No external procedure" / "Unable to open file"（D1 实测）。探针统一用
+    # 绝对路径，避免把「CWD 漂移」误归因成「程序不存在」。
     args.image = args.image.resolve()
     args.program = args.program.resolve()
     args.workdir = args.workdir.resolve()
@@ -473,6 +595,9 @@ def main(argv: list[str] | None = None) -> int:
     probe_procedure(assets, args.image)
     probe_program(args.program)
     probe_dev_operators()
+    probe_dev_operator_examples()
+    probe_path_resolution(assets, args.program, base_cwd)
+    probe_native_crash()
     probe_failures(assets, args.image)
     probe_environment_failures()
     if args.skip_worker:

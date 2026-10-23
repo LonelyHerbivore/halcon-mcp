@@ -8,8 +8,10 @@
   （`F:\Halcon24\MVTec\HALCON-24.11-Progress-Steady`，`bin\x64-win64` 在 PATH 中）
 - 结论：**T8-1 / T8-2 / T8-4 通过，T8-3 的 8 类失败归因通过、授权一项 UNVERIFIED，
   G8 达成**——Python 真实取到控制变量与 Iconic Object，HDevEngine 可以作主路线。
-  另有两条会直接影响 M9 设计的实测事实（失败后读 iconic 会原生崩溃、dev_* 必须注册
-  替代实现）写在 §5。
+  另有两条会直接影响 M9 设计的实测事实（失败后读 iconic 会触发原生访问违例、dev_*
+  必须全量注册替代实现）写在 §5。
+- 修订：**v2（2026-10-24，M8 修复轮）**。独立验收（`M8-acceptance.md`）提出 D1–D4，
+  本轮逐条修复并补齐可复现证据，见 §9。
 
 ---
 
@@ -23,16 +25,16 @@ M8 的产出只有三类：**探针代码**、**纯逻辑单测**、**真实 HAL
 | 文件 | 作用 |
 |---|---|
 | `src/halcon_mcp/runtime/__init__.py` | Runtime 包说明：与只读知识 MCP 进程/权限分离；M8 只做事实采集，不做执行服务 |
-| `src/halcon_mcp/runtime/probes.py` | 探针主体：状态词汇表（PASS/FAIL/SKIP/UNVERIFIED）、失败归因 `classify_failure`、绑定信息采集、由 M7 生成器产出的探针资产、Procedure 调用探针、Program 调用探针、8 类失败探针、`dev_*` 替代实现 |
-| `src/halcon_mcp/runtime/worker_isolation.py` | T8-4：同进程 singleton 取证、跨进程 Worker 取证与结论判定 |
-| `src/halcon_mcp/runtime/worker_probe.py` | Worker 子进程入口（`set` / `observe` 两种角色），可人工复现 |
+| `src/halcon_mcp/runtime/probes.py` | 探针主体：状态词汇表（PASS/FAIL/SKIP/UNVERIFIED）、失败归因 `classify_failure`、绑定信息采集、由 M7 生成器产出的探针资产、Procedure 调用探针、Program 调用探针、8 类失败探针、`dev_*` 替代实现（17 个方法全覆盖）、官方示例回归、路径解析探针 |
+| `src/halcon_mcp/runtime/worker_isolation.py` | T8-4：同进程 singleton 取证、跨进程 Worker 取证与结论判定；D3 原生崩溃语义、D4 procedure 计数 |
+| `src/halcon_mcp/runtime/worker_probe.py` | Worker 子进程入口（`set` / `observe` / `count` / `post_failure` 四种角色），可人工复现 |
 | `scripts/probe_m8_hdevengine.py` | 可复现的探针入口：逐项打印 PASS/FAIL/SKIP/UNVERIFIED，写 JSON 证据，退出码 0/1 |
 
 ### 1.2 新增测试
 
 | 文件 | 作用 |
 |---|---|
-| `tests/test_runtime_probes.py` | 25 项，**不依赖 HALCON**：状态词汇表、`ProbeResult` 契约、17 条归因规则（每条对应一条本机实测错误消息）、缺包时必须抛 `ProbeUnavailable`（→ SKIP 而非崩溃）、探针资产必须由 M7 生成器产出且接口签名正确、"错误 HDevelop 程序"必须真的是纯文本 |
+| `tests/test_runtime_probes.py` | 31 项（29 纯逻辑 + 2 需 HALCON 自动跳过）：状态词汇表、`ProbeResult` 契约、18 条归因规则（每条对应一条本机实测错误消息，新增 #5 `dev_clear_window`）、缺包时必须抛 `ProbeUnavailable`（→ SKIP 而非崩溃）、探针资产必须由 M7 生成器产出且接口签名正确、"错误 HDevelop 程序"必须真的是纯文本、**`dev_*` 静态覆盖完整（D2）**、官方示例清单非空且唯一 |
 
 ### 1.3 只改了一处工程配置
 
@@ -71,9 +73,9 @@ python -m venv .venv-runtime
 # 1) 真实 HALCON 探针（必须用装了绑定的 Runtime venv）
 .venv-runtime/Scripts/python.exe scripts/probe_m8_hdevengine.py \
     --workdir "tmp/m8" --json "tmp/m8/m8-probe.json"
-#   -> exit=0，PASS 8 / UNVERIFIED 1
-#   日志：docs/runtime-acceptance/M8-hdevengine-probe-log.txt
-#   证据：docs/runtime-acceptance/M8-hdevengine-evidence.json
+#   -> exit=0，PASS 11 / UNVERIFIED 1（v2 新增 T8-2c/2d/2e 三项回归）
+#   入库证据（v2 已刷新）：docs/runtime-acceptance/M8-hdevengine-probe-log.txt
+#                          docs/runtime-acceptance/M8-hdevengine-evidence.json
 
 # 2) 缺绑定时的降级行为（系统 Python 未装 mvtec-halcon）
 "C:/Users/asus/AppData/Local/Programs/Python/Python312/python.exe" \
@@ -81,10 +83,14 @@ python -m venv .venv-runtime
 #   -> [SKIP] T8-0 绑定可用性；exit=0（SKIP 不算失败，也绝不冒充 PASS）
 
 # 3) 纯逻辑单测（知识 MCP 开发环境，不需要 HALCON）
-.venv/Scripts/python.exe -m pytest tests/test_runtime_probes.py -q      # -> 25 passed
-.venv/Scripts/python.exe -m pytest -q                                  # -> 350 passed
+.venv/Scripts/python.exe -m pytest tests/test_runtime_probes.py -q      # -> 29 passed, 2 skipped
+.venv/Scripts/python.exe -m pytest -q                                  # -> 354 passed, 2 skipped
 .venv/Scripts/ruff.exe check src tests scripts packaging               # -> All checks passed!
 .venv/Scripts/mypy.exe                                                 # -> no issues in 29 files
+
+# 4) 让那 2 条需要绑定的用例真的跑起来（不新增依赖，只借用 Runtime 的 site-packages）
+PYTHONPATH=".venv-runtime/Lib/site-packages" \
+    .venv/Scripts/python.exe -m pytest tests/test_runtime_probes.py -q  # -> 31 passed
 ```
 
 `uv lock --check` 通过；`uv sync --locked --extra dev --check --offline` 返回 `Would make no changes`。
@@ -170,9 +176,23 @@ HDevEngineError: HALCON error #1201: HALCON operator error
 `dev_set_draw('margin')`、`dev_set_line_width(2)`、`dev_set_color('green')`、
 `dev_display`、两次 `dev_set_color('yellow')`）。
 
-结论：**M9 的执行 Worker 必须注册 `HDevOperatorBase` 实现**（哪怕只是记录 + 空实现），
-否则 Agent 交付的、带显示语句的 HDevelop 程序会在 `set_tposition` 这类调用上失败；
-而 `dev_*` 的显示效果依然不能宣称等价于 HDevelop 图形窗口——Viewport 必须另做（M11）。
+**v2 修正（D2）：替代实现必须是"全量"的。** 初版 `RecordingDevOperators` 只实现了
+16 个 `dev_*`，漏掉 `dev_clear_window`；基类按设计抛 `Exception('... not implemented')`，
+HALCON 把它包成 **#5 `User defined error during execution`**。实测（本机 HALCON
+官方示例库）含 `dev_clear_window` 的 `.hdev` 有 **371 / 1011** 个，风险面很大。
+
+| 场景 | v1 实测 | v2 实测 |
+|---|---|---|
+| `Develop/dev_clear_window.hdev` | `#5`，第 7 行失败 | **执行成功**，记录到 2 次 `dev_clear_window` |
+| 12 个官方示例（全部含 `dev_clear_window`） | 全部 `#5` | **12/12 执行成功**，无 `#5` |
+| `HDevOperatorBase` 声明的 17 个方法 | 覆盖 16/17 | **覆盖 17/17**（`dev_operator_coverage().missing == []`） |
+
+证据：`M8-hdevengine-evidence.json` → `T8-2b dev_* 行为.coverage` 与
+`T8-2c 官方示例 dev_* 覆盖.results`（逐文件、逐错误码）。
+
+结论：**M9 的执行 Worker 必须注册 `HDevOperatorBase` 实现，且必须覆盖基类声明的
+全部 `dev_*`**，否则 Agent 交付的、带显示语句的 HDevelop 程序会在首个未覆盖算子上
+失败；而 `dev_*` 的显示效果依然不能宣称等价于 HDevelop 图形窗口——Viewport 必须另做（M11）。
 
 **(b) License —— UNVERIFIED（不是 PASS，也不是 FAIL）**
 
@@ -258,8 +278,23 @@ HDevEngineError: HALCON error #1201: HALCON operator error
 - **库只从 PATH 解析，不认 `HALCONROOT`**：只设 `HALCONROOT`、PATH 里没有
   `…\bin\x64-win64` 时，导入直接失败。Worker 启动必须自己拼 PATH 或要求调用方传入，
   不能只依赖环境变量。
-- 相对路径不可用：`set_procedure_path('tmp/m8/assets')` 会导致 `load_external` 报
-  "No external procedure"，`HDevProgram` 会报 "Unable to open file"。M9 必须传绝对路径。
+- **相对路径按进程 CWD 解析，可成功但不可靠（v2 修正 D1）**。初版写成"相对路径不可用"，
+  这是错误归因。实测四象限（证据见 `T8-2d 路径解析边界`）：
+
+  | 条件 | 结果 |
+  |---|---|
+  | 相对路径 + 目录存在 + CWD = 项目根 | **成功**（`set_procedure_path('tmp/m8/assets')` → `load_external` OK） |
+  | 相对程序路径 + CWD = 项目根 | **成功**（`HDevProgram('halcon test/detect_coins.hdev')`） |
+  | 同一相对路径，CWD 换到 `tmp/m8/cwd-probe` | **失败** `#4 No external procedure` |
+  | 绝对路径，任意 CWD | **成功** |
+  | 路径不存在（相对 / 绝对） | **都失败** `#4`，与"是否相对"无关 |
+
+  **根因**：HALCON 在执行/装载 `.hdev` 时会**改变进程 CWD**（实测调用后
+  `Path.cwd()` 从 `D:\Halcon MCP` 变成 `D:\Halcon MCP\halcon test`）。所以"先用
+  相对路径装载了一个程序，再用相对路径加载 procedure"时，第二条必然失败——这正是
+  初版看到的假象。归因必须拆成两条：`path_missing`（路径不存在）与
+  `cwd_dependent_path`（相对路径受 CWD 影响），不能合并成"相对路径不可用"。
+  M9 仍然**一律传绝对路径**，但理由是可复现性，而不是"HALCON 不解析相对路径"。
 
 ### 4.5 T8-4 Worker 重启配置复位、跨 Worker 不共享运行上下文 —— **PASS**
 
@@ -274,9 +309,13 @@ HDevEngineError: HALCON error #1201: HALCON operator error
 | **procedure 路径与已加载集合也共享**：清空 → 只给 `first` 设路径 → 加载 → `second` 也可见 → `first.unload_all_procedures()` → 两者都不可见 | `loaded_before_any_load={first:False, second:False}` → `after_load={True, True}` → `after_unload={False, False}` |
 
 结论：**不能靠"多建一个 `HDevEngine` 对象"隔离会话**。会话隔离只能在进程级做（与
-v0.2 计划"M9 初期单会话、进程级隔离"一致）。另外实测：默认就有 **425** 个外部 procedure
-处于已加载状态（官方 procedures 目录），`unload_all_procedures()` 会把它们一起清掉，
-M9 要谨慎使用。
+v0.2 计划"M9 初期单会话、进程级隔离"一致）。
+
+**procedure 计数（v2 修正 D4）**：初版写"默认就有 **425** 个外部 procedure 已加载"，
+数字错误——那是在同一进程里已经 `load_external` 过一次之后的观测值。干净进程实测：
+**默认 424**，再加载 1 个变成 **425**（`T8-4 Worker 隔离.procedure_count`：
+`loaded_before=424`、`loaded_after_load_external=425`、`delta=1`）。
+`unload_all_procedures()` 会把 424 个官方 procedure 一并清掉，M9 要谨慎使用。
 
 **(b) 跨进程：配置复位、运行上下文不共享**
 
@@ -303,18 +342,22 @@ M9 要谨慎使用。
 
 ## 5. 会改变 M9 设计的四条硬约束（必读）
 
-1. **失败后读 iconic 会崩进程**。`execute()` 抛异常之后（或 `call.reset()` 之后），
-   对该 `HDevProgramCall` 调 `get_iconic_var_by_name` 不是抛 `HDevEngineError`，而是
-   `OSError: exception: access violation reading 0x0000000000000000`（原生崩溃级别）。
-   本机复现两次（失败后读、reset 后读）。→ M9 **必须在 execute 成功后立即抽取所需
-   iconic 引用**，失败路径只读控制变量/错误信息，绝不触碰 iconic。
+1. **失败后禁止读 iconic（会触发原生访问违例），但进程不会崩**。`execute()` 抛异常
+   之后（或 `call.reset()` 之后），对该 `HDevProgramCall` 调 `get_iconic_var_by_name`
+   不是抛 `HDevEngineError`，而是 `OSError: exception: access violation reading
+   0x0000000000000000`。**v2 修正 D3**：初版标题写"会崩进程"言过其实——实测抛出该
+   异常后进程仍存活，`read_image` / `threshold` / 新建 `HDevEngine` 全部正常
+   （`T8-2e 失败后读 iconic`，独立子进程取证，`process_survives=true`）。
+   → M9 **必须在 execute 成功后立即抽取所需 iconic 引用**，失败路径只读控制变量/
+   错误信息，绝不触碰 iconic；但不需要为此重启 Worker 进程。
 2. **控制变量一律是 `list`**，单值也是长度 1 的 list；Iconic 是 `HObject`；
    多对象统计禁用 `*_s` 算子。
-3. **`dev_*` 必须注册 `HDevOperatorBase` 实现**，否则带显示语句的程序会在
-   `set_tposition` 处失败（HALCON #1201）；注册后 `dev_*` 只是"被记录"，不等价于
-   图形窗口，Viewport 仍需 M11 单独实现。
-4. **DLL 只从 PATH 解析、路径必须绝对**。Worker 启动要做显式的环境自检（缺 DLL →
-   结构化报错），不要假设 `HALCONROOT` 足够，也不要把相对路径传给 HALCON。
+3. **`dev_*` 必须注册 `HDevOperatorBase` 实现，并覆盖基类声明的全部 17 个方法**，
+   否则带显示语句的程序会在 `set_tposition`（#1201）或首个未覆盖算子（#5）处失败；
+   注册后 `dev_*` 只是"被记录"，不等价于图形窗口，Viewport 仍需 M11 单独实现。
+4. **DLL 只从 PATH 解析；路径一律传绝对路径**（理由是可复现性：HALCON 会改进程 CWD，
+   相对路径时好时坏，见 §4.4 D1）。Worker 启动要做显式的环境自检（缺 DLL → 结构化报错），
+   不要假设 `HALCONROOT` 足够。
 
 ---
 
@@ -325,16 +368,21 @@ M9 要谨慎使用。
 | T8-0 绑定可用性 | PASS | `M8-hdevengine-evidence.json` → `T8-0 绑定可用性` |
 | T8-1 Procedure（Image/控制输入/Region/数值输出） | PASS | 同上 `T8-1 Procedure 调用`，含 `matches_recomputed: true` |
 | T8-2 Program（CoinCount=16 / Area 16 / SelectedRegions 16） | PASS | 同上 `T8-2 Program 调用` |
-| T8-2b `dev_*` 行为 | PASS | 同上 `T8-2b dev_* 行为` |
+| T8-2b `dev_*` 行为 | PASS | 同上 `T8-2b dev_* 行为`（含 `coverage.missing == []`） |
+| T8-2c 官方示例 `dev_*` 覆盖（v2 新增） | PASS | 同上 `T8-2c 官方示例 dev_* 覆盖`（12/12，无 #5） |
+| T8-2d 路径解析边界（v2 新增） | PASS | 同上 `T8-2d 路径解析边界` |
+| T8-2e 失败后读 iconic（v2 新增） | PASS | 同上 `T8-2e 失败后读 iconic` |
 | T8-3 失败归因（8 类） | PASS | 同上 `T8-3 失败归因` |
 | T8-3b 缺包 / 缺 DLL / 版本不匹配 | PASS（版本不匹配为受控模拟） | 同上 `T8-3b 安装/版本类失败` |
 | T8-3c 授权异常归因 | **UNVERIFIED** | 同上 `T8-3c 授权状态` |
 | T8-4 Worker 隔离 | PASS | 同上 `T8-4 Worker 隔离`（含 procedure 路径共享证据） |
 | G8 主路线 | PASS | 同上 `G8 主路线判定` |
 | Python 3.12 兼容 | PASS（限本机 3.12.10） | 同 T8-0 |
+| procedure 默认已加载数（D4） | PASS（424 → 加载 1 个后 425） | 同上 `T8-4 Worker 隔离` → `procedure_count` |
 | 多版本/多平台 | **UNVERIFIED** | 只测了本机 24.11.1.0 / Windows x64 |
 
-汇总：**PASS 8 / FAIL 0 / SKIP 0 / UNVERIFIED 1**（授权）。
+汇总（v2）：**PASS 11 / FAIL 0 / SKIP 0 / UNVERIFIED 1**（授权）。
+v1 为 PASS 8 / UNVERIFIED 1；v2 新增的三项（T8-2c/2d/2e）全部 PASS。
 
 ---
 
@@ -353,6 +401,24 @@ M9 要谨慎使用。
 ## 8. 建议（不在本次范围，留给 M9）
 
 1. 用 `.venv-runtime` 做 M9 Worker 的**唯一**执行环境；知识 MCP 继续不装 `halcon`。
-2. M9 的 Worker 启动自检固定为四步：导入绑定 → 校验 `file_version` 与包版本 →
-   校验 PATH 可加载 DLL → 注册 `dev_*` 实现。
+2. M9 的 Worker 启动自检固定为五步：导入绑定 → 校验 `file_version` 与包版本 →
+   校验 PATH 可加载 DLL → 注册 `dev_*` 实现 → **核对 `dev_operator_coverage().missing == []`**。
 3. 把 §5 第 1 条（失败后不读 iconic）写进 M9 的实现约束与测试，避免阶段后期才踩到原生崩溃。
+4. Worker 内所有路径先 `Path.resolve()`；若调用方传相对路径，记录为
+   `cwd_dependent_path` 而不是 `path_missing`。
+
+---
+
+## 9. 修复轮记录（v2，2026-10-24）
+
+独立验收 `docs/runtime-acceptance/M8-acceptance.md` 给出 D1–D4 四项，本轮逐条修复：
+
+| 编号 | 问题 | 修复 | 证据 |
+|---|---|---|---|
+| **D1** | 断言"相对路径不可用"，把「CWD 被 HALCON 改变」误归因为「不解析相对路径」 | 改文档为「相对路径按进程 CWD 解析，可成功但不可靠；Worker 一律传绝对路径」；新增 `run_path_resolution_probe`，把「路径不存在」与「CWD 依赖」拆成两条独立归因 | `T8-2d 路径解析边界`：`relative_at_original_cwd.ok=true`、`relative_after_chdir.error_code=4`、`relative_after_relative_program_load.error_code=4`、`cwd_changed_by_halcon=true`、`missing_dir_absolute.ok=false` |
+| **D2** | `RecordingDevOperators` 漏实现 `dev_clear_window`（16/17），HALCON #5 | 补齐 `dev_clear_window`；把覆盖清单收敛为常量 `DEV_OPERATOR_NAMES`（17 项），`make_dev_operator_impl` 编译期校验漏项即 `TypeError`；新增 `dev_operator_coverage()` 运行期对照基类 | `T8-2b.coverage.missing=[]`；`T8-2c`：12 个含 `dev_clear_window` 的官方示例 **12/12 成功、无 #5**；单测 `test_recording_dev_operators_cover_every_declared_name` |
+| **D3** | §5 标题"失败后读 iconic 会崩进程"言过其实 | 改为「失败后禁止读 iconic（会触发原生访问违例），但进程不会崩」；新增独立子进程探针证明进程存活 | `T8-2e 失败后读 iconic`：`all_reads_access_violation=true`、`process_survives=true`、`alive_threshold_count=1` |
+| **D4** | "默认 425 个外部 procedure" 计数错误 | 改为 424（加载 1 个后 425）；新增干净子进程计数探针 | `T8-4.procedure_count`：`loaded_before=424`、`loaded_after_load_external=425`、`delta=1` |
+
+**未改动**：七工具只读知识 MCP、`pyproject.toml`、`uv.lock`、HALCON 安装、`halcon test/` 原始资料、
+ACL/SID/Setup/系统环境变量；未新增 MCP 工具，未实现任何 M9 执行服务。
