@@ -1,4 +1,4 @@
-"""G0 门禁回归：缺 uv 时自检必须失败，uv 可用时必须完整通过。
+"""依赖门禁回归：缺 uv 时自检必须失败，uv 可用时必须完整通过。
 
 背景（M0 第二轮独立复验 P2）：本机 `uv` 不在 PATH 时，`tests/test_lock_sync.py`
 7 项 + `tests/test_env_isolation.py` 1 项全部 skip，pytest 退出码仍为 0，
@@ -102,7 +102,7 @@ def test_uv_must_be_installed_for_g0() -> None:
     """
     uv = _find_uv()
     assert uv is not None, (
-        "未找到 uv：G0 的 uv.lock 一致性门禁无法验证。"
+        "未找到 uv：uv.lock 一致性门禁无法验证。"
         "请按 scripts/check_deps.sh 的诊断安装 uv（M0 基线 0.11.3）。"
     )
     assert Path(uv).is_file()

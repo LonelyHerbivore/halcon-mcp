@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from halcon_mcp.discovery import ResourceLayout
+from halcon_mcp.knowledge import publish
 from halcon_mcp.knowledge.schema import SCHEMA_VERSION, create_schema
 from halcon_mcp.readers.hdevelop import HDevelopParseError, read_hdevelop
 from halcon_mcp.readers.operators import OperatorParseError, parse_operator_html
@@ -49,6 +50,14 @@ class BuildStats:
     elapsed: float = 0.0
     version: str = ""
     db_bytes: int = 0
+    # M4 发布信息（publish 阶段填充）
+    db_file: str = ""
+    sha256: str = ""
+    published: bool = False
+    removed_versions: list[str] = field(default_factory=list)
+    skipped_versions: list[str] = field(default_factory=list)
+    stale_temp_files: list[str] = field(default_factory=list)
+    new_version: bool = False
 
     def summary(self) -> str:
         parts = [
@@ -62,6 +71,10 @@ class BuildStats:
             f"elapsed={self.elapsed:.1f}s",
             f"db={self.db_bytes} bytes",
         ]
+        if self.published:
+            parts.append(f"sha256={self.sha256[:12]}")
+            parts.append(f"removed_versions={len(self.removed_versions)}")
+            parts.append(f"locked_versions={len(self.skipped_versions)}")
         return " ".join(parts)
 
 
@@ -484,28 +497,41 @@ def _index_guides(
 def build_index(
     layout: ResourceLayout,
     db_path: Path,
+    *,
+    keep_versions: int | None = None,
 ) -> BuildStats:
-    """在临时库中构建索引并原子替换 ``db_path``。
+    """在临时库中构建索引，校验后发布为新版本并切换指针。
 
-    增量策略：若旧库存在且 HALCON 版本相同，未变化的源文件（sha256 相同）直接
-    复制旧行，不重新解析；变化的文件重解析。无论是否增量，最终都产出完整新库，
-    因此重复执行结果一致（幂等）。
+    ``db_path`` 是**索引入口**（``<home>/data/knowledge.db``），不是实际数据
+    文件：M4 起索引按版本存放于 ``<data>/versions/``，由 ``current.json`` 指针
+    指向当前生效版本。这样更新时正在查询的客户端仍持有旧版本文件，不会被
+    Windows 的文件占用规则打断（见 :mod:`halcon_mcp.knowledge.publish`）。
+
+    增量策略：若指针指向的旧库存在且 HALCON 版本相同，未变化的源文件（sha256
+    相同）直接复制旧行，不重新解析；变化的文件重解析。无论是否增量，最终都
+    产出完整新库，因此重复执行结果一致（幂等：同内容不会产生第二个版本）。
     """
     started = time.time()
     db_path = Path(db_path)
-    db_path.parent.mkdir(parents=True, exist_ok=True)
-    temp_path = db_path.with_suffix(db_path.suffix + f".build{os.getpid()}")
-    if temp_path.exists():
-        temp_path.unlink()
+    data_dir = db_path.parent
+    data_dir.mkdir(parents=True, exist_ok=True)
+    # 上次异常退出留下的 .build-*/.tmp-* 先清；删不掉（仍被占用）的记录下来报告。
     stats = BuildStats(version=str(layout.version))
-    previous = _previous_state(db_path, layout)
+    stats.stale_temp_files = [
+        path.name for path in publish.cleanup_stale_temp_files(data_dir)
+    ]
+    temp_path = data_dir / f".build-{os.getpid()}-{time.time_ns()}.db"
+    previous_db: Path | None = None
+    with contextlib.suppress(Exception):
+        previous_db = publish.resolve_db_path(db_path)
+    previous = previous_db is not None and _previous_state(previous_db, layout)
     conn = sqlite3.connect(temp_path)
     conn.row_factory = sqlite3.Row
     try:
-        if previous:
+        if previous and previous_db is not None:
             # ATTACH 的 URI 形式在本机 sqlite 上被拒绝（SQLITE_USE_URI 未开），
             # 只能传普通路径；旧库只参与 SELECT，不会产生写入或旁路文件。
-            conn.execute("ATTACH DATABASE ? AS old", (str(db_path.resolve()),))
+            conn.execute("ATTACH DATABASE ? AS old", (str(previous_db.resolve()),))
         create_schema(conn)
         if previous:
             # sources 必须先整体带过来：复用路径不会为未变化的文件重新登记，
@@ -545,6 +571,10 @@ def build_index(
             )
         conn.commit()
         check = conn.execute("PRAGMA integrity_check").fetchone()
+        content_sha = _content_fingerprint(
+            conn,
+            {"operators": stats.operators, "examples": stats.examples, "guides": stats.guides},
+        )
     except BaseException:
         # 建库中途失败（解析异常、磁盘错误…）也要清掉临时库，否则数据目录会
         # 残留 .build* 文件；旧库此时仍未被触碰。
@@ -559,18 +589,40 @@ def build_index(
         _discard_temp(temp_path)
         raise BuildError(f"新索引完整性检查失败: {check[0] if check else 'unknown'}")
 
+    # 发布：新库先落到 versions/（纯新增），再原子切换指针。旧版本文件仍被
+    # 只读客户端打开着也不会影响这一步——详见 publish 模块的说明。
+    counts = {"operators": stats.operators, "examples": stats.examples, "guides": stats.guides}
     try:
-        os.replace(temp_path, db_path)  # Windows 上同卷替换是原子的
-    except OSError as exc:
-        # 旧库正被读者占用时 Windows 会拒绝替换。此时旧库完好，但临时库若不清掉
-        # 就会在数据目录里留下一个几十 MB 的 .build* 文件，后续更新也会被它干扰。
+        published = publish.publish_version(
+            temp_path,
+            data_dir,
+            schema_version=SCHEMA_VERSION,
+            halcon_version=str(layout.version),
+            built_at=_now(),
+            counts=counts,
+            content_sha=content_sha,
+            keep=(
+                keep_versions
+                if keep_versions is not None and keep_versions > 0
+                else publish.DEFAULT_KEEP_VERSIONS
+            ),
+        )
+    except publish.PublishError as exc:
         _discard_temp(temp_path)
-        raise BuildError(
-            f"无法替换索引（可能有进程正在使用 {db_path}）: {exc}。"
-            "旧索引保持原样；请关闭正在查询的客户端后重试。"
-        ) from exc
+        raise BuildError(str(exc)) from exc
     stats.elapsed = time.time() - started
-    stats.db_bytes = db_path.stat().st_size
+    stats.db_bytes = published.size
+    stats.db_file = str(published.db_path)
+    stats.sha256 = published.sha256
+    stats.published = True
+    stats.new_version = published.new_version
+    stats.removed_versions = [path.name for path in published.removed_versions]
+    stats.skipped_versions = [path.name for path in published.skipped_versions]
+    # stale_leftovers 是「找到但删不掉」的残渣（能删的不会出现在这里）。
+    stats.stale_temp_files = [
+        *stats.stale_temp_files,
+        *(path.name for path in published.stale_leftovers),
+    ]
     return stats
 
 
@@ -578,3 +630,20 @@ def _discard_temp(temp_path: Path) -> None:
     """尽力删除临时库；删除失败不能掩盖原本的错误。"""
     with contextlib.suppress(OSError):
         temp_path.unlink()
+
+
+def _content_fingerprint(conn: sqlite3.Connection, counts: dict[str, int]) -> str:
+    """内容指纹：HALCON 版本 + 各类计数 + 源文件 (kind, path, sha256) 摘要。
+
+    用于「重复更新不产生新版本」的幂等判定。**不含 built_at/mtime**，否则每次
+    运行都会得出不同指纹，幂等就失效了。
+    """
+    digest = hashlib.sha256()
+    row = conn.execute("SELECT value FROM meta WHERE key = 'halcon_version'").fetchone()
+    digest.update(str(row["value"] if row else "").encode("utf-8"))
+    digest.update(repr(sorted(counts.items())).encode("utf-8"))
+    for source in conn.execute(
+        "SELECT kind, path, sha256 FROM sources ORDER BY kind, path"
+    ):
+        digest.update(f"{source['kind']}\0{source['path']}\0{source['sha256']}\n".encode())
+    return digest.hexdigest()

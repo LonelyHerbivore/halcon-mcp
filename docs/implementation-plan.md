@@ -1,15 +1,17 @@
 # HALCON Knowledge MCP v1 — 开发实施计划
 
-> 状态：**M0 已完成；M1–M3 功能实现完成（2026-10-23），M4–M6 未开始**。更新日期：2026-10-23。此文档是开发执行顺序与阶段验收依据；产品决策以 [decisions.md](decisions.md) 和根目录 `AGENTS.md` 为准。
+> 状态：**M0、M1–M6 已完成（2026-10-23）**；M6 的可自动验证部分已通过，清洁机安装/签名/客户端 UI 仍为 **UNVERIFIED**（见 [release-checklist.md](release-checklist.md)）。更新日期：2026-10-23。此文档是开发执行顺序与阶段验收依据；产品决策以 [decisions.md](decisions.md) 和根目录 `AGENTS.md` 为准。
+>
+> **范围变更（2026-10-23）**：用户决定**永久移除** Windows 多用户 / SID / ACL 测试及其全部阻塞门禁（原 G0）。M4 相应改为「索引版本化发布、并发只读客户端、完整性校验、失败回滚、残留清理、幂等更新、显式状态诊断」。任何未验证的安全能力必须标注 **UNVERIFIED**。
 
 ## 1. 目标、边界和完成定义
 
 - 产品：供其他 HALCON 开发者自行安装、手动接入任意兼容 stdio MCP 的 Agent 的独立 Windows x64 工具。
 - v1 只服务 HALCON 24.11.x 的 **HDevelop** 官方知识：算子签名、官方 .hdev/.hdvp 示例、官方技术指南。
 - Python 实现 MCP Server；SQLite 结构化索引 + FTS5；本地离线可查，按需提供可核实的 MVTec 官方链接。
-- 发布 Setup.exe；管理员安装至用户自选的**一个安装根目录**，所有 Windows 账户共享程序和只读知识库，运行数据按账户隔离。
+- 发布 Setup.exe；管理员安装至用户自选的**一个安装根目录**，只读知识库由管理员更新。
 - 不执行/调试 HALCON 程序，不扫描私人项目，不使用向量数据库，不自动检测或修改 Codex、Claude Code、WebCodex 配置，不打包 MVTec 商业文件。
-- **完成定义**：标准 MCP 客户端可初始化并调用 7 个工具；官方来源与版本可追溯；离线查询可用；安装、升级、卸载、多用户 ACL 测试通过；安装包不要求目标用户预装 Python。
+- **完成定义**：标准 MCP 客户端可初始化并调用 7 个工具；官方来源与版本可追溯；离线查询可用；索引可安全发布/回滚/幂等更新；安装、升级、卸载测试通过（**不含**多用户 ACL 测试）；安装包不要求目标用户预装 Python。
 
 ## 2. 固定路径与目录规划
 
@@ -28,7 +30,7 @@ D:\Halcon MCP\
 │  ├─ knowledge\             # schema / import / FTS / 只读查询
 │  ├─ readers\               # HDevelop / Operator HTML / PDF
 │  ├─ server\                # stdio MCP 与 7 个工具
-│  └─ security\              # 路径校验、账户隔离、只读发布协作
+│  └─ security\              # 路径校验与只读资源边界
 ├─ tests\                    # 单测、协议、集成、安全回归
 ├─ packaging\                # Inno Setup .iss、打包与安装验证脚本
 ├─ scripts\                  # 本机开发与离线诊断
@@ -44,20 +46,20 @@ D:\Halcon MCP\
 - 优先 Git Bash/POSIX Bash，Python 使用项目本地虚拟环境；不要全局安装开发依赖。
 - 显式指定构建和测试临时路径（如 `TEMP`、`TMP`、`PIP_CACHE_DIR`、`PYTHONPYCACHEPREFIX`、pytest 缓存）到项目目录；审计打包工具是否仍使用系统临时目录。
 - Windows 本身或第三方安装器的系统级临时行为需单独核验；不得在未验证前宣称“整个安装过程绝不写 C 盘”。
-- Git 仓库尚未建立；M0 在本目录初始化并增加 `.gitignore`（排除虚拟环境、缓存、索引、日志、打包文件及可能受限的官方资料）。不执行远端推送。
+- Git 仓库已建立并含 `.gitignore`（排除虚拟环境、缓存、索引、日志、打包文件及可能受限的官方资料）。不执行远端推送。
 
 ## 3. 架构及入口
 
 ```text
 Agent（用户手动配置）
-   └─ stdio → halcon-mcp.exe serve（普通用户、只读）
+   └─ stdio → halcon-mcp.exe serve（只读）
                  ├─ MCP Tool Router / Server Instructions
                  ├─ Operator 精确查找与 FTS5 检索
                  ├─ Example / Guide 元数据检索
                  ├─ 安全按需 Reader（官方目录内）
-                 └─ SQLite 只读知识库（机器共享）
+                 └─ SQLite 只读知识库
 管理员 CLI：init / index update → 发现官方资料 → 离线构建新索引 → 校验 → 受控发布
-独立 CLI：doctor → 只读检查配置、版本、目录权限和索引有效性
+独立 CLI：doctor → 只读检查配置、版本、索引与发布状态
 ```
 
 - 原始官方资源只读；索引优先存来源指针、经授权的元数据/必要检索词，不复制原始官方文件供重新分发。
@@ -67,12 +69,13 @@ Agent（用户手动配置）
 
 ## 4. 分阶段任务及验收门禁
 
-### M0 — 工程底座与两个高风险技术验证（先做）
-**任务**：补齐 Git、pyproject/锁定依赖、模块空骨架、pytest/静态检查入口、开发缓存路径约束；在真实 Windows/NTFS 环境验证“共用只读根目录 + 首次创建 SID 私有目录”的 ACL 方案；确认本机 SQLite FTS5、MCP Python SDK、Python 打包方案的最低可行性。
+### M0 — 工程底座与高风险技术验证（已完成）
+**任务**：补齐 Git、pyproject/锁定依赖、模块空骨架、pytest/静态检查入口、开发缓存路径约束；确认本机 SQLite FTS5、MCP Python SDK、Python 打包方案的最低可行性。
 
-**交付**：可重复的工程自检命令；ACL 设计试验记录；依赖与打包工具选择记录；`tests/` 基础回归框架。
+**交付**：可重复的工程自检命令（`bash scripts/check.sh`）；依赖与打包工具选择记录；`tests/` 基础回归框架。
 
-**早期开发策略**：M0 先完成工程基础、路径边界、stdio、依赖锁定、SQLite FTS5 与基本安全回归。G0 双账户权限证据保留为发布验收要求，当前缺少两个真实普通账户时标记为**未验证**，并允许继续 M1、M2、M3 的功能开发。若单根目录 ACL 模型不可行，需在 M4/M5 报告冲突，不擅自改成 AppData/ProgramData。
+**范围变更（2026-10-23）**：原 M0 中的 Windows ACL / 跨账户探针已**永久删除**，
+不再是任何阶段的门禁。工程约束与路径安全回归保留。
 
 ### M1 — HALCON 官方资源发现与格式探针
 **任务**：实现路径优先级（明确配置 → 环境变量候选 → 可证明的本机安装 → 提示手动指定）；严格辨别 HALCON 24.11.x；清点 help、Operator HTML/元数据、examples、procedures、PDF/HTML guides；研究实际 .hdev/.hdvp 编码/结构并建立少量合法测试样例。
@@ -95,26 +98,43 @@ Agent（用户手动配置）
 
 **门禁 G3**：initialize → tools/list → tools/call 连续成功；stdout 无其他文本；不运行 .hdev、不修改客户端配置；离线和部分官方资料缺失时均有清晰降级。
 
-### M4 — 多用户权限、只读发布与恢复
-**任务**：实现安全的 SID 私有运行目录初始化、跨用户 ACL 验证、管理员专属 `index update`；以离线新库 `integrity_check` 验证后受控切换共享只读索引；验证数据库占用、Windows 文件锁、升级/恢复、版本变化与重复运行的幂等性。
+### M4 — 索引发布、并发读取与恢复（已完成 2026-10-23）
+**任务**：实现知识库更新/发布链路——离线建库、`PRAGMA integrity_check`、发布为
+`data/versions/knowledge-<时间戳>-<sha8>.db`、原子切换 `data/current.json` 指针；
+支持并发只读客户端、失败回滚、残留临时文件清理、重复更新幂等，以及 `index
+status` / `index cleanup` 显式诊断。
 
-**交付**：安装目录 ACL 执行与审计方法、多账户测试记录、并发更新/回退方案。
+**关键约束（本机实测）**：Windows 不允许重命名、删除或 `os.replace` 覆盖正被只读
+SQLite 连接打开的文件（WinError 32/5）。因此**禁止**"原子替换 knowledge.db"这套
+POSIX 思路；必须用版本文件 + 指针切换。被占用的旧版本只报告、不强删。
 
-**门禁 G4（发布前）**：管理员 + 至少两个普通 Windows 用户的真权限测试，互不读取/修改私有运行数据；普通用户不能篡改 exe/config/db；索引更新时查询不中断或可明确恢复；Windows 锁定文件时不得强制删除和损坏索引。M0 的 ACL 探针在此完成全面回归。G0 证据在此阶段补齐。
+**交付**：`knowledge/publish.py`、`build_index` 发布路径、`index update|verify|status|cleanup`、
+`tests/test_index_publish.py`（18 项，覆盖并发读者、跨进程更新、失败回滚、指针
+篡改、残留清理、幂等）。
 
-### M5 — Windows Setup.exe 安装与升级
+**门禁 G4**：并发读者持库时更新成功且不中断查询；指针写入失败回滚、旧索引完好；
+重复更新不新增版本；损坏/越界指针与缺失版本文件给结构化错误；残留临时文件
+在下次更新时清理且不误删并发更新中的文件。**不含**任何多用户/ACL 检查。
+
+### M5 — Windows Setup.exe 安装与升级（已完成 2026-10-23）
 **任务**：冻结 Python 应用（实际验证后再选择打包器），Inno Setup 6 脚本编译；支持用户自定义单根目录、管理员安装、HALCON 资源发现与路径提示、知识索引初始化；明确升级/卸载的数据保留策略；打印 Codex/Claude Code 等的**手动**接入示例。
 
-**交付**：`dist\HALCON-MCP-v1-Setup.exe`（目标命名，实际以构建制品为准）、`packaging\` 脚本、依赖/制品清单、SHA-256 与安装日志。
+**交付**：`dist\HALCON-MCP-<版本>-Setup.exe`、`packaging\halcon-mcp.iss`、
+`packaging\halcon-mcp.spec`、`packaging\build_installer.sh`、`src\halcon_mcp\install.py`
+（`setup` 初始化）、`src\halcon_mcp\packaging.py`（产物审计与元数据）、
+`scripts\probe_frozen_install.py`。实现记录与实测 SHA-256 见 `tmp/m5-implementation-report.md`。
 
-**门禁 G5**：目标机无需预装 Python；Setup/升级/卸载后 ACL 保持正确；不自动注册任何 Agent，不夹带 HALCON DLL/受限官方文件，不将开发机 D/F 盘路径写入发行配置。
+**门禁 G5**：目标机无需预装 Python；Setup/升级/卸载后索引仍可读、用户数据按文档约定保留或清理；不自动注册任何 Agent，不夹带 HALCON DLL/受限官方文件，不将开发机 D/F 盘路径写入发行配置。**不含**多用户 ACL 验收。
+> **实际状态**：静态契约、冻结产物运行、初始化流程、安装包编译均已验证；
+> **Setup.exe 的安装/升级/卸载未在真实机器执行**（任务约束禁止），因此该项仍为
+> **UNVERIFIED**，留待 M6 在清洁机完成。
 
 ### M6 — 完整回归与发布
-**任务**：在清洁 Windows x64 环境验证全新安装、手动指定非默认 HALCON 路径、缺失资料、错误版本、离线查询；使用真实 MCP 客户端手动接入并测试 7 个工具；复验 ACL、升级/卸载和回滚；完成 README 用户手册、已知问题、发布清单。
+**任务**：在清洁 Windows x64 环境验证全新安装、手动指定非默认 HALCON 路径、缺失资料、错误版本、离线查询；使用真实 MCP 客户端手动接入并测试 7 个工具；复验索引发布/回滚、升级/卸载；完成 README 用户手册、已知问题、发布清单。
 
 **交付**：发布包、测试结果、版本与授权说明、手动接入指令、未通过项清单。
 
-**门禁 G6**：以 [acceptance.md](acceptance.md) 的功能/安全矩阵为最终验收依据；任何未跑的真实机器或双账户测试必须标注“未验证”，不得视为通过。
+**门禁 G6**：以 [acceptance.md](acceptance.md) 的功能/安全矩阵为最终验收依据；任何未跑的真实机器测试必须标注“未验证”，不得视为通过。**不含**多用户/ACL 门禁。
 
 ## 5. 公共 Tool 契约
 
@@ -132,31 +152,33 @@ Agent（用户手动配置）
 
 ## 6. 三个优先风险及应对
 
-1. **单根目录 × 多用户隔离**：Windows ACL、继承、目录抢占、reparse point 与普通用户创建 SID 子目录同时成立很难；在 M0 先构造最小安全试验，M4 再验证真实多账户。
-2. **SQLite 只读共享与管理员发布**：只读客户端不得依赖在受保护目录写 WAL/SHM；Windows 文件占用导致替换失败时，必须采用可回退的受控发布策略，不假定 POSIX rename 语义。
-3. **官方数据准确性与许可**：HALCON 本地元数据、示例格式和版本可能不一致；分离“已验证 24.11 签名”和“仅供参考的链接”，不复制受版权限制的原始材料进 Setup。
+1. **SQLite 只读共享与管理员发布**：只读客户端不得依赖在受保护目录写 WAL/SHM；Windows 不允许替换/删除正被打开的文件，必须用「版本文件 + 指针切换」发布，不假定 POSIX rename 语义。**M4 已解决并回归。**
+2. **官方数据准确性与许可**：HALCON 本地元数据、示例格式和版本可能不一致；分离“已验证 24.11 签名”和“仅供参考的链接”，不复制受版权限制的原始材料进 Setup。
+3. **路径与重解析点安全**：索引里的路径可能被本机篡改（换盘、junction 替换），每次按需读取都要复核官方资源根与祖先链。**已实现并有回归。**
 
 其他风险包括：中文检索召回不足（用人工同义词集和 Top-5/10 标注集衡量）、PDF 图表不可提取（返回明确限制）、第三方 Python 冻结工具体积/杀软问题（M0 预演后定型）。
 
 ## 7. 工作方式与阶段交付规范
 
-- 按 **M0 基础 → M1 资源发现 → M2 索引/Reader → M3 七工具 → M4 多用户与发布 → M5 Setup → M6 回归发布** 推进。M0 的基本安全回归是早期质量要求；G0 双账户验证属于 M4/M5/M6 发布门禁，不阻断 M1-M3 的功能开发。
+- 按 **M0 基础 → M1 资源发现 → M2 索引/Reader → M3 七工具 → M4 索引发布与恢复 → M5 Setup → M6 回归发布** 推进。M0–M6 已落地；M6 的可自动验证部分已通过，未跑项保留 UNVERIFIED。
 - 每一阶段提交：变更路径清单、可复现运行命令、实际通过/失败/未运行的测试、风险与剩余工作；不同阶段不得凭空称已完成。
 - 接口变更同步维护 `docs/mcp-interface.md`；架构决策变更先记录 `docs/decisions.md`；安装/权限变更同步维护 `docs/installer-security.md`。
 - v1 不提供自动接入；用户自行按 README 配置对应 Agent。不要写入其他项目、HALCON 安装目录或 C 盘。
-- **本轮工作只制定计划；M0 创建工程骨架和运行测试是下一轮实施任务。**
+- M0–M6 已落地，发布前按 [release-checklist.md](release-checklist.md) 逐项核对。
 
-## 8. 当前优先级变更（2026-10-23）
+## 8. 当前优先级（2026-10-23 更新）
 
-用户明确将“可用 HALCON MCP 功能”置于 Windows 多用户权限隔离之前。开发 Agent 应优先交付：
+M1–M6 已落地，安全范围收缩（多用户/SID/ACL 永久移除）。当前状态：
 
-1. HALCON 24.11 官方资源发现与版本识别；
-2. HDevelop 算子签名解析与准确来源追踪；
-3. SQLite 结构化表与 FTS5 索引、增量更新和受控 Reader；
-4. 可查询官方算子与示例的端到端 MCP；
-5. 七个工具的 stdio 协议、输入限制、分页和错误契约。
-
-多用户 ACL、双账户跨用户读写验证、安装器权限和升级恢复仍属于 v1 必需项，统一安排在 M4-M6 发布验收阶段。开发期间保留基本路径安全、只读源目录、stdout 纯协议、重解析点防护和未验证状态披露。
+1. **M5 — Windows Setup.exe（已完成）**：Inno Setup 6 脚本、PyInstaller 冻结运行时、
+   用户自选单安装根、初始化引导（HALCONROOT/注册表发现 + 手动指定）、
+   索引初始化与自检、升级/卸载数据保留策略、手动接入示例。
+2. **M6 — 完整回归与发布（已完成可自动验证部分）**：真实 HALCON 24.11.1 七工具回归、
+   精确签名核对、中文映射、分页/截断、stdout 纯净、cwd 独立性、许可证审计与发行清单
+   均已 PASS；**清洁机 Setup 安装/升级/卸载、数字签名、杀软、客户端 UI 接入仍为
+   UNVERIFIED**，需在真实机器执行 §3/§4。
+3. 持续保持：路径安全、只读源目录、stdout 纯协议、请求限额、结构化错误与
+   **UNVERIFIED 披露**。所有未验证安全能力不得宣称通过。
 
 ## 9. M1–M3 实现记录（2026-10-23）
 
@@ -175,10 +197,11 @@ Agent（用户手动配置）
 （无 HDevelop 调用形式）被明确跳过，不当作算子。
 
 未覆盖或未验证（不得据此宣称完成）：
-- 真实两个 Windows 标准账户的跨用户 ACL 证据仍未采集（G0 = UNVERIFIED，属 M4–M6）；
-- 未做 Setup.exe、未做升级/卸载回归、未在清洁机器验证无 Python 安装；
-- 索引共享只读发布、管理员受控更新与并发读者回归尚未实现（M4）；
-- 指南仅提取文本，PDF 图表/公式不可提取；中文检索依赖人工维护的同义词表。
+- 升级/卸载未在真实机器回归、未在清洁机器验证无 Python 安装（M6）；
+  Setup.exe 已编译但未运行，见 §9.2；
+- 指南仅提取文本，PDF 图表/公式不可提取；中文检索依赖人工维护的同义词表；
+- **Windows 多用户 / SID / ACL 隔离：UNVERIFIED**，且本项目已不再测试（见
+  decisions.md 2026-10-23 决策），任何相关结论都不得宣称通过。
 
 ### 9.1 验收整改（2026-10-23，第二轮）
 
@@ -213,3 +236,91 @@ ALL CHECKS PASSED；`python scripts/e2e_real_halcon.py` → REAL_HALCON_E2E: PAS
 ALL CHECKS PASSED；`python scripts/e2e_real_halcon.py` → REAL_HALCON_E2E: PASS
 （新增断言：最大算子响应 < 50 KB 且被标注截断、HTML 指南按章节读取、query+operator
 组合过滤生效）。**版权口径（验收 P2-5）仍为待决策项，本轮不改实现。**
+
+### 9.3 M4 实现记录（2026-10-23）：索引发布、并发读取与恢复
+
+安全范围变更：用户决定永久移除 Windows 多用户 / SID / ACL 测试与相关阻塞门禁
+（原 G0）。删除的代码与文档见 [decisions.md](decisions.md)。M4 因此重定义为
+「知识库更新与发布」。
+
+**核心问题（本机实测，Windows 11 / NTFS）**：只要有一个 SQLite 连接以 `mode=ro`
+打开着 `knowledge.db`，对该文件的 `os.replace`（WinError 5）、重命名与删除
+（WinError 32）**全部失败**。原「临时库 + 原子替换 knowledge.db」在并发只读
+客户端存在时必然失败。
+
+**方案：版本文件 + 指针切换**
+
+```text
+<home>/data/
+  current.json                              # 原子写入的版本指针（几百字节）
+  versions/knowledge-<时间戳>-<sha8>.db     # 不可变的索引版本
+  .build-* / .tmp-*                         # 建库临时文件（异常退出的残渣）
+```
+
+1. 建库写到 `data/.build-<pid>-<ns>.db`，写完后 `PRAGMA integrity_check`；
+2. 移动到 `versions/`（纯新增，不触碰任何已存在的文件）；
+3. `os.replace` 原子替换 `current.json` 指针；
+4. 读者**每次新建连接**解析指针，已连接的读者继续持有旧版本文件句柄直到自己关闭。
+
+| 能力 | 实现 |
+| --- | --- |
+| 完整性校验 | `integrity_check` + 发布后记录 `sha256`；`index verify`/`status` 复核哈希一致性 |
+| 失败回滚 | 指针写入失败 → 删除新版本文件、指针保持旧值、旧索引可用 |
+| 并发读取 | 旧版本被占用不影响发布；新连接读新版本；已连接读者不受影响 |
+| 旧版本清理 | 默认保留 2 个版本；被占用的旧版本**只报告不强删**；`index cleanup` 手动清理 |
+| 残渣清理 | 静置 ≥10 分钟的 `.build-*`/`.tmp-*` 在下次更新时清理；删不掉的报告 |
+| 幂等 | 内容指纹（HALCON 版本 + 计数 + 源文件 sha256 集合）不变时不新增版本、指针不变 |
+| 显式状态 | `index status`（指针/版本清单/哈希/残渣）、`index cleanup`、`doctor` 内嵌 `index_status` |
+| 指针安全 | 绝对路径、`..` 穿越、目录外路径一律拒绝；指针损坏 → 结构化 `KnowledgeError` |
+| 向后兼容 | 无 `current.json` 的旧布局（单一 `knowledge.db`）继续可读 |
+
+**回归证据**：`tests/test_index_publish.py` 18 项（含跨进程真实更新：父进程持只读
+连接时子进程执行 `index update`）；`HALCON_MCP_STRICT_SKIPS=1 pytest -q` → 194 passed；
+`bash scripts/check.sh` → ALL CHECKS PASSED；`python scripts/e2e_real_halcon.py` →
+REAL_HALCON_E2E: PASS（真实 2387 算子，新增「版本发布与并发更新」段：
+`versions=1 second_update_new_version=False reader_operators=2387->2387`）。
+
+**未验证**：真实管理员安装根下的发布行为（开发机在普通用户目录验证）。
+
+## 9.2 M4 实现记录（2026-10-23）
+
+M4 的版本化发布/并发读取/回滚/幂等/清理已实现并通过验收，详见
+`tmp/m4-implementation-report.md` 与 `tmp/m4-tester-report.md`（200 passed；
+`scripts/check.sh` ALL CHECKS PASSED；`e2e_real_halcon.py` REAL_HALCON_E2E: PASS）。
+
+## 9.3 M5 实现记录（2026-10-23）
+
+| 能力 | 位置 |
+| --- | --- |
+| Inno Setup 6 安装脚本（管理员、单根、升级保留数据、卸载默认保留、手动命令） | `packaging/halcon-mcp.iss` |
+| PyInstaller onedir 规格（不收集 HALCON、排除开发依赖） | `packaging/halcon-mcp.spec` |
+| 构建编排（冻结 → 审计 → 编译 → SHA-256；不运行 Setup.exe） | `packaging/build_installer.sh` |
+| 安装后初始化 `setup`（发现 → 配置 → 索引 → 自检 → 手动命令） | `src/halcon_mcp/install.py`、`cli/main.py` |
+| 发行元数据与产物审计（拒收 .hdev/.pdf/HALCON DLL/数据目录） | `src/halcon_mcp/packaging.py` |
+| 冻结产物端到端探针（setup → doctor → MCP 七工具 → 目录无关性） | `scripts/probe_frozen_install.py` |
+| 注册表发现（卸载项 InstallLocation，只读、有上限） | `discovery/__init__.py:registry_candidates` |
+| 冻结版安装根推断（exe 所在目录） | `config.py:frozen_home` |
+| M4 清理竞态修复（按 PID 存活判定，防误删并发 update 的临时库） | `knowledge/publish.py` |
+
+实测（开发机）：冻结产物 47 MB；`dist\HALCON-MCP-0.1.0-Setup.exe` 21,912,550 字节；
+真实 HALCON 24.11.1.0 上 `setup` 建库 24.3 秒（2387 算子/1002 示例/1599 指南）、
+`integrity_check=ok`；`scripts/probe_frozen_install.py` → `FROZEN_INSTALL_PROBE: PASS`。
+
+## 9.4 M6 实现记录（2026-10-23）
+
+| 能力 | 位置 |
+| --- | --- |
+| 运行时依赖许可证审计（拒绝 GPL/AGPL/未知） | `src/halcon_mcp/packaging.py:audit_licenses` + `licenses` 子命令 |
+| 发行清单（冻结产物逐文件 SHA-256 + 安装包哈希 + PE 签名状态） | `src/halcon_mcp/packaging.py:release_manifest` + `manifest` 子命令 |
+| 构建编排接入许可证审计与清单落盘 | `packaging/build_installer.sh` |
+| 发布核对表（含 UNVERIFIED 清单） | `docs/release-checklist.md` |
+| 完整会话 stdout 纯净回归（真实子进程逐请求读回） | `tests/test_mcp_stdio_server.py::test_stdout_stays_pure_across_full_session` |
+| 安装根解析与冻结 cwd 独立性 | `tests/test_cli.py::test_default_home_*` / `test_frozen_home_*` |
+| 中文映射表回归（6 词 + 未登记词丢弃 + 中英合并） | `tests/test_knowledge_index.py` |
+| 手动命令契约（`install.py` 与 `.iss` 文本一致） | `tests/test_packaging_installer.py::test_installer_writes_client_commands_contract` |
+
+真实 HALCON 24.11.1.0 复验（冻结产物）：`setup` 建库 2387/1002/1599、
+`integrity_check=ok`；七工具往返、5 个算子签名与帮助页逐字一致、中文 5 词全部命中、
+指南 `total=40` 可翻页、超长描述截断（307,628 → 8,312 字节）、`limit`/query 钳制生效、
+stdout 仅 3 条 JSON-RPC、任意 cwd 启动安装根 = exe 目录。证据见
+`tmp/m6-implementation-report.md`。

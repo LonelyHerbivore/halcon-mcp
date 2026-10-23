@@ -19,9 +19,10 @@ from halcon_mcp import __version__
 from halcon_mcp.config import AppConfig, load_config, render_config
 from halcon_mcp.discovery import discover, probe_root
 from halcon_mcp.knowledge.build import BuildError, build_index
+from halcon_mcp.knowledge.publish import index_status, resolve_db_path
 from halcon_mcp.knowledge.schema import KnowledgeError, connect_readonly
 
-COMMANDS = ("init", "doctor", "serve", "index")
+COMMANDS = ("init", "doctor", "serve", "index", "setup")
 
 
 def _err(message: str) -> None:
@@ -59,12 +60,36 @@ def build_parser() -> argparse.ArgumentParser:
     doctor_parser = sub.add_parser("doctor", help="只读诊断环境、配置与索引")
     doctor_parser.add_argument("--json", action="store_true", help="以 JSON 输出")
 
+    setup_parser = sub.add_parser(
+        "setup", help="安装后初始化：发现 HALCON、写配置、建索引、自检、打印手动接入命令"
+    )
+    setup_parser.add_argument("--halcon-root", type=Path, default=None, help="HALCON 安装根")
+    setup_parser.add_argument("--examples", type=Path, default=None, help="官方示例目录")
+    setup_parser.add_argument(
+        "--force", action="store_true", help="覆盖已存在的 config.toml"
+    )
+    setup_parser.add_argument(
+        "--skip-index", action="store_true", help="只写配置，不构建索引"
+    )
+    setup_parser.add_argument(
+        "--no-registry", action="store_true", help="不查询 Windows 卸载注册表项"
+    )
+    setup_parser.add_argument("--json", action="store_true", help="以 JSON 输出到 stdout")
+
     sub.add_parser("serve", help="以 stdio 启动 MCP Server")
 
     index_parser = sub.add_parser("index", help="索引管理")
-    index_parser.add_argument("action", choices=("update", "verify"), help="索引动作")
+    index_parser.add_argument(
+        "action", choices=("update", "verify", "status", "cleanup"), help="索引动作"
+    )
     index_parser.add_argument("--halcon-root", type=Path, default=None, help="HALCON 安装根")
     index_parser.add_argument("--examples", type=Path, default=None, help="官方示例目录")
+    index_parser.add_argument(
+        "--keep",
+        type=int,
+        default=None,
+        help="保留多少个索引版本（默认 2；含当前版本）",
+    )
     index_parser.add_argument("--json", action="store_true", help="以 JSON 输出结果")
     return parser
 
@@ -166,9 +191,20 @@ def _doctor_report(config: AppConfig) -> dict[str, object]:
             "examples": str(layout.examples_dir) if layout.examples_dir else None,
             "guides": [str(path) for path in layout.manual_indexes],
         }
-    if config.db_path.is_file():
+    # 索引入口可能是 legacy knowledge.db，也可能由 current.json 指向 versions/。
+    try:
+        resolved = resolve_db_path(config.db_path)
+    except KnowledgeError as exc:
+        report["db_exists"] = False
+        report["db_error"] = str(exc)
+        resolved = None
+    else:
+        report["db_exists"] = True
+        report["db_file"] = str(resolved)
+    report["index_status"] = index_status(config.db_path.parent)
+    if resolved is not None:
         try:
-            conn = connect_readonly(config.db_path)
+            conn = connect_readonly(resolved)
         except KnowledgeError as exc:
             report["db_error"] = str(exc)
         else:
@@ -215,10 +251,78 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     return 0 if healthy else 1
 
 
+def cmd_setup(args: argparse.Namespace) -> int:
+    """安装后初始化：发现 → 写配置 → 建索引 → 自检 → 打印手动接入命令。"""
+    from halcon_mcp.install import run_setup
+
+    config = _resolve_config(args)
+    result = run_setup(
+        config,
+        explicit_root=args.halcon_root,
+        explicit_examples=args.examples,
+        force=args.force,
+        skip_index=args.skip_index,
+        scan_registry=not args.no_registry,
+    )
+    if args.json:
+        payload = {
+            "ok": result.ok,
+            "config_written": result.config_written,
+            "config": str(result.config_path),
+            "halcon_root": str(result.layout_root) if result.layout_root else None,
+            "halcon_version": result.halcon_version,
+            "verify": result.verify,
+            "commands": [{"client": c.client, "command": c.command} for c in result.commands],
+            "errors": list(result.errors),
+            "notes": list(result.notes),
+        }
+        if result.stats is not None:
+            payload["index"] = {
+                "db_file": result.stats.db_file,
+                "new_version": result.stats.new_version,
+                "operators": result.stats.operators,
+                "examples": result.stats.examples,
+                "guides": result.stats.guides,
+            }
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+    else:
+        _info(f"安装根: {config.home}")
+        if result.halcon_version:
+            _info(f"HALCON {result.halcon_version} 位于 {result.layout_root}")
+        for note in result.notes:
+            _info(note)
+        for problem in result.errors:
+            _err(problem)
+        if result.config_written:
+            _info(f"配置已写入: {result.config_path}")
+        if result.stats is not None:
+            _info(f"索引: {result.stats.summary()}")
+        if result.verify:
+            _info(
+                "自检: "
+                f"integrity={result.verify.get('integrity')} "
+                f"fts={'ok' if result.verify.get('fts_available') else 'unavailable'} "
+                f"counts={result.verify.get('counts')}"
+            )
+        if result.ok:
+            # 只打印命令，绝不执行：不注册、不修改任何客户端配置。
+            _info("手动接入（请自行在对应客户端执行，安装器不会自动注册）：")
+            for item in result.commands:
+                _info(f"  [{item.client}] {item.command}")
+            _info("启动后可为任意 stdio MCP 客户端提供 7 个 HALCON 知识工具。")
+        else:
+            _info("初始化未完成，请按上面的错误处理后重新运行 `halcon-mcp setup`。")
+    return 0 if result.ok else 1
+
+
 def cmd_index(args: argparse.Namespace) -> int:
     config = _resolve_config(args)
     if args.action == "verify":
         return _verify_index(config, json_output=args.json)
+    if args.action == "status":
+        return _index_status(config, json_output=args.json)
+    if args.action == "cleanup":
+        return _index_cleanup(config, json_output=args.json)
 
     result = discover(
         explicit_root=args.halcon_root or config.halcon_root,
@@ -230,21 +334,36 @@ def cmd_index(args: argparse.Namespace) -> int:
         _err("无法建索引：未找到可用的 HALCON 24.11 安装")
         return 2
     try:
-        stats = build_index(result.layout, config.db_path)
+        stats = build_index(
+            result.layout,
+            config.db_path,
+            keep_versions=args.keep if args.keep is not None else None,
+        )
     except BuildError as exc:
         _err(f"建索引失败: {exc}")
         return 1
     _info(f"索引完成: {stats.summary()}")
+    if stats.new_version:
+        _info(f"已发布新版本: {stats.db_file}")
+    else:
+        _info(f"内容未变化，沿用当前版本: {stats.db_file}")
     for failure in stats.failed[:10]:
         _err(f"跳过: {failure}")
     if len(stats.failed) > 10:
         _err(f"... 另有 {len(stats.failed) - 10} 条失败")
+    if stats.skipped_versions:
+        _info(
+            "以下旧版本仍被客户端占用，暂未清理（下次更新会自动重试）: "
+            + ", ".join(stats.skipped_versions)
+        )
     if args.json:
         print(
             json.dumps(
                 {
                     "ok": True,
                     "db": str(config.db_path),
+                    "db_file": stats.db_file,
+                    "sha256": stats.sha256,
                     "operators": stats.operators,
                     "examples": stats.examples,
                     "guides": stats.guides,
@@ -256,6 +375,10 @@ def cmd_index(args: argparse.Namespace) -> int:
                     "elapsed": round(stats.elapsed, 2),
                     "db_bytes": stats.db_bytes,
                     "halcon_version": stats.version,
+                    "new_version": stats.new_version,
+                    "removed_versions": stats.removed_versions,
+                    "locked_versions": stats.skipped_versions,
+                    "stale_temp_files": stats.stale_temp_files,
                 },
                 ensure_ascii=False,
                 indent=2,
@@ -264,12 +387,99 @@ def cmd_index(args: argparse.Namespace) -> int:
     return 0
 
 
-def _verify_index(config: AppConfig, *, json_output: bool) -> int:
-    if not config.db_path.is_file():
-        _err(f"知识库不存在: {config.db_path}")
+def _index_status(config: AppConfig, *, json_output: bool) -> int:
+    """只读报告当前生效版本、可用版本、指针一致性与残渣。"""
+    report = index_status(config.db_path.parent)
+    # 没有指针时退回 M1–M3 的单一 knowledge.db（resolve_db_path 支持）：这种
+    # 旧布局是可用的，不能因为「未发布新版本」就报不可用。
+    published_ok = bool(
+        report.get("pointer_exists")
+        and report.get("db_exists")
+        and report.get("sha256_matches", False)
+    )
+    legacy_ok = bool(not report.get("pointer_exists") and report.get("legacy_db_exists"))
+    healthy = bool("pointer_error" not in report and (published_ok or legacy_ok))
+    if "pointer_error" in report:
+        # 指针存在但读不出来（截断、非 UTF-8、越界）：不能说成 versioned，
+        # 否则 mode 会与 pointer_error 自相矛盾。
+        report["mode"] = "pointer_error"
+    elif report.get("pointer_exists"):
+        report["mode"] = "versioned"
+    else:
+        report["mode"] = "legacy" if legacy_ok else "unavailable"
+    report["ok"] = healthy
+    if json_output:
+        print(json.dumps(report, ensure_ascii=False, indent=2, default=str))
+    else:
+        for key in (
+            "data_dir",
+            "pointer_file",
+            "pointer_exists",
+            "db_file",
+            "db_exists",
+            "db_bytes",
+            "sha256_matches",
+            "versions",
+            "legacy_db_exists",
+            "stale_temp_files",
+            "mode",
+        ):
+            if key in report:
+                _info(f"{key}: {report[key]}")
+        pointer = report.get("pointer")
+        if isinstance(pointer, dict):
+            _info(
+                f"halcon_version: {pointer.get('halcon_version', '')} "
+                f"built_at: {pointer.get('built_at', '')}"
+            )
+        if report.get("pointer_error"):
+            _err(f"指针错误: {report['pointer_error']}")
+        if not healthy:
+            _info("索引状态: 不可用或未发布（先以管理员身份运行 index update）")
+    return 0 if healthy else 1
+
+
+def _index_cleanup(config: AppConfig, *, json_output: bool) -> int:
+    """删除未被占用的旧版本与残渣，保留当前生效版本（不改变生效版本）。"""
+    from halcon_mcp.knowledge import publish as publish_module
+
+    data_dir = config.db_path.parent
+    if not data_dir.is_dir():
+        _err(f"数据目录不存在: {data_dir}")
         return 1
+    # min_age_seconds=0：清理是用户显式动作，应立刻回收残渣。并发 `index update`
+    # 正在写的文件由 cleanup_stale_temp_files 里的 PID 存活判定保护，不靠静置时长。
+    locked_stale = publish_module.cleanup_stale_temp_files(data_dir, min_age_seconds=0)
+    removed_versions, locked_versions = publish_module.cleanup_old_versions(data_dir)
+    # 版本与临时文件任一删不掉都算清理未完成：否则会一边报「仍被占用」一边说
+    # 「清理完成」，并在脚本里返回 0。
+    ok = not locked_versions and not locked_stale
+    removed_names = [path.name for path in removed_versions]
+    locked_names = [path.name for path in locked_versions]
+    stale_names = [path.name for path in locked_stale]
+    report = {
+        "ok": ok,
+        "removed_versions": removed_names,
+        "locked_versions": locked_names,
+        "locked_stale": stale_names,
+    }
+    if json_output:
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+    else:
+        if removed_names:
+            _info("已删除旧版本: " + ", ".join(removed_names))
+        if locked_names:
+            _err("旧版本仍被占用，未删除: " + ", ".join(locked_names))
+        if stale_names:
+            _err("临时文件仍被占用，未删除: " + ", ".join(stale_names))
+        _info("清理完成" if ok else "清理未完全成功（关闭客户端后重试）")
+    return 0 if ok else 1
+
+
+def _verify_index(config: AppConfig, *, json_output: bool) -> int:
     try:
-        conn = connect_readonly(config.db_path)
+        db_file = resolve_db_path(config.db_path)
+        conn = connect_readonly(db_file)
     except KnowledgeError as exc:
         _err(str(exc))
         return 1
@@ -293,17 +503,27 @@ def _verify_index(config: AppConfig, *, json_output: bool) -> int:
     finally:
         conn.close()
 
-    ok = integrity == "ok" and fts_ok and counts["operators"] > 0
+    status = index_status(config.db_path.parent)
+    # 指针声明的 sha256 与实际文件不符 ⇒ 版本文件被篡改或只替换了一半。
+    integrity_mismatch = status.get("pointer_exists") and not status.get("sha256_matches", True)
+    ok = integrity == "ok" and fts_ok and counts["operators"] > 0 and not integrity_mismatch
+    if integrity_mismatch:
+        _err(
+            "索引文件哈希与指针记录不一致: "
+            f"{status.get('db_file')}（可能被手工替换或复制中断）"
+        )
     if json_output:
         print(
             json.dumps(
                 {
                     "ok": ok,
                     "db": str(config.db_path),
+                    "db_file": str(db_file),
                     "integrity": integrity,
                     "fts_available": fts_ok,
                     "meta": meta,
                     "counts": counts,
+                    "index_status": status,
                 },
                 ensure_ascii=False,
                 indent=2,
@@ -314,6 +534,12 @@ def _verify_index(config: AppConfig, *, json_output: bool) -> int:
         _info(f"fts: {'ok' if fts_ok else 'unavailable'}")
         _info(f"counts: {counts}")
         _info(f"halcon_version: {meta.get('halcon_version', '')}")
+        _info(f"db_file: {db_file}")
+        if status.get("pointer_exists"):
+            _info(
+                f"versions: {status.get('versions')} "
+                f"legacy_db: {status.get('legacy_db_exists')}"
+            )
     return 0 if ok else 1
 
 
@@ -330,6 +556,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "init": cmd_init,
         "doctor": cmd_doctor,
         "index": cmd_index,
+        "setup": cmd_setup,
         "serve": cmd_serve,
     }
     handler = handlers.get(args.command)

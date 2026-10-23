@@ -48,7 +48,7 @@ def _run_uv(args: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
 
 @pytest.fixture(scope="module", autouse=True)
 def _require_uv() -> None:
-    """本模块是 G0 锁约束的核心证据，缺 uv 时无法验证。
+    """本模块是依赖锁约束的核心证据，缺 uv 时无法验证。
 
     直接跑 pytest 时 skip（允许开发者在没装 uv 的机器上跑其它用例）；
     门禁 `scripts/check.sh` 会置 `HALCON_MCP_STRICT_SKIPS=1`，由 conftest 把

@@ -186,6 +186,83 @@ def _env_candidates(names: tuple[str, ...]) -> list[Path]:
     return values
 
 
+# 注册表里可证实 HALCON 安装的位置（只读查询，不做全盘扫描）。
+# HALCON 由 MVTec Software Manager 安装时会写 Uninstall 项并给出 InstallLocation。
+_UNINSTALL_KEYS = (
+    r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+    r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
+)
+_UNINSTALL_HIVES = ("HKLM", "HKCU")
+MAX_REGISTRY_CANDIDATES = 16
+
+
+def registry_candidates() -> list[Path]:
+    """从 Windows 卸载注册表项中收集 HALCON 安装根（只读、有上限）。
+
+    仅在 Windows 上有效；其他平台或注册表不可读时返回空列表，不抛异常——
+    发现流程本来就允许「什么都没找到」，由调用方提示手动指定。
+    """
+    if os.name != "nt":  # pragma: no cover - 项目仅发行 Windows
+        return []
+    try:
+        import winreg
+    except ImportError:  # pragma: no cover
+        return []
+
+    found: list[Path] = []
+    seen: set[str] = set()
+    for hive_name in _UNINSTALL_HIVES:
+        hive = getattr(winreg, hive_name, None)
+        if hive is None:
+            continue
+        for key_path in _UNINSTALL_KEYS:
+            try:
+                with winreg.OpenKey(hive, key_path) as root:
+                    count = winreg.QueryInfoKey(root)[0]
+                    for index in range(count):
+                        try:
+                            sub_name = winreg.EnumKey(root, index)
+                            with winreg.OpenKey(root, sub_name) as sub:
+                                display = _reg_str(sub, "DisplayName")
+                                if not display or "HALCON" not in display.upper():
+                                    continue
+                                location = _reg_str(sub, "InstallLocation")
+                        except OSError:
+                            continue
+                        candidate = _registry_location(location)
+                        if candidate is None or not _is_dir(candidate):
+                            continue
+                        key = os.path.normcase(os.path.abspath(candidate))
+                        if key in seen:
+                            continue
+                        seen.add(key)
+                        found.append(candidate)
+                        if len(found) >= MAX_REGISTRY_CANDIDATES:
+                            return found
+            except OSError:
+                continue
+    return found
+
+
+def _reg_str(key: object, name: str) -> str:
+    import winreg
+
+    try:
+        value, _kind = winreg.QueryValueEx(key, name)  # type: ignore[arg-type]
+    except OSError:
+        return ""
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _registry_location(raw: str) -> Path | None:
+    """InstallLocation 可能带引号或带尾部反斜杠，也可能是空的。"""
+    text = raw.strip().strip('"').strip()
+    if not text:
+        return None
+    path = Path(text)
+    return path if path.is_absolute() else None
+
+
 def discover(
     *,
     explicit_root: Path | None = None,

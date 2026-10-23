@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# G0 依赖门禁：uv 可用性 + uv.lock 一致性 + .venv 与锁同步（M0 第二轮补丁）。
+# 依赖门禁：uv 可用性 + uv.lock 一致性 + .venv 与锁同步（M0 第二轮补丁）。
 #
 # 单独成脚本的原因：tests/test_lock_sync.py 依赖 uv，缺 uv 时 pytest 只能 skip，
 # 而 pytest 对「有 skip」返回 0，check.sh 会在「锁约束完全未被验证」时仍报

@@ -1,4 +1,4 @@
-"""SQLite FTS5 可用性与只读访问测试（G0 技术验证）。"""
+"""SQLite FTS5 可用性与只读访问测试。"""
 
 from __future__ import annotations
 

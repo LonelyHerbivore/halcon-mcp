@@ -59,6 +59,38 @@ def probe_index(layout, home: Path) -> tuple[bool, str]:
     return ok, detail
 
 
+def probe_publish(layout, home: Path) -> tuple[bool, str]:
+    """M4：版本化发布 + 并发只读读者下再次更新 + 幂等。"""
+    from halcon_mcp.knowledge.publish import index_status, resolve_db_path
+    from halcon_mcp.knowledge.schema import connect_readonly
+
+    entry = home / "data" / "knowledge.db"
+    status = index_status(home / "data")
+    if not status.get("pointer_exists") or not status.get("sha256_matches"):
+        return False, f"指针缺失或哈希不一致: {status}"
+    reader = connect_readonly(entry)
+    try:
+        before = reader.execute("SELECT count(*) FROM operators").fetchone()[0]
+        # 读者持有时重复更新：内容没变应走幂等路径，且不破坏读者。
+        second = build_index(layout, entry)
+        still = reader.execute("SELECT count(*) FROM operators").fetchone()[0]
+    finally:
+        reader.close()
+    versions = list((home / "data" / "versions").glob("knowledge-*.db"))
+    detail = (
+        f"db_file={resolve_db_path(entry).name} versions={len(versions)} "
+        f"second_update_new_version={second.new_version} "
+        f"reader_operators={before}->{still}"
+    )
+    ok = (
+        still == before
+        and before > 0
+        and len(versions) == 1
+        and second.new_version is False
+    )
+    return ok, detail
+
+
 def probe_queries(home: Path) -> tuple[bool, str]:
     kb = KnowledgeBase(home / "data" / "knowledge.db")
     checks: list[str] = []
@@ -228,6 +260,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         index_ok, index_detail = probe_index(result.layout, home)
         _report("建索引", index_ok, index_detail)
+        publish_ok, publish_detail = probe_publish(result.layout, home)
+        _report("版本发布与并发更新", publish_ok, publish_detail)
         query_ok, query_detail = probe_queries(home)
         _report("知识查询", query_ok, query_detail)
         stdio_ok, stdio_detail = asyncio.run(_stdio_roundtrip(home))
@@ -236,7 +270,7 @@ def main(argv: list[str] | None = None) -> int:
         if not args.keep and args.home is None:
             shutil.rmtree(home, ignore_errors=True)
 
-    all_ok = ok and index_ok and query_ok and stdio_ok
+    all_ok = ok and index_ok and publish_ok and query_ok and stdio_ok
     print("REAL_HALCON_E2E:", "PASS" if all_ok else "FAIL")
     return 0 if all_ok else 1
 

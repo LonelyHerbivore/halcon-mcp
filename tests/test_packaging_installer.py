@@ -1,0 +1,336 @@
+"""M5：发行元数据、冻结产物审计与安装器脚本静态约束。
+
+这里**不运行 Setup.exe、不安装软件、不访问网络**：只验证
+- 元数据不含开发机固定盘符；
+- 审计能拒绝夹带 HALCON 受限内容/运行库的产物树；
+- Inno Setup 脚本保留升级/卸载数据策略、不注册客户端、不夹带 HALCON。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+from halcon_mcp import packaging
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+ISS = PROJECT_ROOT / "packaging" / "halcon-mcp.iss"
+SPEC = PROJECT_ROOT / "packaging" / "halcon-mcp.spec"
+BUILD_SH = PROJECT_ROOT / "packaging" / "build_installer.sh"
+
+
+def _iss_code() -> str:
+    """去掉纯注释行后的安装脚本（注释里允许提到 config/data 等词）。"""
+    lines = [
+        line
+        for line in ISS.read_text(encoding="utf-8").splitlines()
+        if not line.lstrip().startswith(";")
+    ]
+    return "\n".join(lines)
+
+
+def _staging(root: Path) -> Path:
+    """构造一个最小的合法 onedir 产物树。"""
+    (root / "_internal").mkdir(parents=True)
+    (root / "halcon-mcp.exe").write_bytes(b"MZ fake")
+    (root / "_internal" / "python312.dll").write_bytes(b"MZ fake")
+    return root
+
+
+def test_build_metadata_has_no_developer_paths() -> None:
+    metadata = packaging.build_metadata(python_version="3.12")
+    text = " ".join(str(value) for value in metadata.values())
+    assert "D:\\" not in text and "F:\\" not in text
+    assert metadata["bundled_python"] is True
+    assert metadata["bundles_halcon_content"] is False
+    assert metadata["modifies_client_config"] is False
+    assert metadata["installer"].endswith("-Setup.exe")
+
+
+def test_build_metadata_app_id_is_stable() -> None:
+    # 升级识别依赖 AppId 跨版本不变；改变它会让新版本装成第二份。
+    assert packaging.build_metadata()["app_id"] == packaging.APP_ID
+    assert packaging.APP_ID.startswith("{{") and packaging.APP_ID.endswith("}}")
+
+
+def test_audit_accepts_clean_staging(workdir: Path) -> None:
+    assert packaging.audit_staging(_staging(workdir / "dist")) == []
+
+
+@pytest.mark.parametrize(
+    "relative",
+    ["examples/threshold_demo.hdev", "doc/solution_guide_i.pdf", "procedures/foo.hdvp"],
+)
+def test_audit_rejects_bundled_official_content(workdir: Path, relative: str) -> None:
+    dist = _staging(workdir / "dist")
+    target = dist / relative
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(b"restricted")
+
+    problems = packaging.audit_staging(dist)
+
+    assert any(relative.split("/")[-1] in problem for problem in problems)
+
+
+@pytest.mark.parametrize("library", ["halcon.dll", "halconcpp.dll", "hdevengine.dll"])
+def test_audit_rejects_halcon_runtime_libraries(workdir: Path, library: str) -> None:
+    dist = _staging(workdir / "dist")
+    (dist / "_internal" / library).write_bytes(b"MZ")
+
+    assert any(library in problem for problem in packaging.audit_staging(dist))
+
+
+def test_audit_rejects_runtime_data_directories(workdir: Path) -> None:
+    dist = _staging(workdir / "dist")
+    (dist / "data").mkdir()
+
+    assert any("data/" in problem for problem in packaging.audit_staging(dist))
+
+
+def test_audit_rejects_incomplete_staging(workdir: Path) -> None:
+    dist = workdir / "dist"
+    dist.mkdir()
+    (dist / "halcon-mcp.exe").write_bytes(b"MZ")
+
+    problems = packaging.audit_staging(dist)
+    assert any("_internal" in problem for problem in problems)
+
+
+def test_audit_missing_directory_is_reported(workdir: Path) -> None:
+    assert packaging.audit_staging(workdir / "absent")
+
+
+def test_packaging_module_cli_audit_exit_codes(workdir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    clean = _staging(workdir / "clean")
+    assert packaging.main(["audit", str(clean), "--json"]) == 0
+    assert '"ok": true' in capsys.readouterr().out
+
+    dirty = _staging(workdir / "dirty")
+    (dirty / "x.hdev").write_bytes(b"restricted")
+    assert packaging.main(["audit", str(dirty)]) == 1
+    assert "PACKAGING_AUDIT: FAIL" in capsys.readouterr().out
+
+
+def test_packaging_module_metadata_cli(capsys: pytest.CaptureFixture[str]) -> None:
+    assert packaging.main(["metadata", "--json"]) == 0
+    assert '"product"' in capsys.readouterr().out
+
+
+# ---- 许可证审计与发行清单（M6） ----
+
+
+def test_runtime_licenses_exclude_dev_only_dependencies() -> None:
+    rows = packaging.runtime_licenses()
+    names = {str(row["name"]).lower() for row in rows}
+    # 运行时闭包必须覆盖真正随发行包分发的两个直接依赖。
+    assert {"mcp", "pypdf"} <= names
+    # 只在开发/构建期用的工具不得算进运行时闭包（PyInstaller 自身是 GPL+例外）。
+    assert not names & {"pytest", "ruff", "mypy", "pyinstaller"}
+
+
+def test_runtime_licenses_are_all_permissive() -> None:
+    # 发行包内的依赖必须允许再分发；未知许可证同样判为阻塞。
+    assert packaging.audit_licenses() == []
+
+
+def test_audit_licenses_flags_copyleft_and_unknown() -> None:
+    rows: list[dict[str, object]] = [
+        {"name": "gplpkg", "version": "1.0", "license": "GPL-3.0-only"},
+        {"name": "agplpkg", "version": "1.0", "license": "AGPL-3.0"},
+        {"name": "mystery", "version": "1.0", "license": "UNKNOWN"},
+        {"name": "fine", "version": "1.0", "license": "MIT"},
+    ]
+    problems = packaging.audit_licenses(rows)
+    assert len(problems) == 3
+    assert any("gplpkg" in problem for problem in problems)
+    assert any("mystery" in problem for problem in problems)
+    assert not any("fine" in problem for problem in problems)
+
+
+def test_release_manifest_records_every_file_hash(workdir: Path) -> None:
+    staged = _staging(workdir / "frozen")
+    installer = workdir / "HALCON-MCP-0.1.0-Setup.exe"
+    installer.write_bytes(b"MZ installer")
+    manifest = packaging.release_manifest(staged, installer)
+
+    paths = {str(item["path"]) for item in manifest["frozen_root_files"]}  # type: ignore[union-attr]
+    assert paths == {"halcon-mcp.exe", "_internal/python312.dll"}
+    assert manifest["frozen_root_bytes"] == (staged / "halcon-mcp.exe").stat().st_size + len(
+        b"MZ fake"
+    )
+    installer_entry = manifest["installer"]
+    assert isinstance(installer_entry, dict)
+    assert installer_entry["bytes"] == len(b"MZ installer")
+    assert installer_entry["sha256"] == hashlib.sha256(b"MZ installer").hexdigest()
+    # 没有签名块时必须是 False，绝不能默认说已签名。
+    assert installer_entry["signed"] is False
+    # 清单本身不得把开发机盘符写进去。
+    assert "F:\\" not in json.dumps(manifest, ensure_ascii=False)
+
+
+def test_release_manifest_cli_writes_file_and_reports_failures(
+    workdir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    staged = _staging(workdir / "frozen")
+    installer = workdir / "HALCON-MCP-0.1.0-Setup.exe"
+    installer.write_bytes(b"MZ installer")
+    out = workdir / "release-manifest.json"
+
+    rc = packaging.main(
+        ["manifest", "--frozen", str(staged), "--installer", str(installer), "--out", str(out)]
+    )
+    assert rc == 0
+    assert out.is_file()
+    captured = capsys.readouterr()
+    assert captured.out.startswith("{")
+    assert "sha256" in captured.out
+
+    # 冻结产物夹带受限内容时清单必须判失败（退出码非 0），而不是照样发版。
+    (staged / "leak.pdf").write_bytes(b"restricted")
+    rc = packaging.main(
+        ["manifest", "--frozen", str(staged), "--installer", str(installer), "--out", str(out)]
+    )
+    assert rc == 1
+    assert json.loads(out.read_text(encoding="utf-8"))["ok"] is False
+
+
+def test_license_cli_reports_pass(capsys: pytest.CaptureFixture[str]) -> None:
+    assert packaging.main(["licenses"]) == 0
+    assert "LICENSE_AUDIT: PASS" in capsys.readouterr().out
+
+
+# ---- 安装器脚本静态约束 ----
+
+
+def test_installer_writes_client_commands_contract() -> None:
+    """安装器生成的手动命令必须与 install.py 的契约逐字一致（且绝不执行）。"""
+    from halcon_mcp.install import client_commands
+
+    text = ISS.read_text(encoding="utf-8")
+    code = _iss_code()
+    # 文件里同时出现两条命令的前缀、并以 serve 结尾。
+    assert "codex mcp add halcon -- " in text
+    assert "claude mcp add --transport stdio --scope user halcon -- " in text
+    # 生成逻辑必须写文件而不是调用 Run 段执行命令。
+    assert "procedure WriteClientCommandsFile" in code
+    assert "Lines.SaveToFile(Path)" in code
+    # 卸载时必须删除安装器自己生成的文件。
+    uninstall_delete = code.split("[UninstallDelete]", 1)[1].split("\n[", 1)[0]
+    assert "client-commands.txt" in uninstall_delete
+
+    # Python 侧的同一契约：两条命令、都指向同一个可执行文件、都以 serve 结束。
+    commands = client_commands(Path(r"C:\Tools\HALCON-MCP\halcon-mcp.exe"))
+    assert [item.client for item in commands] == ["codex", "claude"]
+    for item in commands:
+        assert item.command.endswith(" serve")
+        assert '"C:\\Tools\\HALCON-MCP\\halcon-mcp.exe"' in item.command
+    assert commands[0].command == (
+        'codex mcp add halcon -- "C:\\Tools\\HALCON-MCP\\halcon-mcp.exe" serve'
+    )
+    assert commands[1].command == (
+        "claude mcp add --transport stdio --scope user halcon -- "
+        '"C:\\Tools\\HALCON-MCP\\halcon-mcp.exe" serve'
+    )
+
+
+def test_installer_script_exists_and_is_parameterized() -> None:
+    text = ISS.read_text(encoding="utf-8")
+
+    assert "PrivilegesRequired=admin" in text
+    # 版本号由构建脚本注入，不写死在安装脚本里。
+    assert "#define MyAppVersion" in text and "MyAppVersion" in text
+    # 不得把开发机盘符写进发行脚本。
+    assert not re.search(r"[A-Za-z]:\\\\", text)
+    assert "F:\\" not in text and "F:/" not in text and "D:\\" not in text
+
+
+def test_installer_does_not_register_clients_or_touch_halcon() -> None:
+    text = _iss_code()
+
+    # 绝不自动执行客户端注册：只在完成页/文件里给出手动命令。
+    run_section = text.split("[Run]", 1)[1].split("\n[", 1)[0]
+    assert "codex" not in run_section.lower()
+    assert "claude" not in run_section.lower()
+    assert "setup" in run_section and "Check: ShouldRunInit" in run_section
+    # 不修改 HALCON 安装：只有只读检测（读 version.txt / 注册表）。
+    assert "ChangesEnvironment=no" in text
+    files_section = text.split("[Files]", 1)[1].split("\n[", 1)[0]
+    assert "Halcon" not in files_section and "MVTec" not in files_section
+
+
+def test_uninstall_never_recursively_deletes_user_chosen_install_root() -> None:
+    """安装根由用户自选，可能是 D:\\Tools 这类已含无关文件的目录。
+
+    卸载「删除数据」只允许删本产品的 config/data/users/logs 子目录；对 {app}
+    只能 RemoveDir（仅空目录才移除），不得 DelTree 递归。
+    """
+    text = _iss_code()
+    uninstall_code = text.split("{ ---------- 卸载：数据默认保留 ---------- }", 1)[1]
+
+    assert "RemoveDir(AppDir)" in uninstall_code
+    assert "DelTree(AppDir," not in uninstall_code
+    for sub in ("data", "config", "users", "logs"):
+        assert f"DelTree(AddBackslash(AppDir) + '{sub}'" in uninstall_code
+
+
+def test_installer_declares_upgrade_and_uninstall_data_policy() -> None:
+    text = _iss_code()
+
+    assert "UsePreviousAppDir=yes" in text
+    assert "AppId={#MyAppId}" in text
+    # 升级只清程序运行时，不删既有 config/data/users。
+    install_delete = text.split("[InstallDelete]", 1)[1].split("\n[", 1)[0]
+    assert "_internal" in install_delete
+    assert "config" not in install_delete and "data" not in install_delete
+    # 卸载默认保留数据：默认按钮是「否」，且静默卸载直接保留。
+    assert "MB_DEFBUTTON2" in text
+    assert "UninstallSilent" in text
+
+
+def test_installer_discovers_halcon_without_hardcoding() -> None:
+    text = ISS.read_text(encoding="utf-8")
+
+    assert "HALCONROOT" in text
+    assert "version.txt" in text
+    assert "24.11" in text
+    # InstallLocation 来自注册表，不是写死路径。
+    assert "InstallLocation" in text
+
+
+def test_installer_strips_trailing_backslash_from_halcon_root() -> None:
+    """`"...\\HALCON\\"` 的尾部反斜杠会转义收尾引号，子进程收到损坏的路径。"""
+    text = ISS.read_text(encoding="utf-8")
+
+    assert "function TrimTrailingBackslash" in text
+    # 传给 setup 的参数必须先经过裁剪函数，否则回归会悄悄失效。
+    assert "TrimTrailingBackslash(Trim(HalconPage.Values[0]))" in text
+
+
+def test_pyinstaller_spec_is_onedir_and_excludes_dev_tools() -> None:
+    text = SPEC.read_text(encoding="utf-8")
+
+    assert "COLLECT(" in text, "发行版必须是 onedir（onefile 每次启动解压更慢）"
+    assert "pytest" in text and "excludes" in text
+    assert "D:/" not in text and "D:\\\\" not in text
+
+
+def test_build_script_is_parameterized_and_never_runs_installer() -> None:
+    text = BUILD_SH.read_text(encoding="utf-8")
+
+    assert "HALCON_MCP_ISCC" in text
+    assert "HALCON_MCP_PY" in text
+    # 构建脚本只编译，不执行安装包。
+    assert "Setup.exe" in text
+    assert not re.search(r"^\s*(start|cmd\s+/c|\")\s*.*Setup\.exe", text, re.MULTILINE)
+    assert "frozen-only" in text
+
+
+def test_build_script_audits_before_compiling() -> None:
+    text = BUILD_SH.read_text(encoding="utf-8")
+    audit_at = text.index("step \"audit")
+    compile_at = text.index("step \"compile")
+    assert audit_at < compile_at, "必须先审计冻结产物再编译安装包"

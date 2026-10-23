@@ -1,5 +1,7 @@
 # M0 — 工程底座与高风险技术验证报告
 
+> **历史文档（2026-10-23 标注）**：其中 ACL/跨账户/G0 相关内容**已永久作废**，对应代码、测试与 `docs/g0-cross-user-verification.md` 已删除。保留本文仅为记录当时结论，不得据此重新引入多用户门禁；当前安全范围见 [decisions.md](decisions.md) 与 [acceptance.md](acceptance.md)。
+
 > **状态更新（2026-10-21，第二轮整改后）**：独立验收 `task_9e387667c572` 对本报告对应的第一轮实现给出 **FAIL**（P0：`run_probe` 会对调用者路径递归 `icacls /T` + `rmtree`；P1：`bootstrap.sh` 未应用 `uv.lock`）。缺陷已修复，详见 [m0-remediation.md](m0-remediation.md)。
 > 本文件保留第一轮的原始结论、FAIL 证据与历史记录，**不做涂改**；仅在下文补充「整改后变化」标注。
 > 当前结论：P0/P1 已修复并通过回归；G0 的**双账户跨用户**部分**仍为未验证阻塞项**，判定不变。

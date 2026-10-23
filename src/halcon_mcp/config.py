@@ -3,16 +3,19 @@
 配置来源优先级（高到低）：
 1. 显式构造参数（CLI `--home`）；
 2. 环境变量 ``HALCON_MCP_HOME``；
-3. 源码树根（含 pyproject.toml 的最近祖先）；
-4. 当前工作目录。
+3. **冻结发行版**：可执行文件所在目录（安装根，保证客户端从任意工作目录
+   启动 `halcon-mcp.exe serve` 都能找到 config/ 与 data/）；
+4. 源码树根（含 pyproject.toml 的最近祖先）；
+5. 当前工作目录。
 
 安装根下的布局与 docs/installer-security.md 一致：
-``config/config.toml``、``data/knowledge.db``、``users/<SID>/``。
+``config/config.toml``、``data/knowledge.db`` 与运行日志目录。
 """
 
 from __future__ import annotations
 
 import os
+import sys
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -30,11 +33,22 @@ def _source_root() -> Path | None:
     return None
 
 
+def frozen_home() -> Path | None:
+    """冻结发行版的安装根：PyInstaller 把入口 exe 放在安装根顶层。"""
+    if not getattr(sys, "frozen", False):
+        return None
+    executable = Path(sys.executable).resolve()
+    return executable.parent
+
+
 def default_home() -> Path:
     """确定默认安装根（不创建目录）。"""
     env = os.environ.get(CONFIG_ENV)
     if env:
         return Path(env).expanduser()
+    frozen = frozen_home()
+    if frozen is not None:
+        return frozen
     source = _source_root()
     if source is not None:
         return source

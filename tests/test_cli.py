@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import sys
 from pathlib import Path
 
 import pytest
@@ -163,6 +164,51 @@ def test_version_flag(capsys: pytest.CaptureFixture[str]) -> None:
     assert "halcon-mcp" in capsys.readouterr().out
 
 
+# ---- 安装根解析与 cwd 无关性（M6） ----
+
+
+def test_default_home_prefers_env_over_frozen_and_source(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """优先级：HALCON_MCP_HOME > 冻结 exe 目录 > 源码树根 > cwd。
+
+    客户端从任意工作目录启动 `halcon-mcp.exe serve` 时不能把 cwd 当成安装根，
+    否则配置与索引会「找不到」或指向别处。
+    """
+    from halcon_mcp import config
+
+    target = workdir / "explicit-home"
+    monkeypatch.setenv(config.CONFIG_ENV, str(target))
+    assert config.default_home() == target
+
+    monkeypatch.delenv(config.CONFIG_ENV)
+    # 源码运行时：取含 pyproject.toml 的源码树根，而不是当前工作目录。
+    project_root = Path(__file__).resolve().parent.parent
+    monkeypatch.chdir(workdir)
+    assert config.default_home() == project_root
+
+
+def test_frozen_home_follows_executable_directory(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """冻结发行版的安装根 = exe 所在目录；与调用者的 cwd 无关。"""
+    from halcon_mcp import config
+
+    exe_dir = workdir / "installed"
+    exe_dir.mkdir()
+    exe = exe_dir / "halcon-mcp.exe"
+    exe.write_bytes(b"MZ")
+    monkeypatch.delenv(config.CONFIG_ENV, raising=False)
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(exe))
+    monkeypatch.chdir(workdir)
+
+    assert config.frozen_home() == exe_dir.resolve()
+    assert config.default_home() == exe_dir.resolve()
+    # 冻结形态下不存在「源码树根」回退，cwd 也不参与判定。
+    assert config.default_home() != Path.cwd()
+
+
 # ---- 健壮性回归：显式根、空索引、坏库 ----
 
 
@@ -230,9 +276,11 @@ def test_index_update_fails_when_no_operators(
 def test_verify_corrupt_db_is_structured_error(
     workdir: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    from halcon_mcp.knowledge.publish import resolve_db_path
+
     home = _init_and_index(workdir)
     capsys.readouterr()
-    db = home / "data" / "knowledge.db"
+    db = resolve_db_path(home / "data" / "knowledge.db")
     db.write_bytes(b"not a sqlite database" * 100)
 
     rc = main(["--home", str(home), "index", "verify"])
@@ -245,11 +293,12 @@ def test_verify_corrupt_db_is_structured_error(
 def test_serve_context_degrades_on_corrupt_db(workdir: Path) -> None:
     """坏库时 serve 的上下文必须降级为 unavailable，而不是抛 sqlite3 异常。"""
     from halcon_mcp.config import AppConfig
+    from halcon_mcp.knowledge.publish import resolve_db_path
     from halcon_mcp.server import tools
     from halcon_mcp.server.mcp_server import build_context
 
     home = _init_and_index(workdir)
-    db = home / "data" / "knowledge.db"
+    db = resolve_db_path(home / "data" / "knowledge.db")
     db.write_bytes(b"garbage bytes" * 500)
     ctx = build_context(AppConfig(home=home, halcon_root=None, db_path=db))
     assert ctx.kb is None

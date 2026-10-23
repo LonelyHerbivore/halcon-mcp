@@ -31,6 +31,8 @@ dist/
 # ---- 本地构建产物 ----
 packaging/Output/
 *.spec
+# 例外：packaging/ 下的 PyInstaller 规格是手工维护的源码，不是构建生成物。
+!packaging/*.spec
 *.exe
 *.msi
 

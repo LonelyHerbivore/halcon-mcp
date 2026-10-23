@@ -52,8 +52,14 @@
 ## 实现状态（2026-10-23，M1–M3 已实现）
 
 七个工具已按本契约在 `src/halcon_mcp/server/` 落地，配套 CLI：
-`init` / `doctor` / `index update|verify` / `serve`。以下为实现时确定的具体字段，
+`init` / `doctor` / `index update|verify|status|cleanup` / `serve`。以下为实现时确定的具体字段，
 后续变更需同步本文件。
+
+**索引发布语义（M4）**：`serve` 与所有只读连接通过 `data/current.json` 指针解析
+实际数据库（`data/versions/knowledge-*.db`）。`index update` 发布新版本并原子切换
+指针，**不会**替换正在被读取的文件，因此更新期间已有查询不中断。指针损坏、越界
+或指向缺失文件时，工具层返回 `error.code="unavailable"` 并说明如何处理，不打印
+堆栈、不静默退回旧数据。
 
 **公共字段**：所有工具结果都带 `ok`、`halcon_version`、`index_built_at`、`origin`
 （当前恒为 `local`）。失败时返回 `{"ok": false, "error": {"code", "message"}}`，

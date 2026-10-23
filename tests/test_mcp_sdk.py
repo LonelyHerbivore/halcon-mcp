@@ -1,4 +1,4 @@
-"""MCP Python SDK 2.x 可行性测试（G0）。"""
+"""MCP Python SDK 2.x 可行性测试。"""
 
 from __future__ import annotations
 

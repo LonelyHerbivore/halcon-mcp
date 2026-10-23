@@ -22,6 +22,11 @@ dev = [
     "ruff==0.14.5",
     "mypy==1.19.0",
 ]
+# 只在发行构建时装（`uv sync --locked --extra packaging`）：M5 的 Setup.exe 需要
+# 冻结 Python 运行时。运行产品本身不需要它，因此不放进 dev extra。
+packaging = [
+    "pyinstaller==6.22.3",
+]
 
 [project.scripts]
 halcon-mcp = "halcon_mcp.cli.main:main"

@@ -26,11 +26,10 @@ CONFTEST = PROJECT_ROOT / "tests" / "conftest.py"
 
 # 并发用例真正执行的测试文件：既有正例（锁与 venv 同步）也有负例（漂移必失败），
 # 并且都使用 `workdir`（= tmp_path），正是会被互删波及的那类用例；
-# 再加上探针路径安全（会争抢 `tmp/m0-probe` 与 junction 名称）与 SQLite/ACL，
-# 覆盖第三轮复验里两类真实的并发冲突。
+# 再加上路径安全（含 junction 检测）与 SQLite 文件句柄，覆盖两类真实的并发冲突。
 CONCURRENT_TARGETS = (
     "tests/test_lock_sync.py",
-    "tests/test_probe_path_safety.py",
+    "tests/test_security_paths.py",
     "tests/test_sqlite_fts5.py",
 )
 CONCURRENT_TIMEOUT = 240
@@ -134,8 +133,8 @@ def test_concurrent_sessions_do_not_delete_each_other(tmp_path: Path) -> None:
     固定 basetemp 时会出现 1 failed + 1 error，改为会话唯一后必须两边全过，
     且两个进程报告的 basetemp 互不相同。
 
-    这里同时跑锁同步（正/负例）、探针路径安全（会争抢子树与 junction 名）
-    与 SQLite（文件句柄）三组，覆盖两类真实的并发冲突。
+    这里同时跑锁同步（正/负例）、路径安全（含 junction 检测）与 SQLite
+    （文件句柄）三组，覆盖两类真实的并发冲突。
     """
     procs = [
         subprocess.Popen(
@@ -205,7 +204,7 @@ def _fixed_shared_write_offenders(path: Path) -> list[str]:
 def test_no_fixed_shared_write_paths_in_tests() -> None:
     """结构回归：测试不得写死 `PROJECT_ROOT/tmp/<固定名>` 之类的进程间共享路径。
 
-    第四轮复验 §B.2 的阻断项就是这种写法：`test_probe_path_safety.py` 用固定的
+    第四轮复验 §B.2 的阻断项就是这种写法：旧探针测试用固定的
     `PROJECT_ROOT/tmp/acc4-remove-neg`，两个并发 pytest 互相删除对方的
     marker/sentinel。会话唯一 basetemp 只覆盖 `tmp_path`，覆盖不到模块常量。
 
@@ -228,14 +227,14 @@ def test_scanner_detects_known_regression(tmp_path: Path) -> None:
         'PROJECT_ROOT = Path(".")\n'
         'outside = PROJECT_ROOT / "tmp" / "acc4-remove-neg"\n'
         "outside.mkdir(parents=True, exist_ok=True)\n"
-        'target = PROJECT_ROOT / "tmp" / "acl-probe"  # 只读断言，不算违规\n',
+        'target = PROJECT_ROOT / "tmp" / "probe-sample"  # 只读断言，不算违规\n',
         encoding="utf-8",
     )
     offenders = _fixed_shared_write_offenders(sample)
     assert len(offenders) == 1, offenders
     assert "outside.mkdir" in offenders[0]
     # 只读断言那一行不得被误报。
-    assert "acl-probe" not in offenders[0]
+    assert "probe-sample" not in offenders[0]
 
 
 def test_running_from_other_cwd_keeps_roots_in_project(tmp_path: Path) -> None:

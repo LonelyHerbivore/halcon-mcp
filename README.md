@@ -2,7 +2,9 @@
 
 面向 HALCON 开发者的本地知识型 MCP 服务，帮助 AI 按需查阅 MVTec HALCON 24.11 的 HDevelop 算子、官方范例、官方技术指南。
 
-> **项目状态（2026-10-23）：M1–M3 功能已实现**——资源发现、算子签名解析、SQLite FTS5 索引、官方示例/指南读取、七个 MCP 工具的 stdio 服务均可运行。M4–M6（多用户 ACL、Setup.exe、发布回归）尚未完成；**G0 双账户验证仍未进行，不能宣称多用户安全已通过**。
+> **项目状态（2026-10-23）：M1–M6 已实现**——资源发现、算子签名解析、SQLite FTS5 索引、官方示例/指南读取、七个 MCP 工具的 stdio 服务、索引的版本化发布/并发读取/失败回滚/幂等更新，以及 **Setup.exe 安装、升级、卸载与安装后自动初始化**（无需预装 Python）。M6 完成了真实 HALCON 24.11.1 的七工具回归、许可证审计与发行清单（见 [`docs/release-checklist.md`](docs/release-checklist.md)）；**清洁机实际安装/升级/卸载、数字签名、杀软行为与客户端 UI 接入仍为 UNVERIFIED**，不得视为已验证。
+>
+> **安全范围说明**：项目已按用户决策**永久移除** Windows 多用户 / SID / ACL 测试及其门禁。下述安全能力均标注 **UNVERIFIED**，不得视为已验证：多用户隔离、安装目录 ACL 保护、跨用户数据防护。程序自身保证的是：官方资源根边界、拒绝路径穿越与重解析点、只读官方源目录、请求限额、stdio stdout 纯协议。
 
 ## 快速开始（开发机 / 已有 Python 环境）
 
@@ -10,17 +12,35 @@
 # 1) 发现本机 HALCON 24.11 并写入配置（安装根默认取项目目录，可用 --home 指定）
 python -m halcon_mcp.cli.main --home <安装根> init
 
-# 2) 建立索引（官方资料多时约 20–40 秒，重复执行是增量重建）
+# 2) 建立索引（官方资料多时约 20–40 秒；重复执行是增量重建）
 python -m halcon_mcp.cli.main --home <安装根> index update
 
-# 3) 只读诊断
+# 3) 只读诊断（配置/资源/索引是否可用）
 python -m halcon_mcp.cli.main --home <安装根> doctor
 
-# 4) 以 stdio 启动 MCP 服务（stdout 只有协议消息，日志走 stderr）
+# 4) 查看索引发布状态（当前版本、版本清单、哈希一致性、残留临时文件）
+python -m halcon_mcp.cli.main --home <安装根> index status
+
+# 5) 以 stdio 启动 MCP 服务（stdout 只有协议消息，日志走 stderr）
 python -m halcon_mcp.cli.main --home <安装根> serve
 ```
 
-本机验证命令：`bash scripts/check.sh`（依赖锁、ruff、mypy、pytest、ACL 探针、
+### 索引更新与并发查询
+
+索引不是单个被覆盖的文件。`index update` 会：
+
+1. 在 `data/.build-*` 建新库并 `PRAGMA integrity_check`；
+2. 发布为 `data/versions/knowledge-<时间戳>-<sha8>.db`（只新增，不触碰旧文件）；
+3. 原子切换 `data/current.json` 指针。
+
+因此**正在查询的客户端不会被打断**（Windows 不允许替换被打开的文件，旧版本
+继续被已有连接持有），新连接自动读新版本。指针切换失败会回滚，旧索引保持可用。
+源文件没变时重复更新不产生新版本（幂等）。
+
+其他命令：`index verify`（完整性/哈希校验）、`index cleanup`（删除旧版本与残渣；
+被占用的只报告不强删）、`index update --keep N`（保留版本数，默认 2）。
+
+本机验证命令：`bash scripts/check.sh`（依赖锁、ruff、mypy、pytest、
 MCP SDK 冒烟、CLI）；真实 HALCON 端到端：`python scripts/e2e_real_halcon.py`。
 
 ## v1 范围
@@ -28,29 +48,66 @@ MCP SDK 冒烟、CLI）；真实 HALCON 端到端：`python scripts/e2e_real_hal
 - 本地 stdio MCP Server；官方知识本地优先，MVTec 官方在线来源补充
 - 官方算子 + 官方 HDevelop 示例 + 官方技术指南
 - SQLite FTS5，无 Embedding，不运行 HDevelop 代码
-- Setup.exe 机器级安装；全部安装内容在用户选定的一个根目录中；多用户只读共享索引，管理员更新
+- Setup.exe 机器级安装；全部安装内容在用户选定的一个根目录中；索引只读、由管理员更新
 
-## 安装流程（M5 待实现）
-1. 运行 Setup.exe（需要管理员权限），选择安装根目录。
-2. 初始化向导检查 HALCON 24.11.x 及官方文档、示例、指南目录；找不到时允许手动选择。
-3. 索引官方资料并验证本地查询。
-4. 完成后终端/README 给出接入 Codex CLI、Claude Code 的手动命令示例。安装器**绝不**自动修改任何客户端配置。
+## 安装流程（M5）
+1. 运行 `HALCON-MCP-<版本>-Setup.exe`（需要管理员权限），选择安装根目录。
+   **目标机不需要预装 Python**：运行时已冻结在安装包的 `_internal\` 内。
+2. 向导页「HALCON 24.11 安装位置」：安装器先用 `HALCONROOT` 与卸载注册表项
+   自动发现；发现不了可以留空，安装照常完成，之后再手动指定：
+   ```bash
+   "D:\Tools\HALCON-MCP\halcon-mcp.exe" setup --halcon-root "F:\Halcon24\MVTec\HALCON-24.11-Progress-Steady"
+   ```
+3. `setup` 会写入 `config\config.toml`、构建索引、自检
+   （`integrity_check` + FTS + 计数）并发布到 `data\versions\`。
+4. 完成页显示接入 Codex CLI / Claude Code 的手动命令，并保存到
+   `<安装根>\client-commands.txt`。安装器**绝不**自动修改任何客户端配置。
 
-规划 CLI：`halcon-mcp.exe init`、`doctor`、`index update`、`serve`。
+CLI：`halcon-mcp.exe setup`（安装后初始化）、`init`、`doctor`、
+`index update|verify|status|cleanup`、`serve`。
 
-## 手动接入示例（规划；以发布版本说明为准）
-假设安装于 `D:\Tools\HALCON-MCP`：
+### 升级与卸载的数据处理
+- **升级**：保留 `config\`、`data\`、`users\`、`logs\`；`setup` 沿用已有配置里的
+  HALCON 路径；索引内容未变时不新增版本。
+- **卸载**：交互卸载询问「是否一并删除索引/配置/日志」，默认**保留**；
+  静默卸载一律保留数据。删除时不会碰 HALCON 安装目录。
+
+### 手动接入示例
+假设安装于 `D:\Tools\HALCON-MCP`（实际路径以安装器输出为准）：
 
 ```bash
 codex mcp add halcon -- "D:\Tools\HALCON-MCP\halcon-mcp.exe" serve
 claude mcp add --transport stdio --scope user halcon -- "D:\Tools\HALCON-MCP\halcon-mcp.exe" serve
 ```
 
-可执行文件实际路径由安装器输出，命令需在对应客户端版本核验。WebCodex 集成不在 v1 范围。
+命令需在对应客户端版本核验。WebCodex 集成不在 v1 范围。
+
+### 从源码构建安装包（开发机）
+```bash
+# 需要 Inno Setup 6；编译器路径可用 HALCON_MCP_ISCC 覆盖
+uv sync --locked --extra dev --extra packaging
+bash packaging/build_installer.sh          # 冻结 → 审计 → 编译 → 输出 SHA-256
+bash packaging/build_installer.sh --frozen-only   # 只冻结，不编译安装包
+```
+构建脚本**不运行** Setup.exe、不安装软件、不改系统设置。
+
+### 发行核对
+```bash
+# 运行时依赖许可证审计（拒绝强著佐权与未知许可证）
+python -m halcon_mcp.packaging licenses
+
+# 生成发行清单：冻结产物逐文件 SHA-256 + 安装包 SHA-256 + 签名状态
+python -m halcon_mcp.packaging manifest \
+  --frozen build/pyinstaller/dist/halcon-mcp \
+  --installer dist/HALCON-MCP-0.1.0-Setup.exe \
+  --out dist/release-manifest.json
+```
+完整发布前核对项与 UNVERIFIED 清单见 [`docs/release-checklist.md`](docs/release-checklist.md)。
 
 ## 开发与资料
 - 开发机工作目录：`D:\Halcon MCP`
 - Inno Setup：`F:\Inno Setup 6\ISCC.exe`
 - 开发阶段、里程碑与验收门禁：[`docs/implementation-plan.md`](docs/implementation-plan.md)。
+- 发布清单：[`docs/release-checklist.md`](docs/release-checklist.md)。
 - 开发约束和架构细节详见 `AGENTS.md` 和 `docs/`。
 - 原始 HALCON 文档、示例等属于 MVTec 官方资源，不预装或重新分发。

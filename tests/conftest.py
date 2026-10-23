@@ -119,30 +119,6 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     print(f"[session-basetemp] {SESSION_BASETEMP}")
 
 
-@pytest.fixture(scope="session", autouse=True)
-def isolate_probe_root() -> Generator[Path, None, None]:
-    """把探针的安全边界根重定向到本会话专属沙箱（仅在 pytest 进程内）。
-
-    探针唯一可写子树是 `<根>/tmp/m0-probe`。若所有 pytest 会话都用真实项目根，
-    两个并发进程会争抢同一个 `tmp/m0-probe`（一个在重命名/替换 junction 时，
-    另一个就会失败）。会话根换成 `SESSION_TMP/probe-sandbox` 后，并发互不影响，
-    仍然完整落在 `D:\\Halcon MCP` 内。
-
-    注意：只改测试进程内的模块常量；CLI（`python -m halcon_mcp.security.probe`、
-    `scripts/check.sh` 的 acl-probe）走独立进程，安全边界仍是真实项目根。
-    """
-    from halcon_mcp.security import probe as probe_module
-
-    original = probe_module._PROJECT_ROOT
-    sandbox = SESSION_TMP / "probe-sandbox"
-    sandbox.mkdir(parents=True, exist_ok=True)
-    probe_module._PROJECT_ROOT = sandbox
-    try:
-        yield sandbox
-    finally:
-        probe_module._PROJECT_ROOT = original
-
-
 @pytest.fixture()
 def workdir(tmp_path: Path) -> Path:
     """确保测试临时目录位于项目 tmp/ 下，而不是系统临时目录。"""

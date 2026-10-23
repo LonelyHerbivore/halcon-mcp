@@ -136,11 +136,16 @@ class KnowledgeError(Exception):
 def connect_readonly(db_path: Path) -> sqlite3.Connection:
     """以只读 URI 打开知识库；不创建任何旁路文件。
 
+    ``db_path`` 是**索引入口**：若同级目录存在 ``current.json`` 版本指针，实际
+    打开的是指针指向的版本文件（M4 版本化发布，见
+    :mod:`halcon_mcp.knowledge.publish`）；没有指针时退回该路径本身。
+
     文件不是 SQLite 库（损坏、被替换成随机字节）时也转换成 :class:`KnowledgeError`：
     调用方的降级路径只认识这一种异常，放 ``sqlite3.DatabaseError`` 穿透会变成堆栈。
     """
-    if not db_path.is_file():
-        raise KnowledgeError(f"知识库不存在: {db_path}")
+    from halcon_mcp.knowledge.publish import resolve_db_path
+
+    db_path = resolve_db_path(Path(db_path))
     uri = db_path.resolve().as_uri() + "?mode=ro"
     try:
         conn = sqlite3.connect(uri, uri=True, timeout=5.0)

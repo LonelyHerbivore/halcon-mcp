@@ -13,6 +13,7 @@ from mcp.server.mcpserver import MCPServer
 
 from halcon_mcp import __version__
 from halcon_mcp.config import AppConfig, load_config
+from halcon_mcp.knowledge.publish import resolve_db_path
 from halcon_mcp.knowledge.query import KnowledgeBase
 from halcon_mcp.knowledge.schema import KnowledgeError, validate_schema
 from halcon_mcp.server import tools
@@ -40,12 +41,17 @@ def build_context(config: AppConfig | None = None) -> tools.ToolContext:
     kb: KnowledgeBase | None = None
     reason: str | None = None
     db_path = cfg.db_path
-    if not db_path.is_file():
+    try:
+        # 入口可能是 legacy 的 knowledge.db，也可能由 current.json 指针指向
+        # versions/ 下的具体版本；不存在 / 指针损坏都走同一条结构化降级。
+        resolved = resolve_db_path(db_path)
+    except KnowledgeError as exc:
         reason = (
-            f"知识库不存在: {db_path}。请以管理员身份运行 `halcon-mcp index update` "
+            f"{exc}。请以管理员身份运行 `halcon-mcp index update` "
             "生成索引（需要本机 HALCON 24.11 官方资料）。"
         )
     else:
+        db_path = resolved
         candidate = KnowledgeBase(db_path)
         try:
             candidate.open()

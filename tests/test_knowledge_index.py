@@ -13,7 +13,7 @@ import pytest
 
 from halcon_mcp.discovery import discover
 from halcon_mcp.knowledge.build import build_index
-from halcon_mcp.knowledge.query import KnowledgeBase, build_match_query
+from halcon_mcp.knowledge.query import KnowledgeBase, build_match_query, expand_terms
 from halcon_mcp.knowledge.schema import KnowledgeError, connect_readonly
 
 OPERATOR_PAGE = """<!DOCTYPE html><html><head>
@@ -216,6 +216,45 @@ def test_match_query_is_quoted_and_safe() -> None:
     assert build_match_query("阈值") != ""
 
 
+@pytest.mark.parametrize(
+    ("chinese", "expected"),
+    [
+        ("阈值", "threshold"),
+        ("二值化", "threshold"),
+        ("模板匹配", "matching"),
+        ("相机标定", "camera_calibration"),
+        ("形态学", "morphology"),
+        ("二维码", "data_code_2d"),
+    ],
+)
+def test_chinese_terms_map_to_english_official_terms(chinese: str, expected: str) -> None:
+    """人工维护的中→英映射表：每个词都必须扩成官方英文术语，不能原样送进 FTS。
+
+    FTS5 的 unicode61 不切分中文，未映射的中文词会让查询变成空 MATCH（静默无结果）。
+    """
+    match = build_match_query(chinese)
+    assert expected in match, f"{chinese} 未映射到 {expected}: {match}"
+    # 中文原词不得进入 MATCH 表达式（否则只会制造噪音或空结果）。
+    assert chinese not in match
+    ascii_terms, mapped = expand_terms(chinese)
+    assert ascii_terms == []
+    assert expected in mapped
+
+
+def test_unmapped_chinese_is_dropped_not_split() -> None:
+    """未登记的中文词不逐字拆分，也不能把整条查询变成残缺匹配。"""
+    assert build_match_query("完全未登记的中文短语") == ""
+    # 中英混写时保留 ASCII 词元、丢弃未映射中文。
+    assert build_match_query("完全未登记 threshold") == '"threshold"'
+
+
+def test_chinese_and_english_terms_combine() -> None:
+    match = build_match_query("阈值 threshold")
+    assert '"threshold"' in match
+    # 去重后 threshold 只出现一次（映射结果与 ASCII 词元合并）。
+    assert match.upper().count('"THRESHOLD"') == 1
+
+
 def test_examples_for_operator(index: tuple[KnowledgeBase, Path]) -> None:
     kb, _ = index
     rows, total = kb.examples_for_operator("threshold")
@@ -289,34 +328,47 @@ def test_corrupt_db_raises_knowledge_error(workdir: Path) -> None:
         connect_readonly(db)
 
 
-def test_replace_failure_cleans_temp_db(
+def test_publish_failure_keeps_old_index_and_cleans_temp(
     workdir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """替换被占用时：旧库不动，临时库不残留，错误是结构化的 BuildError。"""
+    """发布写入失败时：旧索引仍可用，临时库不残留，错误是结构化 BuildError。"""
     from halcon_mcp.knowledge import build as build_module
+    from halcon_mcp.knowledge import publish as publish_module
+    from halcon_mcp.knowledge.publish import resolve_db_path
 
     halcon = _build_tree(workdir)
     result = discover(explicit_root=halcon, explicit_examples=workdir / "AppData" / "examples")
     assert result.layout is not None
     db = workdir / "data" / "knowledge.db"
     build_index(result.layout, db)
-    before = db.read_bytes()
+    # 改一个源文件，让内容指纹变化，否则会被幂等路径直接跳过（不写新版本）。
+    page = halcon / "doc" / "html" / "reference" / "operators" / "dyn_threshold.html"
+    page.write_text(
+        OPERATOR_PAGE.format(
+            name="dyn_threshold", one_liner="Dynamic threshold v2", description="changed"
+        ),
+        encoding="utf-8",
+    )
+    before = resolve_db_path(db).read_bytes()
+    pointer_before = (workdir / "data" / "current.json").read_bytes()
 
     def _busy(src: object, dst: object) -> None:
         raise PermissionError(5, "拒绝访问", str(dst))
 
-    monkeypatch.setattr(build_module.os, "replace", _busy)
+    monkeypatch.setattr(publish_module.os, "replace", _busy)
     with pytest.raises(build_module.BuildError) as exc:
         build_index(result.layout, db)
-    assert "旧索引保持原样" in str(exc.value)
-    assert db.read_bytes() == before
-    assert not list(db.parent.glob("knowledge.db.build*"))
+    assert "旧索引保持不变" in str(exc.value)
+    # 旧版本文件与指针都没被改动，读者可继续使用。
+    assert resolve_db_path(db).read_bytes() == before
+    assert (workdir / "data" / "current.json").read_bytes() == pointer_before
+    assert not list(db.parent.glob(".build-*"))
 
 
 def test_build_failure_cleans_temp_db(
     workdir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """建库中途异常也要清掉临时库，不能留下几十 MB 的 .build* 文件。"""
+    """建库中途异常也要清掉临时库，不能留下几十 MB 的 .build-* 文件。"""
     from halcon_mcp.knowledge import build as build_module
 
     halcon = _build_tree(workdir)
@@ -331,7 +383,8 @@ def test_build_failure_cleans_temp_db(
     with pytest.raises(RuntimeError):
         build_index(result.layout, db)
     assert not db.exists()
-    assert not list(db.parent.glob("knowledge.db.build*"))
+    assert not (workdir / "data" / "current.json").exists()
+    assert not list(db.parent.glob(".build-*"))
 
 
 def test_zero_operator_build_is_error(workdir: Path) -> None:

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 工程自检入口（G0 可重复验证）：依赖门禁 + 静态检查 + 单元测试 + 技术探针。
+# 工程自检入口（可重复验证）：依赖门禁 + 静态检查 + 单元测试 + 技术探针。
 #
 # 依赖门禁先行：缺 uv 时锁文件一致性完全无法验证，必须在跑测试之前显式失败，
 # 而不是让 tests/test_lock_sync.py 全部 skip 后仍报 ALL CHECKS PASSED。
@@ -42,8 +42,6 @@ export HALCON_MCP_STRICT_SKIPS=1
 export HALCON_MCP_GATE_INNER=1
 run "pytest"      "$PY" -m pytest -q -rs
 unset HALCON_MCP_STRICT_SKIPS HALCON_MCP_GATE_INNER
-# 不带路径参数：探针自建 tmp/m0-probe/run-*/ 并在结束后自动清理。
-run "acl-probe"   "$PY" -m halcon_mcp.security.probe
 run "mcp-sdk"     "$PY" scripts/probe_mcp_sdk.py
 run "cli"         "$PY" -m halcon_mcp.cli.main --version
 

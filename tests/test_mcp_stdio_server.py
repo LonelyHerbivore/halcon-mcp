@@ -116,6 +116,74 @@ def test_stdio_server_end_to_end(server_home: Path) -> None:
     assert captured["usage"]["content"]
 
 
+def test_stdout_stays_pure_across_full_session(server_home: Path) -> None:
+    """真实会话（initialize → tools/list → tools/call）期间 stdout 逐行可解析。
+
+    空输入的冷启动只能证明「启动日志没混进 stdout」；这里逐个请求读回响应，
+    覆盖工具层日志、截断提示等可能被 print 到 stdout 的路径。请求-响应交替
+    也保证每条 stdout 行都对应一次真实调用，而不是启动/退出竞态下的残片。
+    """
+    import subprocess
+
+    project_root = Path(__file__).resolve().parent.parent
+    requests = [
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-11-25",
+                "capabilities": {},
+                "clientInfo": {"name": "probe", "version": "0"},
+            },
+        },
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+        {
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {"name": "get_operator", "arguments": {"name": "threshold"}},
+        },
+    ]
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "halcon_mcp.cli.main", "--home", str(server_home), "serve"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        cwd=str(project_root),
+        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+    )
+    replies: dict[int, object] = {}
+    try:
+        assert proc.stdin is not None and proc.stdout is not None
+        for message in requests:
+            proc.stdin.write(json.dumps(message, ensure_ascii=False).encode("utf-8") + b"\n")
+            proc.stdin.flush()
+            request_id = message.get("id")
+            if request_id is None:
+                continue
+            line = proc.stdout.readline()
+            parsed = json.loads(line)  # 任何非 JSON 行都会在这里失败
+            assert isinstance(parsed, dict)
+            assert parsed.get("jsonrpc") == "2.0"
+            assert parsed.get("id") == request_id
+            replies[int(str(request_id))] = parsed
+    finally:
+        if proc.stdin is not None:
+            proc.stdin.close()
+        stderr = proc.stderr.read() if proc.stderr is not None else b""
+        proc.wait(timeout=60)
+
+    tool_result = replies[3]
+    assert isinstance(tool_result, dict)
+    payload = json.loads(tool_result["result"]["content"][0]["text"])
+    assert payload["status"] == "ok"
+    assert payload["signature"].startswith("threshold(")
+    # 诊断只允许出现在 stderr。
+    assert "索引已加载" in stderr.decode("utf-8", "replace")
+
+
 def test_stdout_contains_only_protocol(server_home: Path) -> None:
     """直接抓子进程 stdout：每一行都必须是可解析的 JSON-RPC 对象。"""
     import subprocess
