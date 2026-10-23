@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 _OPERATOR_CALL = re.compile(r"^\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\(")
+_PROGRAM_LINE = re.compile(r"<(l|c)(?:\s[^>]*)?>")
 _KEYWORDS = {
     "if",
     "elseif",
@@ -54,6 +55,7 @@ class CodeLine:
     kind: str  # "statement" | "comment"
     text: str
     procedure: str
+    physical_line: int | None = None  # 原始 XML 文件中的行号（可复现核对）
 
     @property
     def is_comment(self) -> bool:
@@ -112,6 +114,19 @@ class HDevelopFile:
         return summary[:max_chars].strip()
 
 
+def _physical_line_numbers(raw: bytes) -> list[int]:
+    """按文档顺序列出每个 ``<l>``/``<c>`` 标签所在的物理行号（1 起）。
+
+    ElementTree 不保留行号。``acceptance.md`` 要求「保留原文件/行号」，
+    这里额外给出物理行号，让工具输出可被人工按行核对；标签数量与解析结果
+    不一致时由调用方丢弃该映射（宁可没有，也不能给出错位的行号）。
+    """
+    text = raw.decode("utf-8", errors="replace")
+    return [
+        text.count("\n", 0, match.start()) + 1 for match in _PROGRAM_LINE.finditer(text)
+    ]
+
+
 def read_hdevelop(path: Path) -> HDevelopFile:
     try:
         raw = path.read_bytes()
@@ -123,6 +138,7 @@ def read_hdevelop(path: Path) -> HDevelopFile:
         raise HDevelopParseError(f"不是有效的 HDevelop XML: {path}: {exc}") from exc
     if root.tag != "hdevelop":
         raise HDevelopParseError(f"根元素不是 <hdevelop>: {path}")
+    physical = _physical_line_numbers(raw)
 
     procedures: list[Procedure] = []
     lines: list[CodeLine] = []
@@ -145,6 +161,9 @@ def read_hdevelop(path: Path) -> HDevelopFile:
                     kind="statement" if child.tag == "l" else "comment",
                     text=text.rstrip("\n"),
                     procedure=name,
+                    physical_line=(
+                        physical[number - 1] if number <= len(physical) else None
+                    ),
                 )
             )
         procedures.append(

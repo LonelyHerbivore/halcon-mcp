@@ -141,7 +141,12 @@ class KnowledgeBase:
     def _load_meta(self) -> dict[str, str]:
         with self._meta_lock:
             if self._meta is None:
-                rows = self.open().execute("SELECT key, value FROM meta").fetchall()
+                try:
+                    rows = self.open().execute("SELECT key, value FROM meta").fetchall()
+                except sqlite3.Error as exc:
+                    # 打开后库被替换/损坏时也要走结构化降级，不能让 DatabaseError
+                    # 穿透成堆栈（工具层只捕获 KnowledgeError）。
+                    raise KnowledgeError(f"读取索引元数据失败: {exc}") from exc
                 self._meta = {row["key"]: row["value"] for row in rows}
             return self._meta
 
@@ -335,6 +340,48 @@ class KnowledgeBase:
         )
         return [dict(row) for row in rows], int(total)
 
+    def examples_matching(
+        self,
+        query: str,
+        *,
+        operator: str | None = None,
+        limit: int = DEFAULT_LIMIT,
+        offset: int = 0,
+    ) -> tuple[list[dict[str, object]], int]:
+        """示例检索；``operator`` 非空时在同一查询里叠加算子过滤。
+
+        两者同时给出必须**同时生效**：只按算子返回、静默忽略关键词会让调用方
+        以为结果已经按关键词筛过。
+        """
+        match = build_match_query(query)
+        if not match:
+            if operator is not None:
+                return self.examples_for_operator(operator, limit=limit, offset=offset)
+            return [], 0
+        limit = max(1, min(limit, MAX_LIMIT))
+        offset = max(0, offset)
+        if operator is None:
+            hits, total = self._search_examples(match, limit, offset)
+            found = [self.example(hit.id) for hit in hits]
+            return [row for row in found if row is not None], total
+
+        op = operator.strip().lower()
+        total = self._rows(
+            "SELECT count(*) AS c FROM example_fts f"
+            " JOIN example_operators eo ON eo.example_id = f.example_id"
+            " WHERE example_fts MATCH ? AND eo.operator = ?",
+            (match, op),
+        )[0]["c"]
+        rows = self._rows(
+            "SELECT e.* FROM example_fts f"
+            " JOIN example_operators eo ON eo.example_id = f.example_id"
+            " JOIN examples e ON e.id = f.example_id"
+            " WHERE example_fts MATCH ? AND eo.operator = ?"
+            " ORDER BY bm25(example_fts), f.example_id LIMIT ? OFFSET ?",
+            (match, op, limit, offset),
+        )
+        return [dict(row) for row in rows], int(total)
+
     def guide(self, guide_key: str) -> dict[str, object] | None:
         rows = self._rows("SELECT * FROM guides WHERE id = ?", (guide_key.strip(),))
         return dict(rows[0]) if rows else None
@@ -360,9 +407,9 @@ class KnowledgeBase:
         return [dict(row) for row in rows], int(total)
 
     def counts(self) -> dict[str, int]:
-        conn = self.open()
+        # 走 _rows：损坏的库统一转成 KnowledgeError，调用方才能降级而不是崩栈。
         return {
-            "operators": conn.execute("SELECT count(*) FROM operators").fetchone()[0],
-            "examples": conn.execute("SELECT count(*) FROM examples").fetchone()[0],
-            "guides": conn.execute("SELECT count(*) FROM guides").fetchone()[0],
+            "operators": int(self._rows("SELECT count(*) AS c FROM operators")[0]["c"]),
+            "examples": int(self._rows("SELECT count(*) AS c FROM examples")[0]["c"]),
+            "guides": int(self._rows("SELECT count(*) AS c FROM guides")[0]["c"]),
         }

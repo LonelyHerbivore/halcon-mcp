@@ -95,6 +95,44 @@ def test_get_operator_rejects_empty(ctx: tools.ToolContext) -> None:
     assert tools.get_operator(ctx, "")["error"]["code"] == "invalid_argument"
 
 
+def test_get_operator_truncates_huge_description(workdir: Path) -> None:
+    """官方描述可达 30 万字符；必须按上限截断并显式披露，不能整段塞给客户端。"""
+    huge = "x" * (tools.MAX_OPERATOR_DESCRIPTION_CHARS + 500)
+
+    class _StubKB:
+        halcon_version = "24.11.1.0"
+        built_at = "2026-10-23T00:00:00"
+
+        def get_operator(self, name: str) -> dict[str, object]:
+            return {
+                "name": name,
+                "signature": f"{name}( : : : )",
+                "one_liner": "stub",
+                "description": huge,
+                "help_path": "stub.html",
+                "params": [],
+            }
+
+    config = AppConfig(home=workdir, halcon_root=None, db_path=workdir / "x.db")
+    payload = tools.get_operator(
+        tools.ToolContext(config=config, kb=_StubKB()),  # type: ignore[arg-type]
+        "huge_op",
+    )
+    assert payload["status"] == "ok"
+    assert len(str(payload["description"])) == tools.MAX_OPERATOR_DESCRIPTION_CHARS
+    assert payload["description_truncated"] is True
+    assert payload["description_total_chars"] == len(huge)
+    assert payload["truncated"] is True
+    assert "help_path" in payload["note"]
+
+
+def test_get_operator_short_description_not_marked_truncated(ctx: tools.ToolContext) -> None:
+    payload = tools.get_operator(ctx, "threshold")
+    assert payload["description"]
+    assert "description_truncated" not in payload
+    assert "truncated" not in payload
+
+
 # ---- search_examples / read_example ----
 
 
@@ -109,6 +147,20 @@ def test_search_examples_by_operator(ctx: tools.ToolContext) -> None:
     row = payload["results"][0]
     assert row["example_id"] == "threshold_demo"
     assert row["source"].endswith("threshold_demo.hdev")
+
+
+def test_search_examples_applies_query_and_operator_together(ctx: tools.ToolContext) -> None:
+    """query 与 operator 同时给出时都必须生效（旧实现静默丢弃 query）。"""
+    payload = tools.search_examples(ctx, query="segment", operator="threshold")
+    assert payload["ok"] is True
+    assert payload["filters"] == {"query": "segment", "operator": "threshold"}
+    assert [row["example_id"] for row in payload["results"]] == ["threshold_demo"]
+
+    # 关键词不匹配这个示例时必须返回空，而不是把算子命中的结果再给一遍。
+    empty = tools.search_examples(ctx, query="calibration", operator="threshold")
+    assert empty["ok"] is True
+    assert empty["total"] == 0
+    assert empty["results"] == []
 
 
 def test_read_example_returns_lines_and_metadata(ctx: tools.ToolContext) -> None:
@@ -197,6 +249,42 @@ def test_read_guide_section_html(ctx: tools.ToolContext) -> None:
     assert payload["status"] == "ok"
     assert "calibration" in payload["text"].lower()
     assert payload["truncated"] in (True, False)
+    # 不指定章节时返回全文，并给出可选的章节数与 section=None。
+    assert payload["section"] is None
+    assert payload["section_count"] >= 2
+
+
+def test_read_guide_section_html_selects_by_title(ctx: tools.ToolContext) -> None:
+    """HTML 指南的 section_or_page 必须真正生效（旧实现接受后静默忽略）。"""
+    payload = tools.read_guide_section(ctx, "Calibration#0", section_or_page="Camera Parameters")
+    assert payload["status"] == "ok"
+    assert payload["section"] == "Camera Parameters"
+    assert "Interior and exterior" in payload["text"]
+    # 只取该章节，不应把前面章节的正文一并带回。
+    assert "Camera calibration basics" not in payload["text"]
+
+
+def test_read_guide_section_html_selects_by_index(ctx: tools.ToolContext) -> None:
+    payload = tools.read_guide_section(ctx, "Calibration#0", section_or_page=2)
+    assert payload["status"] == "ok"
+    assert payload["section"] == "Calibration Object"
+    assert "calibration plate" in payload["text"]
+
+
+def test_read_guide_section_html_unknown_section_lists_choices(
+    ctx: tools.ToolContext,
+) -> None:
+    payload = tools.read_guide_section(ctx, "Calibration#0", section_or_page="Nonexistent")
+    assert payload["ok"] is False
+    assert payload["error"]["code"] == "read_failed"
+    assert "Calibration Object" in payload["error"]["message"]
+
+
+def test_read_guide_section_html_lists_section_titles(ctx: tools.ToolContext) -> None:
+    """返回可选章节名，Agent 才知道下一次该传什么。"""
+    payload = tools.read_guide_section(ctx, "Calibration#0")
+    assert "Calibration Object" in payload["section_titles"]
+    assert payload["section_count"] == len(payload["section_titles"])
 
 
 def test_read_guide_section_pdf_bad_file_reports_error(ctx: tools.ToolContext) -> None:
@@ -211,6 +299,7 @@ def test_read_guide_section_unknown_id(ctx: tools.ToolContext) -> None:
 
 
 def test_read_guide_section_rejects_non_numeric_page(ctx: tools.ToolContext) -> None:
+    """PDF 指南只接受页码；非数字必须结构化拒绝，不能猜页码。"""
     payload = tools.read_guide_section(ctx, "Thresholding#0", section_or_page="chapter 3")
     assert payload["error"]["code"] == "invalid_argument"
 

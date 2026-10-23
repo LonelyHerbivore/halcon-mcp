@@ -36,6 +36,9 @@ MAX_QUERY_CHARS = 200
 MAX_EXAMPLE_LINES = 500
 MAX_GUIDE_CHARS = guide_reader.MAX_MAX_CHARS
 DEFAULT_GUIDE_CHARS = guide_reader.DEFAULT_MAX_CHARS
+# 官方描述章节最长可达 30 万字符（get_data_code_2d_results），整段返回会压垮
+# 客户端。这里按契约截断并显式披露，完整正文仍可按 help_path 打开原文。
+MAX_OPERATOR_DESCRIPTION_CHARS = 4000
 
 USAGE_GUIDE: dict[str, dict[str, str]] = {
     "overview": {
@@ -223,6 +226,15 @@ def get_operator(ctx: ToolContext, name: str) -> dict[str, Any]:
         return payload
     payload = _base(ctx.kb)
     payload.update({"status": "ok", **operator})
+    description = str(payload.get("description") or "")
+    if len(description) > MAX_OPERATOR_DESCRIPTION_CHARS:
+        payload["description"] = description[:MAX_OPERATOR_DESCRIPTION_CHARS]
+        payload["description_truncated"] = True
+        payload["description_total_chars"] = len(description)
+        payload["truncated"] = True
+        payload["note"] = (
+            "description 已按输出上限截断；完整官方正文请打开 help_path 指向的本地帮助页。"
+        )
     return payload
 
 
@@ -242,14 +254,11 @@ def search_examples(
     limited = _clamp_limit(limit)
     start = _clamp_offset(offset)
     try:
-        if op is not None:
-            rows, total = ctx.kb.examples_for_operator(op, limit=limited, offset=start)
-            results = [_example_summary(row) for row in rows]
-        else:
-            assert text is not None
-            hits, total = ctx.kb.search(text, kind="example", limit=limited, offset=start)
-            found = [ctx.kb.example(hit.id) for hit in hits]
-            results = [_example_summary(row) for row in found if row is not None]
+        # query 与 operator 同时给出时必须同时生效；只按算子过滤会静默丢弃关键词。
+        rows, total = ctx.kb.examples_matching(
+            text or "", operator=op, limit=limited, offset=start
+        )
+        results = [_example_summary(row) for row in rows]
     except KnowledgeError as exc:
         return _error("query_failed", str(exc))
 
@@ -262,6 +271,8 @@ def search_examples(
             "next_offset": start + len(results) if start + len(results) < total else None,
         }
     )
+    if text is not None and op is not None:
+        payload["filters"] = {"query": text, "operator": op}
     if not results:
         payload["note"] = (
             "没有匹配的官方示例。示例能力依赖本机 HALCONEXAMPLES 目录；"
@@ -330,6 +341,7 @@ def read_example(
             "source": str(path),
             "halcon_version": parsed.halcon_version,
             "line_scheme": "procedure_body_flattened",
+            "physical_line_scheme": "xml_file_line",
             "procedures": [proc.name for proc in parsed.procedures],
             "start_line": start,
             "end_line": end,
@@ -340,6 +352,7 @@ def read_example(
             "lines": [
                 {
                     "line": line.number,
+                    "physical_line": line.physical_line,
                     "kind": line.kind,
                     "text": line.text,
                     "procedure": line.procedure,
@@ -431,11 +444,15 @@ def read_guide_section(
     fmt = str(row.get("format") or "").upper()
     raw_page = row.get("page")
     page: int | None = int(raw_page) if isinstance(raw_page, int) else None
+    requested = ""
     if section_or_page is not None and str(section_or_page).strip():
         requested = str(section_or_page).strip()
-        if not requested.isdigit():
-            return _error("invalid_argument", "section_or_page 需为页码（正整数）")
-        page = int(requested)
+        if fmt == "PDF":
+            if not requested.isdigit():
+                return _error("invalid_argument", "PDF 指南的 section_or_page 需为页码（正整数）")
+            page = int(requested)
+        # HTML 指南的 section_or_page 是章节（标题或 1 起始序号），不能在这里
+        # 按页码校验——否则会被静默忽略（旧实现就是这样）。
     chars = guide_reader.clamp_max_chars(max_chars)
 
     path_text = row.get("abs_path")
@@ -466,7 +483,9 @@ def read_guide_section(
                 return _error("invalid_argument", "PDF 指南需要具体页码 section_or_page")
             text_result = guide_reader.read_pdf_page(path, page, max_chars=chars)
         else:
-            text_result = guide_reader.read_html_section(path, max_chars=chars)
+            text_result = guide_reader.read_html_section(
+                path, section=requested or None, max_chars=chars
+            )
     except guide_reader.GuideReadError as exc:
         return _error("read_failed", str(exc))
 
@@ -485,6 +504,11 @@ def read_guide_section(
             "max_chars": chars,
         }
     )
+    if fmt != "PDF":
+        payload["section"] = text_result.section
+        payload["section_count"] = text_result.section_count
+        # 给出可选章节，Agent 才知道下一次该传什么；限制条数避免大页面刷屏。
+        payload["section_titles"] = list(text_result.section_titles[:30])
     if text_result.extraction_note:
         payload["extraction_note"] = text_result.extraction_note
     return payload

@@ -123,8 +123,12 @@ def _build_tree(root: Path) -> Path:
     )
     (ops / "toc_calibration.html").write_text(
         "<html><head><title>Calibration</title></head><body>"
-        '<div class="body_main"><h2>Calibration</h2><p>Camera calibration basics.</p></div>'
-        "</body></html>",
+        '<div class="body_main">'
+        '<div class="tabbar"><ul><li>HDevelop</li></ul></div>'
+        "<h2>Calibration</h2><p>Camera calibration basics.</p>"
+        "<h3>Calibration Object</h3><p>The calibration plate defines the world plane.</p>"
+        "<h3>Camera Parameters</h3><p>Interior and exterior camera parameters.</p>"
+        "</div></body></html>",
         encoding="utf-8",
     )
     help_dir = halcon / "help"
@@ -275,3 +279,74 @@ def test_readonly_connection_creates_no_sidecar(index: tuple[KnowledgeBase, Path
 def test_missing_db_raises(workdir: Path) -> None:
     with pytest.raises(KnowledgeError):
         connect_readonly(workdir / "nope.db")
+
+
+def test_corrupt_db_raises_knowledge_error(workdir: Path) -> None:
+    """非 SQLite 文件必须转成 KnowledgeError，调用方才能走降级而不是崩栈。"""
+    db = workdir / "broken.db"
+    db.write_bytes(b"definitely not sqlite" * 100)
+    with pytest.raises(KnowledgeError):
+        connect_readonly(db)
+
+
+def test_replace_failure_cleans_temp_db(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """替换被占用时：旧库不动，临时库不残留，错误是结构化的 BuildError。"""
+    from halcon_mcp.knowledge import build as build_module
+
+    halcon = _build_tree(workdir)
+    result = discover(explicit_root=halcon, explicit_examples=workdir / "AppData" / "examples")
+    assert result.layout is not None
+    db = workdir / "data" / "knowledge.db"
+    build_index(result.layout, db)
+    before = db.read_bytes()
+
+    def _busy(src: object, dst: object) -> None:
+        raise PermissionError(5, "拒绝访问", str(dst))
+
+    monkeypatch.setattr(build_module.os, "replace", _busy)
+    with pytest.raises(build_module.BuildError) as exc:
+        build_index(result.layout, db)
+    assert "旧索引保持原样" in str(exc.value)
+    assert db.read_bytes() == before
+    assert not list(db.parent.glob("knowledge.db.build*"))
+
+
+def test_build_failure_cleans_temp_db(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """建库中途异常也要清掉临时库，不能留下几十 MB 的 .build* 文件。"""
+    from halcon_mcp.knowledge import build as build_module
+
+    halcon = _build_tree(workdir)
+    result = discover(explicit_root=halcon, explicit_examples=workdir / "AppData" / "examples")
+    assert result.layout is not None
+    db = workdir / "data" / "knowledge.db"
+
+    def _boom(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("模拟解析崩溃")
+
+    monkeypatch.setattr(build_module, "_index_examples", _boom)
+    with pytest.raises(RuntimeError):
+        build_index(result.layout, db)
+    assert not db.exists()
+    assert not list(db.parent.glob("knowledge.db.build*"))
+
+
+def test_zero_operator_build_is_error(workdir: Path) -> None:
+    """缺 operators 目录时建库必须显式失败，而不是写出空索引当成功。"""
+    from halcon_mcp.knowledge.build import BuildError
+
+    halcon = _build_tree(workdir)
+    ops = halcon / "doc" / "html" / "reference" / "operators"
+    for item in ops.iterdir():
+        item.unlink()
+    ops.rmdir()
+    result = discover(explicit_root=halcon, explicit_examples=workdir / "AppData" / "examples")
+    assert result.layout is not None
+    db = workdir / "data" / "knowledge.db"
+    with pytest.raises(BuildError) as exc:
+        build_index(result.layout, db)
+    assert "没有任何算子" in str(exc.value)
+    assert not db.exists()

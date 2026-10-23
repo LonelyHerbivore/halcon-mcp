@@ -77,6 +77,18 @@ def probe_queries(home: Path) -> tuple[bool, str]:
         checks.append(f"examples_for_threshold={total}")
         if not examples:
             return False, "没有找到引用 threshold 的官方示例"
+        # query + operator 必须同时生效：不匹配的关键词应返回空，而不是重复算子结果。
+        both, both_total = kb.examples_matching(
+            "shape model", operator="create_shape_model", limit=3
+        )
+        checks.append(f"examples_both_filters={both_total}")
+        if both_total == 0:
+            return False, "query+operator 组合检索无结果"
+        none_rows, none_total = kb.examples_matching(
+            "zzz_no_such_term", operator="threshold", limit=3
+        )
+        if none_total != 0 or none_rows:
+            return False, "query+operator 组合过滤未生效（关键词被忽略）"
         cn_hits, _ = kb.search("阈值", kind="operator", limit=5)
         checks.append(f"cn_query_hits={[hit.id for hit in cn_hits][:5]}")
         if not cn_hits:
@@ -141,6 +153,26 @@ async def _stdio_roundtrip(home: Path) -> tuple[bool, str]:
 
         op = await call("get_operator", {"name": "threshold"})
         notes.append(f"op={op.get('status')}:{str(op.get('signature'))[:40]}")
+        # 输出上限：最大的算子描述必须被截断，响应不能达到数百 KB。
+        big = await call("get_operator", {"name": "get_data_code_2d_results"})
+        big_bytes = len(json.dumps(big, ensure_ascii=False).encode("utf-8"))
+        notes.append(f"big_op={big_bytes}B:trunc={big.get('description_truncated')}")
+        if big_bytes > 50_000 or not big.get("description_truncated"):
+            return False, f"get_operator 输出未受控: {big_bytes} bytes"
+        # HTML 指南必须按章节读取，不能接受 section_or_page 后返回全文。
+        html_guides = await call("get_guide_links", {"topic": "AccessImageData", "limit": 1})
+        if not html_guides.get("results"):
+            return False, "找不到 HTML 指南"
+        html_id = html_guides["results"][0]["guide_id"]
+        if html_guides["results"][0]["format"] == "HTML":
+            section = await call(
+                "read_guide_section", {"guide_id": html_id, "section_or_page": 2}
+            )
+            notes.append(
+                f"html_section={section.get('section')}:{len(section.get('text', ''))}chars"
+            )
+            if not section.get("section") or section.get("section_count", 0) < 2:
+                return False, f"HTML 指南章节选择未生效: {section.get('section')}"
         examples = await call("search_examples", {"operator": "threshold", "limit": 1})
         if not examples.get("results"):
             return False, "search_examples 无结果"

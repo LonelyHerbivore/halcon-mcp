@@ -286,6 +286,10 @@ def _verify_index(config: AppConfig, *, json_output: bool) -> int:
             conn.execute("SELECT count(*) FROM operator_fts").fetchone()
         except sqlite3.Error:
             fts_ok = False
+    except sqlite3.Error as exc:
+        # 打开成功但读页失败（半损坏、被就地覆盖）时给结构化原因，不要打印堆栈。
+        _err(f"索引不可用: {exc}")
+        return 1
     finally:
         conn.close()
 

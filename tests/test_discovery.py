@@ -128,3 +128,41 @@ def test_discover_requires_explicit_root_when_env_missing(
     assert result.ok is True
     assert result.layout is not None
     assert result.layout.root == root
+
+
+def test_explicit_root_failure_is_hard_fail(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """显式指定的 17.x 不能被环境变量里的 24.11 静默顶替。"""
+    good = _make_halcon(workdir / "good", "24.11.1.0")
+    monkeypatch.setenv("HALCONROOT", str(good))
+    bad = _make_halcon(workdir / "bad", "17.12.1.0")
+
+    result = discover(explicit_root=bad)
+    assert result.ok is False
+    assert result.layout is None
+    # 只报告显式根的问题，不暴露环境变量候选（否则调用方以为还有别的选择）。
+    assert any("17.12.1.0" in problem for problem in result.errors)
+    assert all("good" not in problem for problem in result.errors)
+
+
+def test_explicit_root_does_not_fall_back_to_extra_candidates(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("HALCONROOT", raising=False)
+    good = _make_halcon(workdir / "good", "24.11.1.0")
+    bad = _make_halcon(workdir / "bad", "17.12.1.0")
+    result = discover(explicit_root=bad, extra_candidates=[good])
+    assert result.ok is False and result.layout is None
+
+
+def test_env_candidate_used_when_no_explicit_root(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """没有显式根时仍然允许环境变量候选（原有发现顺序的降级路径）。"""
+    good = _make_halcon(workdir / "good", "24.11.1.0")
+    monkeypatch.setenv("HALCONROOT", str(good))
+    result = discover()
+    assert result.ok is True
+    assert result.layout is not None
+    assert result.layout.root == good

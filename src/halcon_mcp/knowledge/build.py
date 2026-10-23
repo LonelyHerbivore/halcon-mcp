@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -532,16 +533,48 @@ def build_index(
         conn.execute(
             "INSERT OR REPLACE INTO meta(key, value) VALUES ('built_at', ?)", (_now(),)
         )
+        if stats.operators == 0:
+            # 没有算子索引就没有 v1 的核心能力。仍写出「成功」会让脚本化流程误判。
+            if layout.operators_dir is None:
+                detail = "安装根缺少 doc/html/reference/operators"
+            else:
+                detail = "目录存在但没有任何可解析的 HDevelop 算子页"
+            raise BuildError(
+                f"索引中没有任何算子（{detail}）。请确认 --halcon-root 指向完整的 "
+                "HALCON 24.11 安装；需要示例/指南以外的能力时先补齐官方文档。"
+            )
         conn.commit()
         check = conn.execute("PRAGMA integrity_check").fetchone()
+    except BaseException:
+        # 建库中途失败（解析异常、磁盘错误…）也要清掉临时库，否则数据目录会
+        # 残留 .build* 文件；旧库此时仍未被触碰。
+        # Windows 上无法删除仍被打开的 SQLite 文件，必须先关闭连接再删
+        # （sqlite3 的 close() 可重复调用，finally 里那次是安全的空操作）。
+        conn.close()
+        _discard_temp(temp_path)
+        raise
     finally:
         conn.close()
     if not check or check[0] != "ok":
-        if temp_path.exists():
-            temp_path.unlink()
+        _discard_temp(temp_path)
         raise BuildError(f"新索引完整性检查失败: {check[0] if check else 'unknown'}")
 
-    os.replace(temp_path, db_path)  # Windows 上同卷替换是原子的
+    try:
+        os.replace(temp_path, db_path)  # Windows 上同卷替换是原子的
+    except OSError as exc:
+        # 旧库正被读者占用时 Windows 会拒绝替换。此时旧库完好，但临时库若不清掉
+        # 就会在数据目录里留下一个几十 MB 的 .build* 文件，后续更新也会被它干扰。
+        _discard_temp(temp_path)
+        raise BuildError(
+            f"无法替换索引（可能有进程正在使用 {db_path}）: {exc}。"
+            "旧索引保持原样；请关闭正在查询的客户端后重试。"
+        ) from exc
     stats.elapsed = time.time() - started
     stats.db_bytes = db_path.stat().st_size
     return stats
+
+
+def _discard_temp(temp_path: Path) -> None:
+    """尽力删除临时库；删除失败不能掩盖原本的错误。"""
+    with contextlib.suppress(OSError):
+        temp_path.unlink()

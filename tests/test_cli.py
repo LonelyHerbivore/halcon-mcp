@@ -160,3 +160,99 @@ def test_version_flag(capsys: pytest.CaptureFixture[str]) -> None:
         main(["--version"])
     assert exc.value.code == 0
     assert "halcon-mcp" in capsys.readouterr().out
+
+
+# ---- 健壮性回归：显式根、空索引、坏库 ----
+
+
+def _init_and_index(workdir: Path) -> Path:
+    halcon = _build_tree(workdir)
+    home = workdir / "home"
+    main(
+        [
+            "--home",
+            str(home),
+            "init",
+            "--halcon-root",
+            str(halcon),
+            "--examples",
+            str(workdir / "AppData" / "examples"),
+        ]
+    )
+    main(["--home", str(home), "index", "update"])
+    return home
+
+
+def test_explicit_bad_root_does_not_silently_use_env(
+    workdir: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """显式 --halcon-root 指向 17.x 时必须失败，哪怕环境变量里有合法 24.11。"""
+    good = _build_tree(workdir / "good")
+    (good / "version.txt").write_text("24.11.1.0\n", encoding="utf-8")
+    monkeypatch.setenv("HALCONROOT", str(good))
+    bad = _build_tree(workdir / "bad")
+    (bad / "version.txt").write_text("17.12.1.0\n", encoding="utf-8")
+
+    rc = main(
+        ["--home", str(workdir / "home"), "index", "update", "--halcon-root", str(bad)]
+    )
+    captured = capsys.readouterr()
+    assert rc == 2, captured.err
+    assert "17.12.1.0" in captured.err
+    # 不得建出索引，否则「17.x 也能建索引」的误解就成立了。
+    assert not (workdir / "home" / "data" / "knowledge.db").exists()
+
+
+def test_index_update_fails_when_no_operators(
+    workdir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """24.11 但缺 operators 目录：建库必须非 0，不能写出空索引当成功。"""
+    halcon = _build_tree(workdir)
+    ops = halcon / "doc" / "html" / "reference" / "operators"
+    for item in ops.iterdir():
+        item.unlink()
+    ops.rmdir()
+    home = workdir / "home"
+    main(["--home", str(home), "init", "--halcon-root", str(halcon)])
+    capsys.readouterr()
+    rc = main(["--home", str(home), "index", "update"])
+    captured = capsys.readouterr()
+    assert rc == 1, captured.err
+    assert "没有任何算子" in captured.err
+    # 失败时不能留下「看起来可用」的空库，也不能留下临时库。
+    data_dir = home / "data"
+    assert not (data_dir / "knowledge.db").exists()
+    if data_dir.exists():
+        assert not list(data_dir.glob("knowledge.db.build*"))
+
+
+def test_verify_corrupt_db_is_structured_error(
+    workdir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    home = _init_and_index(workdir)
+    capsys.readouterr()
+    db = home / "data" / "knowledge.db"
+    db.write_bytes(b"not a sqlite database" * 100)
+
+    rc = main(["--home", str(home), "index", "verify"])
+    captured = capsys.readouterr()
+    assert rc == 1
+    assert "Traceback" not in captured.err
+    assert "索引不可用" in captured.err or "无法打开知识库" in captured.err
+
+
+def test_serve_context_degrades_on_corrupt_db(workdir: Path) -> None:
+    """坏库时 serve 的上下文必须降级为 unavailable，而不是抛 sqlite3 异常。"""
+    from halcon_mcp.config import AppConfig
+    from halcon_mcp.server import tools
+    from halcon_mcp.server.mcp_server import build_context
+
+    home = _init_and_index(workdir)
+    db = home / "data" / "knowledge.db"
+    db.write_bytes(b"garbage bytes" * 500)
+    ctx = build_context(AppConfig(home=home, halcon_root=None, db_path=db))
+    assert ctx.kb is None
+    assert ctx.unavailable_reason
+    payload = tools.search_knowledge(ctx, "threshold")
+    assert payload["ok"] is False
+    assert payload["error"]["code"] == "unavailable"

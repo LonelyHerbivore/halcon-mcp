@@ -99,3 +99,17 @@ def test_wrong_root_element_raises(workdir: Path) -> None:
 def test_missing_file_raises(workdir: Path) -> None:
     with pytest.raises(HDevelopParseError):
         read_hdevelop(workdir / "missing.hdev")
+
+
+def test_physical_line_numbers_map_to_xml_lines(workdir: Path) -> None:
+    """除展平行号外还要给出物理行号，否则无法按原文件核对。"""
+    path = _write(workdir)
+    parsed = read_hdevelop(path)
+    raw_lines = path.read_text(encoding="utf-8").splitlines()
+    # 展平第 1 行是第 6 个物理行（`<c>* Example...`），逐个按文本核对。
+    for line in parsed.lines:
+        assert line.physical_line is not None
+        assert line.text in raw_lines[line.physical_line - 1]
+    # 第二个 procedure 的元素也要映射到各自的物理行，不能整体后移。
+    helper = [line for line in parsed.lines if line.procedure == "helper"]
+    assert len({line.physical_line for line in helper}) == len(helper)

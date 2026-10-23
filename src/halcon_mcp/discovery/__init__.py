@@ -195,6 +195,10 @@ def discover(
     """按确定性顺序发现 HALCON 安装，不做全盘扫描。
 
     顺序：显式配置 → 环境变量候选 → 调用方给出的额外候选。
+
+    **显式根是硬边界**：调用方（CLI 参数或 config.toml）明确指定了安装根时，
+    它不可用就直接失败，绝不静默改用环境变量里的另一个安装——否则用户指向
+    17.x 却拿到 24.11 的索引，还会以为「17.x 也能用」。
     """
     searched: list[str] = []
     errors: list[str] = []
@@ -204,12 +208,13 @@ def discover(
     if explicit_root is not None:
         candidates.append(explicit_root)
         searched.append(f"explicit:{explicit_root}")
-    for env_value in _env_candidates(ROOT_ENV_VARS):
-        candidates.append(env_value)
-        searched.append(f"env:{env_value}")
-    for extra in extra_candidates or []:
-        candidates.append(extra)
-        searched.append(f"candidate:{extra}")
+    if not candidates:
+        for env_value in _env_candidates(ROOT_ENV_VARS):
+            candidates.append(env_value)
+            searched.append(f"env:{env_value}")
+        for extra in extra_candidates or []:
+            candidates.append(extra)
+            searched.append(f"candidate:{extra}")
     if not candidates:
         return DiscoveryResult(
             layout=None,

@@ -134,12 +134,18 @@ class KnowledgeError(Exception):
 
 
 def connect_readonly(db_path: Path) -> sqlite3.Connection:
-    """以只读 URI 打开知识库；不创建任何旁路文件。"""
+    """以只读 URI 打开知识库；不创建任何旁路文件。
+
+    文件不是 SQLite 库（损坏、被替换成随机字节）时也转换成 :class:`KnowledgeError`：
+    调用方的降级路径只认识这一种异常，放 ``sqlite3.DatabaseError`` 穿透会变成堆栈。
+    """
     if not db_path.is_file():
         raise KnowledgeError(f"知识库不存在: {db_path}")
     uri = db_path.resolve().as_uri() + "?mode=ro"
     try:
         conn = sqlite3.connect(uri, uri=True, timeout=5.0)
+        # connect() 是惰性的：坏文件要到第一次实际读页才会报错，先探一次。
+        conn.execute("PRAGMA schema_version").fetchone()
     except sqlite3.Error as exc:
         raise KnowledgeError(f"无法打开知识库 {db_path}: {exc}") from exc
     conn.row_factory = sqlite3.Row

@@ -194,4 +194,22 @@ Agent（用户手动配置）
 `HALCON_MCP_STRICT_SKIPS=1 pytest -q` → 325 passed；`bash scripts/check.sh` →
 ALL CHECKS PASSED；`python scripts/e2e_real_halcon.py` → REAL_HALCON_E2E: PASS。
 `scripts/e2e_real_halcon.py` 增加两项断言：签名参数必须都在参数表内、指南 `total`
-必须大于单页条数且 `has_more=true`。验收报告中的 3 项 P2、4 项 P3 未在本轮处理。
+必须大于单页条数且 `has_more=true`。
+
+### 9.2 验收整改第二轮（2026-10-23）：P2/P3 健壮性
+
+| 级别 | 缺陷 | 修复 |
+| --- | --- | --- |
+| P2 | 显式 `--halcon-root` 失败后被 `HALCONROOT` 静默顶替 | `discover()` 把显式根当作硬边界：给出显式根时不再追加环境变量/额外候选；CLI `index update` 因此返回 2 而不是悄悄建库 |
+| P2 | 0 算子索引仍返回 rc=0 | `build_index()` 在 `operators == 0` 时抛 `BuildError` 并删除临时库；CLI 返回 1 |
+| P2 | 坏库使 `index verify` / `serve` 打堆栈 | `connect_readonly()` 打开后先探测一次 `PRAGMA schema_version`，把 `sqlite3.DatabaseError` 转成 `KnowledgeError`；`counts()` 走统一 `_rows()`；`_verify_index` 捕获 `sqlite3.Error` 给结构化原因 |
+| P2 | `get_operator` 无输出上限（最长 320 KB） | `description` 截断到 4000 字符，附 `description_truncated`/`description_total_chars`/`truncated` 与 `help_path` 指引 |
+| P3 | `index update` 遇占用残留 `.build*` 临时库 | 替换失败与建库中途异常都先关闭连接再删除临时库，统一抛 `BuildError`，旧库保持原样 |
+| P3 | `search_examples` 同时给 query+operator 时忽略 query | 新增 `examples_matching()`：FTS 命中与算子过滤在同一 SQL 内叠加；结果带 `filters` |
+| P3 | HTML 指南忽略 `section_or_page` | `read_html_section(section=...)` 支持 1 起始序号或标题子串，返回 `section`/`section_count`/`section_titles`；找不到时 `read_failed` 并列出可用章节 |
+| P3 | 行号方案与 `acceptance.md` 字面不符 | 每行增加 `physical_line`（原始 XML 物理行号，`physical_line_scheme=xml_file_line`），并同步修订 `acceptance.md` 第 5 条 |
+
+验证：`HALCON_MCP_STRICT_SKIPS=1 pytest -q` → 344 passed；`bash scripts/check.sh` →
+ALL CHECKS PASSED；`python scripts/e2e_real_halcon.py` → REAL_HALCON_E2E: PASS
+（新增断言：最大算子响应 < 50 KB 且被标注截断、HTML 指南按章节读取、query+operator
+组合过滤生效）。**版权口径（验收 P2-5）仍为待决策项，本轮不改实现。**

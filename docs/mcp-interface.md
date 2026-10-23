@@ -69,15 +69,21 @@ module/version/help_path/image_params/control_params/see_also/predecessors/
 successors/alternatives` 及 `params[]`（`name/kind/type_name/description/
 default_value/suggested/value_range`）。未命中返回 `status="unavailable"`（`ok`
 仍为 `true`），不含任何签名——**不猜测**。
+`description` 最多返回 4000 字符（官方最长约 30 万字符）；被截断时附
+`description_truncated=true`、`description_total_chars` 与 `truncated=true`，
+完整正文按 `help_path` 打开本机帮助页。
 
-**search_examples**：`query` 与 `operator` 至少给一个；条目含 `example_id`、
-`title`、`summary`、`category`、`operators`、`source`（绝对路径）、
-`halcon_version`、`line_count`。
+**search_examples**：`query` 与 `operator` 至少给一个；**两者同时给出时都会被应用**
+（FTS 命中与算子过滤在同一查询里叠加，结果额外带 `filters`），不会静默忽略关键词。
+条目含 `example_id`、`title`、`summary`、`category`、`operators`、
+`source`（绝对路径）、`halcon_version`、`line_count`。
 
 **read_example**：只能传索引中的 `example_id`，绝不接受路径。行号方案为
 `procedure_body_flattened`（所有 procedure 的 body 行按文档顺序展平，从 1 起）。
 返回 `start_line`/`end_line`/`total_lines`/`remaining_lines`/`truncated`/
 `next_start_line`/`lines[]`；`max_lines` 上限 500。
+每行还带 `physical_line`（`physical_line_scheme=xml_file_line`），即该语句在原始
+`.hdev` XML 文件中的物理行号，可直接按行打开原文件核对。
 
 **get_guide_links**：条目含 `guide_id`（形如 `TopicId#序号`）、`topic`、`manual`、
 `format`（PDF/HTML）、`path`、`rel_path`、`page`、`summary`、`readable`。
@@ -85,13 +91,17 @@ default_value/suggested/value_range`）。未命中返回 `status="unavailable"`
 （先按 topic 精确匹配，仅当精确匹配为 0 时才退回 FTS 排序）。
 本地文件缺失时 `readable=false`，仍给出 `rel_path` 供人工核对。
 
-**read_guide_section**：PDF 需页码（缺省时用索引里的 `page`），HTML 读取页面正文；
+**read_guide_section**：PDF 的 `section_or_page` 是页码（缺省时用索引里的 `page`）；
+HTML 的 `section_or_page` 是**章节**——1 起始的序号或标题子串（如 `"Camera Parameters"`），
+不传则返回整页正文。HTML 结果额外带 `section`、`section_count`、`section_titles`；
+章节找不到时返回 `read_failed` 并列出可用章节。
 `max_chars` 上限 20000。图表/扫描页无法提取时返回 `extraction_note`，不编造内容。
 
 **halcon_usage_guide**：`topic` 取 `overview|workflow|version_policy|examples`。
 
 索引不可用时，除 `halcon_usage_guide` 外的工具统一返回
-`error.code="unavailable"` 并说明如何生成索引。
+`error.code="unavailable"` 并说明如何生成索引。索引文件损坏（不是 SQLite 库）
+也走这条降级路径：连接阶段就把 `sqlite3.DatabaseError` 转成可读原因，不打印堆栈。
 
 ## 工具返回原则
 - 完整长文本由分页/游标读取；不一次性倾倒所有官方文件。
