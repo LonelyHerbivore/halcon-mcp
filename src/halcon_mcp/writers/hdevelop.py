@@ -241,6 +241,16 @@ def render(
     """把若个 procedure 渲染成完整的 .hdev/.hdvp 文本（末尾带换行）。"""
     if not procedures:
         raise HDevelopWriteError("至少需要一个 procedure")
+    # 重名 procedure 必须在渲染阶段（也就是写盘之前）拒绝：否则会先落一个
+    # 结构错误的文件、再靠校验器报错，留下需要人工清理的垃圾。
+    seen: set[str] = set()
+    for procedure in procedures:
+        if procedure.name in seen:
+            raise HDevelopWriteError(
+                f"procedure 重名: {procedure.name}；同一个文件内 procedure 名必须唯一",
+                location=procedure.name,
+            )
+        seen.add(procedure.name)
     for version in (halcon_version, file_version):
         if not re.match(r"^\d+\.\d+(?:\.\d+)*$", version):
             raise HDevelopWriteError(f"版本号格式不合法: {version!r}")
@@ -290,6 +300,43 @@ def render_procedure(
     return render((spec,), halcon_version=halcon_version, file_version=file_version)
 
 
+def render_verification_driver(
+    library_filename: str,
+    *,
+    halcon_version: str = DEFAULT_HALCON_VERSION,
+) -> str:
+    """生成验证 ``.hdvp`` 用的 driver ``.hdev``：``import`` + 真实调用。
+
+    两条本机实测事实决定了这个形态：
+
+    1. HALCON 的外部过程调用名是**库文件的主文件名**（stem），不是文件内部的
+       ``<procedure name>``；所以 driver 里调用 ``<stem> ()``，同时要求
+       ``.hdvp`` 的 procedure 名与文件名一致（CLI 已强制）。
+    2. 只 ``import`` 不会解析库里的 body——库内有非法语句时 import 仍返回 0；
+       必须真的调用一次，HALCON 才会报错。因此 driver 不能只 import。
+
+    骨架 procedure 没有参数，driver 用无参调用；有参数时请自行补实参。
+    """
+    stem = Path(library_filename).name
+    if stem.lower().endswith(".hdvp"):
+        stem = stem[: -len(".hdvp")]
+    if not stem:
+        raise HDevelopWriteError(f"库文件名不合法: {library_filename!r}")
+    library = Path(library_filename).name
+    return render_program(
+        statements=(
+            f"import '{library}'",
+            f"{stem} ()",
+        ),
+        comments=(
+            f"验证 driver：import {library} 后真实调用 {stem} ()。",
+            "import 只登记文件、不解析 body，必须调用一次才能暴露库内语句错误。",
+            "本文件由 `halcon-mcp hdev new` 生成，仅用于验证，可随时删除。",
+        ),
+        halcon_version=halcon_version,
+    )
+
+
 def minimal_program(
     *,
     halcon_version: str = DEFAULT_HALCON_VERSION,
@@ -330,5 +377,6 @@ __all__ = [
     "render",
     "render_procedure",
     "render_program",
+    "render_verification_driver",
     "write_source",
 ]

@@ -42,9 +42,10 @@
 - 下一步是 **M8（Python HDevEngine 可行性探针）**：新增执行能力必须以**独立可选 Runtime MCP** 形态出现，与只读知识 MCP 进程/权限分离，契约另立 `docs/runtime-mcp-interface.md`。
 
 ## M7 生成规范（强制）
-- HALCON 24.11 的 `.hdev` / `.hdvp` 是 UTF-8 XML：语句进 `<l>`、注释进 `<c>`（**注释文本必须以 `*` 开头**），文本按 XML 规则转义。
+- HALCON 24.11 的 `.hdev` / `.hdvp` 是 UTF-8 XML：语句进 `<l>`、注释进 `<c>`（**非空注释文本必须以 `*` 开头**；空 / 纯空白 `<c>` 实测可加载，无需补星号），文本按 XML 规则转义。
 - **禁止**把纯文本 HDevelop 语句改名为 `.hdev`；也不得为这种写法提供旁路。生成一律走 `halcon_mcp.writers.hdevelop` 或 CLI。
-- 执行入口是名为 `main` 的 procedure；`.hdvp` 只能被 `import` / `-p` 引用，不能直接当脚本执行；`-p` 目录下文件名须与 procedure 名一致。
+- 执行入口是名为 `main` 的 procedure；`.hdvp` 只能被 `import` / `-p` 引用，**不能直接当脚本执行**，验证必须用 driver（import + 真实调用一次，只 import 不解析库内 body）。
+- 外部调用名取库文件**主文件名（stem）**，不是文件内 `<procedure name>`；二者应保持一致。
 - 结构检查（`halcon-mcp hdev check`）**不等于**验证：它不判定算子调用合法性，也不判定算法正确性。没有 `hrun.exe -b -P` 退出码 0 与变量输出，就不得在任何文档/报告/提交说明里写「已通过 / PASS」，只能写「未在 HALCON 运行过」；HALCON 不可用时标 SKIP/UNVERIFIED。
 - 旧七工具契约、只读边界与 stdio 纯净性不得因生成能力退化。
 - 保留的安全范围仅限：路径边界（官方源根内）、拒绝路径穿越/重解析点、只读官方源目录、查询大小/页数与超时上限、stdio stdout 纯协议、结构化错误与准确的状态披露。

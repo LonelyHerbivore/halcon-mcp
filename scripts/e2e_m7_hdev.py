@@ -38,8 +38,10 @@ from halcon_mcp.writers.hdevelop import (  # noqa: E402
     ProcedureSpec,
     minimal_program,
     render_procedure,
+    render_verification_driver,
     write_source,
 )
+from halcon_mcp.writers.validate import validate_file  # noqa: E402
 
 
 def _report(step: str, ok: bool, detail: str = "") -> bool:
@@ -179,6 +181,59 @@ def check_plain_text_fails(hrun: Path, work: Path) -> tuple[bool, str]:
     ), f"exit={proc.returncode}"
 
 
+def check_empty_comment(hrun: Path, work: Path) -> tuple[bool, str]:
+    """D1：空 / 纯空白 / 自闭合 `<c>` 经真实 HALCON 可加载，静态检查不得判错。"""
+    target = work / "empty_comment.hdev"
+    write_source(
+        target,
+        "<?xml version='1.0' encoding='utf-8'?>\n"
+        '<hdevelop file_version="1.2" halcon_version="24.11.1.0">\n'
+        '  <procedure name="main">\n'
+        "    <interface />\n"
+        "    <body>\n"
+        "      <c></c>\n"
+        "      <c>   </c>\n"
+        "      <c/>\n"
+        "      <l>A := 1</l>\n"
+        "    </body>\n"
+        '    <docu id="main"><parameters /></docu>\n'
+        "  </procedure>\n"
+        "</hdevelop>\n",
+    )
+    proc = run_hrun(hrun, ["-b", "-P", "--dump=A", str(target)])
+    static = validate_file(target, require_main=True)
+    ok = proc.returncode == 0 and static.ok
+    return _report(
+        "空/纯空白 <c> 真实可加载且静态检查放行",
+        ok,
+        f"hrun_exit={proc.returncode} static_ok={static.ok}",
+    ), f"exit={proc.returncode}"
+
+
+def check_library_requires_driver(hrun: Path, work: Path) -> tuple[bool, str]:
+    """D2：`.hdvp` 不能被直接运行；生成的 driver 必须能验证它。"""
+    lib_dir = work / "driver_lib"
+    lib_dir.mkdir(parents=True, exist_ok=True)
+    lib = lib_dir / "noop"
+    write_source(
+        lib.with_suffix(".hdvp"),
+        render_procedure(
+            ProcedureSpec(name="noop", body=(BodyItem("statement", "return ()"),))
+        ),
+    )
+    driver = lib_dir / "noop_verify.hdev"
+    write_source(driver, render_verification_driver("noop.hdvp"))
+
+    direct = run_hrun(hrun, ["-b", "-P", str(lib.with_suffix(".hdvp"))])
+    via_driver = run_hrun(hrun, ["-b", "-P", str(driver)])
+    ok = direct.returncode != 0 and via_driver.returncode == 0
+    return _report(
+        ".hdvp 直接运行为非 0，driver（import+调用）为 0",
+        ok,
+        f"direct_exit={direct.returncode} driver_exit={via_driver.returncode}",
+    ), f"direct={direct.returncode} driver={via_driver.returncode}"
+
+
 def check_deterministic(work: Path) -> tuple[bool, str]:
     first = render_procedure(
         ProcedureSpec(
@@ -229,6 +284,8 @@ def main(argv: list[str] | None = None) -> int:
             check_escaped_and_dump(hrun, work),
             check_procedure_library(hrun, work),
             check_plain_text_fails(hrun, work),
+            check_empty_comment(hrun, work),
+            check_library_requires_driver(hrun, work),
             check_deterministic(work),
         ):
             outcomes.append(step[0])

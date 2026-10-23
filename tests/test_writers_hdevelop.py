@@ -21,6 +21,7 @@ from halcon_mcp.writers.hdevelop import (
     render,
     render_procedure,
     render_program,
+    render_verification_driver,
     write_source,
 )
 from halcon_mcp.writers.validate import validate_file, validate_text
@@ -279,6 +280,85 @@ def test_validate_flags_comment_without_star() -> None:
     assert error.body_line == 1
     assert error.physical_line is not None
     assert "body_line=1" in error.describe()
+    # 措辞必须只约束**非空**注释：空注释 HALCON 接受（见下一条用例）。
+    assert "非空注释" in error.message
+
+
+@pytest.mark.parametrize("comment_xml", ["<c></c>", "<c>   </c>", "<c/>", "<c>\n  </c>"])
+def test_validate_accepts_empty_or_blank_comment(comment_xml: str) -> None:
+    """D1 回归：空 / 纯空白 / 自闭合 <c> 经 HALCON 24.11 实测可加载（exit 0）。
+
+    HDevelop 自己保存的官方示例里也存在这类节点；静态检查若判 error，
+    Agent 会去「修」一个本来能加载的文件——正是 M7 要消除的反模式。
+    """
+    text = (
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        '<hdevelop file_version="1.2" halcon_version="24.11.1.0">\n'
+        '  <procedure name="main"><interface /><body>\n'
+        f"    {comment_xml}\n"
+        "    <l>a := 1</l>\n"
+        '  </body><docu id="main"><parameters /></docu></procedure>\n'
+        "</hdevelop>\n"
+    )
+    result = validate_text(text, require_main=True)
+    assert result.ok is True, result.diagnostics
+    assert not any(item.code == "comment_without_star" for item in result.diagnostics)
+
+
+def test_validate_still_flags_non_empty_comment_without_star_after_blank_one() -> None:
+    """放行空注释不能顺带放过真正的无星号注释。"""
+    text = (
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        '<hdevelop file_version="1.2" halcon_version="24.11.1.0">\n'
+        '  <procedure name="main"><interface /><body>\n'
+        "    <c>   </c>\n"
+        "    <c>真的没有星号</c>\n"
+        "  </body><docu id=\"main\"><parameters /></docu></procedure>\n"
+        "</hdevelop>\n"
+    )
+    result = validate_text(text)
+    assert result.ok is False
+    errors = [item for item in result.errors if item.code == "comment_without_star"]
+    assert len(errors) == 1
+    assert errors[0].body_line == 2
+
+
+def test_duplicate_procedure_is_rejected_before_rendering() -> None:
+    """D3 回归：重名 procedure 必须在渲染阶段拒绝，调用方拿不到半成品文本。"""
+    spec = ProcedureSpec(name="dup", body=(BodyItem("statement", "return ()"),))
+    with pytest.raises(HDevelopWriteError) as exc:
+        render((spec, spec))
+    assert "重名" in str(exc.value)
+
+
+def test_duplicate_main_from_render_program_extra_is_rejected() -> None:
+    with pytest.raises(HDevelopWriteError):
+        render_program(
+            statements=("a := 1",),
+            extra_procedures=(ProcedureSpec(name="main"),),
+        )
+
+
+def test_verification_driver_imports_and_calls_library() -> None:
+    """D2 回归：.hdvp 的验证必须走 import + 真实调用，而不是直接运行库文件。"""
+    text = render_verification_driver("count_dark.hdvp")
+    result = validate_text(text, require_main=True)
+    assert result.ok is True, result.diagnostics
+    body = _root(text).find("procedure/body")
+    assert body is not None
+    statements = [child.text for child in body if child.tag == "l"]
+    assert statements == ["import 'count_dark.hdvp'", "count_dark ()"]
+    # 没有直接运行 .hdvp 之类不可执行的写法。
+    assert all(not text_line.endswith(".hdvp\"") for text_line in statements)
+
+
+def test_verification_driver_works_with_full_path_and_case() -> None:
+    text = render_verification_driver("C:/tmp/Count_Dark.HDVP")
+    body = _root(text).find("procedure/body")
+    assert body is not None
+    statements = [child.text for child in body if child.tag == "l"]
+    assert statements[0] == "import 'Count_Dark.HDVP'"
+    assert statements[1] == "Count_Dark ()"
 
 
 def test_validate_warns_on_multiline_statement() -> None:

@@ -79,11 +79,83 @@ def test_new_hdvp_requires_exactly_one_procedure(
     assert main(["hdev", "new", str(out), "--procedure", "a", "--procedure", "b"]) == 2
     capsys.readouterr()
 
-    assert main(["hdev", "new", str(out), "--procedure", "detect_blob"]) == 0
+    assert main(["hdev", "new", str(out), "--procedure", "lib"]) == 0
     payload = json.loads(
-        _run_json(workdir, ["hdev", "new", str(workdir / "lib2.hdvp"), "--procedure", "x"])
+        _run_json(workdir, ["hdev", "new", str(workdir / "lib2.hdvp"), "--procedure", "lib2"])
     )
     assert payload["kind"] == "hdvp"
+
+
+def test_new_hdvp_never_suggests_running_library_directly(
+    workdir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """D2 回归：`.hdvp` 不能被 hrun 直接运行，提示必须给出可行验证方式。"""
+    out = workdir / "count_bright.hdvp"
+    assert main(["hdev", "new", str(out), "--procedure", "count_bright"]) == 0
+    err = capsys.readouterr().err
+    assert "不能被 hrun 直接运行" in err
+    # 不得把 `hrun.exe -b -P "<lib>.hdvp"` 当成验证命令输出。
+    assert 'hrun.exe -b -P "count_bright.hdvp"' not in err
+    assert "import" in err
+
+
+def test_new_hdvp_with_verify_driver_emits_runnable_driver(
+    workdir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = workdir / "count_bright.hdvp"
+    driver = workdir / "count_bright_verify.hdev"
+    assert (
+        main(
+            [
+                "hdev",
+                "new",
+                str(out),
+                "--procedure",
+                "count_bright",
+                "--verify-driver",
+                "--json",
+            ]
+        )
+        == 0
+    )
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["driver_path"] == str(driver)
+    assert payload["verification_command"] == f'hrun.exe -b -P "{driver}"'
+    assert "库文件" in payload["verification_note"]
+
+    assert driver.is_file()
+    parsed = read_hdevelop(driver)
+    texts = [line.text for line in parsed.lines if not line.is_comment]
+    assert texts == ["import 'count_bright.hdvp'", "count_bright ()"]
+    assert validate_file(driver, require_main=True).ok is True
+
+
+def test_check_hdvp_suggests_driver_not_direct_run(
+    workdir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    lib = workdir / "foo.hdvp"
+    assert main(["hdev", "new", str(lib), "--procedure", "foo"]) == 0
+    capsys.readouterr()
+    assert main(["hdev", "check", str(lib)]) == 0
+    err = capsys.readouterr().err
+    assert "不能被直接运行" in err
+    assert 'hrun.exe -b -P "foo.hdvp"' not in err
+    assert "foo_verify.hdev" in err
+
+
+def test_new_rejects_duplicate_procedure_without_writing_file(
+    workdir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """D3 回归：重名 procedure 必须在写盘前拒绝，不留半成品文件。"""
+    out = workdir / "dup.hdev"
+    assert main(["hdev", "new", str(out), "--procedure", "helper", "--procedure", "helper"]) == 1
+    assert "重名" in capsys.readouterr().err
+    assert not out.exists(), "生成失败时不得留下文件"
+
+    other = workdir / "dup_main.hdev"
+    assert main(["hdev", "new", str(other), "--procedure", "main"]) == 1
+    assert "重名" in capsys.readouterr().err
+    assert not other.exists()
 
 
 def _run_json(workdir: Path, argv: list[str]) -> str:

@@ -53,7 +53,11 @@ HALCON 24.11 的 `.hdev` / `.hdvp` 是 **UTF-8 XML**，把纯文本代码改名�
 python -m halcon_mcp.cli.main hdev new coins.hdev
 
 # 生成 procedure 库骨架（.hdvp 只能被 import，不能直接当脚本执行）
-python -m halcon_mcp.cli.main hdev new lib.hdvp --procedure detect_blob
+# 文件名须与 procedure 名一致：HALCON 的外部调用名取文件主名（stem）
+python -m halcon_mcp.cli.main hdev new lib.hdvp --procedure lib
+
+# 同时生成验证 driver（lib_verify.hdev：import lib.hdvp 后真实调用 lib ()）
+python -m halcon_mcp.cli.main hdev new lib.hdvp --procedure lib --verify-driver
 
 # 在脚本里再带一个 procedure 骨架
 python -m halcon_mcp.cli.main hdev new coins.hdev --procedure helper
@@ -67,6 +71,10 @@ python -m halcon_mcp.cli.main hdev check coins.hdev --require-main
 ```bash
 hrun.exe -b -P "coins.hdev"                  # 退出码 0 = 严格加载通过
 hrun.exe -b -P --dump=CoinCount "coins.hdev" # 需要变量值
+
+# .hdvp 不能被直接运行（exit 127）；用 driver 验证：
+hrun.exe -b -P "lib_verify.hdev"             # import 只登记文件、不解析 body，
+                                             # 必须真实调用一次才能暴露库内错误
 ```
 
 `hdev check` 只证明 XML 与节点结构没问题，**不证明**算子调用合法，更不证明算法

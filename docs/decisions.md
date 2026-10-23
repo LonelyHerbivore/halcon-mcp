@@ -80,5 +80,9 @@
 - 生成的最小脚本退出码 0；中文注释与 `&lt;`/`&amp;`/`&gt;` 转义后可加载并可 `--dump` 取值；
 - 生成的 `.hdvp` 被 `import` 后调用成功；
 - 纯文本改名 `.hdev` 退出码 127 且报 `not a valid XML file`；
-- `<c>` 文本不带 `*` 会导致 `invalid program line`；`<l>` 内换行会被视为单行语句；
-- 执行入口是 `main`；`.hdvp` 不能直接当脚本运行；`-p` 目录下文件名须与 procedure 名一致。
+- **非空** `<c>` 文本不带 `*` 会导致 `invalid program line`；**空 / 纯空白 / 自闭合 `<c>`
+  可加载**（HDevelop 自己保存的官方示例里就有这类节点）；`<l>` 内单语句折行会被当作
+  空白，两条语句写进同一 `<l>` 才会报错；
+- 执行入口是 `main`；`.hdvp` 不能直接当脚本运行（`hrun -b -P lib.hdvp` 必失败）；
+- 外部调用名取库文件**主文件名（stem）**，不是文件内 `<procedure name>`；只 `import`
+  不解析库内 body，必须真实调用一次才能暴露库内语句错误。

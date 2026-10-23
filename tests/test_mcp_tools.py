@@ -348,6 +348,13 @@ def test_usage_guide_generating_has_template_and_verification_command(
     # 纯文本改名成 .hdev 必须在指南里被明确否定。
     assert "纯文本" in content
     assert "halcon-mcp hdev new" in content
+    # D2：.hdvp 不能被直接运行，指南必须给出 driver 验证方式而不是错误命令。
+    assert "不能直接当脚本执行" in content
+    assert "--verify-driver" in content
+    assert 'hrun.exe -b -P "lib_verify.hdev"' in content
+    # D1：注释规则的措辞只约束非空注释。
+    assert "非空注释的文本必须以 * 开头" in content
+    assert "空/纯空白 <c> 实测可加载" in content
 
 
 def test_usage_guide_examples_warns_flattened_code_is_not_raw_xml(

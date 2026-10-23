@@ -113,6 +113,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--procedure", action="append", default=None, help="额外写入一个 procedure 骨架"
     )
     new_parser.add_argument("--overwrite", action="store_true", help="允许覆盖已有文件")
+    new_parser.add_argument(
+        "--verify-driver",
+        action="store_true",
+        help="额外生成验证 .hdvp 用的 driver .hdev（import + 真实调用；.hdvp 不能被直接运行）",
+    )
     new_parser.add_argument("--json", action="store_true", help="以 JSON 输出到 stdout")
 
     check_parser = hdev_sub.add_parser(
@@ -609,20 +614,38 @@ def _procedure_skeleton(name: str) -> ProcedureSpec:
     )
 
 
+def _verification_hint(path: Path, *, is_library: bool) -> str:
+    """给出**实际可执行**的验证命令。
+
+    `.hdvp` 不能被 `hrun` 直接运行（实测 exit 127），所以绝不能把
+    `hrun.exe -b -P "lib.hdvp"` 当成验证命令；库文件要靠 import + 真实调用验证。
+    """
+    if not is_library:
+        return f'hrun.exe -b -P "{path}"'
+    driver = path.with_name(f"{path.stem}_verify.hdev")
+    return f'hrun.exe -b -P "{driver}"'
+
+
 def cmd_hdev(args: argparse.Namespace) -> int:
     from halcon_mcp.writers.hdevelop import (
         HDevelopWriteError,
         minimal_program,
         render_procedure,
+        render_verification_driver,
         write_source,
     )
     from halcon_mcp.writers.validate import validate_file, validate_text
 
     if args.hdev_action == "check":
         result = validate_file(args.path, require_main=args.require_main)
-        payload = {"ok": result.ok, "path": str(args.path), **result.as_dict()}
+        is_library = args.path.suffix.lower() == ".hdvp"
+        report: dict[str, object] = {
+            "ok": result.ok,
+            "path": str(args.path),
+            **result.as_dict(),
+        }
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print(json.dumps(report, ensure_ascii=False, indent=2))
         else:
             for item in result.errors:
                 _err(f"[{item.code}] {item.message}  ({item.describe()})")
@@ -633,17 +656,29 @@ def cmd_hdev(args: argparse.Namespace) -> int:
                 f"has_main={result.has_main}"
             )
             if result.ok:
-                _info(
-                    "结构检查通过。注意：这不等于 HALCON 能执行——"
-                    "请在装有 HALCON 24.11 的机器上运行 "
-                    f'`hrun.exe -b -P "{args.path}"` 并核对退出码为 0。'
-                )
+                hint = _verification_hint(args.path, is_library=is_library)
+                if is_library:
+                    driver = args.path.with_name(f"{args.path.stem}_verify.hdev")
+                    _info(
+                        "结构检查通过。注意：这不等于 HALCON 能执行——"
+                        "`.hdvp` 是库文件，**不能被直接运行**；请先建立 import 它的 "
+                        f"driver（如 `{driver.name}`：用 `hdev new \"{args.path}\" "
+                        f"--procedure {args.path.stem} --verify-driver --overwrite` 生成），"
+                        f"再运行那个 driver，例如：\n  {hint}\n并核对退出码为 0。"
+                    )
+                else:
+                    _info(
+                        "结构检查通过。注意：这不等于 HALCON 能执行——"
+                        "请在装有 HALCON 24.11 的机器上运行 "
+                        f"`{hint}` 并核对退出码为 0。"
+                    )
         return 0 if result.ok else 1
 
     output: Path = args.output
     config = _resolve_config(args)
     version = args.halcon_version or _installed_halcon_version(config) or "24.11.1.0"
     is_library = output.suffix.lower() == ".hdvp"
+    driver_path = output.with_name(f"{output.stem}_verify.hdev")
     try:
         if is_library:
             names = list(args.procedure or [])
@@ -651,36 +686,79 @@ def cmd_hdev(args: argparse.Namespace) -> int:
                 _err("生成 .hdvp 时必须用 --procedure 指定且仅指定一个 procedure 名")
                 return 2
             text = render_procedure(_procedure_skeleton(names[0]), halcon_version=version)
+            if names[0] != output.stem:
+                # 实测：外部调用名是库文件主文件名（stem），不是文件内的
+                # <procedure name>。二者不一致时按内部名调用会 unresolved，
+                # 按 stem 调用才能通过——提示而不拒绝，保持既有 CLI 行为。
+                _info(
+                    f"提示：HALCON 的外部调用名取文件主名 `{output.stem}`，"
+                    f"不是 <procedure name=\"{names[0]}\">；"
+                    f"建议改为 --procedure {output.stem} 使二者一致。"
+                )
         else:
             extra = tuple(_procedure_skeleton(name) for name in (args.procedure or []))
             text = minimal_program(halcon_version=version, extra_procedures=extra)
+        # 先渲染（含重名检查）再写盘：渲染失败不会留下半成品文件。
         write_source(output, text, overwrite=args.overwrite)
+        if is_library and args.verify_driver:
+            write_source(
+                driver_path,
+                render_verification_driver(output.name, halcon_version=version),
+                overwrite=args.overwrite,
+            )
     except HDevelopWriteError as exc:
         location = f" [{exc.location}]" if getattr(exc, "location", None) else ""
         _err(f"生成失败: {exc}{location}")
         return 1
 
-    check = validate_text(
-        text, require_main=not is_library, source=str(output)
-    )
-    payload = {
+    check = validate_text(text, require_main=not is_library, source=str(output))
+    payload: dict[str, object] = {
         "ok": check.ok,
         "path": str(output),
         "halcon_version": version,
         "kind": "hdvp" if is_library else "hdev",
         "bytes": len(text.encode("utf-8")),
         "procedures": list(check.procedures),
-        "verification_command": f'hrun.exe -b -P "{output}"',
     }
+    if is_library:
+        payload["driver_path"] = str(driver_path) if args.verify_driver else None
+        payload["verification_command"] = (
+            f'hrun.exe -b -P "{driver_path}"' if args.verify_driver else None
+        )
+        payload["verification_note"] = (
+            ".hdvp 是库文件，不能被 hrun 直接运行；必须通过 import + 真实调用验证。"
+        )
+    else:
+        payload["verification_command"] = f'hrun.exe -b -P "{output}"'
     if args.json:
         print(json.dumps(payload, ensure_ascii=False, indent=2))
     else:
         _info(f"已生成: {output}（HALCON {version}，{payload['bytes']} 字节）")
-        _info(
-            "下一步：先用 HALCON 严格加载确认退出码 0，再扩展算法：\n"
-            f"  {payload['verification_command']}\n"
-            "未真实运行过就不要声称脚本已通过验证。"
-        )
+        if is_library:
+            if args.verify_driver:
+                _info(
+                    "这是 .hdvp 库文件，不能被 hrun 直接运行；已同时生成验证 driver：\n"
+                    f"  {driver_path}\n"
+                    "先运行它确认退出码 0（import 只登记文件、不解析库内语句，"
+                    "必须真实调用一次）：\n"
+                    f'  hrun.exe -b -P "{driver_path}"\n'
+                    "未真实运行过就不要声称脚本已通过验证。"
+                )
+            else:
+                _info(
+                    "这是 .hdvp 库文件，**不能被 hrun 直接运行**（会报 "
+                    f"`file '{output.name}'`，exit 127）。验证方式：\n"
+                    f"  1) 重新生成时加 --verify-driver，自动产出 {driver_path.name}；\n"
+                    f"  2) 或在 .hdev 的 main 里 `import '{output.name}'` 后调用 "
+                    f"`{output.stem} ()`，再运行那个 .hdev。\n"
+                    "未真实运行过就不要声称脚本已通过验证。"
+                )
+        else:
+            _info(
+                "下一步：先用 HALCON 严格加载确认退出码 0，再扩展算法：\n"
+                f"  {payload['verification_command']}\n"
+                "未真实运行过就不要声称脚本已通过验证。"
+            )
     return 0 if check.ok else 1
 
 

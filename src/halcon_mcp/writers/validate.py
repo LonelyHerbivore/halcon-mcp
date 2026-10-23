@@ -260,12 +260,17 @@ def validate_text(
                 physical_line = None  # 标签顺序对不上时宁可不给行号
             content = child.text or ""
             if child.tag == "c":
-                if not content.lstrip().startswith("*"):
+                # 实测（HALCON 24.11.1.0，hrun -b -P）：空 / 纯空白 / 自闭合的
+                # <c> 都能加载（exit 0），HDevelop 自己保存的官方示例里也存在
+                # 这类节点；只有**非空且不以 `*` 开头**的注释才会报
+                # invalid program line。因此空注释放行，不能判错。
+                if content.strip() and not content.lstrip().startswith("*"):
                     diagnostics.append(
                         Diagnostic(
                             "comment_without_star",
-                            f"{source}: 注释 <c> 的文本必须以 '*' 开头，"
-                            f"否则 HALCON 报 invalid program line（内容: {content[:40]!r}）",
+                            f"{source}: 非空注释 <c> 的文本必须以 '*' 开头，"
+                            f"否则 HALCON 报 invalid program line（内容: {content[:40]!r}）；"
+                            "空注释可以不带 '*'",
                             procedure=name,
                             body_line=current,
                             physical_line=physical_line,
