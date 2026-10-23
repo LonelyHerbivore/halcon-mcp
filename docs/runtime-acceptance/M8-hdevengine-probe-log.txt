@@ -1,0 +1,20 @@
+[info] python   = 3.12.10 (D:\Halcon MCP\.venv-runtime\Scripts\python.exe)
+[info] workdir  = D:\Halcon MCP\tmp\m8
+[info] program  = D:\Halcon MCP\halcon test\detect_coins.hdev
+[info] image    = D:\Halcon MCP\halcon test\test img.png
+[info] 探针资产  = {'procedure': WindowsPath('D:/Halcon MCP/tmp/m8/assets/m8_coin_stats.hdvp'), 'driver': WindowsPath('D:/Halcon MCP/tmp/m8/assets/m8_driver.hdev')}
+[PASS] T8-0 绑定可用性 — 官方绑定已加载并与本机 HALCON 版本匹配
+[PASS] T8-1 Procedure 调用 — Image 输入 + 控制输入 -> Region/HTuple 输出，逐项与重算核对
+[PASS] T8-2 Program 调用 — 直接执行 detect_coins.hdev 后按名称读到 CoinCount=16 / Area 16 项 / SelectedRegions 16 个 region
+[PASS] T8-2b dev_* 行为 — 未注册 HDevOperatorBase 时 dev_* 会失败；注册替代实现后可完整执行
+[PASS] T8-3 失败归因 — 8 类失败各自抛出可区分异常并归因正确
+[PASS] T8-3b 安装/版本类失败 — 缺包、缺 DLL、版本不匹配各自给出可归因错误
+[UNVERIFIED] T8-3c 授权状态 — 本机无 license_*.dat 且 get_system('license') 为空，但算子调用全程成功；无授权失败样本，故『授权异常归因』未经验证
+[PASS] T8-4 Worker 隔离 — 同进程共享可变配置；跨进程配置复位且运行上下文不共享
+[PASS] G8 主路线判定 — Python 能真实取到控制变量与 Iconic Object，HDevEngine 可作为主路线
+
+=== 汇总 ===
+PASS: 8
+UNVERIFIED: 1
+exit=0
+[info] JSON 证据 -> D:\Halcon MCP\tmp\m8\m8-probe.json

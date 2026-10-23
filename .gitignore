@@ -11,6 +11,9 @@ wheels/
 
 # ---- 虚拟环境 / 依赖缓存（必须留在项目目录内，且不入库）----
 .venv/
+# M8：独立 Runtime 虚拟环境，装官方 mvtec-halcon 绑定；与知识 MCP 的 .venv 分开，
+# 避免把执行依赖带进只读产品。里面是第三方轮子与 DLL，绝不入库。
+.venv-runtime/
 .cache/
 pip-cache/
 uv-cache/
