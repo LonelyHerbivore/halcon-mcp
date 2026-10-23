@@ -2,6 +2,46 @@
 
 本项目更新记录使用中文。版本遵循语义化版本号；以下测试状态均以仓库内验收报告为依据。
 
+## [Unreleased] — M9：真实脚本执行和结果采集（2026-10-24）
+
+### 新增
+- `halcon_mcp.runtime.contract`：请求/结果模型、状态与退出码、失败归因（含 N2 的
+  `cwd_dependent_path`）、Tuple 摘要/分页/截断、常量改写（只在内存副本改字面量）、
+  输入文件 SHA-256、HALCON 错误行 → body 节点/物理行映射。
+- `halcon_mcp.runtime.controller`：Worker 子进程管理——超时（124）/取消（130）
+  用 `taskkill /F /T` 结束整棵进程树、被杀后自动重启（`restarts` 计数）、
+  串行执行（HDevEngine 是进程级 singleton）、运行记录落盘、`close()` 无残留。
+- `halcon_mcp.runtime.worker`：子进程入口（HDevEngine 真实执行）。`dev_*` 全量覆盖
+  17 个方法，并按 M8 N1 的要求**真正** `close_window`（对照臂实测：只记录不真关
+  50×(800×800) 增长 252 MB，真关仅 40 KB）。
+- `halcon_mcp.runtime.tools` + `halcon_mcp.server.runtime_mcp_server`：三个工具
+  `validate_hdevelop` / `run_hdevelop` / `get_run_variables`，独立 server
+  `halcon-runtime`；执行未启用时统一返回 `error.code=runtime_disabled`。
+- CLI `halcon-mcp runtime serve|validate|run|variables`；`--allow-root` 授权工作目录，
+  `--runtime-python` 显式指定装了绑定的解释器（不可用时报错，不静默回退）。
+- `docs/runtime-mcp-interface.md`：M9 的完整接口契约（状态、退出码、失败归因、
+  错误位置语义、超时/取消/清理语义）。
+- 探针与验证：`scripts/e2e_m9_runtime.py`（T9-1..T9-4）、
+  `scripts/probe_m9_n1_window.py`（N1 三臂对照）。
+
+### 本机验证
+- HALCON 24.11.1.0：`scripts/e2e_m9_runtime.py` → **PASS 20 / FAIL 0 / SKIP 0**。
+  含 DynOffset=12 → 5 枚、DynOffset=5 → 16 枚（面积 1592–1740，中心坐标齐全）、
+  语法/格式/缺图片/缺变量/空 Tuple 五类可区分、超时与取消杀树后重启成功、
+  源文件 SHA-256 未变、Runtime MCP 三工具与 stdout 纯协议。
+- 全量 `bash scripts/check.sh`：ALL CHECKS PASSED（pytest 479 passed / 4 skipped，
+  ruff、mypy 干净，七工具与 stdio 契约无退化）。
+- 带绑定环境（`PYTHONPATH=.venv-runtime/Lib/site-packages`）：501 passed。
+
+### 边界
+- 旧知识 MCP 契约不变：仍七工具、只读、不执行 `.hdev`；执行必须显式启动
+  `runtime serve`。
+- 未验证：多 Worker 并发执行、非 24.11 的 HALCON 版本、非 Windows 平台、
+  授权失败样本（沿用 M8 的 UNVERIFIED）。
+- `tests/test_index_publish.py::test_cleanup_keeps_live_temp_but_reports_dead_ones`
+  存在**既有**偶发失败（与本阶段改动无关：文件刚写入时的 mtime 精度与
+  `min_age_seconds=0` 判定竞态），见 M9 开发报告 §7。
+
 ## [Unreleased] — M7：合法 .hdev 模板与生成规范（2026-10-24）
 
 ### 新增

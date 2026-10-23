@@ -16,6 +16,7 @@ import sqlite3
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 from halcon_mcp import __version__
 from halcon_mcp.config import AppConfig, load_config, render_config
@@ -25,7 +26,7 @@ from halcon_mcp.knowledge.publish import index_status, resolve_db_path
 from halcon_mcp.knowledge.schema import KnowledgeError, connect_readonly
 from halcon_mcp.writers.hdevelop import ProcedureSpec
 
-COMMANDS = ("init", "doctor", "serve", "index", "setup", "hdev")
+COMMANDS = ("init", "doctor", "serve", "index", "setup", "hdev", "runtime")
 
 
 def _err(message: str) -> None:
@@ -130,6 +131,91 @@ def build_parser() -> argparse.ArgumentParser:
         help="要求存在 main procedure（用于可执行脚本，而不是 .hdvp 库）",
     )
     check_parser.add_argument("--json", action="store_true", help="以 JSON 输出到 stdout")
+
+    runtime_parser = sub.add_parser(
+        "runtime",
+        help="可选执行服务：真实运行 HDevelop 脚本（需显式启用，与只读知识 MCP 分离）",
+    )
+    runtime_sub = runtime_parser.add_subparsers(dest="runtime_action", required=True)
+
+    runtime_serve = runtime_sub.add_parser(
+        "serve", help="以 stdio 启动 Runtime MCP（validate/run/get_run_variables）"
+    )
+    runtime_serve.add_argument(
+        "--allow-root",
+        action="append",
+        type=Path,
+        default=None,
+        help="授权工作目录（可重复）；脚本必须位于其中之一",
+    )
+    runtime_serve.add_argument(
+        "--runtime-python",
+        type=Path,
+        default=None,
+        help="装了 mvtec-halcon 的解释器（默认自动发现 .venv-runtime）",
+    )
+    runtime_serve.add_argument(
+        "--runs-dir", type=Path, default=None, help="运行记录目录（默认 <home>/users/runtime/runs）"
+    )
+
+    runtime_validate = runtime_sub.add_parser(
+        "validate", help="只加载 .hdev/.hdvp，由 HALCON 判定格式与语法（不执行）"
+    )
+    runtime_validate.add_argument("path", type=Path, help="待加载的 .hdev/.hdvp（绝对路径最稳）")
+    runtime_validate.add_argument("--procedure", default=None, help=".hdvp 的 procedure 名（默认文件 stem）")
+    runtime_validate.add_argument("--timeout", type=float, default=None, help="超时秒数")
+    runtime_validate.add_argument("--runtime-python", type=Path, default=None)
+    runtime_validate.add_argument("--runs-dir", type=Path, default=None)
+    runtime_validate.add_argument("--json", action="store_true", help="以 JSON 输出到 stdout")
+
+    runtime_run = runtime_sub.add_parser("run", help="真实执行 HDevelop 脚本并采集变量")
+    runtime_run.add_argument("path", type=Path, help=".hdev/.hdvp（绝对路径最稳）")
+    runtime_run.add_argument(
+        "--procedure", default=None, help="执行的 procedure 名；省略时执行 main 程序"
+    )
+    runtime_run.add_argument(
+        "--param",
+        action="append",
+        default=None,
+        metavar="NAME=VALUE",
+        help="Procedure 输入控制参数（可重复；value 按 int/float/bool/str 解析）",
+    )
+    runtime_run.add_argument(
+        "--constant",
+        action="append",
+        default=None,
+        metavar="NAME=VALUE",
+        help="隔离副本中改写的常量（可重复；原文件保持不变）",
+    )
+    runtime_run.add_argument(
+        "--output",
+        action="append",
+        default=None,
+        metavar="NAME",
+        help="要采集的控制变量名（可重复；省略时采集脚本声明的全部控制变量）",
+    )
+    runtime_run.add_argument("--limit", type=int, default=16, help="每个变量的采样条数（默认 16）")
+    runtime_run.add_argument("--offset", type=int, default=0, help="采样起始位置")
+    runtime_run.add_argument(
+        "--mode", choices=("summary", "items"), default="summary", help="summary=摘要，items=按页取真实值"
+    )
+    runtime_run.add_argument("--timeout", type=float, default=None, help="超时秒数（超时强制结束进程树）")
+    runtime_run.add_argument("--runtime-python", type=Path, default=None)
+    runtime_run.add_argument("--runs-dir", type=Path, default=None)
+    runtime_run.add_argument("--json", action="store_true", help="以 JSON 输出到 stdout")
+
+    runtime_vars = runtime_sub.add_parser(
+        "variables", help="读取已采集的运行变量（不重新执行 HALCON）"
+    )
+    runtime_vars.add_argument("run_id", help="run_hdevelop 返回的 run_id")
+    runtime_vars.add_argument(
+        "--name", action="append", default=None, metavar="NAME", help="变量名（可重复）"
+    )
+    runtime_vars.add_argument("--limit", type=int, default=16)
+    runtime_vars.add_argument("--offset", type=int, default=0)
+    runtime_vars.add_argument("--mode", choices=("summary", "items"), default="items")
+    runtime_vars.add_argument("--runs-dir", type=Path, default=None)
+    runtime_vars.add_argument("--json", action="store_true", help="以 JSON 输出到 stdout")
     return parser
 
 
@@ -762,6 +848,154 @@ def cmd_hdev(args: argparse.Namespace) -> int:
     return 0 if check.ok else 1
 
 
+def _parse_assignments(items: list[str] | None, flag: str) -> dict[str, Any]:
+    """解析 ``NAME=VALUE``：整数/浮点/true|false 按字面量，其余当字符串。"""
+    result: dict[str, Any] = {}
+    for item in items or []:
+        if "=" not in item:
+            raise ValueError(f"{flag} 需要 NAME=VALUE 形式: {item!r}")
+        name, _, raw = item.partition("=")
+        name = name.strip()
+        if not name:
+            raise ValueError(f"{flag} 缺少名称: {item!r}")
+        result[name] = _parse_scalar(raw)
+    return result
+
+
+def _parse_scalar(raw: str) -> Any:
+    text = raw.strip()
+    lowered = text.lower()
+    if lowered in ("true", "false"):
+        return lowered == "true"
+    try:
+        return int(text)
+    except ValueError:
+        pass
+    try:
+        return float(text)
+    except ValueError:
+        return text
+
+
+def cmd_runtime(args: argparse.Namespace) -> int:
+    """执行服务 CLI：``runtime validate|run|variables|serve``。
+
+    与 ``serve`` 一样，stdout 在 ``--json`` 下只输出结果 JSON；``runtime serve``
+    的 stdout 只承载 MCP 协议消息，诊断走 stderr。
+    """
+    from halcon_mcp.runtime import tools as runtime_tools
+    from halcon_mcp.runtime.controller import (
+        RuntimeController,
+        RuntimeUnavailable,
+        RuntimeWorkerConfig,
+    )
+
+    config = _resolve_config(args)
+    if args.runtime_action == "serve":
+        from halcon_mcp.server.runtime_mcp_server import serve
+
+        roots = tuple(path.resolve() for path in (args.allow_root or ()))
+        worker_config = RuntimeWorkerConfig(
+            python=args.runtime_python,
+            runs_dir=args.runs_dir,
+            home=config.home,
+            allowed_roots=roots,
+        )
+        return serve(worker_config, allow_roots=roots)
+
+    worker_config = RuntimeWorkerConfig(
+        python=getattr(args, "runtime_python", None),
+        runs_dir=getattr(args, "runs_dir", None),
+        home=config.home,
+    )
+    runs_dir = worker_config.resolved_runs_dir()
+
+    if args.runtime_action == "variables":
+        ctx = runtime_tools.RuntimeToolContext(controller=None, runs_dir=runs_dir)
+        # variables 只读本地运行记录，不需要执行能力：直接读文件而不启动 Worker。
+        from halcon_mcp.runtime.controller import load_run, select_variables
+
+        try:
+            record = load_run(worker_config, args.run_id)
+        except Exception as exc:
+            _err(str(exc))
+            return 1
+        payload = select_variables(
+            record,
+            list(args.name or []) or None,
+            limit=max(1, int(args.limit)),
+            offset=max(0, int(args.offset)),
+            mode=args.mode,
+        )
+        if args.json:
+            print(json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False))
+        else:
+            _info(f"run_id: {payload.get('run_id')}  状态: {payload.get('status')}")
+            for name, entry in payload["variables"].items():
+                _info(f"{name}: length={entry.get('length')} items={entry.get('items')}")
+            if payload.get("failure"):
+                _err(f"该 run 失败: {payload['failure'].get('kind')} {payload['failure'].get('message')}")
+        return 0
+
+    try:
+        controller = RuntimeController(worker_config)
+    except RuntimeUnavailable as exc:
+        _err(str(exc))
+        return 2
+
+    ctx = runtime_tools.RuntimeToolContext(controller=controller, runs_dir=runs_dir)
+    try:
+        if args.runtime_action == "validate":
+            payload = runtime_tools.validate_hdevelop(
+                ctx,
+                str(args.path),
+                procedure=args.procedure,
+                timeout_seconds=args.timeout,
+            )
+        else:
+            try:
+                parameters = _parse_assignments(args.param, "--param")
+                constants = _parse_assignments(args.constant, "--constant")
+            except ValueError as exc:
+                _err(str(exc))
+                return 2
+            payload = runtime_tools.run_hdevelop(
+                ctx,
+                str(args.path),
+                procedure=args.procedure,
+                parameters=parameters,
+                constants=constants,
+                outputs=args.output,
+                limit=args.limit,
+                offset=args.offset,
+                mode=args.mode,
+                timeout_seconds=args.timeout,
+            )
+    finally:
+        controller.close()
+
+    if args.json:
+        print(json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False))
+    else:
+        _info(f"run_id: {payload.get('run_id')}  状态: {payload.get('status')} "
+              f"exit={payload.get('exit_status')} 耗时={payload.get('duration_ms')}ms")
+        _info(f"HALCON {payload.get('halcon_version')}  脚本 sha256={payload.get('script_sha256')}")
+        if payload.get("failure"):
+            failure = payload["failure"]
+            _err(f"失败: [{failure.get('kind')}] {failure.get('message')}")
+            if failure.get("physical_line"):
+                _err(
+                    f"位置: procedure={failure.get('procedure')} "
+                    f"body_line={failure.get('body_line')} "
+                    f"physical_line={failure.get('physical_line')}"
+                )
+        for name, entry in (payload.get("variables") or {}).items():
+            _info(f"{name}: length={entry.get('length')} items={entry.get('items')}")
+        for note in payload.get("notes") or []:
+            _info(f"注意: {note}")
+    return 0 if payload.get("ok") else 1
+
+
 def cmd_serve(args: argparse.Namespace) -> int:
     from halcon_mcp.server.mcp_server import serve
 
@@ -778,6 +1012,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "setup": cmd_setup,
         "serve": cmd_serve,
         "hdev": cmd_hdev,
+        "runtime": cmd_runtime,
     }
     handler = handlers.get(args.command)
     if handler is None:  # pragma: no cover - argparse 已限制

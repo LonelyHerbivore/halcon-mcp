@@ -28,7 +28,9 @@ a = Analysis(
     hooksconfig={},
     runtime_hooks=[],
     # 开发/测试专用模块不进发行包。
-    excludes=["pytest", "ruff", "mypy", "tests"],
+    # `halcon`（mvtec-halcon）**绝不能**冻结进发行包：它属于 MVTec 商业组件，
+    # 且执行能力是用户本机的可选 Runtime，M9 只提供代码与契约，不夹带绑定。
+    excludes=["pytest", "ruff", "mypy", "tests", "halcon"],
     noarchive=False,
     optimize=0,
 )

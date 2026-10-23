@@ -76,6 +76,34 @@
 6. 冻结范围不变：HALCON 24.11.x / HDevelop、MVTec 官方资料、SQLite FTS5、stdio、
    单安装根、手动接入；不修改 HALCON 安装目录与用户原始图像。
 
+## 2026-10-24 决策变更：M9 真实执行与结果采集（Runtime 可选服务）
+
+背景：M8 证明 HDevEngine 可作主路线（能真实取到控制变量与 Iconic Object），
+M9 据此实现执行服务。以下为本次确定的边界，后续阶段不得擅自扩大。
+
+1. **执行是独立可选服务**：`halcon-mcp runtime serve` 启动 `halcon-runtime`
+   MCP（三工具 `validate_hdevelop` / `run_hdevelop` / `get_run_variables`）。
+   旧知识 MCP（`halcon-mcp serve`）仍是七工具、只读、不导入 `halcon`、不执行脚本。
+   两者必须分开启动、分开授权；不存在「装上就自动获得执行能力」的路径。
+2. **执行环境独立**：Worker 必须用装了官方绑定 `mvtec-halcon` 的解释器
+   （默认项目内 `.venv-runtime`）。绑定不进 `pyproject.toml`、不进发行包、不入库。
+3. **原始文件只读**：用户 `.hdev` / `.hdvp` / PNG 一律不改。需要改常量时，只在
+   `<run_dir>` 的隔离副本里改**字面量赋值**，执行前后核对 SHA-256；表达式右侧、
+   重复赋值一律拒绝并说明原因。
+4. **参数化优先级**：Procedure 输入参数（含图标输入）优先；没有输入参数的
+   `main` 程序只能用 `constants`（隔离副本）。传了但不生效必须在结果里明确说明，
+   不得静默忽略。
+5. **超时/取消/清理是硬要求**：超时 124、取消 130、Worker 崩溃 -1 必须互相可区分；
+   超时/取消必须结束**整棵**进程树，被杀后下一次运行自动重启；控制器关闭后不得
+   残留子进程。HDevEngine 是进程级 singleton，因此单会话串行执行。
+6. **错误位置语义固定**：`body_line` 是 procedure body 直接子节点的序号（从 1 起，
+   含 `<c>`），与 HALCON 自己的 `line:` 一致；`physical_line` 是 XML 文件行号。
+   两者必须同时给出，且不得互相冒充。
+7. **不改 M7/M8 的既有契约**：`hdev new|check`、`read_example` 的语义、七工具的
+   输入输出与 stdio 纯净性均保持不变。
+8. **不做**：任意 Python 表达式执行、多 Worker 并发、强沙箱承诺、多用户/ACL 测试。
+   执行能力不等于安全隔离；文档与结果里不得暗示相反结论。
+
 本机实测依据（2026-10-24，HALCON 24.11.1.0，`hrun.exe -b -P`）：
 - 生成的最小脚本退出码 0；中文注释与 `&lt;`/`&amp;`/`&gt;` 转义后可加载并可 `--dump` 取值；
 - 生成的 `.hdvp` 被 `import` 后调用成功；

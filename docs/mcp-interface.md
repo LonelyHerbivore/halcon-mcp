@@ -3,6 +3,11 @@
 ## 目标
 让不同 Agent 客户端通过 stdio MCP 以受控方式访问 **HALCON 24.11 / HDevelop** 的官方知识。服务提供 tools/list、tools/call；不能假设客户端一定转发 MCP Resources/Prompts 或 Server Instructions。
 
+> **执行能力不在本契约内。** M9 起真实执行由**独立可选**的 Runtime MCP
+> （`halcon-mcp runtime serve`，server 名 `halcon-runtime`，三个工具）提供，
+> 与本文件的七工具只读知识 MCP 进程/权限分离。本文件的工具集、参数与返回字段
+> 不因执行能力存在而改变。接口见 [runtime-mcp-interface.md](runtime-mcp-interface.md)。
+
 ## 协议要求
 - stdout 只输出标准 MCP JSON-RPC；日志、诊断和异常使用 stderr。
 - MCP 服务器不应在 serve 启动时弹出终端交互向导。初始化由 init 负责。

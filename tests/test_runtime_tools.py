@@ -1,0 +1,475 @@
+"""M9：Runtime 工具层与 Runtime MCP 的协议契约测试。
+
+T9-4 要求三件事，全部在这里守住：
+
+1. ``initialize → tools/list → tools/call`` 真子进程往返成功；
+2. Runtime MCP 的 stdout **只有** JSON-RPC（Worker/HALCON 日志一律 stderr）；
+3. 未启用执行时，知识 MCP 仍是七工具只读——两个 server 的工具集合互不污染。
+
+工具层的假控制器只回固定结果，因此这些用例不启动 HALCON。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from halcon_mcp.runtime import tools as runtime_tools
+from halcon_mcp.runtime.contract import (
+    STATUS_OK,
+    RunRequest,
+    SampleSpec,
+    ValidateRequest,
+)
+
+pytest.importorskip("mcp")
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+RUNTIME_TOOLS = ["get_run_variables", "run_hdevelop", "validate_hdevelop"]
+KNOWLEDGE_TOOLS = [
+    "get_guide_links",
+    "get_operator",
+    "halcon_usage_guide",
+    "read_example",
+    "read_guide_section",
+    "search_examples",
+    "search_knowledge",
+]
+
+
+class _FakeController:
+    """记录收到的请求，返回固定的成功结果。"""
+
+    def __init__(self) -> None:
+        self.validated: list[ValidateRequest] = []
+        self.ran: list[RunRequest] = []
+
+    def validate(self, request: ValidateRequest, *, cancel_event: Any = None) -> dict[str, Any]:
+        self.validated.append(request)
+        return {
+            "ok": True,
+            "run_id": "run_validate",
+            "status": STATUS_OK,
+            "exit_status": 0,
+            "procedures": ["main"],
+            "halcon_version": "24.11.1.0",
+            "script_sha256": "abc",
+        }
+
+    def run(self, request: RunRequest, *, cancel_event: Any = None) -> dict[str, Any]:
+        self.ran.append(request)
+        return {
+            "ok": True,
+            "run_id": "run_test",
+            "status": STATUS_OK,
+            "exit_status": 0,
+            "mode": "procedure" if request.targets_procedure else "program",
+            "variables": {"CoinCount": {"items": [16], "length": 1}},
+            "constants_applied": {"DynOffset": {"new_literal": "12"}}
+            if request.constants
+            else {},
+            "constants_skipped": {},
+        }
+
+
+@pytest.fixture()
+def ctx(workdir: Path) -> runtime_tools.RuntimeToolContext:
+    return runtime_tools.RuntimeToolContext(controller=_FakeController(), runs_dir=workdir / "runs")
+
+
+def _fake(ctx: runtime_tools.RuntimeToolContext) -> _FakeController:
+    assert isinstance(ctx.controller, _FakeController)
+    return ctx.controller
+
+
+# ---------------------------------------------------------------------------
+# 未启用时：结构化拒绝，而不是假装执行
+# ---------------------------------------------------------------------------
+
+
+def test_disabled_context_rejects_every_tool(workdir: Path) -> None:
+    disabled = runtime_tools.RuntimeToolContext(
+        controller=None, runs_dir=workdir / "runs", disabled_reason="测试：执行未启用"
+    )
+    for payload in (
+        runtime_tools.validate_hdevelop(disabled, "x.hdev"),
+        runtime_tools.run_hdevelop(disabled, "x.hdev"),
+        runtime_tools.get_run_variables(disabled, "run_x"),
+    ):
+        assert payload["ok"] is False
+        assert payload["error"]["code"] == "runtime_disabled"
+        assert "测试：执行未启用" in payload["error"]["message"]
+
+
+def test_disabled_context_has_default_actionable_message(workdir: Path) -> None:
+    disabled = runtime_tools.RuntimeToolContext(controller=None, runs_dir=workdir / "runs")
+    message = runtime_tools.run_hdevelop(disabled, "x.hdev")["error"]["message"]
+    assert "halcon-mcp runtime serve" in message
+    assert "HALCON_MCP_RUNTIME_PYTHON" in message
+
+
+# ---------------------------------------------------------------------------
+# 参数校验与透传
+# ---------------------------------------------------------------------------
+
+
+def test_validate_passes_request_through(ctx: runtime_tools.RuntimeToolContext) -> None:
+    payload = runtime_tools.validate_hdevelop(ctx, "a.hdev", procedure="p", timeout_seconds=5)
+    assert payload["ok"] is True
+    request = _fake(ctx).validated[0]
+    assert request.script == Path("a.hdev")
+    assert request.procedure == "p"
+    assert request.timeout_seconds == 5
+
+
+def test_validate_rejects_empty_path(ctx: runtime_tools.RuntimeToolContext) -> None:
+    assert runtime_tools.validate_hdevelop(ctx, "  ")["error"]["code"] == "invalid_argument"
+
+
+def test_validate_rejects_bad_timeout(ctx: runtime_tools.RuntimeToolContext) -> None:
+    payload = runtime_tools.validate_hdevelop(ctx, "a.hdev", timeout_seconds=-1)
+    assert payload["error"]["code"] == "invalid_argument"
+
+
+def test_run_passes_every_argument(ctx: runtime_tools.RuntimeToolContext) -> None:
+    payload = runtime_tools.run_hdevelop(
+        ctx,
+        "lib.hdvp",
+        procedure="lib",
+        parameters={"Offset": 12},
+        constants={"MinArea": 900},
+        outputs=["Count", "Areas"],
+        limit=7,
+        offset=2,
+        mode="items",
+        timeout_seconds=30,
+    )
+    assert payload["ok"] is True
+    request = _fake(ctx).ran[0]
+    assert request.parameters == {"Offset": 12}
+    assert request.constants == {"MinArea": 900}
+    assert request.outputs == ("Count", "Areas")
+    assert request.sample.limit == 7
+    assert request.sample.offset == 2
+    assert request.sample.mode == "items"
+    assert request.timeout_seconds == 30
+
+
+def test_run_clamps_limit_and_offset(ctx: runtime_tools.RuntimeToolContext) -> None:
+    runtime_tools.run_hdevelop(ctx, "a.hdev", limit=10_000, offset=-5)
+    request = _fake(ctx).ran[0]
+    assert request.sample.limit == 500
+    assert request.sample.offset == 0
+
+
+def test_run_rejects_bad_mode(ctx: runtime_tools.RuntimeToolContext) -> None:
+    payload = runtime_tools.run_hdevelop(ctx, "a.hdev", mode="full")
+    assert payload["error"]["code"] == "invalid_argument"
+
+
+def test_run_rejects_unsupported_parameter_type(ctx: runtime_tools.RuntimeToolContext) -> None:
+    payload = runtime_tools.run_hdevelop(ctx, "a.hdev", parameters={"X": [1, 2]})
+    assert payload["error"]["code"] == "invalid_argument"
+    assert "类型" in payload["error"]["message"]
+
+
+def test_run_warns_when_parameters_ignored_for_main_program(
+    ctx: runtime_tools.RuntimeToolContext,
+) -> None:
+    """main 程序没有输入参数：传了 parameters 必须显式提示被忽略。"""
+    payload = runtime_tools.run_hdevelop(ctx, "main.hdev", parameters={"Offset": 5})
+    assert any("只在 Procedure 执行路径生效" in note for note in payload["notes"])
+
+
+def test_run_does_not_warn_for_procedure_path(ctx: runtime_tools.RuntimeToolContext) -> None:
+    payload = runtime_tools.run_hdevelop(ctx, "lib.hdvp", procedure="lib", parameters={"X": 1})
+    assert "notes" not in payload
+
+
+def test_run_warns_when_constants_not_applied(ctx: runtime_tools.RuntimeToolContext) -> None:
+    class _NoApply(_FakeController):
+        def run(self, request: RunRequest, *, cancel_event: Any = None) -> dict[str, Any]:
+            self.ran.append(request)
+            return {
+                "ok": True,
+                "status": STATUS_OK,
+                "constants_applied": {},
+                "constants_skipped": {"Missing": "脚本中没有找到该名称的 := 字面量赋值"},
+            }
+
+    local = runtime_tools.RuntimeToolContext(controller=_NoApply(), runs_dir=Path("runs"))
+    payload = runtime_tools.run_hdevelop(local, "a.hdev", constants={"Missing": 1})
+    assert any("constants 未生效" in note for note in payload["notes"])
+
+
+def test_get_run_variables_rejects_unknown_run(ctx: runtime_tools.RuntimeToolContext) -> None:
+    payload = runtime_tools.get_run_variables(ctx, "run_missing")
+    assert payload["error"]["code"] == "not_found"
+
+
+def test_get_run_variables_rejects_empty_id(ctx: runtime_tools.RuntimeToolContext) -> None:
+    payload = runtime_tools.get_run_variables(ctx, "  ")
+    assert payload["error"]["code"] == "not_found"
+
+
+def test_get_run_variables_reads_record(
+    ctx: runtime_tools.RuntimeToolContext, workdir: Path
+) -> None:
+    from halcon_mcp.runtime.controller import RuntimeWorkerConfig, load_run
+
+    run_dir = ctx.runs_dir / "run_demo"
+    run_dir.mkdir(parents=True)
+    (run_dir / "run.json").write_text(
+        json.dumps(
+            {
+                "run_id": "run_demo",
+                "status": STATUS_OK,
+                "exit_status": 0,
+                "script": "a.hdev",
+                "halcon_version": "24.11.1.0",
+                "variables": {
+                    "Area": {
+                        "length": 16,
+                        "items": list(range(1, 17)),
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    payload = runtime_tools.get_run_variables(ctx, "run_demo", names=["Area"], limit=3, offset=0)
+    assert payload["variables"]["Area"]["items"] == [1, 2, 3]
+    assert payload["variables"]["Area"]["truncated"] is True
+    # load_run 与工具层必须指向同一目录。
+    record = load_run(RuntimeWorkerConfig(runs_dir=ctx.runs_dir), "run_demo")
+    assert record["run_id"] == "run_demo"
+
+
+# ---------------------------------------------------------------------------
+# Runtime MCP：tools/list 与 schema
+# ---------------------------------------------------------------------------
+
+
+def _runtime_server(ctx: runtime_tools.RuntimeToolContext) -> Any:
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    return create_server(ctx)
+
+
+def test_runtime_server_lists_exactly_three_tools(ctx: runtime_tools.RuntimeToolContext) -> None:
+    server = _runtime_server(ctx)
+    listed = asyncio.run(server.list_tools())
+    assert sorted(tool.name for tool in listed) == RUNTIME_TOOLS
+
+
+def test_runtime_server_schemas_expose_pagination(ctx: runtime_tools.RuntimeToolContext) -> None:
+    server = _runtime_server(ctx)
+    schemas = {
+        tool.name: tool.input_schema for tool in asyncio.run(server.list_tools())
+    }
+    run_props = schemas["run_hdevelop"]["properties"]
+    assert {"path", "parameters", "constants", "outputs", "limit", "offset", "mode"} <= set(
+        run_props
+    )
+    vars_props = schemas["get_run_variables"]["properties"]
+    assert {"run_id", "names", "limit", "offset", "mode"} <= set(vars_props)
+    assert schemas["validate_hdevelop"]["required"] == ["path"]
+
+
+def test_runtime_server_call_returns_json(ctx: runtime_tools.RuntimeToolContext) -> None:
+    server = _runtime_server(ctx)
+    result = asyncio.run(server.call_tool("run_hdevelop", {"path": "a.hdev"}))
+    text = "".join(block.text for block in result.content)  # type: ignore[union-attr]
+    payload = json.loads(text)
+    assert payload["run_id"] == "run_test"
+
+
+def test_runtime_server_disabled_returns_rejection(workdir: Path) -> None:
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    disabled = runtime_tools.RuntimeToolContext(
+        controller=None, runs_dir=workdir / "runs", disabled_reason="未启用"
+    )
+    server = create_server(disabled)
+    result = asyncio.run(server.call_tool("validate_hdevelop", {"path": "a.hdev"}))
+    payload = json.loads("".join(block.text for block in result.content))  # type: ignore[union-attr]
+    assert payload["error"]["code"] == "runtime_disabled"
+
+
+def test_knowledge_server_still_has_only_seven_tools(workdir: Path) -> None:
+    """T9-4：知识 MCP 不因为新增 Runtime 而多出执行工具。"""
+    from halcon_mcp.server.mcp_server import create_server
+    from halcon_mcp.server.tools import ToolContext
+
+    server = create_server(ToolContext(config=None, kb=None, unavailable_reason="测试"))  # type: ignore[arg-type]
+    listed = asyncio.run(server.list_tools())
+    assert sorted(tool.name for tool in listed) == KNOWLEDGE_TOOLS
+
+
+# ---------------------------------------------------------------------------
+# 真子进程：stdout 纯协议
+# ---------------------------------------------------------------------------
+
+
+def _runtime_serve_env(workdir: Path) -> dict[str, str]:
+    return {
+        **os.environ,
+        "PYTHONIOENCODING": "utf-8",
+        # 用一个不存在解释器逼出「执行未启用」的降级路径：服务仍须能启动、
+        # stdout 仍须纯协议，且 tools/call 返回结构化拒绝。
+        "HALCON_MCP_RUNTIME_PYTHON": str(workdir / "no-such-python.exe"),
+    }
+
+
+def test_runtime_stdio_stdout_contains_only_protocol(workdir: Path) -> None:
+    requests = [
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-11-25",
+                "capabilities": {},
+                "clientInfo": {"name": "probe", "version": "0"},
+            },
+        },
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+        {
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {"name": "validate_hdevelop", "arguments": {"path": "a.hdev"}},
+        },
+    ]
+    proc = subprocess.Popen(
+        [
+            sys.executable,
+            "-m",
+            "halcon_mcp.cli.main",
+            "--home",
+            str(workdir / "home"),
+            "runtime",
+            "serve",
+            "--runs-dir",
+            str(workdir / "runs"),
+        ],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        cwd=str(PROJECT_ROOT),
+        env=_runtime_serve_env(workdir),
+    )
+    replies: dict[int, Any] = {}
+    try:
+        assert proc.stdin is not None and proc.stdout is not None
+        for message in requests:
+            proc.stdin.write(json.dumps(message, ensure_ascii=False).encode("utf-8") + b"\n")
+            proc.stdin.flush()
+            request_id = message.get("id")
+            if request_id is None:
+                continue
+            line = proc.stdout.readline()
+            parsed = json.loads(line)  # 任何非 JSON 行都会在这里失败
+            assert parsed.get("jsonrpc") == "2.0"
+            assert parsed.get("id") == request_id
+            replies[int(str(request_id))] = parsed
+    finally:
+        if proc.stdin is not None:
+            proc.stdin.close()
+        stderr = proc.stderr.read() if proc.stderr is not None else b""
+        proc.wait(timeout=120)
+
+    names = sorted(tool["name"] for tool in replies[2]["result"]["tools"])
+    assert names == RUNTIME_TOOLS
+    payload = json.loads(replies[3]["result"]["content"][0]["text"])
+    # 解释器不可用时降级为结构化拒绝，但**服务本身仍正常**。
+    assert payload["ok"] is False
+    assert payload["error"]["code"] == "runtime_disabled"
+    # 诊断只能出现在 stderr。
+    assert b"halcon-runtime" in stderr
+
+
+def test_knowledge_stdio_still_seven_tools(workdir: Path) -> None:
+    """未启用执行时旧知识 MCP 仍只读且恰好七个工具（T9-4 回归）。"""
+    from halcon_mcp.discovery import discover
+    from halcon_mcp.knowledge.build import build_index
+    from tests.test_knowledge_index import _build_tree
+
+    base = workdir / "kb"
+    halcon = _build_tree(base)
+    result = discover(explicit_root=halcon, explicit_examples=base / "AppData" / "examples")
+    assert result.layout is not None
+    home = base / "home"
+    build_index(result.layout, home / "data" / "knowledge.db")
+    (home / "config").mkdir(parents=True, exist_ok=True)
+    (home / "config" / "config.toml").write_text(
+        "[halcon]\n"
+        f'root = "{halcon.as_posix()}"\n'
+        f'examples = "{(base / "AppData" / "examples").as_posix()}"\n',
+        encoding="utf-8",
+    )
+    requests = [
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-11-25",
+                "capabilities": {},
+                "clientInfo": {"name": "probe", "version": "0"},
+            },
+        },
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+        {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+    ]
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "halcon_mcp.cli.main", "--home", str(home), "serve"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        cwd=str(PROJECT_ROOT),
+        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
+    )
+    try:
+        assert proc.stdin is not None and proc.stdout is not None
+        for message in requests:
+            proc.stdin.write(json.dumps(message, ensure_ascii=False).encode("utf-8") + b"\n")
+            proc.stdin.flush()
+            if message.get("id") is None:
+                continue
+            line = proc.stdout.readline()
+            assert json.loads(line).get("jsonrpc") == "2.0"
+            if message["id"] == 2:
+                names = sorted(tool["name"] for tool in json.loads(line)["result"]["tools"])
+                assert names == KNOWLEDGE_TOOLS
+    finally:
+        if proc.stdin is not None:
+            proc.stdin.close()
+        proc.wait(timeout=120)
+
+
+# ---------------------------------------------------------------------------
+# 序列化
+# ---------------------------------------------------------------------------
+
+
+def test_dumps_tool_is_stable_utf8_json() -> None:
+    text = runtime_tools.dumps_tool({"ok": True, "note": "中文"})
+    assert "中文" in text
+    assert json.loads(text) == {"ok": True, "note": "中文"}
+
+
+def test_sample_spec_defaults_are_documented() -> None:
+    spec = SampleSpec()
+    assert spec.limit == 16
+    assert spec.offset == 0
+    assert spec.mode == "summary"

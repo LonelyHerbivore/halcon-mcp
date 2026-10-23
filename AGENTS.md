@@ -39,7 +39,12 @@
 ## 当前开发优先级（2026-10-24 更新）
 - **M1–M6 已完成**：资源发现、算子签名解析、SQLite FTS5 索引、官方示例/指南读取、七个 MCP 工具、索引版本化发布与并发更新恢复，以及 Setup.exe 安装/升级/卸载与安装后自动初始化。
 - **M7 已完成**：Python 原生 HDevelop XML 生成器（`src/halcon_mcp/writers/`）、CLI `hdev new|check`、`halcon_usage_guide(topic="generating")` 生成指南与 `read_example` 的原始 XML/展开代码区分。详见 `docs/runtime-acceptance/M7-development.md`。
-- 下一步是 **M8（Python HDevEngine 可行性探针）**：新增执行能力必须以**独立可选 Runtime MCP** 形态出现，与只读知识 MCP 进程/权限分离，契约另立 `docs/runtime-mcp-interface.md`。
+- **M8 已完成**：Python HDevEngine 可行性探针（T8-1..T8-4、G8），见 `docs/runtime-acceptance/M8-development.md`。
+- **M9 已完成**：真实脚本执行与结果采集（`validate_hdevelop` / `run_hdevelop` /
+  `get_run_variables`、Worker 子进程、超时/取消/重启/清理、隔离副本常量改写）。
+  执行能力以**独立可选 Runtime MCP**（`halcon-mcp runtime serve`）形式出现，与只读
+  知识 MCP 进程/权限分离；契约见 `docs/runtime-mcp-interface.md`，报告见
+  `docs/runtime-acceptance/M9-development.md`。下一步是 **M10（统一对象检查 Inspector）**。
 
 ## M7 生成规范（强制）
 - HALCON 24.11 的 `.hdev` / `.hdvp` 是 UTF-8 XML：语句进 `<l>`、注释进 `<c>`（**非空注释文本必须以 `*` 开头**；空 / 纯空白 `<c>` 实测可加载，无需补星号），文本按 XML 规则转义。
@@ -48,6 +53,18 @@
 - 外部调用名取库文件**主文件名（stem）**，不是文件内 `<procedure name>`；二者应保持一致。
 - 结构检查（`halcon-mcp hdev check`）**不等于**验证：它不判定算子调用合法性，也不判定算法正确性。没有 `hrun.exe -b -P` 退出码 0 与变量输出，就不得在任何文档/报告/提交说明里写「已通过 / PASS」，只能写「未在 HALCON 运行过」；HALCON 不可用时标 SKIP/UNVERIFIED。
 - 旧七工具契约、只读边界与 stdio 纯净性不得因生成能力退化。
+
+## M9 执行规范（强制）
+- 执行只经 `halcon-mcp runtime serve|run|validate|variables` 或
+  `halcon_mcp.runtime`；旧知识 MCP（`serve`）绝不导入 `halcon`、绝不执行 `.hdev`。
+- Worker 必须注册 `HDevOperatorBase` 实现并覆盖基类声明的全部 17 个 `dev_*`；
+  `dev_close_window` 必须真正 `close_window` 并置空（M8 N1：只记录会按窗口滞留内存）。
+- `execute()` 失败后**禁止**读 iconic（会触发原生访问违例）；失败路径只读控制变量。
+- 路径一律 `resolve()` 成绝对路径再执行：HALCON 会改变进程 CWD（M8 D1 / N2），
+  相对路径失败必须归因为 `cwd_dependent_path`，不得混同 `program_missing`。
+- 改常量只能在隔离目录的临时 XML 副本里改；执行前后都要核对用户原文件 SHA-256。
+- 超时/取消必须结束**整棵** Worker 进程树，并保证下一次运行能拉起新进程。
+- 未真实执行过的脚本不得声称通过；HALCON 不可用时标 SKIP/UNVERIFIED。
 - 保留的安全范围仅限：路径边界（官方源根内）、拒绝路径穿越/重解析点、只读官方源目录、查询大小/页数与超时上限、stdio stdout 纯协议、结构化错误与准确的状态披露。
 - **永久移除**：Windows 多用户 / SID / ACL 的自动化测试与一切相关阻塞门禁（用户决策，2026-10-23）。不再有 G0 双账户门禁。相应安全能力一律标注 **UNVERIFIED**，不得宣称已验证。
 - 任何涉及真实账户、系统 ACL、安装器或提权的操作仍需事先授权；开发 Agent 不得借范围调整扩大权限范围，也不得运行 Setup.exe 或修改 HALCON 安装内容。

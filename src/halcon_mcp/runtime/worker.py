@@ -1,0 +1,649 @@
+"""M9 Runtime Worker 子进程入口（需要 ``halcon`` 绑定）。
+
+角色：**只执行、只采集，不做策略判断**。超时/取消/重启/清理全部由父进程
+:mod:`halcon_mcp.runtime.controller` 负责，因为一个被 HALCON 卡住的进程只能
+被外部杀死。
+
+协议（父进程 ↔ Worker）：
+
+- 父进程每行写一个 JSON 请求 ``{"job_id", "job_path", "result_path"}`` 到 stdin；
+- Worker 从 ``job_path`` 读作业、执行、把结果原子写入 ``result_path``；
+- 完成后向 stdout 打印 ``WORKER_DONE <job_id>`` 一行。
+- stdout 其余内容（HALCON 自身可能打印的东西）被父进程忽略，不参与协议。
+
+**实测约束（违反会导致原生崩溃或错误结论）**：
+
+1. ``execute()`` 失败后**绝不读 iconic**：``get_iconic_var_by_name`` 会触发
+   ``OSError: access violation``（M8 D3）。失败路径只读控制变量与错误信息。
+2. 控制变量一律是 ``list``，单值也是长度 1 的 list；Iconic 是 ``HObject``，
+   多对象统计禁用 ``*_s`` 算子。
+3. ``HDevProgram`` 构造本身就会解析并编译语法，纯文本/语法错会在这里就抛。
+4. ``dev_*`` 必须由 ``HDevOperatorBase`` 全量覆盖（17 个方法），否则 HALCON 包成
+   ``#5``；``dev_close_window`` 必须**真正** ``close_window``（M8 N1：只记录会
+   让窗口帧缓冲随引用一起滞留，800×800 每窗约 5 MB）。
+5. 一个 Worker 进程内可以连续执行多个作业；父进程在作业失败或被杀后回收进程，
+   下次执行再拉起新进程——这就是「Worker 重启」。
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import sys
+import time
+import traceback
+from pathlib import Path
+from typing import Any
+
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
+_SRC = PROJECT_ROOT / "src"
+if str(_SRC) not in sys.path:
+    sys.path.insert(0, str(_SRC))
+
+from halcon_mcp.runtime.contract import (  # noqa: E402
+    KIND_INVALID_REQUEST,
+    KIND_UNKNOWN,
+    STATUS_FAILED,
+    STATUS_OK,
+    classify_runtime_error,
+    describe_value,
+    map_error_location,
+    parse_error_location,
+    parse_operator_name,
+)
+
+DONE_MARKER = "WORKER_DONE"
+
+# 与 halcon.hdev_operator.HDevOperatorBase 声明的 17 个方法一一对应（M8 D2）。
+DEV_OPERATOR_NAMES = (
+    "dev_clear_window",
+    "dev_close_window",
+    "dev_disp_text",
+    "dev_display",
+    "dev_get_window",
+    "dev_open_window",
+    "dev_set_color",
+    "dev_set_colored",
+    "dev_set_contour_style",
+    "dev_set_draw",
+    "dev_set_line_width",
+    "dev_set_lut",
+    "dev_set_paint",
+    "dev_set_part",
+    "dev_set_shape",
+    "dev_set_window",
+    "dev_set_window_extents",
+)
+
+
+class SilentDevOperators:
+    """``dev_*`` 的不可见实现：记录调用、真关窗口、绝不冒充图形窗口。
+
+    M8 N1 的修复点：``dev_close_window`` 调 ``halcon.close_window`` 并置空，
+    而不是只 append 一条记录。窗口帧缓冲只有在真正关闭后才释放；只要
+    recorder（及其 ``_window``）还被引用，``HHandle.__del__`` 兜底也救不回来。
+    """
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+        self._window: Any = None
+        self._closed_windows = 0
+
+    def _record(self, name: str) -> None:
+        self.calls.append(name)
+
+    def dev_clear_window(self) -> None:
+        self._record("dev_clear_window")
+
+    def dev_close_window(self) -> None:
+        ha = _halcon()
+        self._record("dev_close_window")
+        if self._window is not None:
+            with contextlib.suppress(Exception):
+                ha.close_window(self._window)
+                self._closed_windows += 1
+            self._window = None
+
+    def dev_open_window(
+        self, row: Any, column: Any, width: Any, height: Any, background: Any
+    ) -> Any:
+        ha = _halcon()
+        self._record("dev_open_window")
+        # 先关掉上一个，避免"重复 open 而不 close"的程序堆积窗口。
+        if self._window is not None:
+            with contextlib.suppress(Exception):
+                ha.close_window(self._window)
+                self._closed_windows += 1
+            self._window = None
+        self._window = ha.open_window(
+            int(_scalar(row)),
+            int(_scalar(column)),
+            int(_scalar(width)),
+            int(_scalar(height)),
+            0,
+            "invisible",
+            "",
+        )
+        return self._window
+
+    def dev_set_window(self, _window: Any) -> None:
+        self._record("dev_set_window")
+
+    def dev_get_window(self) -> Any:
+        self._record("dev_get_window")
+        return self._window
+
+    def dev_display(self, _obj: Any) -> None:
+        self._record("dev_display")
+
+    def dev_disp_text(self, _string: Any, *_args: Any) -> None:
+        self._record("dev_disp_text")
+
+    def dev_set_draw(self, _mode: Any) -> None:
+        self._record("dev_set_draw")
+
+    def dev_set_contour_style(self, _style: Any) -> None:
+        self._record("dev_set_contour_style")
+
+    def dev_set_shape(self, _shape: Any) -> None:
+        self._record("dev_set_shape")
+
+    def dev_set_colored(self, _num_colors: Any) -> None:
+        self._record("dev_set_colored")
+
+    def dev_set_color(self, _color: Any) -> None:
+        self._record("dev_set_color")
+
+    def dev_set_lut(self, _lut: Any) -> None:
+        self._record("dev_set_lut")
+
+    def dev_set_paint(self, _mode: Any) -> None:
+        self._record("dev_set_paint")
+
+    def dev_set_part(self, *_args: Any) -> None:
+        self._record("dev_set_part")
+
+    def dev_set_line_width(self, _width: Any) -> None:
+        self._record("dev_set_line_width")
+
+    def dev_set_window_extents(self, *_args: Any) -> None:
+        self._record("dev_set_window_extents")
+
+    def close(self) -> None:
+        """作业结束兜底：残留窗口立即释放（不让它随进程/引用滞留）。"""
+        if self._window is None:
+            return
+        ha = _halcon()
+        with contextlib.suppress(Exception):
+            ha.close_window(self._window)
+            self._closed_windows += 1
+        self._window = None
+
+
+def _halcon() -> Any:
+    import halcon  # type: ignore[import-not-found]
+
+    return halcon
+
+
+def _scalar(value: Any) -> Any:
+    if isinstance(value, (list, tuple)):
+        return value[0] if value else 0
+    return value
+
+
+def _dev_impl(recorder: SilentDevOperators) -> Any:
+    """把 recorder 包成 ``HDevOperatorBase`` 子类实例（覆盖全部 17 个方法）。"""
+    from halcon.hdev_operator import HDevOperatorBase  # type: ignore[import-not-found]
+
+    missing = [name for name in DEV_OPERATOR_NAMES if not callable(getattr(recorder, name, None))]
+    if missing:
+        raise TypeError(f"SilentDevOperators 缺少 dev_* 实现: {missing}")
+    return type(
+        "_SilentDevImpl",
+        (HDevOperatorBase,),
+        {name: staticmethod(getattr(recorder, name)) for name in DEV_OPERATOR_NAMES},
+    )()
+
+
+def _halcon_version() -> str:
+    try:
+        return str(_halcon().get_system_s("file_version"))
+    except Exception:
+        return ""
+
+
+def _write_result(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    os.replace(temporary, path)
+
+
+# ---------------------------------------------------------------------------
+# 作业执行
+# ---------------------------------------------------------------------------
+
+
+def _failure_from_exception(
+    exc: BaseException,
+    *,
+    script_text: str,
+    relative_path_used: bool,
+    cwd_before: str,
+) -> dict[str, Any]:
+    kind, detail = classify_runtime_error(
+        exc,
+        relative_path_used=relative_path_used,
+        cwd_changed=os.getcwd() != cwd_before,
+    )
+    message = str(exc)
+    procedure, body_line = parse_error_location(message)
+    location = map_error_location(script_text, procedure, body_line)
+    return {
+        "kind": kind,
+        "message": message,
+        "detail": detail,
+        "error_code": getattr(exc, "error_code", None),
+        "error_type": type(exc).__name__,
+        "operator": parse_operator_name(message),
+        "procedure": location["procedure"],
+        "body_line": location["body_line"],
+        "physical_line": location["physical_line"],
+        "statement": location["statement"],
+        "process_alive": True,
+    }
+
+
+def _read_control_vars(
+    reader: Any,
+    names: list[str],
+    sample: dict[str, Any],
+    *,
+    after_failure: bool,
+) -> tuple[dict[str, dict[str, Any]], dict[str, str]]:
+    variables: dict[str, dict[str, Any]] = {}
+    errors: dict[str, str] = {}
+    for name in names:
+        try:
+            raw = reader(name)
+        except Exception as exc:  # 变量不存在本身是证据，不是崩溃
+            errors[name] = f"{type(exc).__name__}: {str(exc)[:200]}"
+            continue
+        entry = describe_value(
+            raw,
+            limit=int(sample.get("limit", 16)),
+            offset=int(sample.get("offset", 0)),
+            mode=str(sample.get("mode", "summary")),
+        )
+        if after_failure:
+            entry["available_after_failure"] = True
+        if raw == []:
+            entry["note"] = "空 Tuple：变量已声明但本次执行没有赋值（HALCON 返回 []）"
+        variables[name] = entry
+    return variables, errors
+
+
+def _read_iconic(ha: Any, reader: Any, names: list[str]) -> dict[str, dict[str, Any]]:
+    """只在**执行成功后**调用：读取失败也绝不重试（原生访问违例）。"""
+    iconic: dict[str, dict[str, Any]] = {}
+    for name in names:
+        try:
+            obj = reader(name)
+        except Exception as exc:
+            iconic[name] = {"error": f"{type(exc).__name__}: {str(exc)[:200]}"}
+            continue
+        entry: dict[str, Any] = {}
+        try:
+            entry["count"] = int(ha.count_obj(obj))
+        except Exception as exc:
+            entry["count"] = None
+            entry["count_error"] = str(exc)[:160]
+        try:
+            entry["classes"] = sorted({str(item) for item in ha.get_obj_class(obj)})
+        except Exception as exc:
+            entry["classes"] = None
+            entry["classes_error"] = str(exc)[:160]
+        iconic[name] = entry
+    return iconic
+
+
+def _procedure_names(ha: Any, script: Path) -> list[str]:
+    """``.hdvp`` 的 procedure 名 = 文件 stem（M7/M8 实测）。"""
+    if script.suffix.lower() != ".hdvp":
+        return []
+    return [script.stem]
+
+
+def _load_program(ha: Any, script: Path) -> Any:
+    """构造 ``HDevProgram``：语法/格式错误在这里抛（不进 execute）。"""
+    return ha.HDevProgram(str(script))
+
+
+def _run_program_call(
+    job: dict[str, Any], script: Path, script_text: str
+) -> dict[str, Any]:
+    ha = _halcon()
+    recorder = SilentDevOperators()
+    engine = ha.HDevEngine()
+    engine.set_hdev_operator_impl(_dev_impl(recorder))
+    result: dict[str, Any] = {"dev_calls": recorder.calls}
+    cwd_before = os.getcwd()
+    relative_path_used = not Path(job["script"]).is_absolute()
+    sample = dict(job.get("sample") or {})
+    outputs = list(job.get("outputs") or [])
+    iconic_names = list(job.get("iconic") or [])
+
+    started = time.perf_counter()
+    try:
+        program = _load_program(ha, script)
+        call = ha.HDevProgramCall(program)
+        call.execute()
+    except Exception as exc:
+        result.update(
+            status=STATUS_FAILED,
+            duration_ms=round((time.perf_counter() - started) * 1000, 2),
+            failure=_failure_from_exception(
+                exc,
+                script_text=script_text,
+                relative_path_used=relative_path_used,
+                cwd_before=cwd_before,
+            ),
+        )
+        # 失败后只读控制变量：绝不对这个 call 读 iconic（M8 D3）。
+        if outputs:
+            variables, errors = _read_control_vars(
+                call.get_control_var_by_name, outputs, sample, after_failure=True
+            )
+            result["variables"] = variables
+            if errors:
+                result["variable_errors"] = errors
+        with contextlib.suppress(Exception):
+            engine.unset_hdev_operator_impl()
+        recorder.close()
+        result["dev_closed_windows"] = recorder._closed_windows
+        return result
+
+    duration_ms = round((time.perf_counter() - started) * 1000, 2)
+    available: list[str] = []
+    with contextlib.suppress(Exception):
+        available = list(getattr(program, "control_var_names", []) or [])
+    variables, errors = _read_control_vars(
+        call.get_control_var_by_name, outputs, sample, after_failure=False
+    )
+    result.update(
+        status=STATUS_OK,
+        duration_ms=duration_ms,
+        variables=variables,
+        available_control_vars=available,
+        dev_calls=recorder.calls,
+        dev_closed_windows=recorder._closed_windows,
+    )
+    if errors:
+        result["variable_errors"] = errors
+    if iconic_names:
+        result["iconic"] = _read_iconic(ha, call.get_iconic_var_by_name, iconic_names)
+    with contextlib.suppress(Exception):
+        engine.unset_hdev_operator_impl()
+    recorder.close()
+    result["dev_closed_windows"] = recorder._closed_windows
+    return result
+
+
+def _run_procedure_call(
+    job: dict[str, Any], script: Path, script_text: str
+) -> dict[str, Any]:
+    ha = _halcon()
+    recorder = SilentDevOperators()
+    engine = ha.HDevEngine()
+    engine.set_hdev_operator_impl(_dev_impl(recorder))
+    result: dict[str, Any] = {}
+    cwd_before = os.getcwd()
+    relative_path_used = not Path(job["script"]).is_absolute()
+    sample = dict(job.get("sample") or {})
+    procedure_name = str(job.get("procedure") or script.stem)
+    parameters = dict(job.get("parameters") or {})
+    outputs = list(job.get("outputs") or [])
+    iconic_names = list(job.get("iconic") or [])
+
+    iconic_inputs = dict(job.get("iconic_inputs") or {})
+
+    started = time.perf_counter()
+    try:
+        engine.set_procedure_path(str(script.parent))
+        procedure = ha.HDevProcedure.load_external(procedure_name)
+        call = ha.HDevProcedureCall(procedure)
+        # 图标输入先于控制输入设置：与 HDevelop 生成的调用顺序一致，也避免
+        # 「参数已设但对象未就绪」的中途状态被误判为失败。
+        for name, path in iconic_inputs.items():
+            call.set_input_iconic_param_by_name(name, ha.read_image(str(path)))
+        for name, value in parameters.items():
+            call.set_input_control_param_by_name(name, value)
+        call.execute()
+    except Exception as exc:
+        result.update(
+            status=STATUS_FAILED,
+            duration_ms=round((time.perf_counter() - started) * 1000, 2),
+            failure=_failure_from_exception(
+                exc,
+                script_text=script_text,
+                relative_path_used=relative_path_used,
+                cwd_before=cwd_before,
+            ),
+        )
+        with contextlib.suppress(Exception):
+            engine.unset_hdev_operator_impl()
+        recorder.close()
+        result["dev_closed_windows"] = recorder._closed_windows
+        return result
+
+    duration_ms = round((time.perf_counter() - started) * 1000, 2)
+    declared_outputs: list[str] = []
+    with contextlib.suppress(Exception):
+        declared_outputs = list(procedure.output_control_param_names or [])
+    payload: dict[str, Any] = {
+        "status": STATUS_OK,
+        "duration_ms": duration_ms,
+        "procedure": procedure_name,
+        "declared_output_control_params": declared_outputs,
+        "applied_parameters": parameters,
+        "applied_iconic_inputs": {
+            name: str(path) for name, path in iconic_inputs.items()
+        },
+    }
+    variables: dict[str, dict[str, Any]] = {}
+    errors: dict[str, str] = {}
+    for name in outputs:
+        try:
+            raw = call.get_output_control_param_by_name(name)
+        except Exception as exc:
+            errors[name] = f"{type(exc).__name__}: {str(exc)[:200]}"
+            continue
+        variables[name] = describe_value(
+            raw,
+            limit=int(sample.get("limit", 16)),
+            offset=int(sample.get("offset", 0)),
+            mode=str(sample.get("mode", "summary")),
+        )
+    payload["variables"] = variables
+    if errors:
+        payload["variable_errors"] = errors
+    if iconic_names:
+        payload["iconic"] = _read_iconic(
+            ha, call.get_output_iconic_param_by_name, iconic_names
+        )
+    with contextlib.suppress(Exception):
+        engine.unset_hdev_operator_impl()
+    recorder.close()
+    payload["dev_calls"] = recorder.calls
+    payload["dev_closed_windows"] = recorder._closed_windows
+    return payload
+
+
+def _validate(job: dict[str, Any], script: Path, script_text: str) -> dict[str, Any]:
+    """只加载、不执行：HALCON 会在这里报格式/语法错误。"""
+    ha = _halcon()
+    started = time.perf_counter()
+    payload: dict[str, Any] = {}
+    cwd_before = os.getcwd()
+    relative_path_used = not Path(job["script"]).is_absolute()
+    try:
+        if script.suffix.lower() == ".hdvp":
+            engine = ha.HDevEngine()
+            engine.set_procedure_path(str(script.parent))
+            name = str(job.get("procedure") or script.stem)
+            procedure = ha.HDevProcedure.load_external(name)
+            payload["procedures"] = [name]
+            payload["kind"] = "hdvp"
+            with contextlib.suppress(Exception):
+                payload["input_control_params"] = list(procedure.input_control_param_names)
+                payload["output_control_params"] = list(procedure.output_control_param_names)
+        else:
+            program = _load_program(ha, script)
+            # 实测：`.hdev` 的 entry procedure（main）**不会**出现在
+            # get_local_procedure_names() 里（本机恒为 []），可执行入口是隐式的。
+            # 因此分别报告「执行入口」与「文件内其它 procedure」，不把空列表
+            # 说成「文件没有 procedure」。
+            local = list(program.get_local_procedure_names() or [])
+            payload["kind"] = "hdev"
+            payload["entry_procedure"] = "main"
+            payload["local_procedures"] = local
+            payload["procedures"] = ["main", *local]
+            with contextlib.suppress(Exception):
+                payload["control_var_names"] = list(getattr(program, "control_var_names", []) or [])
+            with contextlib.suppress(Exception):
+                payload["used_procedures"] = list(program.get_used_procedure_names() or [])
+    except Exception as exc:
+        payload.update(
+            status=STATUS_FAILED,
+            duration_ms=round((time.perf_counter() - started) * 1000, 2),
+            failure=_failure_from_exception(
+                exc,
+                script_text=script_text,
+                relative_path_used=relative_path_used,
+                cwd_before=cwd_before,
+            ),
+        )
+        return payload
+    payload.update(
+        status=STATUS_OK,
+        duration_ms=round((time.perf_counter() - started) * 1000, 2),
+        loaded=True,
+    )
+    return payload
+
+
+def execute_job(job: dict[str, Any]) -> dict[str, Any]:
+    """执行一个作业字典，返回结果字典（永不抛，所有异常都变成结构化失败）。"""
+    started_at = time.time()
+    payload: dict[str, Any] = {
+        "job_id": job.get("job_id"),
+        "halcon_version": "",
+        "python_version": sys.version.split()[0],
+        "pid": os.getpid(),
+    }
+    try:
+        script = Path(str(job["script"]))
+        payload["halcon_version"] = _halcon_version()
+        script_text = script.read_text(encoding="utf-8-sig")
+        kind = str(job.get("kind") or "run")
+        if kind == "validate":
+            result = _validate(job, script, script_text)
+        elif str(job.get("procedure") or "") not in ("", "main") or script.suffix.lower() == ".hdvp":
+            result = _run_procedure_call(job, script, script_text)
+        else:
+            result = _run_program_call(job, script, script_text)
+    except Exception as exc:
+        kind_name = KIND_UNKNOWN
+        try:
+            from halcon_mcp.runtime.contract import classify_runtime_error
+
+            kind_name = classify_runtime_error(exc)[0]
+        except Exception:
+            pass
+        result = {
+            "status": STATUS_FAILED,
+            "failure": {
+                "kind": kind_name,
+                "message": str(exc),
+                "detail": "Worker 内部异常（作业本身尚未进入 HALCON 执行阶段）",
+                "error_type": type(exc).__name__,
+                "error_code": getattr(exc, "error_code", None),
+                "traceback": traceback.format_exc()[-2000:],
+            },
+        }
+    payload.update(result)
+    payload["worker_started_at"] = started_at
+    payload["cwd_after"] = os.getcwd()
+    return payload
+
+
+# ---------------------------------------------------------------------------
+# 主循环
+# ---------------------------------------------------------------------------
+
+
+def serve(stdin: Any, stdout: Any) -> int:
+    """作业循环：每行一个请求，结果写文件，stdout 只打印完成标记。"""
+    for line in stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            request = json.loads(line)
+        except json.JSONDecodeError:
+            print(f"WORKER_ERROR bad_request: {line[:120]}", file=sys.stderr, flush=True)
+            continue
+        job_id = request.get("job_id")
+        job_path = Path(str(request["job_path"]))
+        result_path = Path(str(request["result_path"]))
+        try:
+            job = json.loads(job_path.read_text(encoding="utf-8"))
+            payload = execute_job(job)
+            _write_result(result_path, payload)
+        except Exception as exc:  # 作业文件读不到/写不进：也要让父进程拿到结论
+            _write_result(
+                result_path,
+                {
+                    "job_id": job_id,
+                    "status": STATUS_FAILED,
+                    "failure": {
+                        "kind": KIND_INVALID_REQUEST,
+                        "message": f"{type(exc).__name__}: {exc}",
+                        "detail": "Worker 无法读取作业或写入结果",
+                    },
+                    "pid": os.getpid(),
+                },
+            )
+        # 显式写传入的 stdout：直接 print 会走 sys.stdout，测试与嵌入场景下
+        # 完成标记就会落到别处，父进程只看到「无标记」而误判为崩溃。
+        stdout.write(f"{DONE_MARKER} {job_id}\n")
+        stdout.flush()
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    if args and args[0] == "--once":
+        # 单次模式：便于人工复现单个作业（调试用）。
+        if len(args) != 3:
+            print("usage: worker.py --once <job.json> <result.json>", file=sys.stderr)
+            return 2
+        job = json.loads(Path(args[1]).read_text(encoding="utf-8"))
+        _write_result(Path(args[2]), execute_job(job))
+        return 0
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            with contextlib.suppress(ValueError, OSError):
+                reconfigure(encoding="utf-8", errors="replace")
+    return serve(sys.stdin, sys.stdout)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -81,6 +81,39 @@ hrun.exe -b -P "lib_verify.hdev"             # import 只登记文件、不解�
 结果正确；没有 `hrun` 退出码 0 与变量输出，就应如实标注"未在 HALCON 运行过"。
 真实 HALCON 覆盖：`python scripts/e2e_m7_hdev.py`（无 HALCON 时打印 SKIP，不伪造 PASS）。
 
+### 真实执行 HDevelop 脚本（M9，可选 Runtime）
+
+执行是**独立可选服务**，与上面的只读知识 MCP 进程/权限分离：知识 MCP 仍然只有
+七个工具、不执行 `.hdev`。执行需要本机 HALCON 24.11 + 官方 Python 绑定
+（`mvtec-halcon`），装在独立 Runtime 环境里：
+
+```bash
+# 1) 一次性准备（不入库；.venv-runtime/ 已在 .gitignore）
+python -m venv .venv-runtime
+.venv-runtime/Scripts/python.exe -m pip install --no-input "mvtec-halcon==24111.0.0"
+
+# 2) CLI 直接跑（诊断走 stderr；--json 时 stdout 只有结果 JSON）
+python -m halcon_mcp.cli.main runtime validate "halcon test/detect_coins.hdev"
+python -m halcon_mcp.cli.main runtime run "halcon test/detect_coins.hdev" \
+    --constant DynOffset=12 --output CoinCount --output Area --mode items --json
+python -m halcon_mcp.cli.main runtime variables <run_id> --name Area --limit 4
+
+# 3) 启动 Runtime MCP（三个工具：validate_hdevelop / run_hdevelop / get_run_variables）
+python -m halcon_mcp.cli.main runtime serve \
+    --allow-root "D:/Halcon MCP" \
+    --runtime-python "D:/Halcon MCP/.venv-runtime/Scripts/python.exe"
+```
+
+要点（完整契约见 [`docs/runtime-mcp-interface.md`](docs/runtime-mcp-interface.md)）：
+
+- 返回 `run_id`、`exit_status`、HALCON 版本、脚本/输入 SHA-256、错误位置
+  （`body_line` = body 节点序号、`physical_line` = 文件行）、耗时和变量数值摘要；
+- Tuple 默认摘要，按 `limit`/`offset`/`mode=items` 取真实元素，永远带 `truncated`；
+- 参数化**优先** Procedure 输入参数；老程序的内部 `:=` 常量只能在**隔离目录的
+  临时 XML 副本**里改写，用户原始 `.hdev` / PNG 字节不变（执行后复核 SHA-256）；
+- 超时（124）/取消（130）会强制结束**整棵 Worker 进程树**，下一次运行自动重启；
+- 真实验证：`.venv-runtime/Scripts/python.exe scripts/e2e_m9_runtime.py --workdir tmp/m9`
+
 ## v1 范围
 - Windows x64，HALCON 24.11.x，HDevelop
 - 本地 stdio MCP Server；官方知识本地优先，MVTec 官方在线来源补充

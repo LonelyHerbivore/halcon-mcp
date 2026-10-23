@@ -1,0 +1,924 @@
+"""M9 Runtime Worker 的父进程控制器：拉进程、超时、取消、重启、清理、运行记录。
+
+为什么必须由父进程管这些事：HALCON 是原生库，一个卡在算子里的 Worker 无法
+从 Python 内部被打断。**只有外部进程能杀它**，所以超时/取消的实现在这里，不在
+:mod:`halcon_mcp.runtime.worker`。
+
+五条硬约束（对应 T9-1 / T9-2 验收）：
+
+1. **原始文件只读**：脚本先算 SHA-256，需要改常量时**只**在隔离目录里写副本
+   （``<run_dir>/executed.hdev``），执行完再核对原文件哈希未变。绝不原地改写。
+2. **超时必杀整棵进程树**：Windows 上 ``Popen.kill()`` 只杀直接子进程，
+   HALCON 若再拉起子进程会残留。这里用 ``taskkill /F /T``（无 taskkill 时退化）。
+3. **取消可区分于超时**：``cancel_event`` 被置位时状态是 ``cancelled``（130），
+   超时是 ``timeout``（124）；两者都不算 HALCON 失败。
+4. **Worker 被杀后下次运行自动重启**：进程只在需要时拉起，任何非正常结束都会
+   把句柄丢弃，下一次运行重新拉起新进程（并记录 ``restarts``）。
+5. **不留残留**：控制器退出/进程回收时统一 ``close()``；测试还会核对
+   ``psutil`` 之外的方式（子进程 PID 不再存活）。
+
+本模块不导入 ``halcon``，可以在知识 MCP 的开发虚拟环境里被单测覆盖；只有真正
+执行时才用 Runtime 解释器拉起 :mod:`halcon_mcp.runtime.worker`。
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+import uuid
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from datetime import UTC
+from pathlib import Path
+from typing import Any
+
+from halcon_mcp.runtime.contract import (
+    KIND_CANCELLED,
+    KIND_INVALID_REQUEST,
+    KIND_TIMEOUT,
+    KIND_UNKNOWN,
+    STATUS_CANCELLED,
+    STATUS_EXIT_CODES,
+    STATUS_FAILED,
+    STATUS_OK,
+    STATUS_REJECTED,
+    STATUS_TIMEOUT,
+    STATUS_WORKER_CRASHED,
+    ContractError,
+    RunRecord,
+    RunRequest,
+    RuntimeFailure,
+    ValidateRequest,
+    discover_input_paths,
+    file_sha256,
+    hash_inputs,
+    new_run_id,
+    rewrite_constants,
+)
+
+DEFAULT_HALCON_BIN = Path(
+    r"F:\Halcon24\MVTec\HALCON-24.11-Progress-Steady\bin\x64-win64"
+)
+WORKER_MODULE = "halcon_mcp.runtime.worker"
+# 第一次运行要加载 HALCON（1–3 s），之后每个作业 ~10 ms；这个上限只防呆。
+WORKER_BOOT_TIMEOUT_SECONDS = 120.0
+MAX_STDOUT_CAPTURE = 64 * 1024
+
+
+class RuntimeUnavailable(RuntimeError):
+    """Runtime 执行条件不满足（缺绑定 / 缺解释器 / 执行未启用）。"""
+
+
+class WorkerStartError(RuntimeError):
+    """Worker 进程拉不起来；``detail`` 供上层转成结构化错误。"""
+
+
+def find_worker_python(explicit: Path | None = None) -> Path:
+    """确定执行 Worker 的解释器：必须装了 ``halcon`` 绑定的那个。
+
+    优先级：显式参数 → 环境变量 ``HALCON_MCP_RUNTIME_PYTHON`` →
+    项目内 ``.venv-runtime`` → 当前解释器（仅当它自己装了绑定）。
+
+    **显式指定（参数或环境变量）但不可用时直接报错，不静默回退**：用户已经说
+    清楚用哪个解释器，悄悄换一个会让「为什么执行的还是旧版本」无从排查。
+    """
+    for source, candidate in (
+        ("--runtime-python", explicit),
+        ("HALCON_MCP_RUNTIME_PYTHON", _env_python()),
+    ):
+        if candidate is None:
+            continue
+        if not candidate.is_file():
+            raise RuntimeUnavailable(f"{source} 指向的解释器不存在: {candidate}")
+        if not _has_binding(candidate):
+            raise RuntimeUnavailable(
+                f"{source} 指向的解释器没有可用的 halcon 绑定: {candidate}"
+                "（需要 `pip install mvtec-halcon`，且 PATH 中能找到 HALCON DLL）"
+            )
+        return candidate
+    project_root = Path(__file__).resolve().parents[3]
+    for suffix in ("Scripts/python.exe", "bin/python"):
+        candidate = project_root / ".venv-runtime" / suffix
+        if candidate.is_file() and _has_binding(candidate):
+            return candidate
+    current = Path(sys.executable)
+    if _has_binding(current):
+        return current
+    raise RuntimeUnavailable(
+        "找不到装了官方 Python 绑定（mvtec-halcon）的解释器。"
+        "M9 的执行 Worker 必须在独立 Runtime 环境里运行："
+        "设置 HALCON_MCP_RUNTIME_PYTHON 指向该解释器，或创建项目内 .venv-runtime。"
+        "只读知识 MCP 不需要这个环境。"
+    )
+
+
+def _env_python() -> Path | None:
+    raw = os.environ.get("HALCON_MCP_RUNTIME_PYTHON")
+    if not raw or not raw.strip():
+        return None
+    return Path(raw.strip())
+
+
+def _has_binding(python: Path) -> bool:
+    """真实探测：在候选解释器里 import halcon（1 s 级子进程，可缓存）。"""
+    cached = _BINDING_CACHE.get(str(python))
+    if cached is not None:
+        return cached
+    try:
+        proc = subprocess.run(
+            [str(python), "-c", "import halcon; print(halcon.meta.halcon_version)"],
+            capture_output=True,
+            timeout=60,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            env=dll_env(),
+        )
+    except (OSError, subprocess.SubprocessError):
+        _BINDING_CACHE[str(python)] = False
+        return False
+    ok = proc.returncode == 0
+    _BINDING_CACHE[str(python)] = ok
+    return ok
+
+
+_BINDING_CACHE: dict[str, bool] = {}
+
+
+def dll_env(base: dict[str, str] | None = None) -> dict[str, str]:
+    """HALCON DLL 只从 PATH 解析（M8 实测：不认 HALCONROOT）。
+
+    这里只**扩充子进程的 PATH**，不修改系统环境变量、不写注册表。
+    """
+    env = dict(os.environ if base is None else base)
+    halcon_bin = os.environ.get("HALCON_MCP_HALCON_BIN")
+    candidates = [Path(halcon_bin)] if halcon_bin else []
+    root = os.environ.get("HALCONROOT")
+    if root and root.strip():
+        candidates.append(Path(root.strip()) / "bin" / "x64-win64")
+    candidates.append(DEFAULT_HALCON_BIN)
+    parts = env.get("PATH", "").split(os.pathsep)
+    existing = {part.strip().lower() for part in parts if part.strip()}
+    for candidate in candidates:
+        if not candidate.is_dir():
+            continue
+        if str(candidate).lower() in existing:
+            continue
+        parts.insert(0, str(candidate))
+        existing.add(str(candidate).lower())
+    env["PATH"] = os.pathsep.join(part for part in parts if part)
+    # Worker 的 stdout 是二进制协议行；固定编码避免中文控制台抛 UnicodeEncodeError。
+    env["PYTHONIOENCODING"] = "utf-8"
+    env.setdefault("PYTHONUNBUFFERED", "1")
+    # Runtime 解释器不一定装了本项目（`.venv-runtime` 只有第三方绑定），
+    # 必须显式把本项目包所在目录加进子进程的 PYTHONPATH。
+    package_root = Path(__file__).resolve().parents[2]
+    existing_pythonpath = [part for part in env.get("PYTHONPATH", "").split(os.pathsep) if part]
+    if str(package_root) not in existing_pythonpath:
+        existing_pythonpath.insert(0, str(package_root))
+    env["PYTHONPATH"] = os.pathsep.join(existing_pythonpath)
+    return env
+
+
+def _kill_tree(proc: subprocess.Popen[bytes], *, timeout: float = 10.0) -> dict[str, Any]:
+    """强制结束进程树并返回可核对的证据。"""
+    evidence: dict[str, Any] = {"pid": proc.pid, "returncode_before": proc.poll()}
+    if proc.poll() is not None:
+        evidence["already_exited"] = True
+        return evidence
+    if os.name == "nt":
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                capture_output=True,
+                timeout=timeout,
+                check=False,
+            )
+            evidence["taskkill"] = True
+    else:
+        # POSIX 分支：Windows 的 typeshed 不含 killpg/getpgid，所以用 getattr 取。
+        killpg = getattr(os, "killpg", None)
+        getpgid = getattr(os, "getpgid", None)
+        sigkill = getattr(signal, "SIGKILL", None)
+        if killpg is not None and getpgid is not None and sigkill is not None:
+            with contextlib.suppress(OSError):
+                killpg(getpgid(proc.pid), sigkill)
+                evidence["killpg"] = True
+    with contextlib.suppress(OSError):
+        proc.kill()
+    try:
+        proc.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        evidence["wait_timeout"] = True
+    evidence["returncode_after"] = proc.poll()
+    return evidence
+
+
+def _summarize_stdout(raw: str) -> dict[str, Any]:
+    """保留 Worker stdout 的尾部，供诊断；同时标记是否出现非协议内容。"""
+    lines = [line for line in raw.splitlines() if line.strip()]
+    return {
+        "lines": len(lines),
+        "bytes": len(raw),
+        "tail": raw[-MAX_STDOUT_CAPTURE:],
+        "non_protocol_lines": [
+            line for line in lines if not line.startswith("WORKER_DONE") and not line.startswith("WORKER_ERROR")
+        ][:20],
+    }
+
+
+@dataclass
+class RuntimeWorkerConfig:
+    """Runtime 控制器配置。``enabled=False`` 时所有执行工具返回结构化拒绝。"""
+
+    enabled: bool = True
+    python: Path | None = None
+    runs_dir: Path | None = None
+    home: Path | None = None
+    work_dir: Path | None = None
+    default_timeout_seconds: float = 60.0
+    # 授权工作目录：脚本必须位于其中之一。空表示不限制（仅供本机 CLI 使用）；
+    # Runtime MCP 默认把项目/安装根作为唯一根，避免被当成任意路径执行器。
+    allowed_roots: tuple[Path, ...] = ()
+
+    def resolved_runs_dir(self) -> Path:
+        """运行记录目录，**必须绝对路径**。
+
+        实测（M9）：``HDevProgram`` 会把进程 CWD 改到脚本所在目录，若这里返回
+        相对路径，Worker 的 job/result 文件就会被写进用户脚本目录（本机实测曾
+        落到 ``halcon test/``）。所有传给 Worker 的路径都必须是绝对的。
+        """
+        base = self.runs_dir if self.runs_dir is not None else (self.home or Path.cwd()) / "users" / "runtime" / "runs"
+        return Path(os.path.abspath(base))
+
+    def resolved_work_dir(self) -> Path:
+        if self.work_dir is not None:
+            return Path(os.path.abspath(self.work_dir))
+        return self.resolved_runs_dir().parent / "work"
+
+
+@dataclass
+class _WorkerProcess:
+    proc: subprocess.Popen[bytes]
+    stderr_path: Path
+
+    def alive(self) -> bool:
+        return self.proc.poll() is None
+
+
+class RuntimeController:
+    """单会话 Runtime 控制器：一次一个 Worker 进程，串行执行作业。
+
+    之所以串行：HDevEngine 配置是**进程级 singleton**（M8 T8-4），同一进程里的
+    两个 engine 共享 procedure 路径与已加载集合，并发执行无法保证互不干扰。
+    """
+
+    def __init__(
+        self,
+        config: RuntimeWorkerConfig,
+        *,
+        on_event: Callable[[str, dict[str, Any]], None] | None = None,
+    ) -> None:
+        self.config = config
+        self._worker: _WorkerProcess | None = None
+        self._restarts = 0
+        self._on_event = on_event
+        self._closed = False
+
+    # -- 生命周期 ----------------------------------------------------------
+
+    def ensure_worker(self) -> _WorkerProcess:
+        if self._closed:
+            raise RuntimeUnavailable("RuntimeController 已关闭")
+        if self._worker is not None and self._worker.alive():
+            return self._worker
+        if self._worker is not None:
+            # 上一个进程已死：记录并丢弃句柄，下次拉起新进程（T9-2 的重启路径）。
+            self._restarts += 1
+            self._worker = None
+        python = find_worker_python(self.config.python)
+        work_dir = self.config.resolved_work_dir()
+        work_dir.mkdir(parents=True, exist_ok=True)
+        stderr_path = work_dir / f"worker-{uuid.uuid4().hex[:8]}.stderr.log"
+        creation: dict[str, Any] = {}
+        kwargs: dict[str, Any] = {}
+        if os.name == "nt":
+            # 独立进程组：任务管理器/taskkill /T 能一次收掉整棵树。
+            kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+        else:
+            kwargs["start_new_session"] = True
+        handle = stderr_path.open("wb")
+        try:
+            proc = subprocess.Popen(
+                [str(python), "-m", WORKER_MODULE],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=handle,
+                cwd=str(work_dir),
+                env=dll_env(),
+                **creation,
+                **kwargs,
+            )
+        except OSError as exc:
+            handle.close()
+            raise WorkerStartError(f"无法启动 Worker 进程: {exc}") from exc
+        finally:
+            with contextlib.suppress(Exception):
+                handle.close()
+        self._worker = _WorkerProcess(proc=proc, stderr_path=stderr_path)
+        return self._worker
+
+    def close(self) -> None:
+        """回收 Worker：先关 stdin 让它自然退出，超时再杀整棵树。"""
+        self._closed = True
+        worker = self._worker
+        self._worker = None
+        if worker is None:
+            return
+        if worker.proc.stdin is not None:
+            with contextlib.suppress(OSError):
+                worker.proc.stdin.close()
+        try:
+            worker.proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            _kill_tree(worker.proc)
+        with contextlib.suppress(OSError):
+            worker.proc.stdout.close() if worker.proc.stdout else None
+
+    def __enter__(self) -> RuntimeController:
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        self.close()
+
+    # -- 运行 --------------------------------------------------------------
+
+    def validate(
+        self, request: ValidateRequest, *, cancel_event: Any = None
+    ) -> dict[str, Any]:
+        """``validate_hdevelop``：只加载不执行。"""
+        script = _resolve_script(request.script)
+        self._check_allowed(script)
+        run_id = new_run_id()
+        run_dir = self._prepare_run_dir(run_id)
+        script_sha = file_sha256(script)
+        job = {
+            "job_id": run_id,
+            "kind": "validate",
+            "script": str(script),
+            "procedure": request.procedure,
+        }
+        outcome = self._dispatch(
+            job,
+            run_dir=run_dir,
+            timeout_seconds=request.timeout_seconds,
+            cancel_event=cancel_event,
+        )
+        payload = outcome["result"] or {}
+        status = outcome["status"]
+        result: dict[str, Any] = {
+            "run_id": run_id,
+            "status": status,
+            "exit_status": STATUS_EXIT_CODES.get(status, 1),
+            "ok": status == STATUS_OK,
+            "script": str(script),
+            "script_sha256": script_sha,
+            "halcon_version": payload.get("halcon_version", ""),
+            "duration_ms": outcome["duration_ms"],
+            "kind": payload.get("kind"),
+            "procedures": payload.get("procedures", []),
+            "loaded": payload.get("loaded", status == STATUS_OK),
+            "worker": outcome["worker"],
+            "run_dir": str(run_dir),
+        }
+        for key in (
+            "control_var_names",
+            "used_procedures",
+            "local_procedures",
+            "entry_procedure",
+            "input_control_params",
+            "output_control_params",
+        ):
+            if key in payload:
+                result[key] = payload[key]
+        if status != STATUS_OK:
+            result["failure"] = (outcome.get("failure") or RuntimeFailure(
+                kind=KIND_UNKNOWN, message="未取得 Worker 结果"
+            )).as_dict()
+        _write_json(run_dir / "run.json", result)
+        return result
+
+    def run(self, request: RunRequest, *, cancel_event: Any = None) -> dict[str, Any]:
+        """``run_hdevelop``：真实执行并采集结果。"""
+        script = _resolve_script(request.script)
+        self._check_allowed(script)
+        run_id = new_run_id()
+        run_dir = self._prepare_run_dir(run_id)
+        script_sha = file_sha256(script)
+        script_text = script.read_text(encoding="utf-8-sig")
+
+        executed, rewrite = self._prepare_executed_copy(
+            script, script_text, request.constants, run_dir
+        )
+        executed_sha = file_sha256(executed)
+        inputs = hash_inputs(
+            (
+                *discover_input_paths(script_text, script.parent),
+                *(Path(path) for path in request.iconic_inputs.values()),
+                *request.extra_inputs,
+            )
+        )
+
+        job = {
+            "job_id": run_id,
+            "kind": "run",
+            "script": str(executed),
+            "procedure": request.procedure,
+            "parameters": dict(request.parameters),
+            "iconic_inputs": {
+                name: str(Path(path).resolve())
+                for name, path in request.iconic_inputs.items()
+            },
+            "outputs": list(request.outputs),
+            "iconic": [],
+            "sample": request.sample.as_dict(),
+        }
+        outcome = self._dispatch(
+            job,
+            run_dir=run_dir,
+            timeout_seconds=request.timeout_seconds,
+            cancel_event=cancel_event,
+        )
+        payload = outcome["result"] or {}
+        status = outcome["status"]
+        failure = outcome.get("failure")
+        if failure is None and status == STATUS_OK and payload.get("variable_errors"):
+            # 变量读不到不是执行失败（HALCON 已跑完），但必须如实披露。
+            pass
+        record = RunRecord(
+            run_id=run_id,
+            status=status,
+            exit_status=STATUS_EXIT_CODES.get(status, 1),
+            script=str(script),
+            procedure=request.procedure,
+            mode="procedure" if request.targets_procedure else "program",
+            halcon_version=str(payload.get("halcon_version", "")),
+            started_at=str(outcome["started_at"]),
+            finished_at=str(outcome["finished_at"]),
+            duration_ms=float(outcome["duration_ms"]),
+            script_sha256=script_sha,
+            executed_script_sha256=executed_sha,
+            executed_script=str(executed),
+            isolated_copy=executed != script,
+            constants_applied=dict(rewrite.applied),
+            constants_skipped=dict(rewrite.skipped),
+            inputs=inputs,
+            variables=dict(payload.get("variables") or {}),
+            iconic=dict(payload.get("iconic") or {}),
+            failure=failure,
+            worker=outcome["worker"],
+            sample=request.sample.as_dict(),
+            request={
+                "parameters": dict(request.parameters),
+                "iconic_inputs": {
+                    name: str(path) for name, path in request.iconic_inputs.items()
+                },
+                "constants": dict(request.constants),
+                "outputs": list(request.outputs),
+                "timeout_seconds": request.timeout_seconds,
+            },
+            source_unchanged=_sha_unchanged(script, script_sha),
+        )
+        result = record.as_dict()
+        for key in (
+            "available_control_vars",
+            "dev_calls",
+            "dev_closed_windows",
+            "declared_output_control_params",
+            "applied_parameters",
+            "variable_errors",
+        ):
+            if key in payload:
+                result[key] = payload[key]
+        result["ok"] = status == STATUS_OK
+        result["run_dir"] = str(run_dir)
+        _write_json(run_dir / "run.json", result)
+        return result
+
+    # -- 内部 --------------------------------------------------------------
+
+    def _check_allowed(self, script: Path) -> None:
+        """授权工作目录边界：Runtime MCP 不得变成任意路径执行器。"""
+        if not self.config.allowed_roots:
+            return
+        for root in self.config.allowed_roots:
+            try:
+                script.relative_to(root.resolve())
+                return
+            except ValueError:
+                continue
+        allowed = ", ".join(str(root) for root in self.config.allowed_roots)
+        raise ContractError(
+            f"脚本不在授权工作目录内: {script}；允许的根: {allowed}"
+        )
+
+    def _prepare_run_dir(self, run_id: str) -> Path:
+        run_dir = self.config.resolved_runs_dir() / run_id
+        run_dir.mkdir(parents=True, exist_ok=False)
+        return run_dir
+
+    def _prepare_executed_copy(
+        self,
+        script: Path,
+        script_text: str,
+        constants: Mapping[str, Any],
+        run_dir: Path,
+    ) -> tuple[Path, Any]:
+        """决定实际执行的脚本：无常量改写时直接用原文件（只读打开）。"""
+        rewrite = rewrite_constants(script_text, constants or {})
+        if not rewrite.changed:
+            return script, rewrite
+        target = run_dir / script.name
+        target.write_text(rewrite.text, encoding="utf-8", newline="\n")
+        return target, rewrite
+
+    def _dispatch(
+        self,
+        job: dict[str, Any],
+        *,
+        run_dir: Path,
+        timeout_seconds: float,
+        cancel_event: Any = None,
+    ) -> dict[str, Any]:
+        job_path = run_dir / "job.json"
+        result_path = run_dir / "worker-result.json"
+        job_path.write_text(
+            json.dumps(job, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n"
+        )
+        started_at = _now()
+        started = time.perf_counter()
+        worker_info: dict[str, Any] = {}
+        try:
+            worker = self.ensure_worker()
+        except (RuntimeUnavailable, WorkerStartError) as exc:
+            return {
+                "status": STATUS_REJECTED,
+                "result": None,
+                "failure": RuntimeFailure(kind=KIND_INVALID_REQUEST, message=str(exc)),
+                "worker": {"start_error": str(exc), "restarts": self._restarts},
+                "started_at": started_at,
+                "finished_at": _now(),
+                "duration_ms": round((time.perf_counter() - started) * 1000, 2),
+            }
+        worker_info["pid"] = worker.proc.pid
+        request_line = json.dumps(
+            {"job_id": job["job_id"], "job_path": str(job_path), "result_path": str(result_path)},
+            ensure_ascii=False,
+        )
+        status: str = STATUS_WORKER_CRASHED
+        failure: RuntimeFailure | None = None
+        try:
+            assert worker.proc.stdin is not None and worker.proc.stdout is not None
+            worker.proc.stdin.write(request_line.encode("utf-8") + b"\n")
+            worker.proc.stdin.flush()
+            done_line = _read_line_with_timeout(
+                worker.proc,
+                timeout=timeout_seconds,
+                job_id=str(job["job_id"]),
+                cancel_event=cancel_event,
+            )
+        except _Cancelled:
+            status = STATUS_CANCELLED
+            failure = RuntimeFailure(
+                kind=KIND_CANCELLED, message="运行被调用方取消", process_alive=False
+            )
+            worker_info["cancel"] = True
+        except subprocess.TimeoutExpired:
+            status = STATUS_TIMEOUT
+            failure = RuntimeFailure(
+                kind=KIND_TIMEOUT,
+                message=f"运行超过 {timeout_seconds:.1f}s 未完成，已强制结束 Worker 进程树",
+                process_alive=False,
+            )
+            worker_info["timeout"] = True
+        except (BrokenPipeError, OSError) as exc:
+            status = STATUS_WORKER_CRASHED
+            failure = RuntimeFailure(
+                kind=KIND_UNKNOWN,
+                message=f"Worker 进程通信中断: {type(exc).__name__}: {exc}",
+            )
+        else:
+            if done_line is None:
+                status = STATUS_WORKER_CRASHED
+                failure = RuntimeFailure(
+                    kind=KIND_UNKNOWN,
+                    message="Worker 未给出完成标记就结束了（可能崩溃）",
+                )
+            else:
+                status = ""  # 由结果文件决定
+
+        result: dict[str, Any] | None = None
+        if result_path.is_file():
+            with contextlib.suppress(json.JSONDecodeError, OSError):
+                result = json.loads(result_path.read_text(encoding="utf-8"))
+        if status == "":
+            if result is None:
+                status = STATUS_WORKER_CRASHED
+                failure = RuntimeFailure(
+                    kind=KIND_UNKNOWN, message="Worker 报告完成但结果文件缺失或损坏"
+                )
+            else:
+                status = str(result.get("status") or STATUS_FAILED)
+                raw_failure = result.get("failure")
+                if isinstance(raw_failure, dict):
+                    failure = RuntimeFailure.from_dict(raw_failure)
+                    if failure.process_alive is None:
+                        failure = _with_alive(failure, worker.proc.poll() is None)
+        elif result is not None and failure is not None:
+            # 超时/取消/崩溃时结果文件可能只写了一半；仍把 HALCON 版本等信息留下。
+            worker_info["partial_result_keys"] = sorted(result.keys())
+
+        if status in (STATUS_TIMEOUT, STATUS_CANCELLED):
+            # 被杀之后本进程不可复用：立即丢弃句柄，下次运行重新拉起（T9-2）。
+            worker_info["kill"] = self._kill()
+        if status == STATUS_WORKER_CRASHED and self._worker is not None:
+            worker_info["exit_code"] = self._worker.proc.poll()
+            worker_info["kill"] = self._kill()
+
+        worker_info["restarts"] = self._restarts
+        worker_info["stdout"] = _drain_stdout(worker)
+        worker_info["stderr_log"] = str(worker.stderr_path)
+        worker_info["stderr_tail"] = _tail(worker.stderr_path)
+        finished_at = _now()
+        duration_ms = round((time.perf_counter() - started) * 1000, 2)
+        if self._on_event is not None:
+            with contextlib.suppress(Exception):
+                self._on_event(
+                    "run_finished",
+                    {"job_id": job["job_id"], "status": status, "duration_ms": duration_ms},
+                )
+        return {
+            "status": status,
+            "result": result,
+            "failure": failure,
+            "worker": worker_info,
+            "started_at": started_at,
+            "finished_at": finished_at,
+            "duration_ms": duration_ms,
+        }
+
+    def _kill(self) -> dict[str, Any]:
+        """强制结束当前 Worker 并计数——下次运行必然拉起新进程（T9-2）。"""
+        worker = self._worker
+        self._worker = None
+        if worker is None:
+            return {"pid": None}
+        evidence = _kill_tree(worker.proc)
+        self._restarts += 1
+        return evidence
+
+
+class _Cancelled(Exception):
+    """内部信号：等待被 cancel_event 打断。"""
+
+
+def _read_line_with_timeout(
+    proc: subprocess.Popen[bytes],
+    *,
+    timeout: float,
+    job_id: str,
+    cancel_event: Any = None,
+    poll_interval: float = 0.05,
+) -> str | None:
+    """逐行读 Worker stdout，超时抛 ``TimeoutExpired``。
+
+    用非阻塞读 + 轮询而不是 ``readline`` 阻塞：Windows 上 ``select`` 不支持
+    管道，而 ``readline`` 会无限等待——那样超时/取消逻辑就永远触发不了。
+    """
+    assert proc.stdout is not None
+    deadline = time.monotonic() + timeout
+    buffer = bytearray()
+    fd = proc.stdout.fileno()
+    # Windows 的 typeshed 不含 set_blocking（运行时存在）；用 getattr 取。
+    set_blocking = getattr(os, "set_blocking", None)
+    if set_blocking is not None:
+        set_blocking(fd, False)
+    try:
+        while True:
+            if cancel_event is not None and cancel_event.is_set():
+                raise _Cancelled()
+            if time.monotonic() > deadline:
+                raise subprocess.TimeoutExpired(cmd=job_id, timeout=timeout)
+            chunk = proc.stdout.read(4096)
+            if chunk:
+                buffer.extend(chunk)
+                while b"\n" in buffer:
+                    raw, _, rest = buffer.partition(b"\n")
+                    buffer = bytearray(rest)
+                    line = raw.decode("utf-8", "replace").strip()
+                    if line.startswith("WORKER_DONE"):
+                        return line
+                continue
+            if proc.poll() is not None:
+                if buffer:
+                    line = bytes(buffer).decode("utf-8", "replace").strip()
+                    return line if line.startswith("WORKER_DONE") else None
+                return None
+            time.sleep(poll_interval)
+    finally:
+        if set_blocking is not None:
+            with contextlib.suppress(OSError):
+                set_blocking(fd, True)
+
+
+def _drain_stdout(worker: _WorkerProcess) -> dict[str, Any]:
+    """只有在进程**已退出**时才读到 EOF；存活进程读到底会永久阻塞。"""
+    if worker.proc.poll() is None:
+        return {"available": False, "note": "Worker 仍存活，stdout 未读尽"}
+    assert worker.proc.stdout is not None
+    with contextlib.suppress(OSError, ValueError):
+        raw = worker.proc.stdout.read() or b""
+        return _summarize_stdout(raw.decode("utf-8", "replace"))
+    return {}
+
+
+def _tail(path: Path, limit: int = 4000) -> str:
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    return text[-limit:]
+
+
+def _with_alive(failure: RuntimeFailure, alive: bool) -> RuntimeFailure:
+    return RuntimeFailure(
+        kind=failure.kind,
+        message=failure.message,
+        detail=failure.detail,
+        error_code=failure.error_code,
+        error_type=failure.error_type,
+        operator=failure.operator,
+        procedure=failure.procedure,
+        body_line=failure.body_line,
+        physical_line=failure.physical_line,
+        statement=failure.statement,
+        process_alive=alive,
+    )
+
+
+def _resolve_script(path: Path) -> Path:
+    """把路径绝对化并做最小可用性检查（M8 D1：绝不用相对路径执行）。"""
+    try:
+        resolved = path.expanduser().resolve(strict=True)
+    except (OSError, RuntimeError) as exc:
+        raise ContractError(f"脚本不存在或不可访问: {path}（{type(exc).__name__}）") from exc
+    if not resolved.is_file():
+        raise ContractError(f"脚本不是普通文件: {resolved}")
+    if resolved.suffix.lower() not in (".hdev", ".hdvp"):
+        raise ContractError(f"只接受 .hdev / .hdvp：{resolved.name}")
+    return resolved
+
+
+def _sha_unchanged(path: Path, expected: str) -> bool:
+    try:
+        return file_sha256(path) == expected
+    except OSError:
+        return False
+
+
+def _now() -> str:
+    from datetime import datetime
+
+    return datetime.now(UTC).isoformat(timespec="milliseconds")
+
+
+def _write_json(path: Path, payload: dict[str, Any]) -> None:
+    temporary = path.with_suffix(".json.tmp")
+    temporary.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    os.replace(temporary, path)
+
+
+# ---------------------------------------------------------------------------
+# 运行记录读取（get_run_variables）
+# ---------------------------------------------------------------------------
+
+
+def load_run(config: RuntimeWorkerConfig, run_id: str) -> dict[str, Any]:
+    """读取 ``<runs_dir>/<run_id>/run.json``；找不到就抛 ``ContractError``。"""
+    if not run_id or not run_id.strip():
+        raise ContractError("run_id 不能为空")
+    safe = run_id.strip()
+    if "/" in safe or "\\" in safe or ".." in safe:
+        raise ContractError(f"run_id 不合法: {run_id!r}")
+    path = config.resolved_runs_dir() / safe / "run.json"
+    if not path.is_file():
+        raise ContractError(f"未知的 run_id: {safe}（先调用 run_hdevelop）")
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ContractError(f"运行记录损坏: {safe}（{type(exc).__name__}）") from exc
+    if not isinstance(payload, dict):
+        raise ContractError(f"运行记录格式不正确: {safe}")
+    return payload
+
+
+def select_variables(
+    record: dict[str, Any],
+    names: list[str] | None,
+    *,
+    limit: int,
+    offset: int,
+    mode: str,
+) -> dict[str, Any]:
+    """从已保存的运行记录里按需取变量（不再执行 HALCON）。
+
+    重新采样只对**当时保存下来**的值生效：记录里默认只保存了摘要页，因此
+    超出原始采样范围的请求会明确返回 ``truncated`` / ``available: false``，
+    不会假装能取到未保存的尾部。
+    """
+    stored = record.get("variables") or {}
+    selected = list(names) if names else list(stored)
+    missing = [name for name in selected if name not in stored]
+    payload: dict[str, Any] = {
+        "run_id": record.get("run_id"),
+        "status": record.get("status"),
+        "exit_status": record.get("exit_status"),
+        "script": record.get("script"),
+        "halcon_version": record.get("halcon_version"),
+        "sample": {"limit": limit, "offset": offset, "mode": mode},
+        "variables": {},
+        "missing": missing,
+        "missing_note": (
+            "这些变量不在本 run 的采集结果里：可能未在 outputs 中请求，"
+            "或执行失败后无法读取。"
+        )
+        if missing
+        else None,
+        "source": "run_record",
+        "note": (
+            "值来自运行完成时保存的记录；未保存的元素无法事后补取，"
+            "需要对原脚本重新 run_hdevelop 并扩大 sample.limit。"
+        ),
+    }
+    for name in selected:
+        entry = stored.get(name)
+        if entry is None:
+            continue
+        payload["variables"][name] = _resample(entry, limit=limit, offset=offset, mode=mode)
+    if record.get("failure"):
+        payload["failure"] = record["failure"]
+    return payload
+
+
+def _resample(
+    entry: dict[str, Any], *, limit: int, offset: int, mode: str
+) -> dict[str, Any]:
+    """在已保存的 items 上重新分页；超出已保存范围时如实披露。"""
+    items = list(entry.get("items") or [])
+    length = int(entry.get("length") or 0)
+    page = items[offset : offset + limit] if mode == "items" else items[:limit]
+    available = offset + len(page) <= len(items)
+    if mode == "items" and not available:
+        page = []
+    result = dict(entry)
+    result.update(
+        {
+            "mode": mode,
+            "offset": offset,
+            "limit": limit,
+            "returned": len(page),
+            "items": page,
+            "truncated": offset + len(page) < length,
+            "next_offset": offset + len(page) if offset + len(page) < length else None,
+            "available_from_record": available,
+        }
+    )
+    if not available:
+        result["note"] = (
+            f"本 run 只保存了 {len(items)} 个采样值，offset={offset} 超出记录范围；"
+            "请重新运行并提高 sample.limit。"
+        )
+    return result
+
+
+__all__ = [
+    "DEFAULT_HALCON_BIN",
+    "RuntimeController",
+    "RuntimeUnavailable",
+    "RuntimeWorkerConfig",
+    "WorkerStartError",
+    "dll_env",
+    "find_worker_python",
+    "load_run",
+    "select_variables",
+]

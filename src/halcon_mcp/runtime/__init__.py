@@ -7,8 +7,14 @@
   因此**不得**被知识 MCP 的导入链引用，也不进入 ``pyproject.toml`` 的
   运行依赖（见 ``docs/decisions.md`` 的 M8 决策）。
 
-M8 阶段只交付"事实采集"：可行性与失败归因探针。真正的执行服务（run_id、
-对象引用、超时与取消）属于 M9，不在本包范围内。
+M8 交付"事实采集"（可行性与失败归因探针）；M9 交付真实执行服务：
+
+- :mod:`halcon_mcp.runtime.contract`：请求/结果模型、Tuple 采样、常量改写、
+  失败归因（纯逻辑，不导入 ``halcon``）；
+- :mod:`halcon_mcp.runtime.controller`：父进程侧的超时、取消、进程树清理、
+  Worker 重启与运行记录（不导入 ``halcon``）；
+- :mod:`halcon_mcp.runtime.worker`：子进程入口，真正调用 HDevEngine；
+- :mod:`halcon_mcp.runtime.tools`：三个工具的语义层，被 Runtime MCP / CLI 共用。
 """
 
 from __future__ import annotations

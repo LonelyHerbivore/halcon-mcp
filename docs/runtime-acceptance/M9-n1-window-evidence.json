@@ -1,0 +1,35 @@
+{
+  "windows": 50,
+  "size": 800,
+  "arms": {
+    "keep": {
+      "arm": "keep",
+      "windows": 50,
+      "size": 800,
+      "delta_kb": 252832,
+      "retained": 50
+    },
+    "close": {
+      "arm": "close",
+      "windows": 50,
+      "size": 800,
+      "delta_kb": 40,
+      "closed_windows": 51,
+      "window_after_close": null
+    },
+    "handle": {
+      "arm": "handle",
+      "windows": 50,
+      "size": 800,
+      "delta_kb": 36,
+      "closed_windows": 51,
+      "window_after_close": null,
+      "handle_after_close": "HOperatorError: HALCON error #2454: HALCON handle was already cleared"
+    }
+  },
+  "verdict": {
+    "keep_arm_leaks": true,
+    "close_arm_stable": true,
+    "closed_handle_is_invalid": true
+  }
+}
