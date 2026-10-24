@@ -33,7 +33,13 @@ pytest.importorskip("mcp")
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
-RUNTIME_TOOLS = ["get_run_variables", "run_hdevelop", "validate_hdevelop"]
+RUNTIME_TOOLS = [
+    "get_run_variables",
+    "inspect_runtime",
+    "release_runtime_objects",
+    "run_hdevelop",
+    "validate_hdevelop",
+]
 KNOWLEDGE_TOOLS = [
     "get_guide_links",
     "get_operator",
@@ -51,6 +57,21 @@ class _FakeController:
     def __init__(self) -> None:
         self.validated: list[ValidateRequest] = []
         self.ran: list[RunRequest] = []
+        self.inspected: list[Any] = []
+        self.released: list[str] = []
+
+    def inspect(self, request: Any, *, cancel_event: Any = None) -> dict[str, Any]:
+        self.inspected.append(request)
+        return {
+            "ok": True,
+            "run_id": request.run_id,
+            "object_type": request.object_type or "region",
+            "allowed_metrics": ["area", "center"],
+        }
+
+    def release_objects(self, run_id: str, *, cancel_event: Any = None) -> dict[str, Any]:
+        self.released.append(run_id)
+        return {"ok": True, "run_id": run_id, "released": True}
 
     def validate(self, request: ValidateRequest, *, cancel_event: Any = None) -> dict[str, Any]:
         self.validated.append(request)
@@ -220,6 +241,71 @@ def test_get_run_variables_rejects_empty_id(ctx: runtime_tools.RuntimeToolContex
     assert payload["error"]["code"] == "not_found"
 
 
+def test_inspect_passes_request_through(ctx: runtime_tools.RuntimeToolContext) -> None:
+    payload = runtime_tools.inspect_runtime(
+        ctx,
+        "run_x",
+        object_ref="Boxes",
+        metrics=["area", "center"],
+        detail="items",
+        limit=4,
+        offset=1,
+    )
+    assert payload["ok"] is True
+    request = _fake(ctx).inspected[0]
+    assert request.run_id == "run_x"
+    assert request.object_ref == "Boxes"
+    assert request.metrics == ("area", "center")
+    assert request.detail == "items"
+    assert (request.limit, request.offset) == (4, 1)
+
+
+def test_inspect_requires_one_mode(ctx: runtime_tools.RuntimeToolContext) -> None:
+    """两种模式必须二选一；拒绝时保留请求校验的具体类别。"""
+    payload = runtime_tools.inspect_runtime(ctx, "run_x")
+    assert payload["ok"] is False
+    assert payload["error"]["code"] == "invalid_request"
+    assert "二选一" in payload["error"]["message"]
+
+
+def test_inspect_rejects_unknown_region_stat_metric(ctx: runtime_tools.RuntimeToolContext) -> None:
+    payload = runtime_tools.inspect_runtime(
+        ctx, "run_x", region_ref="Boxes", image_ref="Image", metrics=["area"]
+    )
+    assert payload["ok"] is False
+    assert payload["error"]["code"] == "unsupported_metric"
+    assert "mean" in payload["allowed_metrics"]
+
+
+def test_inspect_rejects_bad_channel_and_type(ctx: runtime_tools.RuntimeToolContext) -> None:
+    bad_channel = runtime_tools.inspect_runtime(
+        ctx, "run_x", object_ref="Boxes", channel="abc"
+    )
+    assert bad_channel["error"]["code"] == "invalid_argument"
+    bad_type = runtime_tools.inspect_runtime(
+        ctx, "run_x", object_ref="Boxes", object_type="mesh"
+    )
+    assert bad_type["error"]["code"] == "invalid_argument"
+
+
+def test_inspect_clamps_pagination_and_budget(ctx: runtime_tools.RuntimeToolContext) -> None:
+    runtime_tools.inspect_runtime(
+        ctx, "run_x", object_ref="Boxes", limit=100000, offset=-3, max_bytes=10**9
+    )
+    request = _fake(ctx).inspected[-1]
+    from halcon_mcp.runtime.contract import MAX_INSPECT_BYTES, MAX_INSPECT_LIMIT
+
+    assert request.limit == MAX_INSPECT_LIMIT
+    assert request.offset == 0
+    assert request.max_bytes == MAX_INSPECT_BYTES
+
+
+def test_release_calls_controller(ctx: runtime_tools.RuntimeToolContext) -> None:
+    payload = runtime_tools.release_runtime_objects(ctx, "run_x")
+    assert payload["ok"] is True
+    assert _fake(ctx).released == ["run_x"]
+
+
 def test_get_run_variables_reads_record(
     ctx: runtime_tools.RuntimeToolContext, workdir: Path
 ) -> None:
@@ -264,7 +350,8 @@ def _runtime_server(ctx: runtime_tools.RuntimeToolContext) -> Any:
     return create_server(ctx)
 
 
-def test_runtime_server_lists_exactly_three_tools(ctx: runtime_tools.RuntimeToolContext) -> None:
+def test_runtime_server_lists_exactly_expected_tools(ctx: runtime_tools.RuntimeToolContext) -> None:
+    """M10 起是五工具（新增 inspect_runtime / release_runtime_objects）。"""
     server = _runtime_server(ctx)
     listed = asyncio.run(server.list_tools())
     assert sorted(tool.name for tool in listed) == RUNTIME_TOOLS
@@ -276,12 +363,37 @@ def test_runtime_server_schemas_expose_pagination(ctx: runtime_tools.RuntimeTool
         tool.name: tool.input_schema for tool in asyncio.run(server.list_tools())
     }
     run_props = schemas["run_hdevelop"]["properties"]
-    assert {"path", "parameters", "constants", "outputs", "limit", "offset", "mode"} <= set(
-        run_props
-    )
+    assert {
+        "path",
+        "parameters",
+        "iconic_inputs",
+        "constants",
+        "outputs",
+        "capture_iconic",
+        "capture_control",
+        "limit",
+        "offset",
+        "mode",
+    } <= set(run_props)
     vars_props = schemas["get_run_variables"]["properties"]
     assert {"run_id", "names", "limit", "offset", "mode"} <= set(vars_props)
+    inspect_props = schemas["inspect_runtime"]["properties"]
+    assert {
+        "run_id",
+        "object_ref",
+        "object_type",
+        "metrics",
+        "region_ref",
+        "image_ref",
+        "channel",
+        "object_indices",
+        "domain_policy",
+        "detail",
+        "limit",
+        "offset",
+    } <= set(inspect_props)
     assert schemas["validate_hdevelop"]["required"] == ["path"]
+    assert schemas["inspect_runtime"]["required"] == ["run_id"]
 
 
 def test_runtime_server_call_returns_json(ctx: runtime_tools.RuntimeToolContext) -> None:

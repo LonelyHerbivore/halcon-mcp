@@ -181,6 +181,27 @@ def build_parser() -> argparse.ArgumentParser:
         help="Procedure 输入控制参数（可重复；value 按 int/float/bool/str 解析）",
     )
     runtime_run.add_argument(
+        "--iconic",
+        action="append",
+        default=None,
+        metavar="NAME=PATH",
+        help="Procedure 输入图标参数：名称 → 本机图像文件路径（可重复）",
+    )
+    runtime_run.add_argument(
+        "--capture-iconic",
+        action="append",
+        default=None,
+        metavar="NAME",
+        help="执行成功后留在 Worker 里的图标对象名（供 runtime inspect 使用，可重复）",
+    )
+    runtime_run.add_argument(
+        "--capture-control",
+        action="append",
+        default=None,
+        metavar="NAME",
+        help="执行成功后留在 Worker 里的控制变量名（供 runtime inspect 使用，可重复）",
+    )
+    runtime_run.add_argument(
         "--constant",
         action="append",
         default=None,
@@ -216,6 +237,96 @@ def build_parser() -> argparse.ArgumentParser:
     runtime_vars.add_argument("--mode", choices=("summary", "items"), default="items")
     runtime_vars.add_argument("--runs-dir", type=Path, default=None)
     runtime_vars.add_argument("--json", action="store_true", help="以 JSON 输出到 stdout")
+
+    runtime_inspect = runtime_sub.add_parser(
+        "inspect", help="检查 run 里的 HTuple/Image/Region/XLD 或做 Region×Image 灰度统计"
+    )
+    runtime_inspect.add_argument(
+        "run_id",
+        nargs="?",
+        default=None,
+        help="run_hdevelop 返回的 run_id（与 --script 二选一）",
+    )
+    runtime_inspect.add_argument(
+        "--script",
+        type=Path,
+        default=None,
+        help="先真实执行该脚本，再在同一 Worker 会话里检查（引用不跨进程）",
+    )
+    runtime_inspect.add_argument(
+        "--param",
+        action="append",
+        default=None,
+        metavar="NAME=VALUE",
+        help="配合 --script：Procedure 输入控制参数（可重复）",
+    )
+    runtime_inspect.add_argument(
+        "--iconic",
+        action="append",
+        default=None,
+        metavar="NAME=PATH",
+        help="配合 --script：Procedure 输入图标参数（可重复）",
+    )
+    runtime_inspect.add_argument(
+        "--constant",
+        action="append",
+        default=None,
+        metavar="NAME=VALUE",
+        help="配合 --script：隔离副本中改写的常量（可重复）",
+    )
+    runtime_inspect.add_argument(
+        "--output",
+        action="append",
+        default=None,
+        metavar="NAME",
+        help="配合 --script：额外采集的控制变量名（可重复）",
+    )
+    runtime_inspect.add_argument(
+        "--object", default=None, metavar="NAME", help="要检查的对象/控制变量名"
+    )
+    runtime_inspect.add_argument(
+        "--object-type", default=None, choices=("tuple", "image", "region", "xld", "other")
+    )
+    runtime_inspect.add_argument(
+        "--metric", action="append", default=None, metavar="NAME", help="指标名（可重复）"
+    )
+    runtime_inspect.add_argument("--region", default=None, metavar="NAME", help="Region 对象名")
+    runtime_inspect.add_argument("--image", default=None, metavar="NAME", help="Image 对象名")
+    runtime_inspect.add_argument(
+        "--channel", default=None, help="通道号（1 起）或 'all'（逐通道汇总）"
+    )
+    runtime_inspect.add_argument(
+        "--index", action="append", default=None, type=int, metavar="N",
+        help="对象索引（1 起，可重复）",
+    )
+    runtime_inspect.add_argument(
+        "--domain-policy", choices=("intersection", "region_only"), default="intersection"
+    )
+    runtime_inspect.add_argument("--detail", choices=("summary", "items"), default="summary")
+    runtime_inspect.add_argument("--limit", type=int, default=16)
+    runtime_inspect.add_argument("--offset", type=int, default=0)
+    runtime_inspect.add_argument(
+        "--pixel", action="append", default=None, metavar="ROW,COLUMN",
+        help="按原始坐标逐点取像素（可重复）",
+    )
+    runtime_inspect.add_argument(
+        "--percentile", action="append", default=None, type=float, metavar="P",
+        help="百分位（0..100，可重复）",
+    )
+    runtime_inspect.add_argument("--max-bytes", type=int, default=131072)
+    runtime_inspect.add_argument("--time-budget-ms", type=float, default=5000.0)
+    runtime_inspect.add_argument("--timeout", type=float, default=None)
+    runtime_inspect.add_argument("--runtime-python", type=Path, default=None)
+    runtime_inspect.add_argument("--runs-dir", type=Path, default=None)
+    runtime_inspect.add_argument("--json", action="store_true", help="以 JSON 输出到 stdout")
+
+    runtime_release = runtime_sub.add_parser(
+        "release", help="释放 Worker 里某个 run（或全部）的对象引用"
+    )
+    runtime_release.add_argument("run_id", nargs="?", default=None)
+    runtime_release.add_argument("--runtime-python", type=Path, default=None)
+    runtime_release.add_argument("--runs-dir", type=Path, default=None)
+    runtime_release.add_argument("--json", action="store_true", help="以 JSON 输出到 stdout")
     return parser
 
 
@@ -952,10 +1063,24 @@ def cmd_runtime(args: argparse.Namespace) -> int:
                 procedure=args.procedure,
                 timeout_seconds=args.timeout,
             )
+        elif args.runtime_action == "inspect":
+            payload = _cmd_runtime_inspect(ctx, args)
+            return _report_inspect(payload, args.json)
+        elif args.runtime_action == "release":
+            payload = runtime_tools.release_runtime_objects(ctx, args.run_id)
+            if args.json:
+                print(json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False))
+            else:
+                _info(
+                    f"释放: {payload.get('released_runs') or payload.get('run_id')} "
+                    f"released={payload.get('released', payload.get('released_count'))}"
+                )
+            return 0 if payload.get("ok") else 1
         else:
             try:
                 parameters = _parse_assignments(args.param, "--param")
                 constants = _parse_assignments(args.constant, "--constant")
+                iconic_inputs = _parse_assignments(args.iconic, "--iconic")
             except ValueError as exc:
                 _err(str(exc))
                 return 2
@@ -964,12 +1089,15 @@ def cmd_runtime(args: argparse.Namespace) -> int:
                 str(args.path),
                 procedure=args.procedure,
                 parameters=parameters,
+                iconic_inputs={name: str(value) for name, value in iconic_inputs.items()},
                 constants=constants,
                 outputs=args.output,
                 limit=args.limit,
                 offset=args.offset,
                 mode=args.mode,
                 timeout_seconds=args.timeout,
+                capture_iconic=args.capture_iconic,
+                capture_control=args.capture_control,
             )
     finally:
         controller.close()
@@ -993,6 +1121,117 @@ def cmd_runtime(args: argparse.Namespace) -> int:
             _info(f"{name}: length={entry.get('length')} items={entry.get('items')}")
         for note in payload.get("notes") or []:
             _info(f"注意: {note}")
+    return 0 if payload.get("ok") else 1
+
+
+def _cmd_runtime_inspect(
+    ctx: Any, args: argparse.Namespace
+) -> dict[str, Any]:
+    """把 CLI 参数转成 ``inspect_runtime`` 调用（M10 / M10.1 共用同一入口）。
+
+    ``--script`` 时先在**同一个** Controller（同一个 Worker 进程）里执行该脚本，
+    再检查它留下的引用——这是 CLI 单进程能查到引用的唯一方式：引用不跨进程。
+    """
+    from halcon_mcp.runtime import tools as runtime_tools
+
+    run_id = args.run_id
+    if args.script is not None:
+        wanted = [name for name in (args.object, args.region, args.image) if name]
+        try:
+            parameters = _parse_assignments(args.param, "--param")
+            constants = _parse_assignments(args.constant, "--constant")
+            iconic_inputs = _parse_assignments(args.iconic, "--iconic")
+        except ValueError as exc:
+            return {"ok": False, "error": {"kind": "invalid_argument", "message": str(exc)}}
+        run = runtime_tools.run_hdevelop(
+            ctx,
+            str(args.script),
+            parameters=parameters,
+            iconic_inputs={name: str(value) for name, value in iconic_inputs.items()},
+            constants=constants,
+            outputs=list(args.output or []) or None,
+            limit=args.limit,
+            capture_iconic=wanted,
+            capture_control=wanted,
+        )
+        if run.get("ok") is not True:
+            return {
+                "ok": False,
+                "error": run.get("error") or {
+                    "kind": (run.get("failure") or {}).get("kind", "run_failed"),
+                    "message": (run.get("failure") or {}).get("message", "脚本执行失败"),
+                },
+                "run": {
+                    "run_id": run.get("run_id"),
+                    "status": run.get("status"),
+                    "failure": run.get("failure"),
+                },
+            }
+        run_id = run.get("run_id")
+    if not run_id:
+        return {
+            "ok": False,
+            "error": {
+                "kind": "invalid_argument",
+                "message": "需要 run_id 或 --script（对象引用不跨进程，跨进程请用 --script）",
+            },
+        }
+
+    pixels: list[list[int]] = []
+    for item in args.pixel or []:
+        parts = item.split(",")
+        try:
+            if len(parts) != 2:
+                raise ValueError
+            pixels.append([int(parts[0]), int(parts[1])])
+        except ValueError:
+            return {
+                "ok": False,
+                "error": {
+                    "kind": "invalid_argument",
+                    "message": f"--pixel 需要 ROW,COLUMN 整数坐标: {item!r}",
+                },
+            }
+    return runtime_tools.inspect_runtime(
+        ctx,
+        str(run_id),
+        object_ref=args.object,
+        object_type=args.object_type,
+        metrics=list(args.metric or []) or None,
+        region_ref=args.region,
+        image_ref=args.image,
+        channel=args.channel,
+        object_indices=list(args.index or []) or None,
+        domain_policy=args.domain_policy,
+        detail=args.detail,
+        limit=args.limit,
+        offset=args.offset,
+        pixels=pixels or None,
+        percentiles=list(args.percentile or []) or None,
+        max_bytes=args.max_bytes,
+        time_budget_ms=args.time_budget_ms,
+        timeout_seconds=args.timeout,
+    )
+
+
+def _report_inspect(payload: dict[str, Any], as_json: bool) -> int:
+    if as_json:
+        print(json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False))
+    else:
+        _info(
+            f"run_id: {payload.get('run_id')}  object_type: {payload.get('object_type')}  "
+            f"ok={payload.get('ok')}"
+        )
+        if payload.get("error"):
+            _err(f"{payload['error'].get('kind')}: {payload['error'].get('message')}")
+        if payload.get("unsupported_metrics"):
+            _info(f"不适用指标: {payload['unsupported_metrics']}")
+        if payload.get("allowed_metrics"):
+            _info(f"可用指标: {payload['allowed_metrics']}")
+        for entry in payload.get("objects") or []:
+            _info(str(entry))
+        for entry in payload.get("items") or []:
+            _info(str(entry))
     return 0 if payload.get("ok") else 1
 
 

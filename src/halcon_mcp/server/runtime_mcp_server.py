@@ -109,8 +109,12 @@ def create_server(
             "真实执行 HDevelop 脚本，返回 run_id、exit_status、HALCON 版本、"
             "输入/脚本 SHA-256、错误位置、耗时和指定变量的数值摘要。"
             "parameters 是 Procedure 的输入控制参数（优先方式）；"
+            "iconic_inputs 是 Procedure 的输入图标参数（名称 → 本机图像文件路径，"
+            "如 {Image: 'D:/data/a.png'}），用于带 Image 输入的 .hdvp / procedure。"
             "没有输入参数的 main 程序要用 constants——它只在隔离目录的临时 XML "
             "副本中改写指定常量，用户原始 .hdev 字节不变。"
+            "capture_iconic / capture_control 指定执行成功后要留给 inspect_runtime "
+            "的对象/变量名（不指定就不保留引用）。"
             "variables 默认只返回摘要，按需用 limit/offset/mode=items 展开。"
             "超时会强制结束 Worker 进程树并在下次运行时自动重启。"
         )
@@ -119,8 +123,11 @@ def create_server(
         path: str,
         procedure: str | None = None,
         parameters: dict[str, int | float | str | bool] | None = None,
+        iconic_inputs: dict[str, str] | None = None,
         constants: dict[str, int | float | str | bool] | None = None,
         outputs: list[str] | None = None,
+        capture_iconic: list[str] | None = None,
+        capture_control: list[str] | None = None,
         limit: int = 16,
         offset: int = 0,
         mode: str = "summary",
@@ -132,12 +139,15 @@ def create_server(
                 path,
                 procedure=procedure,
                 parameters=parameters,
+                iconic_inputs=iconic_inputs,
                 constants=constants,
                 outputs=outputs,
                 limit=limit,
                 offset=offset,
                 mode=mode,
                 timeout_seconds=timeout_seconds,
+                capture_iconic=capture_iconic,
+                capture_control=capture_control,
             )
         )
 
@@ -166,6 +176,74 @@ def create_server(
             )
         )
 
+    @server.tool(
+        description=(
+            "M10 统一对象检查：按 run_id + object_ref 返回 HTuple / Image / Region / XLD "
+            "的合法属性。不适用指标不会编造结果，而是返回 allowed_metrics。"
+            "object_type 省略时按实际对象自动判定；detail=summary 只给摘要，"
+            "detail=items 才分页展开（limit/offset）；Image 可用 pixels=[[row,column],...] "
+            "按原始坐标逐点取像素值。"
+            "M10.1 灰度/颜色统计：同时给 region_ref 与 image_ref（还需 metrics），"
+            "按对象索引分页返回 mean/stddev/variance/min/max/range/valid_pixel_count"
+            "（可选 percentiles/histogram/entropy）。多通道图像必须指定 channel 或 'all'；"
+            "domain_policy=intersection 显式统计 Region∩Image Domain。"
+            "引用只在创建它的 Worker 进程内有效，重启/释放后返回 object_expired。"
+        )
+    )
+    def inspect_runtime(
+        run_id: str,
+        object_ref: str | None = None,
+        object_type: str | None = None,
+        metrics: list[str] | None = None,
+        region_ref: str | None = None,
+        image_ref: str | None = None,
+        channel: int | str | None = None,
+        object_indices: list[int] | None = None,
+        domain_policy: str = "intersection",
+        detail: str = "summary",
+        limit: int = 16,
+        offset: int = 0,
+        pixels: list[list[int]] | None = None,
+        percentiles: list[float] | None = None,
+        max_bytes: int = 131072,
+        time_budget_ms: float = 5000.0,
+        timeout_seconds: float | None = None,
+    ) -> str:
+        return runtime_tools.dumps_tool(
+            runtime_tools.inspect_runtime(
+                context,
+                run_id,
+                object_ref=object_ref,
+                object_type=object_type,
+                metrics=metrics,
+                region_ref=region_ref,
+                image_ref=image_ref,
+                channel=channel,
+                object_indices=object_indices,
+                domain_policy=domain_policy,
+                detail=detail,
+                limit=limit,
+                offset=offset,
+                pixels=pixels,
+                percentiles=percentiles,
+                max_bytes=max_bytes,
+                time_budget_ms=time_budget_ms,
+                timeout_seconds=timeout_seconds,
+            )
+        )
+
+    @server.tool(
+        description=(
+            "释放某个 run 在 Worker 里保存的对象引用（run_id 省略时释放全部）。"
+            "释放后该 run 的 inspect_runtime 返回 object_expired(released)。"
+            "用于长会话中主动控制 Worker 内存，不影响已落盘的运行记录。"
+        )
+    )
+    def release_runtime_objects(run_id: str | None = None) -> str:
+        return runtime_tools.dumps_tool(
+            runtime_tools.release_runtime_objects(context, run_id)
+        )
+
     return server
 
 
@@ -179,7 +257,19 @@ def serve(
         _log(f"执行能力未启用（工具将返回结构化拒绝）: {ctx.disabled_reason}")
     else:
         _log(f"Runtime 执行已启用；运行记录目录: {ctx.runs_dir}")
-    create_server(ctx).run("stdio")
+    # M9 验收 D2：正常退出路径必须显式关掉 Worker，否则服务被「单独强杀」
+    # （不带 /T）时 Worker 会一直活到当前作业跑完。try/finally 覆盖正常返回与
+    # 异常两条路径；close() 本身幂等，失败也不掩盖原始异常。
+    controller = ctx.controller
+    try:
+        create_server(ctx).run("stdio")
+    finally:
+        close = getattr(controller, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception as exc:  # 关闭失败只记录，不让服务退出码变脏
+                print(f"[halcon-runtime] 关闭 Runtime 失败: {exc}", file=sys.stderr, flush=True)
     return 0
 
 

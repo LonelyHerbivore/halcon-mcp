@@ -491,11 +491,15 @@ def check_t9_4(ctl: RuntimeController, workdir: Path) -> None:
         proc.wait(timeout=180)
 
     tools = sorted(tool["name"] for tool in replies[2]["result"]["tools"])
+    # M10 起 Runtime MCP 多了 inspect_runtime / release_runtime_objects；T9-4 断言的是
+    # 「M9 三工具仍在且可用」，不锁死总数（否则每个后续阶段都要改这份 M9 证据脚本）。
+    m9_tools = {"get_run_variables", "run_hdevelop", "validate_hdevelop"}
     record(
-        "T9-4a Runtime MCP 三工具",
-        tools == ["get_run_variables", "run_hdevelop", "validate_hdevelop"],
+        "T9-4a Runtime MCP 三工具（M10 起为五工具，M9 三工具必须仍在）",
+        m9_tools <= set(tools),
         f"tools={tools} server={replies[1]['result']['serverInfo']['name']}",
         tools=tools,
+        m9_tools=sorted(m9_tools),
     )
     payload = json.loads(replies[3]["result"]["content"][0]["text"])
     record(

@@ -1,9 +1,12 @@
-# Runtime MCP 接口契约（M9 实现版）
+# Runtime MCP 接口契约（M10 实现版）
 
 > 独立的**可选执行服务**。与只读知识 MCP（七工具）进程/权限分离：知识 MCP 永远
 > 不导入 `halcon`、永远不执行 `.hdev`；Runtime MCP 只在用户显式启动
 > `halcon-mcp runtime serve` 时存在。完整行为依据见
-> `docs/agent-runtime-development-plan-v0.2.md` §M9 与本文件。
+> `docs/agent-runtime-development-plan-v0.2.md` §M9 / §M10 / §M10.1 与本文件。
+>
+> 版本：M9 定义执行（三工具）；M10 增加统一对象检查与 Region×Image 灰度统计
+> （`inspect_runtime`、`release_runtime_objects`），当前共**五工具**。
 
 ## 1. 启动方式与前置条件
 
@@ -24,9 +27,10 @@
 | 解释器发现 | `--runtime-python` → `HALCON_MCP_RUNTIME_PYTHON` → 项目内 `.venv-runtime` → 当前解释器；**显式指定但不可用时报错，不静默回退** |
 | 工作目录边界 | `--allow-root` 可重复；脚本必须位于其中之一。CLI 子命令不设根（本机显式操作） |
 | 运行记录 | `<home>/users/runtime/runs/<run_id>/`（`run.json` / `job.json` / `worker-result.json`），可用 `--runs-dir` 覆盖 |
-| 执行未启用 | 三个工具统一返回 `ok=false` + `error.code="runtime_disabled"`，服务本身仍可启动 |
+| 执行未启用 | 全部工具统一返回 `ok=false` + `error.code="runtime_disabled"`，服务本身仍可启动 |
+| 退出清理 | `serve()` 用 `try/finally` 关闭 `RuntimeController`（M9 验收 D2） |
 
-## 2. 三个工具
+## 2. 五个工具
 
 ### 2.1 `validate_hdevelop`
 
@@ -59,6 +63,8 @@
 | `iconic_inputs` | object? | Procedure **输入图标**参数：名称 → 本机图像文件路径 |
 | `constants` | object? | 隔离副本中改写的 `Name := <字面量>` 常量 |
 | `outputs` | str[]? | 要采集的控制变量/输出控制参数名；省略时由 Worker 采集 |
+| `capture_iconic` | str[]? | **M10**：执行成功后留在 Worker 里的图标对象名（供 `inspect_runtime`） |
+| `capture_control` | str[]? | **M10**：执行成功后留在 Worker 里的控制变量名 |
 | `limit` / `offset` / `mode` | int / int / `summary|items` | Tuple 采样（默认 16 / 0 / summary，上限 500） |
 | `timeout_seconds` | float? | 默认 60，上限 600；超时**强制结束 Worker 进程树** |
 
@@ -66,7 +72,13 @@
 `script_sha256`（原始文件）、`executed_script_sha256`（实际执行的文件）、
 `executed_script`、`isolated_copy`、`constants_applied`、`constants_skipped`、
 `inputs[]`（`path/exists/sha256/bytes`）、`variables{}`、`iconic{}`、
+`applied_parameters`、`applied_iconic_inputs`（Procedure 路径下实际送入的图标输入）、
+`objects{}` + `object_refs{}`（M10 捕获到的引用与 epoch）、`lifetime{}`、
 `source_unchanged`、`duration_ms`、`started_at`/`finished_at`、`worker{pid, restarts, ...}`。
+
+> **M10 捕获语义**：`capture_iconic` / `capture_control` 为空时**不捕获**任何引用。
+> Procedure 路径下 `iconic_inputs` 里的输入图像也可以列进 `capture_iconic`——
+> 它们不是「输出参数」，但同样属于本次执行的原始数据，可作为 `image_ref` 参与统计。
 
 参数化优先级（v0.2 计划 §M9 第 4 条）：
 
@@ -90,6 +102,95 @@
 
 **不重新执行 HALCON**。记录里没保存的元素无法事后补取：越界时返回
 `available_from_record=false` 与 `note`，绝不假装取到。
+
+### 2.4 `inspect_runtime`（M10 / M10.1）
+
+两种模式**二选一**，同时给 `object_ref` 与 `region_ref` 会被拒绝。
+
+#### A. 对象检查模式（`object_ref`）
+
+| 输入 | 类型 | 说明 |
+| --- | --- | --- |
+| `run_id` | str（必填） | `run_hdevelop` 返回的 ID |
+| `object_ref` | str（必填） | `<run_id>:<name>` 或裸 `<name>`；带前缀时必须与 `run_id` 一致 |
+| `object_type` | str? | `tuple` / `image` / `region` / `xld` / `other`；省略时按实际对象判定 |
+| `metrics` | str[]? | 省略时用该类型的默认摘要指标 |
+| `object_indices` | int[]? | Region/XLD 的对象索引（1 起） |
+| `detail` | `summary|items` | 默认 `summary` |
+| `limit` / `offset` | int / int | 分页（1..2000），仅对对象/点集生效 |
+| `pixels` | `[[row,column],...]`? | Image 逐点取原始像素值 |
+| `max_bytes` | int | 结果 JSON 字节上限（默认 131072） |
+| `time_budget_ms` | float | 昂贵指标的时间预算（默认 5000） |
+
+按对象类型的 `allowed_metrics`：
+
+| object_type | allowed_metrics | 返回的关键字段 |
+| --- | --- | --- |
+| `tuple` | `length` `types` `items` | `length` / `element_types` / `items{mode,returned,truncated,next_offset}` |
+| `image` | `size` `type` `channels` `domain` `pixels` | 宽高、类型、通道数、Domain（面积/bbox/是否全域）、逐点像素 |
+| `region` | `count` `area` `center` `circularity` `bbox` `points` | 每个对象索引的 `area`/`center[row,column]`/`circularity`/`bbox`/点集 |
+| `xld` | `count` `length` `bbox` `contours` | 每条轮廓的 `length`/`bbox`/`point_count`/亚像素点集 |
+| `other` | `count` | 仅对象个数与类名 |
+
+请求不适用指标时：**不编造结果**，把该指标列进 `unsupported_metrics`，并在
+`allowed_metrics` 里给出可用清单。`bbox` 顺序固定 `[row1, column1, row2, column2]`。
+
+#### B. Region×Image 灰度/颜色统计模式（`region_ref` + `image_ref`）
+
+| 输入 | 类型 | 说明 |
+| --- | --- | --- |
+| `region_ref` | str（必填） | Region 对象（Region 本身不含像素值） |
+| `image_ref` | str（必填） | Image 对象；缺省直接拒绝（`image_required`） |
+| `metrics` | str[]? | 默认 P0 七项：`mean` `stddev` `variance` `min` `max` `range` `valid_pixel_count` |
+| `channel` | int 或 `all`? | 多通道图像**必须**显式指定，否则 `channel_required` |
+| `object_indices` | int[]? | 指定对象索引；省略时按 `limit/offset` 分页 |
+| `domain_policy` | `intersection`（默认）/ `region_only` | 见下 |
+| `percentiles` | float[]? | 配合 `percentiles` 指标，最近秩（nearest-rank），不插值 |
+
+**语义（全部有本机实测依据）**：
+
+- `mean` / `stddev` ← HALCON `intensity`；`variance = stddev²`；
+  **`stddev` 是总体标准差（除以 N）**，N=1 时 HALCON 规定 Deviation=0.0。
+- `min` / `max` / `range` ← HALCON `min_max_gray(percent=0)`。
+- `valid_pixel_count` ← 有效统计区域的面积（与 `sample_count` 同源）。
+- `domain_policy=intersection`：显式 `intersection(Region, get_domain(Image))` 后再统计。
+  HALCON 的 `intensity` / `min_max_gray` / `gray_histo` / `entropy_gray`
+  **都忽略 Image Domain**（官方 Notes），因此这一步必须由本工具做。
+- `domain_policy=region_only`：直接统计 Region 本身，并在结果里声明该策略。
+- 空区域/无有效像素：所有指标返回 `null` + `note`，**不把 HALCON 的 0.0 当均值**。
+- `histogram`：`gray_histo` 的 256 档；对 `real/uint2/int2/int4` 是**量化**结果，
+  `quantized=true` 且带 `quantization_note`，不得当作原始像素分布。
+- `entropy`：`entropy_gray` 只支持部分类型；`uint2/real` 报 `#9001` 时按对象返回
+  结构化 `error`，其余指标照常返回。
+- 输出逐项含 `region_index` / `region_area` / `sample_count` / `channel` / `dtype` /
+  `domain_policy` / `metrics{}` / `sources{}`（每个指标来自哪个 HALCON 算子）。
+
+### 2.5 `release_runtime_objects`
+
+| 输入 | 类型 | 说明 |
+| --- | --- | --- |
+| `run_id` | str? | 省略时释放本 Worker 的全部引用 |
+
+释放后该 run 的 `inspect_runtime` 返回 `status="expired"` + `reason="released"`；
+已落盘的 `run.json` 不受影响。
+
+### 2.6 对象引用的生命周期（T10-4）
+
+`run_hdevelop` 的 `capture_iconic` / `capture_control` 决定「执行成功后把哪些原始对象
+留在 Worker 里」。**不指定就不捕获**（引用会占内存，不能默认全留）。
+
+| 场景 | `inspect_runtime` 结果 |
+| --- | --- |
+| 正常运行后 | `ok=true`，带 `lifetime.worker_epoch` |
+| 显式 `release_runtime_objects` | `status=expired`，`reason=released` |
+| 同一 Worker 内多次运行 | 各 run 的引用互不干扰 |
+| Worker 被杀/重启 | `status=expired`，`reason=worker_restarted` |
+| 超出 LRU（默认 4 个 run） | `status=expired`，`reason=evicted` |
+| 引用名不在该 run | `object_not_found` + `available[]` 可用名清单 |
+| `object_ref` 前缀是另一个 run | `cross_run_reference`（明确拒绝，不跨 run 混用） |
+
+引用只存在于 Worker 进程内存，不落盘、不跨进程：`run.json` 只记录「有哪些引用 +
+属于哪个 epoch」，重启后必须重新运行脚本。
 
 ## 3. 状态与退出码（四种「非成功」必须可区分）
 
@@ -131,6 +232,21 @@
 物理行号，可直接按行打开。本机实测：`detect_coins.hdev` 的 64 号节点正是循环体内的
 `set_tposition`；在 3 条语句前加 1 条注释后，语法错误从 3 变为 4。
 
+### 4.1 M10 新增的拒绝/失效归因
+
+| kind | 触发 |
+| --- | --- |
+| `object_not_found` | 该 run 里没有这个对象/变量名（带 `available[]`） |
+| `object_expired` | 引用已失效（带 `reason`：`released` / `evicted` / `worker_restarted` / `not_in_worker`） |
+| `cross_run_reference` | `object_ref` 前缀指向另一个 run |
+| `type_mismatch` | `object_type` 与对象实际类型不符（带 `allowed_metrics`） |
+| `unsupported_metric` | 该指标不适用于该对象类型/该统计模式（带 `allowed_metrics`） |
+| `image_required` | 灰度统计缺 `image_ref` |
+| `channel_required` | 多通道图像未指定 `channel` |
+| `invalid_channel` | 通道号越界 |
+| `pixel_out_of_range` | 采样坐标超出图像尺寸 |
+| `object_index_out_of_range` | `object_indices` 超出对象个数 |
+
 ## 5. 超时、取消、重启与清理
 
 - Worker 是**独立进程**（`CREATE_NEW_PROCESS_GROUP`）。超时/取消时用
@@ -145,7 +261,7 @@
 
 - 知识 MCP 仍是七工具、只读、不执行 `.hdev`；新增 `runtime` 子命令不改动
   `serve` 的任何行为与 schema。
-- Runtime MCP 是**另一个 server**（`halcon-runtime`，三工具），需要单独启动与
+- Runtime MCP 是**另一个 server**（`halcon-runtime`，M10 起五工具），需要单独启动与
   单独配置；不启用时知识 MCP 的能力与 M8 完全一致。
 - 两个 server 的 stdout 都只承载 JSON-RPC；Worker/HALCON 日志写 stderr 与
   `<runs_dir>/../work/worker-*.stderr.log`。
@@ -157,7 +273,33 @@ halcon-mcp runtime validate "D:/Halcon MCP/halcon test/detect_coins.hdev"
 halcon-mcp runtime run "D:/Halcon MCP/halcon test/detect_coins.hdev" \
     --constant DynOffset=12 --output CoinCount --output Area --mode items --json
 halcon-mcp runtime variables <run_id> --name Area --limit 4 --mode items --json
+
+# M10：执行时留下引用，再按对象/统计两种模式检查（同一进程内）
+halcon-mcp runtime inspect --script "halcon test/detect_coins.hdev" \
+    --object SelectedRegions --metric count --metric area \
+    --detail items --limit 4 --json
+halcon-mcp runtime inspect --script "halcon test/detect_coins.hdev" \
+    --region SelectedRegions --image Image \
+    --metric mean --metric stddev --metric variance --limit 3 --json
+halcon-mcp runtime inspect --script "halcon test/detect_coins.hdev" \
+    --object Image --metric pixels --pixel 10,20 --pixel 100,200 --json
+
+# 已有 run_id 时（仅当原 Worker 仍存活，例如同一 MCP 会话）可直接查
+halcon-mcp runtime inspect <run_id> --object Area --detail items --limit 4 --json
+halcon-mcp runtime release <run_id> --json
 ```
 
-`runtime run` 成功返回 0、HALCON 失败/超时/取消返回 1，`--json` 结果与 MCP 工具
-完全一致（同一 `RuntimeController`）。诊断走 stderr。
+> **CLI 的引用语义**：对象引用只存在于 Worker 进程内存，**不跨进程**。因此 CLI 单独
+> 用 `<run_id>` 去查一个已经退出的 CLI 会话留下的 run，必然得到
+> `object_expired(worker_restarted)`——这是正确行为，不是缺陷。要在 CLI 里检查引用，
+> 用 `--script` 让「执行 + 检查」发生在同一个 Controller/Worker 会话内。
+> MCP 客户端在同一 `runtime serve` 进程里则可以直接按 `run_id` 查询。
+
+```sh
+# Procedure 的图像输入（M9 验收 D1）：MCP 用 iconic_inputs，CLI 用 --iconic
+halcon-mcp runtime run lib.hdvp --iconic "Image=D:/data/a.png" --param Offset=5 \
+    --output Count --json
+```
+
+`runtime run` / `runtime inspect` 成功返回 0、失败返回 1、参数错误返回 2；
+`--json` 结果与 MCP 工具完全一致（同一 `RuntimeController`）。诊断走 stderr。

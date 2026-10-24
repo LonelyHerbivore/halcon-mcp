@@ -2,6 +2,51 @@
 
 本项目更新记录使用中文。版本遵循语义化版本号；以下测试状态均以仓库内验收报告为依据。
 
+## [Unreleased] — M10 / M10.1：统一对象检查与 Region×Image 灰度统计（2026-10-24）
+
+### 新增
+- `halcon_mcp.runtime.inspector`（新文件）：Worker 侧对象引用表与检查实现——
+  `ObjectStore`（按 run 保存 HObject/HTuple 引用，LRU 4 个 run、带 released/evicted/
+  worker_restarted 失效原因）、`capture_run`、`inspect_objects`、`region_statistics`、
+  `release_objects`。
+- `inspect_runtime`（M10 对象检查）：按 `object_ref` 返回 HTuple 长度/类型/分页采样、
+  Image 宽高/通道/type/domain/逐点像素、Region 面积/中心/圆度/bbox/点集、
+  XLD 条数/长度/亚像素坐标/bbox。不适用指标返回 `allowed_metrics` + `unsupported_metrics`，
+  绝不编造结果。
+- `inspect_runtime`（M10.1 Region×Image 统计）：`mean` / `stddev` / `variance` / `min` /
+  `max` / `range` / `valid_pixel_count`，可选 `percentiles` / `histogram` / `entropy`；
+  按对象索引分页，受 `max_bytes` 与 `time_budget_ms` 预算约束。
+- `release_runtime_objects`：显式释放某 run（或全部）引用。
+- `run_hdevelop` 新增 `capture_iconic` / `capture_control`：执行成功后把原始对象留在
+  Worker 内供检查；不声明就不捕获。
+- CLI 新增 `runtime inspect`（含 `--script` 同会话执行+检查）与 `runtime release`；
+  `runtime run` 新增 `--iconic NAME=PATH`、`--capture-iconic`、`--capture-control`。
+- `scripts/e2e_m10_inspector.py`：T10-1..T10-10 + D1/D2 的真实 HALCON 端到端验证。
+
+### 修复（M9 独立验收 P2）
+- **D1**：Runtime MCP 的 `run_hdevelop` 之前没有 `iconic_inputs` 参数（文档却声称支持），
+  纯 MCP 客户端无法给 Procedure 传图；现已在 MCP schema 与 CLI（`--iconic`）补齐，
+  并让 Procedure 的输入图像也能作为 `image_ref` 参与统计。
+- **D2**：`serve()` 改为 `try/finally` 关闭 `RuntimeController`，正常退出即回收 Worker
+  进程树（实测：退出前 2 个 Worker 进程 → 退出 2 s 后 0 个）。
+
+### 关键语义（均有本机实测依据）
+- `stddev` = HALCON `intensity` 的 Deviation（**总体标准差，除以 N**），
+  `variance = stddev²`，N=1 时为 0.0。
+- `intensity` / `min_max_gray` / `gray_histo` / `entropy_gray` **忽略 Image Domain**，
+  因此 `domain_policy=intersection` 由工具显式取交集；`region_only` 在结果里声明策略。
+- `gray_histo` 对 real/uint2/int2/int4 量化到 256 档，结果标 `quantized=true`；
+  `entropy_gray` 对 uint2/real 报 `#9001`，按对象返回结构化错误。
+- 多通道图像必须显式指定 `channel` 或 `'all'`，绝不默认混成灰度。
+- 空 Region / 无有效像素：指标返回 `null` + 说明，不把 HALCON 的 `0.0` 当均值。
+- 引用只在 Worker 进程内有效；`run.json` 只记引用清单与 epoch，重启后必须重跑。
+
+### 本机验证
+- HALCON 24.11.1.0：`scripts/e2e_m10_inspector.py` → **PASS 41 / FAIL 0 / SKIP 0**
+  （T10-1 面积 1592–1740、中心与 HALCON 逐项一致；T10-5 byte/uint2/real 逐点一致；
+  T10-6 与独立 Python 真值差 < 1e-9；T10-10 1000 Region 分两页取完且字节预算生效）。
+- 全量 `bash scripts/check.sh`：ALL CHECKS PASSED；pytest 543 passed（带绑定）。
+
 ## [Unreleased] — M9：真实脚本执行和结果采集（2026-10-24）
 
 ### 新增

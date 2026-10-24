@@ -1,0 +1,14 @@
+........................................................................ [ 13%]
+........................................................................ [ 27%]
+........................................................................ [ 41%]
+........................................................................ [ 54%]
+........................................................................ [ 68%]
+...........................................................ss........... [ 82%]
+..........................s............................................. [ 95%]
+......................                                                   [100%]
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_runtime_halcon.py:39: could not import 'halcon': No module named 'halcon'
+SKIPPED [1] tests\test_runtime_probes.py:297: could not import 'halcon': No module named 'halcon'
+SKIPPED [1] tests\test_runtime_probes.py:306: could not import 'halcon': No module named 'halcon'
+SKIPPED [1] tests\test_runtime_worker.py:137: could not import 'halcon': No module named 'halcon'
+523 passed, 4 skipped in 101.03s (0:01:41)

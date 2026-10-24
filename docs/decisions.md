@@ -114,3 +114,36 @@ M9 据此实现执行服务。以下为本次确定的边界，后续阶段不�
 - 执行入口是 `main`；`.hdvp` 不能直接当脚本运行（`hrun -b -P lib.hdvp` 必失败）；
 - 外部调用名取库文件**主文件名（stem）**，不是文件内 `<procedure name>`；只 `import`
   不解析库内 body，必须真实调用一次才能暴露库内语句错误。
+
+## 2026-10-24 决策变更：M10 统一对象检查与 M10.1 灰度统计
+
+背景：M9 已能真实执行并取控制变量；M10 要让 Agent **只传 run_id/object_ref 与指标名**
+就拿到 HTuple/Image/Region/XLD 的原始属性与 Region×Image 灰度统计，不再自己写检查脚本。
+
+1. **引用只活在 Worker 进程内**：`run_hdevelop` 的 `capture_iconic` / `capture_control`
+   显式声明要留哪些对象；不声明就不留（引用占内存，不能默认全留）。`run.json` 只记
+   「有哪些引用 + 属于哪个 worker epoch」，不落盘对象本身。Worker 重启、LRU 逐出、
+   显式释放后，旧引用一律 `object_expired` 并给出 `reason`，绝不悄悄重跑脚本。
+2. **统一入口，不按指标加工具**：`inspect_runtime` 一个工具覆盖对象检查与统计两种模式，
+   用 `object_ref` / `region_ref` 区分；不再为每个属性开新 MCP 工具。
+3. **不编造指标**：请求不适用于该对象类型的指标时，返回 `allowed_metrics`，并在
+   `unsupported_metrics` 里列出被忽略项；不允许静默跳过或返回 0。
+4. **Domain 必须显式处理**：HALCON 的 `intensity` / `min_max_gray` / `gray_histo` /
+   `entropy_gray` 都忽略 Image Domain（官方 Notes）。`domain_policy=intersection`
+   由本工具显式做 `intersection(Region, get_domain(Image))`；`region_only` 按 Region
+   本身统计并在结果里声明策略。空区域不把 HALCON 的 `0.0` 当真实均值。
+5. **方差/标准差定义固定**：`stddev` = HALCON `intensity` 的 Deviation（**总体标准差，
+   除以 N**）；`variance = stddev²`；N=1 时 HALCON 规定 Deviation=0.0。
+6. **多通道不隐式混色**：图像通道数 >1 时必须显式给 `channel` 或 `channel='all'`；
+   缺省直接 `channel_required`，绝不默认把 RGB 当灰度。
+7. **量化与类型限制如实披露**：`gray_histo` 对 real/uint2/int2/int4 量化到 256 档，
+   结果标 `quantized=true`；`entropy_gray` 对 uint2/real 报 `#9001` 时按对象返回
+   结构化错误，其余指标照常返回。
+8. **预算优先于完整性**：分页（对象索引 / Tuple 元素）受 `limit`/`offset` 约束，
+   结果 JSON 受 `max_bytes` 约束，昂贵指标受 `time_budget_ms` 约束；任何裁剪都显式
+   写进 `budget`（`bytes_truncated` / `trimmed` / `dropped_for_budget`），不静默截断。
+9. **M9 验收 P2 一并修复**：D1——MCP 的 `run_hdevelop` 增加 `iconic_inputs`、CLI 增加
+   `--iconic NAME=PATH`，Procedure 图像输入能力与文档一致；D2——`runtime serve` 用
+   `try/finally` 关闭 `RuntimeController`，正常退出即回收 Worker 进程树。
+10. **不做**：任意表达式/脚本注入、把对象引用持久化到磁盘、跨进程共享引用、并发执行、
+    强沙箱。上述边界与 M9 一致，不得扩大。

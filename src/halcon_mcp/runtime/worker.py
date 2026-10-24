@@ -33,6 +33,7 @@ import os
 import sys
 import time
 import traceback
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -54,6 +55,21 @@ from halcon_mcp.runtime.contract import (  # noqa: E402
 )
 
 DONE_MARKER = "WORKER_DONE"
+# 本进程的对象引用表（M10）。epoch 是**进程级**随机值：controller 用它区分
+# 「同一个 Worker」与「重启后的新 Worker」，从而把失效原因说成 worker_restarted。
+WORKER_EPOCH = uuid.uuid4().hex
+_STORE: Any = None
+
+
+def object_store() -> Any:
+    """惰性创建本进程的对象引用存储（只有真正执行过作业的进程才会加载）。"""
+    global _STORE
+    if _STORE is None:
+        from halcon_mcp.runtime.inspector import ObjectStore
+
+        _STORE = ObjectStore(epoch=WORKER_EPOCH)
+    return _STORE
+
 
 # 与 halcon.hdev_operator.HDevOperatorBase 声明的 17 个方法一一对应（M8 D2）。
 DEV_OPERATOR_NAMES = (
@@ -182,7 +198,7 @@ class SilentDevOperators:
 
 
 def _halcon() -> Any:
-    import halcon  # type: ignore[import-not-found]
+    import halcon  # type: ignore
 
     return halcon
 
@@ -195,7 +211,7 @@ def _scalar(value: Any) -> Any:
 
 def _dev_impl(recorder: SilentDevOperators) -> Any:
     """把 recorder 包成 ``HDevOperatorBase`` 子类实例（覆盖全部 17 个方法）。"""
-    from halcon.hdev_operator import HDevOperatorBase  # type: ignore[import-not-found]
+    from halcon.hdev_operator import HDevOperatorBase  # type: ignore
 
     missing = [name for name in DEV_OPERATOR_NAMES if not callable(getattr(recorder, name, None))]
     if missing:
@@ -392,7 +408,78 @@ def _run_program_call(
         engine.unset_hdev_operator_impl()
     recorder.close()
     result["dev_closed_windows"] = recorder._closed_windows
+
+    # M10：把引用留在本进程。只在成功路径执行；捕获失败不改变执行结论。
+    capture_spec = dict(job.get("capture") or {})
+    if capture_spec:
+        try:
+            captured = _capture_objects(
+                ha,
+                job,
+                iconic={"getter": call.get_iconic_var_by_name, "errors": {}},
+                variables=_control_values(
+                    call.get_control_var_by_name,
+                    [str(name) for name in (capture_spec.get("control") or ())],
+                ),
+            )
+            result["objects"] = captured
+        except Exception as exc:
+            result["objects"] = {
+                "error": f"{type(exc).__name__}: {str(exc)[:200]}",
+                "note": "对象引用捕获失败；本次执行结果仍然有效，只是无法后续 inspect",
+            }
     return result
+
+
+def _control_values(reader: Any, names: list[str]) -> dict[str, Any]:
+    """读取用于对象表的控制变量原始值（读不到就跳过，不让捕获失败影响执行结论）。"""
+    values: dict[str, Any] = {}
+    for name in names:
+        try:
+            values[name] = reader(name)
+        except Exception:
+            continue
+    return values
+
+
+def _capture_objects(
+    ha: Any, job: dict[str, Any], *, iconic: dict[str, Any], variables: dict[str, Any]
+) -> dict[str, Any]:
+    """执行成功后把 iconic / 控制变量放进本进程的对象表（M10，T10-4）。
+
+    只在成功路径调用：失败后读 iconic 会触发原生访问违例（M8 D3）。捕获本身
+    失败也只记在 ``capture_errors`` 里，不影响本次执行的结论。
+    """
+    from halcon_mcp.runtime.inspector import capture_run
+
+    spec = dict(job.get("capture") or {})
+    run_id = str(spec.get("run_id") or job.get("job_id") or "")
+    if not run_id:
+        return {}
+    store = object_store()
+    names = [str(name) for name in (spec.get("iconic") or ())]
+    errors = dict(iconic.get("errors") or {})
+    # 输入图标参数（Procedure 的 Image 等）不是「输出变量」，HALCON 没有按名读取
+    # 它们的接口；但调用方显式要求捕获它们时，用 Worker 已持有的对象引用登记。
+    preset = {str(name): value for name, value in (iconic.get("preset") or {}).items() if name in names}
+    stored = capture_run(
+        ha,
+        store,
+        run_id=run_id,
+        iconic_getter=iconic.get("getter"),
+        iconic_names=names,
+        control_values={name: variables[name] for name in variables},
+        preset_objects=preset,
+    )
+    for key, value in errors.items():
+        stored.capture_errors.setdefault(key, value)
+    return {
+        "epoch": store.epoch,
+        "stored_objects": sorted(stored.objects),
+        "stored_tuples": sorted(stored.tuples),
+        "store_runs": store.run_ids(),
+        "capture_errors": dict(stored.capture_errors),
+    }
 
 
 def _run_procedure_call(
@@ -412,6 +499,9 @@ def _run_procedure_call(
     iconic_names = list(job.get("iconic") or [])
 
     iconic_inputs = dict(job.get("iconic_inputs") or {})
+    # Procedure 路径的输入图标参数同样要能被 inspect 到（例如 Region×Image 统计
+    # 需要 image_ref）。它们不是输出参数，因此单独留一份引用。
+    input_objects: dict[str, Any] = {}
 
     started = time.perf_counter()
     try:
@@ -421,7 +511,9 @@ def _run_procedure_call(
         # 图标输入先于控制输入设置：与 HDevelop 生成的调用顺序一致，也避免
         # 「参数已设但对象未就绪」的中途状态被误判为失败。
         for name, path in iconic_inputs.items():
-            call.set_input_iconic_param_by_name(name, ha.read_image(str(path)))
+            image = ha.read_image(str(path))
+            input_objects[name] = image
+            call.set_input_iconic_param_by_name(name, image)
         for name, value in parameters.items():
             call.set_input_control_param_by_name(name, value)
         call.execute()
@@ -482,6 +574,28 @@ def _run_procedure_call(
     recorder.close()
     payload["dev_calls"] = recorder.calls
     payload["dev_closed_windows"] = recorder._closed_windows
+
+    capture_spec = dict(job.get("capture") or {})
+    if capture_spec:
+        try:
+            payload["objects"] = _capture_objects(
+                ha,
+                job,
+                iconic={
+                    "getter": call.get_output_iconic_param_by_name,
+                    "errors": {},
+                    "preset": input_objects,
+                },
+                variables=_control_values(
+                    call.get_output_control_param_by_name,
+                    [str(name) for name in (capture_spec.get("control") or ())],
+                ),
+            )
+        except Exception as exc:
+            payload["objects"] = {
+                "error": f"{type(exc).__name__}: {str(exc)[:200]}",
+                "note": "对象引用捕获失败；本次执行结果仍然有效，只是无法后续 inspect",
+            }
     return payload
 
 
@@ -538,6 +652,37 @@ def _validate(job: dict[str, Any], script: Path, script_text: str) -> dict[str, 
     return payload
 
 
+def _inspect_job(job: dict[str, Any]) -> dict[str, Any]:
+    """M10：处理 ``inspect`` / ``release`` 作业（不执行脚本）。"""
+    from halcon_mcp.runtime.inspector import (
+        inspect_objects,
+        release_objects,
+    )
+
+    ha = _halcon()
+    store = object_store()
+    kind = str(job.get("kind") or "inspect")
+    if kind == "release":
+        return {"status": STATUS_OK, **release_objects(store, job)}
+    try:
+        payload = inspect_objects(ha, store, job)
+    except Exception as exc:  # 结构性错误也必须是结构化结果，不能变成 Worker 崩溃
+        return {
+            "status": STATUS_FAILED,
+            "ok": False,
+            "error": {
+                "kind": classify_runtime_error(exc)[0],
+                "message": f"{type(exc).__name__}: {str(exc)[:300]}",
+            },
+            "run_id": job.get("run_id"),
+        }
+    payload["worker_epoch"] = store.epoch
+    # 失败时保留 Inspector 自己给出的状态（expired 等），不要一律压成 failed：
+    # 「引用已失效」与「这次检查出错」是两件不同的事。
+    payload["status"] = STATUS_OK if payload.get("ok") else str(payload.get("status") or STATUS_FAILED)
+    return payload
+
+
 def execute_job(job: dict[str, Any]) -> dict[str, Any]:
     """执行一个作业字典，返回结果字典（永不抛，所有异常都变成结构化失败）。"""
     started_at = time.time()
@@ -548,16 +693,21 @@ def execute_job(job: dict[str, Any]) -> dict[str, Any]:
         "pid": os.getpid(),
     }
     try:
-        script = Path(str(job["script"]))
-        payload["halcon_version"] = _halcon_version()
-        script_text = script.read_text(encoding="utf-8-sig")
         kind = str(job.get("kind") or "run")
-        if kind == "validate":
-            result = _validate(job, script, script_text)
-        elif str(job.get("procedure") or "") not in ("", "main") or script.suffix.lower() == ".hdvp":
-            result = _run_procedure_call(job, script, script_text)
+        if kind in ("inspect", "release"):
+            # M10：对象检查/统计不读脚本、不重新执行，只在本进程的引用表上工作。
+            payload["halcon_version"] = _halcon_version()
+            result = _inspect_job(job)
         else:
-            result = _run_program_call(job, script, script_text)
+            script = Path(str(job["script"]))
+            payload["halcon_version"] = _halcon_version()
+            script_text = script.read_text(encoding="utf-8-sig")
+            if kind == "validate":
+                result = _validate(job, script, script_text)
+            elif str(job.get("procedure") or "") not in ("", "main") or script.suffix.lower() == ".hdvp":
+                result = _run_procedure_call(job, script, script_text)
+            else:
+                result = _run_program_call(job, script, script_text)
     except Exception as exc:
         kind_name = KIND_UNKNOWN
         try:

@@ -21,17 +21,32 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from halcon_mcp.runtime.contract import (
+    CHANNEL_ALL,
+    DEFAULT_INSPECT_BYTES,
+    DEFAULT_INSPECT_LIMIT,
     DEFAULT_SAMPLE_LIMIT,
+    DEFAULT_TIME_BUDGET_MS,
     DEFAULT_TIMEOUT_SECONDS,
+    DETAIL_SUMMARY,
+    DETAILS,
+    DOMAIN_INTERSECTION,
+    DOMAIN_POLICIES,
+    MAX_INSPECT_BYTES,
+    MAX_INSPECT_LIMIT,
     MAX_SAMPLE_LIMIT,
+    MAX_TIME_BUDGET_MS,
     MODE_ITEMS,
     MODE_SUMMARY,
     MODES,
+    OBJECT_TYPES,
+    REGION_STAT_METRICS,
     ContractError,
+    InspectRequest,
     RunRequest,
     SampleSpec,
     ValidateRequest,
     dumps,
+    normalize_metrics,
 )
 
 
@@ -42,6 +57,12 @@ class Controller(Protocol):
         ...
 
     def run(self, request: RunRequest, *, cancel_event: Any = None) -> dict[str, Any]:
+        ...
+
+    def inspect(self, request: InspectRequest, *, cancel_event: Any = None) -> dict[str, Any]:
+        ...
+
+    def release_objects(self, run_id: str, *, cancel_event: Any = None) -> dict[str, Any]:
         ...
 
 
@@ -125,6 +146,9 @@ def run_hdevelop(
     offset: int = 0,
     mode: str = MODE_SUMMARY,
     timeout_seconds: float | None = None,
+    *,
+    capture_iconic: list[str] | None = None,
+    capture_control: list[str] | None = None,
 ) -> dict[str, Any]:
     """真实执行 HDevelop 脚本并采集变量。
 
@@ -132,6 +156,10 @@ def run_hdevelop(
     优先作为 Procedure 的输入控制/图标参数；对没有输入参数的 ``main`` 程序只能
     用 ``constants``，后者只在**隔离目录的临时 XML 副本**里改写，原文件保持
     字节不变。
+
+    M10：``capture_iconic`` / ``capture_control`` 指定「执行成功后把哪些原始对象
+    留在 Worker 里」，供之后的 ``inspect_runtime`` 按 run_id/object_ref 使用。
+    不指定就不捕获——引用会占 Worker 内存，不能默认全留。
     """
     if not ctx.enabled:
         return ctx.disabled()
@@ -154,6 +182,8 @@ def run_hdevelop(
             outputs=tuple(outputs or ()),
             sample=sample,
             timeout_seconds=float(timeout_seconds or DEFAULT_TIMEOUT_SECONDS),
+            capture_iconic=tuple(capture_iconic or ()),
+            capture_control=tuple(capture_control or ()),
         )
     except (ContractError, ValueError, TypeError) as exc:
         return _error("invalid_argument", str(exc))
@@ -209,6 +239,115 @@ def get_run_variables(
     )
 
 
+def inspect_runtime(
+    ctx: RuntimeToolContext,
+    run_id: str,
+    object_ref: str | None = None,
+    object_type: str | None = None,
+    metrics: list[str] | None = None,
+    region_ref: str | None = None,
+    image_ref: str | None = None,
+    channel: int | str | None = None,
+    object_indices: list[int] | None = None,
+    domain_policy: str = DOMAIN_INTERSECTION,
+    detail: str = DETAIL_SUMMARY,
+    limit: int = DEFAULT_INSPECT_LIMIT,
+    offset: int = 0,
+    pixels: list[list[int]] | None = None,
+    percentiles: list[float] | None = None,
+    max_bytes: int = DEFAULT_INSPECT_BYTES,
+    time_budget_ms: float = DEFAULT_TIME_BUDGET_MS,
+    timeout_seconds: float | None = None,
+) -> dict[str, Any]:
+    """M10：统一对象检查 + M10.1 Region×Image 灰度/颜色统计。
+
+    两种模式二选一：
+
+    - ``object_ref``：检查 HTuple / Image / Region / XLD 的属性（按 object_type
+      自动给出 allowed_metrics；不适用指标返回 allowed_metrics，不编造结果）；
+    - ``region_ref`` + ``image_ref``：按对象索引返回灰度/颜色统计。
+    """
+    if not ctx.enabled:
+        return ctx.disabled()
+    if not (run_id or "").strip():
+        return _error("invalid_argument", "run_id 不能为空")
+    if object_type is not None and object_type not in OBJECT_TYPES:
+        return _error(
+            "invalid_argument", f"object_type 必须是 {'/'.join(OBJECT_TYPES)}: {object_type!r}"
+        )
+    if detail not in DETAILS:
+        return _error("invalid_argument", f"detail 必须是 {'/'.join(DETAILS)}: {detail!r}")
+    if domain_policy not in DOMAIN_POLICIES:
+        return _error(
+            "invalid_argument",
+            f"domain_policy 必须是 {'/'.join(DOMAIN_POLICIES)}: {domain_policy!r}",
+        )
+    normalized = normalize_metrics(metrics)
+    if region_ref:
+        unknown = [name for name in normalized if name not in REGION_STAT_METRICS]
+        if unknown:
+            return _error(
+                "unsupported_metric",
+                f"Region×Image 统计不支持这些指标: {unknown}；可用: {list(REGION_STAT_METRICS)}",
+                allowed_metrics=list(REGION_STAT_METRICS),
+            )
+    if channel is not None and channel != CHANNEL_ALL:
+        if isinstance(channel, str):
+            try:
+                channel = int(channel)
+            except ValueError:
+                return _error("invalid_argument", f"channel 必须是 >=1 的整数或 'all': {channel!r}")
+        if isinstance(channel, bool) or not isinstance(channel, int) or channel < 1:
+            return _error("invalid_argument", f"channel 必须是 >=1 的整数或 'all': {channel!r}")
+    try:
+        request = InspectRequest(
+            run_id=run_id.strip(),
+            object_ref=object_ref or None,
+            object_type=object_type,
+            metrics=normalized,
+            region_ref=region_ref or None,
+            image_ref=image_ref or None,
+            channel=channel,
+            object_indices=tuple(object_indices or ()) or None,
+            domain_policy=domain_policy,
+            detail=detail,
+            limit=_clamp(limit, DEFAULT_INSPECT_LIMIT, MAX_INSPECT_LIMIT),
+            offset=max(0, int(offset or 0)),
+            pixels=tuple((int(pair[0]), int(pair[1])) for pair in (pixels or ())),
+            percentiles=tuple(float(value) for value in (percentiles or (50.0,))),
+            max_bytes=_clamp(max_bytes, DEFAULT_INSPECT_BYTES, MAX_INSPECT_BYTES),
+            time_budget_ms=min(float(time_budget_ms or DEFAULT_TIME_BUDGET_MS), MAX_TIME_BUDGET_MS),
+            timeout_seconds=float(timeout_seconds or DEFAULT_TIMEOUT_SECONDS),
+        )
+    except ContractError as exc:
+        return _error(exc.kind, str(exc))
+    except (ValueError, TypeError, IndexError) as exc:
+        return _error("invalid_argument", str(exc))
+    assert ctx.controller is not None
+    with ctx.lock:
+        try:
+            return ctx.controller.inspect(request)
+        except ContractError as exc:
+            # 保留具体类别（cross_run_reference / object_not_found / image_required ...），
+            # 否则 Agent 只能看到笼统的 invalid_argument。
+            return _error(exc.kind, str(exc))
+
+
+def release_runtime_objects(
+    ctx: RuntimeToolContext,
+    run_id: str | None = None,
+) -> dict[str, Any]:
+    """释放 Worker 里的对象引用（run_id 为空释放全部）。"""
+    if not ctx.enabled:
+        return ctx.disabled()
+    assert ctx.controller is not None
+    with ctx.lock:
+        try:
+            return ctx.controller.release_objects((run_id or "").strip())
+        except ContractError as exc:
+            return _error("invalid_argument", str(exc))
+
+
 def dumps_tool(payload: Mapping[str, Any]) -> str:
     """与知识 MCP 的 ``tools.dumps`` 保持一致的序列化格式。"""
     return dumps(payload)
@@ -219,6 +358,8 @@ __all__ = [
     "RuntimeToolContext",
     "dumps_tool",
     "get_run_variables",
+    "inspect_runtime",
+    "release_runtime_objects",
     "run_hdevelop",
     "validate_hdevelop",
 ]

@@ -44,7 +44,12 @@
   `get_run_variables`、Worker 子进程、超时/取消/重启/清理、隔离副本常量改写）。
   执行能力以**独立可选 Runtime MCP**（`halcon-mcp runtime serve`）形式出现，与只读
   知识 MCP 进程/权限分离；契约见 `docs/runtime-mcp-interface.md`，报告见
-  `docs/runtime-acceptance/M9-development.md`。下一步是 **M10（统一对象检查 Inspector）**。
+  `docs/runtime-acceptance/M9-development.md`。
+- **M10 / M10.1 已完成**：统一对象检查（`inspect_runtime`：HTuple/Image/Region/XLD）与
+  Region×Image 灰度/颜色统计（mean/stddev/variance/min/max/range/valid_pixel_count，
+  可选 percentiles/histogram/entropy），以及 `release_runtime_objects`。Runtime MCP
+  现为五工具；引用只在 Worker 进程内有效。报告见
+  `docs/runtime-acceptance/M10-development.md`。下一步是 **M11（Agent Viewport）**。
 
 ## M7 生成规范（强制）
 - HALCON 24.11 的 `.hdev` / `.hdvp` 是 UTF-8 XML：语句进 `<l>`、注释进 `<c>`（**非空注释文本必须以 `*` 开头**；空 / 纯空白 `<c>` 实测可加载，无需补星号），文本按 XML 规则转义。
@@ -68,6 +73,21 @@
 - 保留的安全范围仅限：路径边界（官方源根内）、拒绝路径穿越/重解析点、只读官方源目录、查询大小/页数与超时上限、stdio stdout 纯协议、结构化错误与准确的状态披露。
 - **永久移除**：Windows 多用户 / SID / ACL 的自动化测试与一切相关阻塞门禁（用户决策，2026-10-23）。不再有 G0 双账户门禁。相应安全能力一律标注 **UNVERIFIED**，不得宣称已验证。
 - 任何涉及真实账户、系统 ACL、安装器或提权的操作仍需事先授权；开发 Agent 不得借范围调整扩大权限范围，也不得运行 Setup.exe 或修改 HALCON 安装内容。
+
+## M10 对象检查规范（强制）
+- 对象引用**只在 Worker 进程内存**里有效：`run_hdevelop` 必须由调用方用
+  `capture_iconic` / `capture_control` 显式声明要留什么，不允许默认全留（占内存）。
+  失效原因必须区分 `released` / `evicted` / `worker_restarted`，不得笼统报「失败」。
+- 请求不适用的指标时**返回 `allowed_metrics`**，不得编造结果；不得为单个属性新增 MCP 工具。
+- `intensity` / `min_max_gray` / `gray_histo` / `entropy_gray` 都忽略 Image Domain：
+  `domain_policy=intersection` 必须由本模块显式 `intersection(Region, get_domain(Image))`。
+- `stddev` 是 HALCON 的 Deviation（总体标准差，除以 N），`variance = stddev²`，N=1 时为 0。
+- 多通道图像必须显式 `channel` 或 `'all'`，**禁止**默认把 RGB 混成灰度。
+- `gray_histo` 对 real/uint2/int2/int4 是 256 档量化结果，必须标 `quantized`；
+  `entropy_gray` 类型不支持时必须按对象返回结构化错误，不得整批失败。
+- 空 Region / 无有效像素：指标为 `null` + 说明，不得把 HALCON 的 `0.0` 当真实均值。
+- 任何分页/字节/时间预算裁剪都必须写进 `budget`（`bytes_truncated` / `trimmed` /
+  `dropped_for_budget`），不得静默截断。
 
 ## 开发步骤与交付
 - 实施顺序：M0 基础 → M1 资源发现 → M2 索引/Reader → M3 七工具 → **M4 索引发布与恢复（已完成）** → **M5 Setup（已完成）** → M6 回归发布。

@@ -38,8 +38,10 @@ from pathlib import Path
 from typing import Any
 
 from halcon_mcp.runtime.contract import (
+    DEFAULT_TIMEOUT_SECONDS,
     KIND_CANCELLED,
     KIND_INVALID_REQUEST,
+    KIND_OBJECT_NOT_FOUND,
     KIND_TIMEOUT,
     KIND_UNKNOWN,
     STATUS_CANCELLED,
@@ -50,14 +52,17 @@ from halcon_mcp.runtime.contract import (
     STATUS_TIMEOUT,
     STATUS_WORKER_CRASHED,
     ContractError,
+    InspectRequest,
     RunRecord,
     RunRequest,
     RuntimeFailure,
     ValidateRequest,
     discover_input_paths,
     file_sha256,
+    fit_budget,
     hash_inputs,
     new_run_id,
+    resolve_object_ref,
     rewrite_constants,
 )
 
@@ -448,6 +453,13 @@ class RuntimeController:
             "outputs": list(request.outputs),
             "iconic": [],
             "sample": request.sample.as_dict(),
+            # M10：捕获清单交给 Worker，执行成功后引用留在**同一个** Worker 进程里，
+            # 后续 inspect_runtime 才能按 run_id/object_ref 找到它们。
+            "capture": {
+                "run_id": run_id,
+                "iconic": list(request.capture_iconic),
+                "control": list(request.capture_control),
+            },
         }
         outcome = self._dispatch(
             job,
@@ -491,6 +503,8 @@ class RuntimeController:
                 },
                 "constants": dict(request.constants),
                 "outputs": list(request.outputs),
+                "capture_iconic": list(request.capture_iconic),
+                "capture_control": list(request.capture_control),
                 "timeout_seconds": request.timeout_seconds,
             },
             source_unchanged=_sha_unchanged(script, script_sha),
@@ -502,14 +516,185 @@ class RuntimeController:
             "dev_closed_windows",
             "declared_output_control_params",
             "applied_parameters",
+            "applied_iconic_inputs",
             "variable_errors",
         ):
             if key in payload:
                 result[key] = payload[key]
+        # M10：对象引用留在 Worker 内存里，run.json 只记「有哪些引用 + 属于哪个 epoch」。
+        objects = payload.get("objects")
+        if isinstance(objects, dict):
+            result["objects"] = objects
+            result["object_refs"] = {
+                "run_id": run_id,
+                "worker_epoch": objects.get("epoch"),
+                "scope": "worker_session",
+                "iconic": list(objects.get("stored_objects") or []),
+                "control": list(objects.get("stored_tuples") or []),
+                "note": (
+                    "对象引用只在创建它的 Worker 进程内有效；Worker 重启/逐出/释放后 "
+                    "inspect_runtime 返回 object_expired，需重新运行脚本"
+                ),
+            }
+        result["lifetime"] = {
+            "run_status": status,
+            "inspectable": bool(result.get("object_refs")),
+            "worker_pid": (outcome.get("worker") or {}).get("pid"),
+        }
         result["ok"] = status == STATUS_OK
         result["run_dir"] = str(run_dir)
         _write_json(run_dir / "run.json", result)
         return result
+
+    # -- M10：对象检查 ------------------------------------------------------
+
+    def inspect(self, request: InspectRequest, *, cancel_event: Any = None) -> dict[str, Any]:
+        """``inspect_runtime``：在**当前** Worker 进程的引用表上做检查/统计。
+
+        引用只存在于 Worker 内存：如果 Worker 已被重启，这里会拿到
+        ``object_expired(worker_restarted)``，而不是悄悄重新执行脚本。
+        """
+        record = load_run(self.config, request.run_id)
+        object_name: str
+        image_name: str | None = None
+        try:
+            if request.is_region_stats:
+                _, object_name = resolve_object_ref(
+                    request.run_id, request.region_ref or "", label="region_ref"
+                )
+                _, image_name = resolve_object_ref(
+                    request.run_id, request.image_ref or "", label="image_ref"
+                )
+            else:
+                _, object_name = resolve_object_ref(
+                    request.run_id, request.object_ref or "", label="object_ref"
+                )
+        except ContractError as exc:
+            # 跨 run 引用/引用格式错都是**可预期的拒绝**，用结构化结果返回，
+            # 不要以异常形式抛给上层（工具层会把它变成 ok=false + error.kind）。
+            return {"ok": False, "run_id": request.run_id, "error": {"kind": exc.kind, "message": str(exc)}}
+        available = _known_object_names(record)
+        if available and object_name not in available and not request.is_region_stats:
+            return {
+                "ok": False,
+                "error": {
+                    "kind": KIND_OBJECT_NOT_FOUND,
+                    "message": f"run {request.run_id} 没有对象 {object_name!r}",
+                },
+                "run_id": request.run_id,
+                "available": sorted(available),
+                "note": (
+                    "只列出执行时捕获过的引用；要给某个变量留引用，"
+                    "请在 run_hdevelop 的 capture 里指定它"
+                ),
+            }
+        if request.is_region_stats:
+            for label, name in (("region_ref", object_name), ("image_ref", image_name)):
+                if available and name not in available:
+                    return {
+                        "ok": False,
+                        "error": {
+                            "kind": KIND_OBJECT_NOT_FOUND,
+                            "message": f"run {request.run_id} 没有对象 {name!r}（{label}）",
+                        },
+                        "run_id": request.run_id,
+                        "available": sorted(available),
+                    }
+        job_id = f"inspect_{uuid.uuid4().hex[:12]}"
+        job = {
+            "job_id": job_id,
+            "kind": "inspect",
+            "run_id": request.run_id,
+            "expected_epoch": (record.get("object_refs") or {}).get("worker_epoch"),
+            **request.as_job(object_name=object_name, image_name=image_name),
+        }
+        # 检查作业落在**原 run 目录**下：重复 inspect 不会不断制造新目录。
+        run_dir = self._inspect_dir(request.run_id, job_id)
+        outcome = self._dispatch(
+            job,
+            run_dir=run_dir,
+            timeout_seconds=request.timeout_seconds,
+            cancel_event=cancel_event,
+        )
+        payload = outcome.get("result") or {}
+        status = outcome["status"]
+        if status != STATUS_OK:
+            failure = outcome.get("failure")
+            # Worker 已经给出结构化原因（例如 channel_required / object_not_found）时
+            # 必须原样上抛，不能退化成一句笼统的「未能完成」。
+            worker_error = payload.get("error")
+            if isinstance(worker_error, Mapping):
+                kind = str(worker_error.get("kind") or KIND_UNKNOWN)
+                message = str(worker_error.get("message") or "")
+            else:
+                kind = failure.kind if failure else KIND_UNKNOWN
+                message = failure.message if failure else "对象检查未能完成"
+            invalid = {
+                "ok": False,
+                "status": status,
+                "exit_status": STATUS_EXIT_CODES.get(status, 1),
+                "run_id": request.run_id,
+                "error": {"kind": kind, "message": message},
+                "worker": outcome.get("worker"),
+            }
+            # 失效原因 / 可用对象名 / 可用指标是 Agent 修复下一步的关键信息，
+            # 必须原样保留，不能因为「这次没成功」就丢掉。
+            for extra in ("reason", "available", "allowed_metrics", "note", "count"):
+                if extra in payload:
+                    invalid[extra] = payload[extra]
+            return invalid
+        result = dict(payload)
+        # Worker 内部字段不进面向 Agent 的结果（它们属于作业协议，不是检查结论）。
+        for key in (
+            "job_id",
+            "python_version",
+            "pid",
+            "worker_started_at",
+            "cwd_after",
+        ):
+            result.pop(key, None)
+        result.setdefault("run_id", request.run_id)
+        result["request"] = {
+            "object_ref": request.object_ref,
+            "object_type": request.object_type,
+            "metrics": list(request.metrics),
+            "region_ref": request.region_ref,
+            "image_ref": request.image_ref,
+            "channel": request.channel,
+            "object_indices": list(request.object_indices or ()),
+            "domain_policy": request.domain_policy,
+            "detail": request.detail,
+            "limit": request.limit,
+            "offset": request.offset,
+        }
+        result["worker"] = {
+            "pid": (outcome.get("worker") or {}).get("pid"),
+            "restarts": (outcome.get("worker") or {}).get("restarts"),
+        }
+        # 字节预算：超限时**显式**裁剪分页列表并标注，绝不静默截断。
+        result = fit_budget(result, request.max_bytes)
+        result["ok"] = bool(payload.get("ok", True))
+        _write_json(run_dir / "inspect.json", result)
+        return result
+
+    def release_objects(self, run_id: str, *, cancel_event: Any = None) -> dict[str, Any]:
+        """显式释放某个 run 的对象引用（Worker 侧持有，必须让 Worker 自己放）。"""
+        job_id = f"release_{uuid.uuid4().hex[:12]}"
+        job = {"job_id": job_id, "kind": "release", "run_id": run_id}
+        # 释放作业不是一次「运行」，不占 runs/ 下的 run_id 命名空间。
+        run_dir = self.config.resolved_work_dir() / "scratch" / job_id
+        run_dir.mkdir(parents=True, exist_ok=True)
+        outcome = self._dispatch(
+            job,
+            run_dir=run_dir,
+            timeout_seconds=DEFAULT_TIMEOUT_SECONDS,
+            cancel_event=cancel_event,
+        )
+        payload = dict(outcome.get("result") or {})
+        payload.setdefault("run_id", run_id)
+        payload["status"] = outcome["status"]
+        payload["ok"] = outcome["status"] == STATUS_OK and bool(payload.get("ok", True))
+        return payload
 
     # -- 内部 --------------------------------------------------------------
 
@@ -531,6 +716,14 @@ class RuntimeController:
     def _prepare_run_dir(self, run_id: str) -> Path:
         run_dir = self.config.resolved_runs_dir() / run_id
         run_dir.mkdir(parents=True, exist_ok=False)
+        return run_dir
+
+    def _inspect_dir(self, run_id: str, job_id: str) -> Path:
+        """检查作业的临时目录：放在原 run 目录下，且与 run.json 不冲突。"""
+        base = self.config.resolved_runs_dir() / run_id / "inspections"
+        base.mkdir(parents=True, exist_ok=True)
+        run_dir = base / job_id
+        run_dir.mkdir(parents=True, exist_ok=True)
         return run_dir
 
     def _prepare_executed_copy(
@@ -783,6 +976,16 @@ def _resolve_script(path: Path) -> Path:
     if resolved.suffix.lower() not in (".hdev", ".hdvp"):
         raise ContractError(f"只接受 .hdev / .hdvp：{resolved.name}")
     return resolved
+
+
+def _known_object_names(record: Mapping[str, Any]) -> set[str]:
+    """运行记录里登记过的引用名（不含引用本身；记录缺失时返回空集）。"""
+    refs = record.get("object_refs")
+    if not isinstance(refs, Mapping):
+        return set()
+    names = {str(name) for name in (refs.get("iconic") or ())}
+    names |= {str(name) for name in (refs.get("control") or ())}
+    return names
 
 
 def _sha_unchanged(path: Path, expected: str) -> bool:

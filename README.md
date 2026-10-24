@@ -98,7 +98,15 @@ python -m halcon_mcp.cli.main runtime run "halcon test/detect_coins.hdev" \
     --constant DynOffset=12 --output CoinCount --output Area --mode items --json
 python -m halcon_mcp.cli.main runtime variables <run_id> --name Area --limit 4
 
-# 3) 启动 Runtime MCP（三个工具：validate_hdevelop / run_hdevelop / get_run_variables）
+# 3) M10：执行后在同一会话里检查对象与灰度统计（引用不跨进程，故用 --script）
+python -m halcon_mcp.cli.main runtime inspect --script "halcon test/detect_coins.hdev" \
+    --object SelectedRegions --metric count --metric area --detail items --limit 4 --json
+python -m halcon_mcp.cli.main runtime inspect --script "halcon test/detect_coins.hdev" \
+    --region SelectedRegions --image Image \
+    --metric mean --metric stddev --metric variance --limit 3 --json
+
+# 4) 启动 Runtime MCP（M10 起五工具：validate_hdevelop / run_hdevelop /
+#    get_run_variables / inspect_runtime / release_runtime_objects）
 python -m halcon_mcp.cli.main runtime serve \
     --allow-root "D:/Halcon MCP" \
     --runtime-python "D:/Halcon MCP/.venv-runtime/Scripts/python.exe"
@@ -112,7 +120,12 @@ python -m halcon_mcp.cli.main runtime serve \
 - 参数化**优先** Procedure 输入参数；老程序的内部 `:=` 常量只能在**隔离目录的
   临时 XML 副本**里改写，用户原始 `.hdev` / PNG 字节不变（执行后复核 SHA-256）；
 - 超时（124）/取消（130）会强制结束**整棵 Worker 进程树**，下一次运行自动重启；
-- 真实验证：`.venv-runtime/Scripts/python.exe scripts/e2e_m9_runtime.py --workdir tmp/m9`
+- **M10**：`run_hdevelop` 的 `capture_iconic` / `capture_control` 把原始对象留在
+  Worker 里，`inspect_runtime` 按 `object_ref`（HTuple/Image/Region/XLD）或
+  `region_ref`+`image_ref`（灰度统计）取属性；引用只在 Worker 进程内有效，
+  重启/释放/逐出后返回 `object_expired` 并说明原因；
+- 真实验证：`.venv-runtime/Scripts/python.exe scripts/e2e_m9_runtime.py --workdir tmp/m9`，
+  M10：`.venv-runtime/Scripts/python.exe scripts/e2e_m10_inspector.py --workdir tmp/m10`
 
 ## v1 范围
 - Windows x64，HALCON 24.11.x，HDevelop

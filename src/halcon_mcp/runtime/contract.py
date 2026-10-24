@@ -649,6 +649,10 @@ class RunRequest:
     sample: SampleSpec = field(default_factory=SampleSpec)
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS
     extra_inputs: tuple[Path, ...] = ()
+    # M10：执行成功后要留在 Worker 里供 inspect_runtime 使用的对象/变量名。
+    # 空表示不捕获（默认不把引用表撑大，也不做额外的 iconic 读取）。
+    capture_iconic: tuple[str, ...] = ()
+    capture_control: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         _check_timeout(self.timeout_seconds)
@@ -682,6 +686,16 @@ class RunRequest:
                 raise ContractError(f"输出变量名不是合法标识符: {name!r}")
         if self.procedure is not None and not _IDENTIFIER.fullmatch(self.procedure):
             raise ContractError(f"procedure 名不是合法标识符: {self.procedure!r}")
+        for name in self.capture_iconic:
+            if not _IDENTIFIER.fullmatch(name):
+                raise ContractError(f"capture_iconic 中的名字不是合法标识符: {name!r}")
+        for name in self.capture_control:
+            if not _IDENTIFIER.fullmatch(name):
+                raise ContractError(f"capture_control 中的名字不是合法标识符: {name!r}")
+        if len(self.capture_iconic) > MAX_CAPTURE_NAMES:
+            raise ContractError(f"capture_iconic 最多 {MAX_CAPTURE_NAMES} 个")
+        if len(self.capture_control) > MAX_CAPTURE_NAMES:
+            raise ContractError(f"capture_control 最多 {MAX_CAPTURE_NAMES} 个")
 
     @property
     def targets_procedure(self) -> bool:
@@ -698,6 +712,9 @@ class RunRequest:
 
 
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+# 一次执行最多留在 Worker 里的 iconic / 控制变量名（M10）。
+MAX_CAPTURE_NAMES = 64
 
 
 def _check_timeout(value: float) -> None:
@@ -867,40 +884,514 @@ class RunRecord:
         )
 
 
+# ---------------------------------------------------------------------------
+# M10：统一对象检查（Inspector）与 M10.1 Region × Image 统计
+# ---------------------------------------------------------------------------
+
+OBJECT_TYPE_TUPLE = "tuple"
+OBJECT_TYPE_IMAGE = "image"
+OBJECT_TYPE_REGION = "region"
+OBJECT_TYPE_XLD = "xld"
+OBJECT_TYPE_OTHER = "other"
+OBJECT_TYPES = (
+    OBJECT_TYPE_TUPLE,
+    OBJECT_TYPE_IMAGE,
+    OBJECT_TYPE_REGION,
+    OBJECT_TYPE_XLD,
+    OBJECT_TYPE_OTHER,
+)
+
+# 每种对象支持的指标。请求不支持的指标时返回 allowed_metrics，而不是编造结果。
+METRIC_LENGTH = "length"
+METRIC_TYPES = "types"
+METRIC_ITEMS = "items"
+METRIC_SIZE = "size"
+METRIC_TYPE = "type"
+METRIC_CHANNELS = "channels"
+METRIC_DOMAIN = "domain"
+METRIC_PIXELS = "pixels"
+METRIC_COUNT = "count"
+METRIC_AREA = "area"
+METRIC_CENTER = "center"
+METRIC_CIRCULARITY = "circularity"
+METRIC_BBOX = "bbox"
+METRIC_POINTS = "points"
+METRIC_CONTOURS = "contours"
+
+TUPLE_METRICS = (METRIC_LENGTH, METRIC_TYPES, METRIC_ITEMS)
+IMAGE_METRICS = (METRIC_SIZE, METRIC_TYPE, METRIC_CHANNELS, METRIC_DOMAIN, METRIC_PIXELS)
+REGION_METRICS = (
+    METRIC_COUNT,
+    METRIC_AREA,
+    METRIC_CENTER,
+    METRIC_CIRCULARITY,
+    METRIC_BBOX,
+    METRIC_POINTS,
+)
+XLD_METRICS = (METRIC_COUNT, METRIC_LENGTH, METRIC_BBOX, METRIC_CONTOURS)
+OTHER_METRICS = (METRIC_COUNT,)
+
+# M10.1：Region × Image 的 P0 指标 + 可选昂贵指标。
+STAT_MEAN = "mean"
+STAT_STDDEV = "stddev"
+STAT_VARIANCE = "variance"
+STAT_MIN = "min"
+STAT_MAX = "max"
+STAT_RANGE = "range"
+STAT_VALID_PIXEL_COUNT = "valid_pixel_count"
+STAT_PERCENTILES = "percentiles"
+STAT_HISTOGRAM = "histogram"
+STAT_ENTROPY = "entropy"
+REGION_STAT_METRICS = (
+    STAT_MEAN,
+    STAT_STDDEV,
+    STAT_VARIANCE,
+    STAT_MIN,
+    STAT_MAX,
+    STAT_RANGE,
+    STAT_VALID_PIXEL_COUNT,
+    STAT_PERCENTILES,
+    STAT_HISTOGRAM,
+    STAT_ENTROPY,
+)
+EXPENSIVE_STAT_METRICS = (STAT_PERCENTILES, STAT_HISTOGRAM, STAT_ENTROPY)
+DEFAULT_STAT_METRICS = (
+    STAT_MEAN,
+    STAT_STDDEV,
+    STAT_VARIANCE,
+    STAT_MIN,
+    STAT_MAX,
+    STAT_RANGE,
+    STAT_VALID_PIXEL_COUNT,
+)
+
+ALLOWED_METRICS: dict[str, tuple[str, ...]] = {
+    OBJECT_TYPE_TUPLE: TUPLE_METRICS,
+    OBJECT_TYPE_IMAGE: IMAGE_METRICS,
+    OBJECT_TYPE_REGION: REGION_METRICS,
+    OBJECT_TYPE_XLD: XLD_METRICS,
+    OBJECT_TYPE_OTHER: OTHER_METRICS,
+}
+
+# 每种对象在省略 metrics 时的默认返回：只给摘要，绝不默认展开全部坐标。
+DEFAULT_METRICS: dict[str, tuple[str, ...]] = {
+    OBJECT_TYPE_TUPLE: (METRIC_LENGTH, METRIC_TYPES, METRIC_ITEMS),
+    OBJECT_TYPE_IMAGE: (METRIC_SIZE, METRIC_TYPE, METRIC_CHANNELS, METRIC_DOMAIN),
+    OBJECT_TYPE_REGION: (METRIC_COUNT, METRIC_AREA, METRIC_CENTER),
+    OBJECT_TYPE_XLD: (METRIC_COUNT, METRIC_LENGTH, METRIC_BBOX),
+    OBJECT_TYPE_OTHER: (METRIC_COUNT,),
+}
+
+DETAIL_SUMMARY = "summary"
+DETAIL_ITEMS = "items"
+DETAILS = (DETAIL_SUMMARY, DETAIL_ITEMS)
+
+DOMAIN_INTERSECTION = "intersection"
+DOMAIN_REGION_ONLY = "region_only"
+DOMAIN_POLICIES = (DOMAIN_INTERSECTION, DOMAIN_REGION_ONLY)
+
+CHANNEL_ALL = "all"
+
+DEFAULT_INSPECT_LIMIT = 16
+# 对象分页上限（Region/XLD 对象个数）刻意高于 Tuple 采样上限：T10-10 要求
+# 1000+ Region 能分批取完；真正的上下文保护由 max_bytes 逐级裁剪负责，
+# 而 Tuple 采样仍受 MAX_SAMPLE_LIMIT=500 约束（summarize_values 内部夹取）。
+MAX_INSPECT_LIMIT = 2000
+DEFAULT_INSPECT_BYTES = 128 * 1024
+MAX_INSPECT_BYTES = 1024 * 1024
+DEFAULT_TIME_BUDGET_MS = 5000.0
+MAX_TIME_BUDGET_MS = 60000.0
+
+# 生命周期：引用只存在于**当前 Worker 会话**；以下原因导致 expired。
+EXPIRY_RELEASED = "released"
+EXPIRY_EVICTED = "evicted"
+EXPIRY_WORKER_RESTARTED = "worker_restarted"
+EXPIRY_NOT_IN_WORKER = "not_in_worker"
+EXPIRY_UNKNOWN = "unknown"
+
+KIND_OBJECT_NOT_FOUND = "object_not_found"
+KIND_OBJECT_EXPIRED = "object_expired"
+KIND_CROSS_RUN_REFERENCE = "cross_run_reference"
+KIND_UNSUPPORTED_METRIC = "unsupported_metric"
+KIND_TYPE_MISMATCH = "type_mismatch"
+KIND_IMAGE_REQUIRED = "image_required"
+KIND_CHANNEL_REQUIRED = "channel_required"
+KIND_INVALID_CHANNEL = "invalid_channel"
+KIND_PIXEL_OUT_OF_RANGE = "pixel_out_of_range"
+KIND_OBJECT_INDEX_OUT_OF_RANGE = "object_index_out_of_range"
+
+COORDINATE_NOTE = (
+    "HALCON 坐标约定：row（行，自上而下）/ column（列，自左向右），0 起；"
+    "Region 点为整数像素，XLD 为亚像素浮点。"
+)
+VARIANCE_NOTE = (
+    "stddev 直接取 HALCON intensity 的 Deviation（总体标准差，除以 N）；"
+    "variance = Deviation²；N=1 时 HALCON 定义 Deviation=0.0，因此方差也为 0。"
+)
+
+_OBJECT_REF_SEPARATOR = ":"
+
+
+def normalize_metrics(metrics: Iterable[str] | None) -> tuple[str, ...]:
+    """去重、去空白、统一小写；保持调用方给出的顺序。"""
+    seen: list[str] = []
+    for raw in metrics or ():
+        name = str(raw).strip().lower()
+        if not name or name in seen:
+            continue
+        seen.append(name)
+    return tuple(seen)
+
+
+def split_object_ref(ref: str) -> tuple[str | None, str]:
+    """把 ``<run_id>:<name>`` 或 ``<name>`` 拆成 ``(run_id|None, name)``。"""
+    text = (ref or "").strip()
+    if not text:
+        raise ContractError("object_ref 不能为空")
+    if _OBJECT_REF_SEPARATOR in text:
+        prefix, _, name = text.partition(_OBJECT_REF_SEPARATOR)
+        prefix = prefix.strip()
+        name = name.strip()
+        if not prefix or not name:
+            raise ContractError(f"object_ref 形式应为 <run_id>:<name>: {ref!r}")
+        if not _IDENTIFIER.fullmatch(name):
+            raise ContractError(f"object_ref 中的对象名不是合法标识符: {name!r}")
+        return prefix, name
+    if not _IDENTIFIER.fullmatch(text):
+        raise ContractError(f"object_ref 不是合法标识符: {text!r}")
+    return None, text
+
+
+def resolve_object_ref(
+    run_id: str | None, ref: str, *, label: str = "object_ref"
+) -> tuple[str, str]:
+    """解析引用并做跨 run 检查：带前缀的引用必须与显式 run_id 一致。"""
+    prefix, name = split_object_ref(ref)
+    if prefix is not None and run_id and prefix != run_id:
+        raise ContractError(
+            f"{label} 指向另一个 run（'{prefix}'），而本次 run_id='{run_id}'；"
+            "对象引用只在所属 run 内有效",
+            kind=KIND_CROSS_RUN_REFERENCE,
+        )
+    resolved_run = run_id or prefix
+    if not resolved_run:
+        raise ContractError(f"{label} 必须带 <run_id>:<name> 前缀，或同时提供 run_id")
+    return resolved_run, name
+
+
+@dataclass(frozen=True)
+class InspectRequest:
+    """``inspect_runtime`` 的请求（对象检查 / Region×Image 统计两种模式）。
+
+    两种模式互斥：给了 ``region_ref`` 就是统计模式（必须同时给 ``image_ref``）；
+    否则是对象检查模式（必须给 ``object_ref``）。
+    """
+
+    run_id: str
+    object_ref: str | None = None
+    object_type: str | None = None
+    metrics: tuple[str, ...] = ()
+    region_ref: str | None = None
+    image_ref: str | None = None
+    channel: int | str | None = None
+    object_indices: tuple[int, ...] | None = None
+    domain_policy: str = DOMAIN_INTERSECTION
+    detail: str = DETAIL_SUMMARY
+    limit: int = DEFAULT_INSPECT_LIMIT
+    offset: int = 0
+    pixels: tuple[tuple[int, int], ...] = ()
+    percentiles: tuple[float, ...] = (50.0,)
+    max_bytes: int = DEFAULT_INSPECT_BYTES
+    time_budget_ms: float = DEFAULT_TIME_BUDGET_MS
+    timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS
+
+    def __post_init__(self) -> None:
+        if not self.run_id or not self.run_id.strip():
+            raise ContractError("run_id 不能为空")
+        if "/" in self.run_id or "\\" in self.run_id or ".." in self.run_id:
+            raise ContractError(f"run_id 不合法: {self.run_id!r}")
+        if bool(self.region_ref) == bool(self.object_ref):
+            raise ContractError(
+                "region_ref（Region×Image 统计）与 object_ref（对象检查）必须二选一"
+            )
+        if self.object_type is not None and self.object_type not in OBJECT_TYPES:
+            raise ContractError(
+                f"object_type 必须是 {'/'.join(OBJECT_TYPES)}: {self.object_type!r}"
+            )
+        if self.region_ref:
+            if not self.image_ref:
+                raise ContractError(
+                    "灰度/颜色统计必须同时提供 image_ref（Region 本身不含像素值）",
+                    kind=KIND_IMAGE_REQUIRED,
+                )
+            if self.domain_policy not in DOMAIN_POLICIES:
+                raise ContractError(
+                    f"domain_policy 必须是 {'/'.join(DOMAIN_POLICIES)}: {self.domain_policy!r}"
+                )
+        if self.detail not in DETAILS:
+            raise ContractError(f"detail 必须是 {'/'.join(DETAILS)}: {self.detail!r}")
+        if not 1 <= self.limit <= MAX_INSPECT_LIMIT:
+            raise ContractError(f"limit 必须在 1..{MAX_INSPECT_LIMIT}")
+        if self.offset < 0:
+            raise ContractError("offset 必须 >= 0")
+        if not 1 <= self.max_bytes <= MAX_INSPECT_BYTES:
+            raise ContractError(f"max_bytes 必须在 1..{MAX_INSPECT_BYTES}")
+        if not 0 < self.time_budget_ms <= MAX_TIME_BUDGET_MS:
+            raise ContractError(f"time_budget_ms 必须在 0..{MAX_TIME_BUDGET_MS}")
+        _check_timeout(self.timeout_seconds)
+        if self.channel is not None and self.channel != CHANNEL_ALL:
+            value = self.channel
+            if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+                raise ContractError("channel 必须是 >=1 的整数或 'all'")
+        for index in self.object_indices or ():
+            if isinstance(index, bool) or not isinstance(index, int) or index < 1:
+                raise ContractError("object_indices 必须是 >=1 的整数（HALCON 对象索引从 1 起）")
+        for row, column in self.pixels:
+            if isinstance(row, bool) or isinstance(column, bool):
+                raise ContractError("pixels 必须是 [row, column] 整数坐标")
+            if not isinstance(row, int) or not isinstance(column, int):
+                raise ContractError("pixels 必须是 [row, column] 整数坐标")
+            if row < 0 or column < 0:
+                raise ContractError("pixels 的 row/column 必须 >= 0")
+        for percent in self.percentiles:
+            if not 0 <= float(percent) <= 100:
+                raise ContractError("percentiles 取值必须在 0..100")
+
+    @property
+    def is_region_stats(self) -> bool:
+        return bool(self.region_ref)
+
+    def as_job(self, *, object_name: str, image_name: str | None) -> dict[str, Any]:
+        """转成 Worker 作业字段（controller 负责补 job_id/kind）。"""
+        return {
+            "run_id": self.run_id,
+            "object_name": object_name,
+            "image_name": image_name,
+            "object_type": self.object_type,
+            "metrics": list(self.metrics),
+            "channel": self.channel,
+            "object_indices": list(self.object_indices) if self.object_indices else [],
+            "domain_policy": self.domain_policy,
+            "detail": self.detail,
+            "limit": self.limit,
+            "offset": self.offset,
+            "pixels": [list(pair) for pair in self.pixels],
+            "percentiles": list(self.percentiles),
+            "max_bytes": self.max_bytes,
+            "time_budget_ms": self.time_budget_ms,
+        }
+
+
+def payload_bytes(payload: Mapping[str, Any]) -> int:
+    return len(json.dumps(payload, ensure_ascii=False, allow_nan=False))
+
+
+_BUDGET_LIST_KEYS = (METRIC_ITEMS, "objects", METRIC_PIXELS, METRIC_CONTOURS, METRIC_POINTS)
+
+
+_BUDGET_STRING_PREVIEW = 160
+
+
+def _trim_list_to_fit(
+    data: dict[str, Any], key: str, max_bytes: int
+) -> bool:
+    """把 ``data[key]`` 二分裁剪到「塞得进 max_bytes」的最大前缀；返回是否裁过。"""
+    seq = data.get(key)
+    if not isinstance(seq, list) or not seq:
+        return False
+    if payload_bytes(data) <= max_bytes:
+        return False
+    low, high = 0, len(seq)
+    while low < high:
+        middle = (low + high + 1) // 2
+        data[key] = seq[:middle]
+        if payload_bytes(data) <= max_bytes:
+            low = middle
+        else:
+            high = middle - 1
+    data[key] = seq[:low]
+    return low < len(seq)
+
+
+def fit_budget(payload: Mapping[str, Any], max_bytes: int) -> dict[str, Any]:
+    """按 JSON 字节上限裁剪分页结果，并**显式**标注裁掉了什么。
+
+    按「代价从小到大」逐级降级，每一步都写进 ``budget``：
+
+    1. 裁分页列表尾部（``items`` / ``objects`` / ``pixels`` / ``contours`` / ``points``）；
+    2. 长字符串截成预览（``note`` 之类的说明可以短，不能把结果挤爆）；
+    3. 仍超限则只保留标量骨架，并列出 ``dropped_for_budget``。
+
+    每一级都用**真实序列化字节数**判定（二分查找最大可行前缀），所以预算说明
+    本身占的字节也被算进去，不会出现「裁完又被自己的说明撑破」。
+    绝不静默截断：任何一步生效都会在 ``budget.trimmed`` / ``dropped_for_budget`` 里留痕。
+    """
+    data = dict(payload)
+    # 与 Inspector 自己的时间预算合并：同一个 budget 字段同时说明字节与耗时约束。
+    existing = data.get("budget")
+    budget: dict[str, Any] = dict(existing) if isinstance(existing, Mapping) else {}
+    budget.update({"max_bytes": max_bytes, "bytes_truncated": False, "trimmed": []})
+    data["budget"] = budget
+    if payload_bytes(data) <= max_bytes:
+        return data
+
+    budget["bytes_truncated"] = True
+    # 说明性长字符串先缩短：它们信息密度最低，先砍它们才不会误伤真实数据。
+    shortened: list[str] = []
+    for key, value in list(data.items()):
+        if payload_bytes(data) <= max_bytes:
+            break
+        if not isinstance(value, str) or len(value) <= _BUDGET_STRING_PREVIEW:
+            continue
+        data[key] = value[:_BUDGET_STRING_PREVIEW] + "…（因字节预算被截断）"
+        shortened.append(key)
+    if shortened:
+        budget["shortened_strings"] = shortened
+
+    # 先裁**最大**的列表：它占字节最多，保留小列表（例如用户明确要的点集）更有价值。
+    present = [
+        key
+        for key in _BUDGET_LIST_KEYS
+        if isinstance(data.get(key), list) and data.get(key)
+    ]
+    present.sort(key=lambda key: -payload_bytes({key: data[key]}))
+    for key in present:
+        if payload_bytes(data) <= max_bytes:
+            break
+        # 先占位，保证裁剪判定时预算说明本身的字节已经计入。
+        if key not in budget["trimmed"]:
+            budget["trimmed"].append(key)
+        if not _trim_list_to_fit(data, key, max_bytes):
+            budget["trimmed"].remove(key)
+
+    if payload_bytes(data) > max_bytes:
+        minimal = {
+            key: value
+            for key, value in data.items()
+            if key == "budget" or isinstance(value, bool)
+        }
+        minimal["budget"] = budget
+        minimal["dropped_for_budget"] = sorted(key for key in data if key not in minimal)
+        budget["oversized"] = True
+        data = minimal
+    return data
+
+
+def stat_metric_sources(metrics: Iterable[str]) -> dict[str, str]:
+    """每个指标的计算来源，便于验收逐项追溯（不猜测、不合并）。"""
+    sources: dict[str, str] = {}
+    for metric in metrics:
+        if metric in (STAT_MEAN, STAT_STDDEV):
+            sources[metric] = "halcon:intensity"
+        elif metric == STAT_VARIANCE:
+            sources[metric] = "halcon:intensity.deviation**2"
+        elif metric in (STAT_MIN, STAT_MAX, STAT_RANGE):
+            sources[metric] = "halcon:min_max_gray(percent=0)"
+        elif metric == STAT_VALID_PIXEL_COUNT:
+            sources[metric] = "halcon:area_center(effective_region)"
+        elif metric == STAT_PERCENTILES:
+            sources[metric] = "python:nearest_rank(raw_pixels)"
+        elif metric == STAT_HISTOGRAM:
+            sources[metric] = "halcon:gray_histo(256_bins)"
+        elif metric == STAT_ENTROPY:
+            sources[metric] = "halcon:entropy_gray"
+    return sources
+
+
 def dumps(payload: Mapping[str, Any]) -> str:
     """统一 JSON 序列化：UTF-8 中文不转义，NaN/Inf 已在 encode_scalar 处理。"""
     return json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False)
 
 
 __all__ = [
+    "ALLOWED_METRICS",
+    "CHANNEL_ALL",
+    "COORDINATE_NOTE",
+    "DEFAULT_INSPECT_BYTES",
+    "DEFAULT_INSPECT_LIMIT",
+    "DEFAULT_METRICS",
     "DEFAULT_SAMPLE_LIMIT",
+    "DEFAULT_STAT_METRICS",
+    "DEFAULT_TIME_BUDGET_MS",
     "DEFAULT_TIMEOUT_SECONDS",
+    "DETAILS",
+    "DETAIL_ITEMS",
+    "DETAIL_SUMMARY",
+    "DOMAIN_INTERSECTION",
+    "DOMAIN_POLICIES",
+    "DOMAIN_REGION_ONLY",
+    "EXPENSIVE_STAT_METRICS",
     "EXIT_CANCELLED",
     "EXIT_FAILED",
     "EXIT_OK",
     "EXIT_TIMEOUT",
     "EXIT_WORKER_CRASHED",
+    "IMAGE_METRICS",
+    "InspectRequest",
     "KIND_CANCELLED",
+    "KIND_CHANNEL_REQUIRED",
+    "KIND_CROSS_RUN_REFERENCE",
     "KIND_CWD_DEPENDENT_PATH",
+    "KIND_IMAGE_REQUIRED",
     "KIND_INPUT_MISSING",
     "KIND_INPUT_NOT_INITIALIZED",
+    "KIND_INVALID_CHANNEL",
     "KIND_INVALID_REQUEST",
     "KIND_LICENSE",
     "KIND_NATIVE_CRASH",
+    "KIND_OBJECT_EXPIRED",
+    "KIND_OBJECT_INDEX_OUT_OF_RANGE",
+    "KIND_OBJECT_NOT_FOUND",
     "KIND_OPERATOR_PARAM",
     "KIND_OUTPUT_LIMIT",
     "KIND_PARAM_NOT_FOUND",
+    "KIND_PIXEL_OUT_OF_RANGE",
     "KIND_PROGRAM_FORMAT",
     "KIND_PROGRAM_MISSING",
     "KIND_PROGRAM_SYNTAX",
     "KIND_TIMEOUT",
+    "KIND_TYPE_MISMATCH",
     "KIND_UNKNOWN",
+    "KIND_UNSUPPORTED_METRIC",
     "KIND_VARIABLE_NOT_FOUND",
+    "MAX_CAPTURE_NAMES",
+    "MAX_INSPECT_BYTES",
+    "MAX_INSPECT_LIMIT",
     "MAX_SAMPLE_LIMIT",
     "MAX_TIMEOUT_SECONDS",
+    "MODES",
     "MODE_ITEMS",
     "MODE_SUMMARY",
-    "MODES",
+    "OBJECT_TYPES",
+    "OBJECT_TYPE_IMAGE",
+    "OBJECT_TYPE_OTHER",
+    "OBJECT_TYPE_REGION",
+    "OBJECT_TYPE_TUPLE",
+    "OBJECT_TYPE_XLD",
+    "REGION_METRICS",
+    "REGION_STAT_METRICS",
+    "STATUSES",
+    "STATUS_EXIT_CODES",
+    "STATUS_CANCELLED",
+    "STATUS_FAILED",
+    "STATUS_OK",
+    "STATUS_REJECTED",
+    "STATUS_TIMEOUT",
+    "STATUS_WORKER_CRASHED",
+    "STAT_ENTROPY",
+    "STAT_HISTOGRAM",
+    "STAT_MAX",
+    "STAT_MEAN",
+    "STAT_MIN",
+    "STAT_PERCENTILES",
+    "STAT_RANGE",
+    "STAT_STDDEV",
+    "STAT_VALID_PIXEL_COUNT",
+    "STAT_VARIANCE",
+    "TUPLE_METRICS",
+    "ValidateRequest",
+    "VARIANCE_NOTE",
+    "XLD_METRICS",
     "BodyNode",
     "ConstantRewrite",
     "ContractError",
@@ -908,15 +1399,6 @@ __all__ = [
     "RunRequest",
     "RuntimeFailure",
     "SampleSpec",
-    "STATUSES",
-    "STATUS_CANCELLED",
-    "STATUS_FAILED",
-    "STATUS_OK",
-    "STATUS_REJECTED",
-    "STATUS_TIMEOUT",
-    "STATUS_WORKER_CRASHED",
-    "STATUS_EXIT_CODES",
-    "ValidateRequest",
     "body_nodes",
     "classify_runtime_error",
     "describe_value",
@@ -924,11 +1406,17 @@ __all__ = [
     "dumps",
     "encode_scalar",
     "file_sha256",
+    "fit_budget",
     "hash_inputs",
     "map_error_location",
     "new_run_id",
+    "normalize_metrics",
     "parse_error_location",
     "parse_operator_name",
+    "payload_bytes",
+    "resolve_object_ref",
     "rewrite_constants",
+    "split_object_ref",
+    "stat_metric_sources",
     "summarize_values",
 ]
