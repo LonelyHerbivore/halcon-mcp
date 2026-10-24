@@ -4,10 +4,17 @@
 - 集成分支：`implement/local-loop-m12`
 - 源码基线（base_sha）：`d62f19eac1162682b3b5dd7471314d90d1f22697`
 - 本票提交：`72c04f1`（主体）、`88a5e0e`（Spec 返修）、`2e4b1d9`（Standards 返修）、`1a4afbb`（第二轮双轴返修）、`b45d718` + 本次报告提交（仅文档）
-- 已验证的产品代码 HEAD：`b45d718`；之后的提交只改本报告，不改产品代码，因此 §8/§10.3 的门禁与回归证据对当前 HEAD 仍然成立
-- 开发者：本票唯一全新 Claude Code Worker（Orca dispatch `ctx_7af63da29234`）
-- 报告更新时间（带时区）：2026-10-25T05:56:10+08:00（Asia/Shanghai）
+- 已验证的产品代码 HEAD：`b45d718`；之后的提交只改本报告，不改产品代码，因此 §8 的门禁与回归证据对当前 HEAD 仍然成立
+- 开发者：**一个全新的 Claude Code 开发会话**（Orca dispatch `ctx_7af63da29234`），
+  审查由该会话内部 `implement` 技能触发的 **Standards + Spec 两个并行审查 subagent** 完成；
+  证据结算走 Codex。**没有独立的 Orca B 验收 Worker**，本票也不等待 B。
+- 报告更新时间（带时区）：2026-10-25T06:12:00+08:00（Asia/Shanghai）
 - 覆盖范围：R2、K1、ADR-0005、父规格 T05
+
+> 关于 AC6 的历史表述：Issue #2 原文写的是「新的 A 开发、结算后新的独立 B 验收」，
+> 那是**旧编排方案**。按用户最新授权，本轮改为「一个全新 Claude Code 开发会话 +
+> `implement` 内部双轴并行审查 + Codex 证据结算」，不再另起 Orca B Worker。
+> 本报告的 AC6 一节按新方案如实记录，不沿用旧的 A/B 措辞。
 
 ---
 
@@ -15,8 +22,9 @@
 
 | 项 | 状态 | 说明 |
 |---|---|---|
-| #2 验收条件（六条） | **PASS** | 逐条证据见 §6 |
-| R2（verified 宽松解析） | **PASS** | 字符串 `"false"` 不再被读成真；基线复现证据见 §5.1 |
+| #2 验收条件 AC1–AC5 | **PASS** | 逐条证据见 §6；另有 AC4b（本票边界内的图像身份门禁） |
+| AC6 交付与编排方式 | **按新方案已落实** | 一个全新 Claude Code 会话开发 + 内部双轴并行审查 + Codex 证据结算；无独立 B，不等待 B（见页首说明与 §6 AC6） |
+| R2（verified 宽松解析） | **PASS** | 字符串 `"false"` 不再被读成真；实现当时的真实 RED 见 §5.1（一手），根因复现见 §5.2（二手） |
 | K1（Golden 缺独立人工审核） | **PARTIAL / UNVERIFIED** | 证据链与门禁已实现；**真实逐枚人工审核仍由用户承担，未代签** |
 | 正式精度验收结论 | **UNVERIFIED** | 本票不含真实人工审核记录；报告不声称任何「精度 PASS」 |
 | 静态检查 / 全量测试 | **PASS** | `scripts/check.sh` exit 0，ALL CHECKS PASSED |
@@ -51,10 +59,12 @@
 |---|---|---|---|
 | `implement` | `C:/Users/asus/.claude/skills/implement/SKILL.md`（junction → `C:/Users/asus/.agents/skills/implement`） | 可用 | Skill 工具实际加载；内容 git blob `bd49e472`，与上游 `mattpocock/skills` HEAD `5beb35b0` 逐字节一致 |
 | `code-review` | `C:/Users/asus/.claude/skills/code-review/SKILL.md`（同 junction 方式） | 可用 | 实际调用；内容 blob `373a4f26`，与上游一致 |
-| `tdd` | `C:/Users/asus/.claude/skills/tdd/SKILL.md`（→ `C:/Users/asus/.agents/skills/tdd`） | **启动时不可用，已由协调者补装** | 首次 `Skill(tdd)` 返回 `Unknown skill: tdd`；经注入 `ask` 上报后由协调者补装；补装后 `Skill(tdd)` 实际加载成功，`.skill-lock.json` 记录 `installedAt 2026-10-24T19:18:51.835Z`，来源 `mattpocock/skills`；四个文件（SKILL.md / tests.md / mocking.md / agents/openai.yaml）与上游 HEAD blob 逐一 MATCH |
+| `tdd` | `C:/Users/asus/.claude/skills/tdd`（junction → `C:/Users/asus/.agents/skills/tdd`） | **启动时不可用；协调者的补装尝试返回 `Destination already exists`（未覆盖），随后技能可用并实际加载成功** | 首次 `Skill(tdd)`（03:15:49 +08:00）返回 `Unknown skill: tdd`；经注入 `ask` 上报后，协调者补装器在目标已存在时返回 `Destination already exists` 且**没有覆盖**任何文件；此后再调用 `Skill(tdd)`（03:19:51 +08:00）返回 `Launching skill: tdd`，可发现性恢复。`.skill-lock.json` 记录的 `installedAt 2026-10-24T19:18:51.835Z` 是**磁盘上既有文件的时间**，不等于「协调者本轮安装完成」；目录 mtime 与之同秒，也未观察到覆盖写入。四个文件（SKILL.md / tests.md / mocking.md / agents/openai.yaml）与上游 `mattpocock/skills` HEAD blob 逐一 MATCH |
 
-阻断与解除的完整经过记录在 `tmp/local-loop/ticket-02/baseline-status.txt` 同目录的
-Orca 消息流（`ask` / `status` 往返），本轮不重复抄录正文。补装前的产品源码保持只读。
+阻断与解除的经过以原始消息正文留证：`tmp/local-loop/ticket-02/orca-messages-ticket02.md`
+（其中 `msg_c560290aba2c` 明确写着「协调者补装器因此返回 Destination already exists，未覆盖」；
+该条在转录中被截断，截断处已标注）。**不宣称协调者完成了安装**——只能说技能在补装尝试
+之后处于可用状态，且可发现性已实际加载验证。补装尝试期间产品源码保持只读。
 
 ---
 
@@ -80,10 +90,39 @@ Orca 消息流（`ask` / `status` 往返），本轮不重复抄录正文。补�
 
 ## 5. TDD（RED → GREEN）
 
-### 5.1 基线复现（RED 证据，固定 commit）
+本票有**两类不同性质的 RED 证据**，分开记录，不互相替代：
+
+| 类别 | 是什么 | 可信度 |
+|---|---|---|
+| **5.1 实现当时的真实 RED** | 开发过程中「先写测试 → 跑 → 真的失败」的原始输出，取自本会话转录的 tool_result | 一手证据，带原始时间戳 |
+| **5.2 事后基线复现** | 实现完成后用 `git show d62f19e:...` 把旧契约代码取出来跑探针 | 二手证据，只说明「旧版本确实有缺陷」，不能证明当时是先写测试 |
+
+### 5.1 实现当时的真实 RED（一手）
+
+完整原文（命令 + 输出 + 每次的会话时间戳，共 19 次失败运行）存
+`tmp/local-loop/ticket-02/red-live/red-live-extract.md`，由转录
+`C:/Users/asus/.claude/projects/D--Halcon-MCP/d80842bb-8b18-4b66-92e6-06f529dbfef4.jsonl`
+中「命令含 `pytest` 的 tool_use」与「含 `FAILED` 的 tool_result」配对提取，未改写。
+
+| 切片 | 测试 | 首次真实 RED（+08:00） | 原始现象 |
+|---|---|---|---|
+| S1 严格布尔 | `test_verified_accepts_only_strict_booleans` | 2026-10-25T03:50:18 | `Failed: DID NOT RAISE ExperimentError`（字符串 `"false"` 被读成真） |
+| S2 审核证据块 | `test_golden_review_block_roundtrips_with_fingerprint` 等 4 项 | 2026-10-25T03:52:48 | 4 failed：`DID NOT RAISE` / 无 `purpose`·`review` 概念 |
+| S3 判定分支 | `test_bare_verified_true_without_review_is_unverified` 等 3 项 | 2026-10-25T03:54:05 | `AttributeError: 'Verdict' object has no attribute 'acceptance'` |
+| S4 写入门禁 | `test_build_golden_mark_verified_without_review_is_rejected` 等 | 2026-10-25T04:00:41 | `TypeError: build_golden() got an unexpected keyword argument 'purpose'` |
+| S5 回执披露 | `test_sweep_discloses_golden_purpose_and_review` 等 3 项 | 2026-10-25T04:02:32 | `KeyError: 'golden'` |
+| S6 公开 MCP | `test_mcp_sweep_*` / `test_mcp_compare_*` | 2026-10-25T04:10:56 → 04:11:05 | `ModuleNotFoundError: halcon_mcp.mcp`（测试自身笔误）→ 修正后 `KeyError: 'field'`（字段级诊断缺失） |
+| S7 图像身份 | `test_precision_requires_same_source_image` 等 3 项 | 2026-10-25T04:47:43 | `assert 'unverified' == 'precision'`（未核同图就给 precision） |
+
+同一次全量运行还暴露过 `test_check_gate.py` 的 mypy 断言失败（04:06:06），属实现引入的
+真实回归，已修。另有若干次失败是测试自身写错（导入路径、fixture SHA 不一致），也在上表
+如实保留，没有只挑「好看的」失败。
+
+### 5.2 事后基线复现（二手，仅作根因说明）
 
 用 `git show d62f19e:src/halcon_mcp/runtime/experiment_contract.py` 复现，输出存
-`tmp/local-loop/ticket-02/red-baseline/red-probe.txt`：
+`tmp/local-loop/ticket-02/red-baseline/red-probe.txt`（生成于 04:12–04:13，**在实现期间**
+作为规格自查使用）：
 
 ```
 BASELINE d62f19e (RED evidence, documented as needed by ticket #2)
@@ -95,21 +134,13 @@ BASELINE d62f19e (RED evidence, documented as needed by ticket #2)
   has annotation_fingerprint: False
 ```
 
-这就是 R2 的根因：`bool(raw.get("verified", False))` 把字符串 `"false"` 读成 `True`，
-并直接参与 `pass` 判定。
+这是 R2 的根因说明：`bool(raw.get("verified", False))` 把字符串 `"false"` 读成 `True`，
+并直接参与 `pass` 判定。它是**复现脚本的结论**，不是「当时先写测试」的记录——后者见 5.1。
 
-### 5.2 RED → GREEN 切片
+### 5.3 关于「每个切片一个测试」
 
-| 切片 | 新增失败测试 | 首次 RED 现象 | GREEN 依据 |
-|---|---|---|---|
-| S1 严格布尔 | `test_verified_accepts_only_strict_booleans` | `DID NOT RAISE ExperimentError` | `_strict_bool()` |
-| S2 审核证据块 | `test_golden_review_block_roundtrips_with_fingerprint` 等 4 项 | `golden_from_dict` 无 `purpose`/`review` 概念 | `GoldenReview` + `review_from_dict()` + v2 schema |
-| S3 判定分支 | `test_bare_verified_true_without_review_is_unverified` 等 3 项 | `AttributeError: 'Verdict' object has no attribute 'acceptance'` | `Verdict.acceptance` + `evaluate_against_golden` 分支 |
-| S4 写入门禁 | `test_build_golden_mark_verified_without_review_is_rejected` 等 | 旧实现落 `auto:mark_verified` 并 warning | `_verify_review_completeness()` |
-| S5 回执披露 | `test_sweep_discloses_golden_purpose_and_review` 等 3 项 | `KeyError: 'golden'` / 缺 `acceptance` | `_selection_story()` + `evidence_block()` |
-| S6 公开 MCP | `test_mcp_sweep_*` / `test_mcp_compare_*` | 字段级诊断丢失、`acceptance` 缺失 | `_error_from_exception()` + 适配层参数 |
-
-每个切片都是「一个测试 → 一次最小实现」，没有先写全量测试再补实现。
+5.1 的 RED 是分批推进的（每批 1–4 个测试后即跑），不是「先写完所有测试再实现」；
+但也不是严格的一次仅一个测试。这一点如实记录，不宣称更细的粒度。
 
 ---
 
@@ -170,17 +201,27 @@ BASELINE d62f19e (RED evidence, documented as needed by ticket #2)
 
 ### AC5 公开 MCP sweep/compare 验证序列化、请求校验、评价与落盘证据；真实 HALCON 回归留证
 
-- 真实 MCP stdio 客户端 9 条断言全 PASS（§7），含「回执与 `sweep.json` 落盘一致」比对。
+- 真实 MCP stdio 客户端 11 条断言全 PASS（§7），含「回执与 `sweep.json` 落盘一致」比对。
 - 真实 HALCON 回归：pytest HALCON 子集 95 项、`e2e_m9/m10/m11/m12` 全绿（§8）。
 
 状态：**PASS**
 
-### AC6 新的 A 开发、结算后新的独立 B 验收
+### AC6 交付与编排方式（按用户最新授权，非旧 A/B 方案）
 
-- A（本 Worker）已完成开发、检查点提交与自查。
-- B（独立验收 Worker）由协调者在结算后创建；本报告为 A 侧交付物，**不代 B 作验收结论**。
+实际发生的安排，逐项可证：
 
-状态：**待协调者调度（本票内不可完成）**
+1. **一个全新的 Claude Code 开发会话**完成全部产品实现、测试与提交
+   （Orca dispatch `ctx_7af63da29234`，2026-10-25）。
+2. **`implement` 技能内部触发 `code-review`**，并行发起 **Standards + Spec 两个审查
+   subagent**（同一轮内相隔 5–9 s 同时启动，各自独立上下文），共两轮；真实 subagent ID、
+   起止时间、比较提交与原文见 `tmp/local-loop/ticket-02/review-invocation-index.md`。
+3. **证据结算走 Codex**：本票以真实 MCP stdio、HALCON e2e、`check.sh` 落盘证据结算，
+   不另起 Orca B Worker，也**不等待 B**。
+4. 审查发现项由本会话负责返修并复验（`88a5e0e` → `2e4b1d9` → `1a4afbb`），
+   返修后重跑全部门禁与真实回归（§8、§10.3）。
+
+状态：**按新方案已落实**。旧的「结算后新的独立 B 验收」不再适用，本报告不代任何
+第三方作验收结论；真实人工 Golden 审核仍由用户本人执行（K1 保持 UNVERIFIED）。
 
 ---
 
@@ -277,10 +318,26 @@ PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe \
 
 ## 10. 双轴内部审查（/code-review）
 
-- 固定比较点：`d62f19eac1162682b3b5dd7471314d90d1f22697...HEAD`
-- 已审查提交：`72c04f1`、`88a5e0e`、`2e4b1d9`（第二轮对 `1a4afbb` 之前的状态审查，返修后全部复验）
-- Standards 与 Spec 两个 subagent **并行**执行（code-review 技能要求的两轴独立上下文）
-- 原始报告：`tmp/local-loop/ticket-02/review-standards-r2.md`、`review-spec-r2.md`
+- 固定比较点：`d62f19eac1162682b3b5dd7471314d90d1f22697...HEAD`（三点 diff）
+- 调用：`Skill(code-review)` 于 **2026-10-25T04:31:15 (+08:00)** 实际加载，参数为
+  `d62f19eac1162682b3b5dd7471314d90d1f22697`；随后按技能定义**并行**发起两个审查 subagent。
+- 两轮共 4 个 subagent，真实 ID 与生命周期：
+
+| 轮次 | 轴 | 发起（+08:00） | 返回（+08:00） | agentId | 审查时 HEAD |
+|---|---|---|---|---|---|
+| 一 | Standards | 04:31:36 | 04:46:25 | `adf4202040acb3c10` | `72c04f1` |
+| 一 | Spec | 04:31:36 | 04:36:41 | `ab6dedad9161558c8` | `72c04f1` |
+| 二 | Standards | 05:13:37 | 05:24:43 | `abfbd11204295890a` | `2e4b1d9` |
+| 二 | Spec | 05:13:46 | 05:19:47 | `ab53900d440cc140a` | `2e4b1d9` |
+
+- **第二轮没有再调用 `Skill(code-review)`**，而是沿用同一技能的双轴口径直接并行发起两个
+  `Agent`；此处如实记录，不宣称调用过两次技能。
+- 原始报告（**逐字原文**，含 hand-back 外层框）：
+  `tmp/local-loop/ticket-02/review-raw/r1-standards-adf4202040acb3c10.md`、
+  `r1-spec-ab6dedad9161558c8.md`、`r2-standards-abfbd11204295890a.md`、
+  `r2-spec-ab53900d440cc140a.md`
+- 本 Worker 的人工归纳（早前生成，时间字段曾为占位）：`review-standards-r2.md`、`review-spec-r2.md`；
+  真实时间以上表与 `review-invocation-index.md` 为准。
 
 ### 10.1 Standards 轴（第一轮 → 第二轮）
 
@@ -319,7 +376,7 @@ PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe \
 | 无 Golden/无几何的 `Verdict` 报 `image_identity="unverified"`，易误读为核验失败 | 新增 `IDENTITY_NOT_APPLICABLE`（无 Golden / 未审核 / 无几何 / 候选用途），加测试 |
 | `schema_version` 类型不设防 | 同 Standards 二轮第 4 项，已修 |
 | 图像身份三态属父规格 T04/#3，疑为范围蔓延 | **保留但收敛边界**：本票只做「未知/冲突不升级为 precision」，完整映射与冲突错误留给 #3；报告与文档均已标注。判定理由：不做这一步，#2 的 `precision` 会直接违背 ADR-0005 决策 1 |
-| 「独立审核人」只是自由文本，缺独立性核验 | **未改**（不在 #2 AC 内；独立评审由 A/B 流程与用户本人承担），列入风险 |
+| 「独立审核人」只是自由文本，缺独立性核验 | **未改**（不在 #2 AC 内；独立性由用户本人担任审核人与 ADR-0005 的规则约束，本票不虚构核验机制），列入风险 |
 | AC5 真实证据在未跟踪的 `tmp/` 下，未进提交 | **按任务书保留**：`tmp/` 被 `.gitignore` 排除，且禁止把验收材料混入本票提交；证据路径在报告 §12 索引 |
 
 ### 10.3 返修后复验
@@ -342,7 +399,11 @@ PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe \
 4. **schema v2 写入、v1 读取**：写出的 Golden 带 `schema_version: 2`；仍读 v1（兼容），不写回 v1。
 5. **`annotation_fingerprint` 口径**：含游程与 `reduced` 标志，因此「同一几何但游程被截断」会得到不同指纹——这是有意的（降级几何不是同一份标注）。
 6. **图像身份门禁只在本票边界内**：本票只保证「缺身份 / 身份冲突不升级为 precision」；完整的身份映射、多图输入与冲突错误回执属 #3，未在本次实现范围内，也不声称覆盖。
-7. **系统临时目录探测残留**：为核验上游 tdd 来源曾在 `C:/tmp/matt-skills-probe`（等价 `/tmp/matt-skills-probe`）做只读浅克隆，属项目外落盘偏离；已向协调者报告，**保留待其确认后清理**，本报告不擅自删除。
+7. **项目外只读浅克隆已不存在**：为核验上游 `tdd` 来源，曾在 Git Bash 的 `/tmp/matt-skills-probe`
+   （`cygpath -w /tmp` = `C:\Users\asus\AppData\Local\Temp`）做过 `git clone --depth 1 --filter=blob:none
+   --no-checkout`，属项目外落盘偏离。本轮核验（2026-10-25T06:03 +08:00）该目录与
+   `C:/tmp/matt-skills-probe` 均**已不存在**；不是本 Worker 本轮删除的，**未观察到谁清理**（UNVERIFIED）。
+   前一轮报告写的「保留待确认后清理」已过期，此处更正。
 
 ---
 
@@ -355,8 +416,13 @@ PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe \
 | 真实 MCP stdio 验收（最终 HEAD=`b45d718`） | `tmp/local-loop/ticket-02/stdio-final/`、`stdio-final-log.txt`（历史：`stdio-r4/`、`stdio-r3/`） |
 | 真实 MCP stdio 验收（历史轮次） | `tmp/local-loop/ticket-02/stdio/`、`stdio-post-commit/`、`stdio-fix/` |
 | 全量门禁（最终） | `tmp/local-loop/ticket-02/check-sh-final.txt`（历史：`check-sh-r4.txt` / `check-sh-r3.txt`） |
-| 全量 pytest（最终） | 见 `check-sh-r4.txt` 的 pytest 段；历史 `pytest-full-r3.txt` / `pytest-full-r4.txt` |
+| 全量 pytest（最终） | 见 `check-sh-final.txt` 的 pytest 段；历史 `pytest-full-r3.txt` / `pytest-full-r4.txt` |
 | HALCON pytest 子集（最终） | `tmp/local-loop/ticket-02/pytest-halcon-final.txt`（历史：`pytest-halcon-r4.txt` 等） |
 | M9/M10/M11/M12 回归（最终） | `tmp/local-loop/ticket-02/regress-final-m9_runtime.txt` / `regress-final-m10_inspector.txt` / `regress-final-m11_viewport.txt` / `e2e-m12-final.txt` |
 | CLI 证据 | `tmp/local-loop/ticket-02/cli-candidate.json` / `cli-reject.json` / `cli-formal.json` |
-| 双轴审查原始报告（第二轮，`d62f19e...HEAD`） | `tmp/local-loop/ticket-02/review-standards-r2.md` / `review-spec-r2.md` |
+| 实现当时的真实 RED（一手） | `tmp/local-loop/ticket-02/red-live/red-live-extract.md` |
+| 事后基线复现（二手） | `tmp/local-loop/ticket-02/red-baseline/red-probe.txt` |
+| 双轴审查：调用与返修索引 | `tmp/local-loop/ticket-02/review-invocation-index.md` |
+| 双轴审查：四份逐字原文 | `tmp/local-loop/ticket-02/review-raw/{r1-standards-adf4202040acb3c10, r1-spec-ab6dedad9161558c8, r2-standards-abfbd11204295890a, r2-spec-ab53900d440cc140a}.md` |
+| 双轴审查：人工归纳（占位时间已补真实来源） | `tmp/local-loop/ticket-02/review-standards-r2.md` / `review-spec-r2.md` |
+| 协调者消息原文（自转录恢复，含截断标注） | `tmp/local-loop/ticket-02/orca-messages-ticket02.md` |
