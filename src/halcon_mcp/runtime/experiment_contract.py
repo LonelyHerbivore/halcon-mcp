@@ -872,13 +872,24 @@ class Golden:
         return payload
 
     @property
+    def required_review_fields(self) -> tuple[str, ...]:
+        """本用途下必须齐备的审核证据字段。
+
+        ``formal_review`` 额外要求 ``record``：正式精度必须能回指一份可追溯的
+        审核记录（ADR-0005 第 3、6 条），只写指纹不够。
+        """
+        if self.purpose == GOLDEN_PURPOSE_FORMAL:
+            return (*REVIEW_FIELDS, "record")
+        return REVIEW_FIELDS
+
+    @property
     def missing_review_fields(self) -> tuple[str, ...]:
-        """正式审核还缺哪些字段；空元组表示证据齐全。"""
+        """当前用途下还缺哪些审核证据字段；空元组表示证据齐全。"""
         if self.review is None:
-            return REVIEW_FIELDS
+            return self.required_review_fields
         return tuple(
             name
-            for name in REVIEW_FIELDS
+            for name in self.required_review_fields
             if not str(getattr(self.review, name) or "").strip()
         )
 
@@ -1270,6 +1281,20 @@ def evaluate_against_golden(
                 "Golden 标了 verified=true 但审核证据不完整（缺 "
                 + "、".join(f"review.{name}" for name in missing)
                 + "）：布尔 true 本身不能作为精度依据，结论为 UNVERIFIED"
+            ),
+            count=metrics.count,
+            golden_count=len(golden.shapes),
+            diff=diff,
+        )
+    if golden.purpose == GOLDEN_PURPOSE_CANDIDATE:
+        return Verdict(
+            verdict=VERDICT_NOT_EVALUATED,
+            selection_basis=SELECTION_EXPLORATION,
+            acceptance=ACCEPTANCE_EXPLORATION,
+            golden_purpose=golden.purpose,
+            reason=(
+                "Golden 的 purpose=candidate 表示只用于探索：即使带审核证据也不构成"
+                "精度验收；需要正式结论时把 purpose 声明为 formal_review 并补齐记录"
             ),
             count=metrics.count,
             golden_count=len(golden.shapes),

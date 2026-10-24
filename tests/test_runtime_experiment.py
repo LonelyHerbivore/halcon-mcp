@@ -1053,3 +1053,56 @@ def test_compare_runs_discloses_acceptance_and_review(tmp_path: Path) -> None:
     assert result["golden"]["review"]["reviewer"] == "林爷"
     assert result["verdicts"][0]["acceptance"] == ec.ACCEPTANCE_PRECISION
     assert result["summary"]["acceptance"] == ec.ACCEPTANCE_PRECISION
+
+
+def test_golden_with_candidate_purpose_never_yields_precision() -> None:
+    """purpose=candidate 即使带齐审核证据，也只能探索——用途由调用方显式声明。"""
+    shapes = _coin_field()
+    golden = _golden(
+        shapes,
+        verified=True,
+        purpose=ec.GOLDEN_PURPOSE_CANDIDATE,
+        review=ec.GoldenReview(
+            reviewer="林爷",
+            reviewed_at="2026-10-24T19:30:00-07:00",
+            method="逐枚对照原图",
+            annotation_sha256=ec.annotation_fingerprint(tuple(shapes)),
+            record="tmp/local-loop/ticket-02/review.json",
+        ),
+    )
+    metrics = ec.RunMetrics(status="ok", count=16, shapes=tuple(shapes))
+    verdict = ec.evaluate_against_golden(metrics, golden)
+    assert verdict.verdict == ec.VERDICT_NOT_EVALUATED
+    assert verdict.acceptance == ec.ACCEPTANCE_EXPLORATION
+    assert "candidate" in verdict.reason
+
+
+def test_formal_review_without_record_is_unverified() -> None:
+    """formal_review 必须有可追溯的审核记录，只写人/时间/方法/指纹不够。"""
+    shapes = _coin_field()
+    golden = _golden(
+        shapes,
+        verified=True,
+        purpose=ec.GOLDEN_PURPOSE_FORMAL,
+        review=ec.GoldenReview(
+            reviewer="林爷",
+            reviewed_at="2026-10-24T19:30:00-07:00",
+            method="逐枚对照原图",
+            annotation_sha256=ec.annotation_fingerprint(tuple(shapes)),
+        ),
+    )
+    metrics = ec.RunMetrics(status="ok", count=16, shapes=tuple(shapes))
+    verdict = ec.evaluate_against_golden(metrics, golden)
+    assert verdict.verdict == ec.VERDICT_NOT_EVALUATED
+    assert verdict.acceptance == ec.ACCEPTANCE_UNVERIFIED
+    assert verdict.missing_review_fields == ("record",)
+
+
+def test_mechanism_test_does_not_require_formal_record() -> None:
+    """机制测试用途不要求 formal 的 record，但仍不得冒充精度。"""
+    shapes = _coin_field()
+    golden = _golden(shapes, verified=True, purpose=ec.GOLDEN_PURPOSE_MECHANISM)
+    metrics = ec.RunMetrics(status="ok", count=16, shapes=tuple(shapes))
+    verdict = ec.evaluate_against_golden(metrics, golden)
+    assert verdict.verdict == ec.VERDICT_PASS
+    assert verdict.acceptance == ec.ACCEPTANCE_MECHANISM

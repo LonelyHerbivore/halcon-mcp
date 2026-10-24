@@ -699,7 +699,9 @@ def sweep_parameters(
         except ContractError as exc:
             return _error(exc.kind, str(exc))
         except ValueError as exc:
-            return _error(getattr(exc, "kind", "invalid_argument"), str(exc))
+            # golden_path 的文件在 run_sweep 里才被读入，因此字段级诊断必须同样
+            # 从这里透出——否则「内联 Golden 有 field，文件 Golden 没有」。
+            return _error_from_exception(exc, fallback="invalid_argument")
 
 
 def compare_runs(
@@ -755,7 +757,8 @@ def compare_runs(
         except ContractError as exc:
             return _error(exc.kind, str(exc))
         except ValueError as exc:
-            return _error(getattr(exc, "kind", "invalid_argument"), str(exc))
+            # 同 sweep：golden_path 的加载发生在深处，诊断字段要一并透出。
+            return _error_from_exception(exc, fallback="invalid_argument")
 
 
 def build_golden(
@@ -831,7 +834,9 @@ def build_golden(
             expected="object",
         )
     if mark_verified:
-        rejection = _verify_review_completeness(review_payload)
+        rejection = _verify_review_completeness(
+            review_payload, purpose=purpose, verified_by=verified_by
+        )
         if rejection is not None:
             return rejection
     candidate = {
@@ -842,7 +847,7 @@ def build_golden(
         "note": GOLDEN_PIPELINE_NOTE,
         "purpose": purpose,
         "verified": mark_verified,
-        "verified_by": verified_by or (str(review_payload["reviewer"]) if review_payload else None),
+        "verified_by": verified_by or _reviewer_of(review_payload),
         "shapes": payload.get("shapes"),
     }
     if review_payload is not None:
@@ -882,29 +887,61 @@ def build_golden(
     return result
 
 
-def _verify_review_completeness(review: Mapping[str, Any] | None) -> dict[str, Any] | None:
+def _reviewer_of(review: Mapping[str, Any] | None) -> str | None:
+    """从 review 块里取审核人，**不假设字段存在**（mark_verified=false 时可能缺）。"""
+    if not review:
+        return None
+    reviewer = review.get("reviewer")
+    return str(reviewer) if reviewer else None
+
+
+def _verify_review_completeness(
+    review: Mapping[str, Any] | None,
+    *,
+    purpose: str,
+    verified_by: str | None = None,
+) -> dict[str, Any] | None:
     """写入门禁：``mark_verified=true`` 时审核证据必须齐全（Ticket #2）。
 
     返回 ``None`` 表示可以写；否则返回结构化拒绝。注意这里只管**新写入**：
     读取旧文件时 ``verified=true`` 缺证据仍按票据降级为 UNVERIFIED，不改读入行为。
-    """
-    from halcon_mcp.runtime.experiment_contract import REVIEW_FIELDS
 
+    ``purpose=formal_review`` 额外要求 ``record``（可追溯的审核记录位置/标识），
+    并要求 ``verified_by`` 与 ``review.reviewer`` 不冲突——同一份 Golden 不能有两个
+    互相矛盾的「审核人」。
+    """
+    from halcon_mcp.runtime.experiment_contract import (
+        GOLDEN_PURPOSE_FORMAL,
+        REVIEW_FIELDS,
+    )
+
+    required = (*REVIEW_FIELDS, "record") if purpose == GOLDEN_PURPOSE_FORMAL else REVIEW_FIELDS
     if review is None:
         return _error(
             "golden_review_incomplete",
             "mark_verified=true 但未提供 review 审核证据：生成管线不得自我认证。"
             "请先完成独立人工审核，再传 review={reviewer, reviewed_at, method, "
-            "annotation_sha256}。",
-            missing_review_fields=list(REVIEW_FIELDS),
+            "annotation_sha256}。（formal_review 还需 record）",
+            missing_review_fields=list(required),
         )
-    missing = [name for name in REVIEW_FIELDS if not str(review.get(name) or "").strip()]
+    missing = [name for name in required if not str(review.get(name) or "").strip()]
     if missing:
         return _error(
             "golden_review_incomplete",
             "mark_verified=true 但审核证据不完整，缺：" + "、".join(missing)
-            + "。审核必须可追溯到人、带时区的时间、方法与实际标注指纹。",
+            + "。审核必须可追溯到人、带时区的时间、方法与实际标注指纹"
+            + "（formal_review 还需 record）。",
             missing_review_fields=missing,
+        )
+    reviewer = str(review.get("reviewer") or "").strip()
+    if verified_by and verified_by.strip() and verified_by.strip() != reviewer:
+        return _error(
+            "golden_invalid",
+            f"verified_by={verified_by!r} 与 review.reviewer={reviewer!r} 不一致："
+            "同一份 Golden 只能有一个审核人，请统一后再写。",
+            field="verified_by",
+            expected=reviewer,
+            actual=verified_by,
         )
     return None
 
@@ -926,11 +963,17 @@ def _verification_note(golden: Any) -> str:
             "mechanism_test：本 Golden 仅用于验证判定逻辑本身，"
             "不构成人工精度验收；正式精度仍需独立人工审核证据"
         )
-    if golden.purpose == GOLDEN_PURPOSE_FORMAL:
+    if golden.purpose == GOLDEN_PURPOSE_FORMAL and not golden.missing_review_fields:
         return "formal_review：审核证据齐全，可作为精度验收依据（仍需同图 SHA-256 一致）"
+    if golden.purpose == GOLDEN_PURPOSE_FORMAL:
+        return (
+            "formal_review 的审核证据不全（缺 "
+            + "、".join(f"review.{name}" for name in golden.missing_review_fields)
+            + "）：结论为 UNVERIFIED"
+        )
     return (
         f"verified=true 但 purpose={golden.purpose}：几何判定可用，"
-        "精度结论仍需 purpose=formal_review 且有完整审核证据"
+        "精度结论仍需 purpose=formal_review 且有完整审核证据（含 record）"
     )
 
 

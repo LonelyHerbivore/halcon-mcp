@@ -1060,3 +1060,119 @@ def test_mcp_compare_reports_unverified_when_review_missing(tmp_path: Path) -> N
         assert verdict["verdict"] == "not_evaluated"
         assert verdict["acceptance"] == "unverified"
         assert verdict["geometry"] is not None  # 空间比较结果仍然保留
+
+
+def test_build_golden_formal_review_requires_record(tmp_path: Path) -> None:
+    """formal_review 写入必须带 record；缺它结构化拒绝且不落盘。"""
+    from halcon_mcp.runtime import experiment_contract as ec
+
+    shapes = [_sha256_text_shape(1)]
+    fingerprint = ec.annotation_fingerprint(ec.shapes_from_payload(shapes))
+
+    class _Controller(_FakeController):
+        def experiment(self, action, payload, *, run_id, timeout_seconds=30.0, cancel_event=None):
+            return {"ok": True, "image_sha256": "f" * 64, "method": "m", "shapes": shapes}
+
+    image = tmp_path / "img.png"
+    image.write_bytes(b"fake-image")
+    target = tmp_path / "formal.json"
+    ctx2 = runtime_tools.RuntimeToolContext(
+        controller=_Controller(), runs_dir=tmp_path / "runs"
+    )
+    payload = runtime_tools.build_golden(
+        ctx2,
+        str(image),
+        output_path=str(target),
+        mark_verified=True,
+        purpose="formal_review",
+        review={
+            "reviewer": "林爷",
+            "reviewed_at": "2026-10-24T19:30:00-07:00",
+            "method": "逐枚对照原图",
+            "annotation_sha256": fingerprint,
+        },
+    )
+    assert payload["ok"] is False
+    assert payload["error"]["code"] == "golden_review_incomplete"
+    assert payload["error"]["missing_review_fields"] == ["record"]
+    assert not target.exists()
+
+
+def test_build_golden_rejects_conflicting_verified_by(tmp_path: Path) -> None:
+    """verified_by 与 review.reviewer 冲突时必须拒绝，而不是静默二选一。"""
+    from halcon_mcp.runtime import experiment_contract as ec
+
+    shapes = [_sha256_text_shape(1)]
+    fingerprint = ec.annotation_fingerprint(ec.shapes_from_payload(shapes))
+
+    class _Controller(_FakeController):
+        def experiment(self, action, payload, *, run_id, timeout_seconds=30.0, cancel_event=None):
+            return {"ok": True, "image_sha256": "f" * 64, "method": "m", "shapes": shapes}
+
+    image = tmp_path / "img.png"
+    image.write_bytes(b"fake-image")
+    ctx2 = runtime_tools.RuntimeToolContext(
+        controller=_Controller(), runs_dir=tmp_path / "runs"
+    )
+    payload = runtime_tools.build_golden(
+        ctx2,
+        str(image),
+        mark_verified=True,
+        purpose="formal_review",
+        verified_by="someone-else",
+        review={
+            "reviewer": "林爷",
+            "reviewed_at": "2026-10-24T19:30:00-07:00",
+            "method": "逐枚对照原图",
+            "annotation_sha256": fingerprint,
+            "record": "tmp/local-loop/ticket-02/review.json",
+        },
+    )
+    assert payload["ok"] is False
+    assert payload["error"]["field"] == "verified_by"
+    assert payload["error"]["expected"] == "林爷"
+
+
+def test_build_golden_review_without_reviewer_does_not_crash(tmp_path: Path) -> None:
+    """候选路径（mark_verified=false）传不完整 review 也不能 KeyError。"""
+    shapes = [_sha256_text_shape(1)]
+
+    class _Controller(_FakeController):
+        def experiment(self, action, payload, *, run_id, timeout_seconds=30.0, cancel_event=None):
+            return {"ok": True, "image_sha256": "f" * 64, "method": "m", "shapes": shapes}
+
+    image = tmp_path / "img.png"
+    image.write_bytes(b"fake-image")
+    ctx2 = runtime_tools.RuntimeToolContext(
+        controller=_Controller(), runs_dir=tmp_path / "runs"
+    )
+    payload = runtime_tools.build_golden(ctx2, str(image), review={"method": "draft"})
+    assert payload["ok"] is True
+    assert payload["verified"] is False
+    assert payload["verified_by"] is None
+
+
+def test_golden_path_errors_keep_field_level_diagnostics(tmp_path: Path) -> None:
+    """golden_path 加载失败必须与内联一样带 field/expected/actual。"""
+    bad = tmp_path / "bad.json"
+    bad.write_text(
+        json.dumps({"verified": "false", "shapes": [_sha256_text_shape(1)]}),
+        encoding="utf-8",
+    )
+    ctx2 = runtime_tools.RuntimeToolContext(
+        controller=_FakeController(), runs_dir=tmp_path / "runs"
+    )
+    payload = runtime_tools.sweep_parameters(
+        ctx2,
+        str(tmp_path / "coin.hdev"),
+        {"DynOffset": {"values": [5]}},
+        golden_path=str(bad),
+        include_overlay=False,
+        evidence_dir=str(tmp_path / "sweep"),
+    )
+    assert payload["ok"] is False
+    error = payload["error"]
+    assert error["code"] == "golden_invalid"
+    assert error["field"] == "verified"
+    assert error["expected"] == "boolean"
+    assert error["actual"] == "false"

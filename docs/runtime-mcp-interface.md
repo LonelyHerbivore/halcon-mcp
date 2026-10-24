@@ -452,16 +452,16 @@ Golden 的 schema 为 **v2**（v1 文件仍可读）。新增/强化的字段：
 | `review.reviewed_at` | str | **必须带时区**的 ISO-8601（如 `2026-10-24T19:30:00-07:00`） |
 | `review.method` | str | 审核方法 |
 | `review.annotation_sha256` | str | **实际审核标注**的规范化指纹；与 `shapes` 复算不符时 `golden_review_mismatch` |
-| `review.record` | str? | 审核记录的位置/标识（可选，正式精度应有） |
+| `review.record` | str | 审核记录的位置/标识；`purpose=formal_review` 时**必填**，其余用途可选 |
 
 结论性质由 `acceptance` 独立披露（与 `verdict` 分开）：
 
 | `acceptance` | 触发条件 | 含义 |
 |---|---|---|
-| `precision` | `verified=true` + `purpose=formal_review` + `review` 四字段齐全 | 可作精度验收依据 |
+| `precision` | `verified=true` + `purpose=formal_review` + `review` 四字段齐全 + `record` | 可作精度验收依据 |
 | `mechanism_test` | `verified=true` + `purpose=mechanism_test` | 只验证判定逻辑，**不构成**人工精度验收 |
-| `unverified` | `verified=true` 但审核证据不全 | 仍给空间比较，结论 UNVERIFIED（逐项列出 `missing_review_fields`） |
-| `exploration` | 无 Golden / `verified=false` | 仅探索 |
+| `unverified` | `verified=true` 但审核证据不全（缺项逐项列在 `missing_review_fields`） | 仍给空间比较，结论 UNVERIFIED |
+| `exploration` | 无 Golden / `verified=false` / `purpose=candidate` | 仅探索；`candidate` 即使带齐证据也不升为精度 |
 
 兼容性：旧的「只有布尔 `verified=true`」文件**仍能读入**，但按上表降级为
 `unverified`，不会因为缺证据就拒绝加载；`build_golden(mark_verified=true)`
@@ -541,10 +541,12 @@ select_shape(area)`。参数 `background_mask` / `offset` / `min_area` / `max_ar
 才应置 true。
 
 **不自我认证**（Ticket #2）：`mark_verified=true` 必须同时传
-`review={reviewer, reviewed_at, method, annotation_sha256}`，缺任一项返回
-`golden_review_incomplete`（`error.missing_review_fields` 列出缺项）并且**不写任何
-文件**。`review.annotation_sha256` 与实际 `shapes` 不符返回
-`golden_review_mismatch`。`verified_by` 仍可给，缺省时取 `review.reviewer`。
+`review={reviewer, reviewed_at, method, annotation_sha256}`（`purpose=formal_review`
+时再加 `record`），缺任一项返回 `golden_review_incomplete`
+（`error.missing_review_fields` 列出缺项）并且**不写任何文件**。
+`review.annotation_sha256` 与实际 `shapes` 不符返回 `golden_review_mismatch`。
+`verified_by` 仍可给，缺省时取 `review.reviewer`；若给了却与 `review.reviewer`
+不一致，返回 `golden_invalid`（`field=verified_by`），不静默二选一。
 
 回执里 **`image_sha256` 是输入图指纹**、**`golden_sha256`/`golden_file` 是落盘
 Golden 文件的指纹与路径**（未给 `output_path` 时为 `null`）——两者不可混用，
