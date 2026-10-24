@@ -12,6 +12,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from halcon_mcp.runtime import contract
@@ -359,3 +361,145 @@ def test_fit_budget_merges_time_budget() -> None:
     result = fit_budget({"ok": True, "budget": {"budget_ms": 10.0, "time_exceeded": False}}, 4096)
     assert result["budget"]["budget_ms"] == 10.0
     assert result["budget"]["max_bytes"] == 4096
+
+
+def _stats_page(total: int, *, offset: int = 0, limit: int = 1000, channels: tuple[int, ...] = (1,)):
+    """构造与 inspector.region_statistics 同构的分页结果（对象外层、通道内层）。"""
+    indices = list(range(offset + 1, min(total, offset + limit) + 1))
+    items = [
+        {
+            "region_index": index,
+            "region_area": 121,
+            "sample_count": 121,
+            "channel": channel,
+            "dtype": "byte",
+            "domain_policy": "intersection",
+            "metrics": {"mean": 1.5, "stddev": 2.5},
+            "sources": {"mean": "halcon:intensity"},
+        }
+        for index in indices
+        for channel in channels
+    ]
+    ended = offset + len(indices)
+    return {
+        "ok": True,
+        "mode": "region_stats",
+        "object_type": "region",
+        "count": total * len(channels),
+        "region_count": total,
+        "objects_total": total,
+        "offset": offset,
+        "limit": limit,
+        "returned": len(items),
+        "truncated": ended < total,
+        "next_offset": ended if ended < total else None,
+        "object_indices": indices,
+        "channels": list(channels),
+        "items": items,
+        "note": "Region∩Domain 的中文说明" * 40,
+        "budget": {"budget_ms": 5000.0},
+    }
+
+
+def test_payload_bytes_matches_wire_text_not_characters() -> None:
+    """P1-1：预算按线上文本（ensure_ascii=False + indent=2）的 UTF-8 字节计。"""
+    payload = {"ok": True, "note": "中文说明" * 100, "items": [{"index": index} for index in range(20)]}
+    wire = contract.dumps(payload)
+    assert payload_bytes(payload) == len(wire.encode("utf-8"))
+    # 只数字符会明显低估（缩进 + 多字节），这正是 M10 验收 §5.1 的缺陷。
+    assert payload_bytes(payload) > len(wire)
+    assert payload_bytes(payload) > len(json.dumps(payload, ensure_ascii=False))
+
+
+def test_fit_budget_never_exceeds_max_bytes_for_cjk_payload() -> None:
+    plain = _stats_page(1000)
+    for max_bytes in (1024, 4096, 8192, 32768, 131072):
+        result = fit_budget(plain, max_bytes)
+        assert payload_bytes(result) <= max_bytes, max_bytes
+
+
+def test_fit_budget_rewrites_stats_pagination_after_trimming() -> None:
+    """P1-2：裁剪 items 后必须回写 returned/truncated/next_offset/object_indices。"""
+    result = fit_budget(_stats_page(1000), 32768)
+    items = result["items"]
+    assert 0 < len(items) < 1000
+    assert result["returned"] == len(items)
+    assert result["truncated"] is True
+    assert result["next_offset"] == len(items)
+    assert result["object_indices"] == [entry["region_index"] for entry in items]
+    assert result["budget"]["trimmed_pages"]["items"] == {
+        "returned": len(items),
+        "available_in_page": 1000,
+    }
+
+
+def test_fit_budget_pagination_covers_every_object_across_pages() -> None:
+    """P1-2：按 next_offset 连续翻页必须覆盖全部对象，不静默丢对象。"""
+    for max_bytes in (4096, 32768, 131072):
+        seen: list[int] = []
+        offset = 0
+        for _ in range(400):
+            page = _stats_page(300, offset=offset, channels=(1,))
+            result = fit_budget(page, max_bytes)
+            assert payload_bytes(result) <= max_bytes
+            seen.extend(entry["region_index"] for entry in result["items"])
+            next_offset = result["next_offset"]
+            if next_offset is None:
+                break
+            assert next_offset > offset
+            offset = next_offset
+        assert sorted(seen) == list(range(1, 301)), f"max_bytes={max_bytes}"
+
+
+def test_fit_budget_multi_channel_pages_stay_grouped_by_object() -> None:
+    """多通道按对象分组裁剪：续页覆盖到的每个对象都带全部通道。"""
+    channels = (1, 2, 3)
+    seen: dict[int, set[int]] = {}
+    offset = 0
+    for _ in range(200):
+        result = fit_budget(_stats_page(120, offset=offset, channels=channels), 8192)
+        for entry in result["items"]:
+            seen.setdefault(entry["region_index"], set()).add(entry["channel"])
+        assert set(result["object_indices"]) == set(seen) & set(result["object_indices"])
+        next_offset = result["next_offset"]
+        if next_offset is None:
+            break
+        offset = next_offset
+    assert sorted(seen) == list(range(1, 121))
+    assert all(used == set(channels) for used in seen.values())
+
+
+def test_fit_budget_trims_nested_pixels_page_instead_of_dropping() -> None:
+    """P2：嵌套分页容器被裁到分页内，且元数据与 items 一致。"""
+    pixels = [{"row": index // 40, "column": index % 40} for index in range(800)]
+    payload = {
+        "ok": True,
+        "object_type": "image",
+        "pixels": {
+            "requested": 800,
+            "returned": 800,
+            "offset": 0,
+            "limit": 800,
+            "truncated": False,
+            "next_offset": None,
+            "items": pixels,
+            "note": "坐标约定：row 自上而下、column 自左向右",
+        },
+    }
+    result = fit_budget(payload, 8192)
+    page = result["pixels"]
+    assert payload_bytes(result) <= 8192
+    assert 0 < len(page["items"]) < 800
+    assert page["returned"] == len(page["items"])
+    assert page["truncated"] is True
+    assert page["next_offset"] == len(page["items"])
+    assert "pixels" not in (result.get("dropped_for_budget") or [])
+
+
+def test_fit_budget_marks_impossible_budget_explicitly() -> None:
+    """预算小于固定协议外壳时，结果仍不超预算（「不超预算」是硬约束）。"""
+    for max_bytes in (60, 200, 512):
+        result = fit_budget(_stats_page(50), max_bytes)
+        assert payload_bytes(result) <= max_bytes, max_bytes
+        budget = result.get("budget")
+        assert budget is None or budget.get("oversized") is True

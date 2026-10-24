@@ -164,6 +164,36 @@
   结构化 `error`，其余指标照常返回。
 - 输出逐项含 `region_index` / `region_area` / `sample_count` / `channel` / `dtype` /
   `domain_policy` / `metrics{}` / `sources{}`（每个指标来自哪个 HALCON 算子）。
+- 多通道（`channel="all"`）的结果**按对象分组**（对象外层、通道内层），因此
+  `items` 的前缀总是对应 `object_indices` 的前缀；字节预算裁剪时整组一起裁，
+  `next_offset`（按对象计）续页即可覆盖每个对象的全部通道。
+
+#### C. 字节预算 `max_bytes` 的判定口径（M10.1 修复后）
+
+`max_bytes` 约束的是**线上 JSON 文本的 UTF-8 字节数**，即工具实际返回给 Agent 的
+`dumps_tool()` 输出（`ensure_ascii=False` + `indent=2`）。不是字符数，也不含 `/n`
+之外的额外外壳。裁剪后回写以下元数据：
+
+| 字段 | 裁剪后的含义 |
+| --- | --- |
+| `budget.max_bytes` / `bytes_truncated` | 请求的预算与「本次是否因预算裁剪」 |
+| `budget.trimmed` | 被裁剪的容器名（`items` / `objects` / `pixels` / `points` / `contours`） |
+| `budget.trimmed_pages[key].returned` / `available_in_page` | 该容器本页实际保留项数 / 本页原有项数 |
+| `budget.cannot_fit_single_item` | 连一条记录都放不进预算的容器（必须提高 `max_bytes`） |
+| `returned` | 本页实际返回的条目数（与 `len(items)` / `len(objects)` 一致） |
+| `truncated` | 本页是否还有未返回的数据 |
+| `next_offset` | 续页起点；按它连续请求必须覆盖全部对象，不静默丢对象 |
+| `object_indices`（统计模式）/ 条目 `index`（对象模式） | **只列本页实际返回的索引** |
+| `budget.oversized` | 连固定协议外壳都放不下、已退化为分页骨架；响应仍不超预算 |
+
+显式传了 `object_indices` 的请求不是按 `offset` 翻页，被裁剪时 `next_offset=null`
+且 `truncated=true`，由 `budget.trimmed_pages` 说明少了多少——调用方必须知道
+**不能**拿它当续页游标。
+
+> 固定协议外壳（`request` / `precision` / `lifetime` / `allowed_metrics` 等）本身
+> 约 1–2 KB；`max_bytes` 小于该外壳时响应会退化为骨架并标 `oversized`。
+> 实测建议 `max_bytes >= 8192`；低于约 100 字节时连骨架都放不下，只会返回
+> `{}` 或 `{"ok": ...}`——这类取值不可用于任何实际检查，调用方应视为参数错误。
 
 ### 2.5 `release_runtime_objects`
 

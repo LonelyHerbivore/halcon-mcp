@@ -1182,35 +1182,188 @@ class InspectRequest:
         }
 
 
+def dumps(payload: Mapping[str, Any]) -> str:
+    """统一 JSON 序列化：UTF-8 中文不转义，NaN/Inf 已在 encode_scalar 处理。"""
+    return json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False)
+
+
 def payload_bytes(payload: Mapping[str, Any]) -> int:
-    return len(json.dumps(payload, ensure_ascii=False, allow_nan=False))
+    """结果 JSON 在线上真正占用的字节数（与 ``dumps_tool`` 同一口径）。
+
+    MCP 工具返回给 Agent 的是 ``dumps`` 生成的文本（``ensure_ascii=False`` +
+    ``indent=2``），因此预算必须按**这段文本的 UTF-8 字节数**判定：
+    只数字符会把中文说明与缩进都算少，裁剪后仍可能超出 ``max_bytes``。
+    """
+    return len(dumps(payload).encode("utf-8"))
 
 
-_BUDGET_LIST_KEYS = (METRIC_ITEMS, "objects", METRIC_PIXELS, METRIC_CONTOURS, METRIC_POINTS)
+# 分页容器：``items``（Tuple/统计）与 ``objects`` 是顶层 list，
+# ``pixels`` / ``points`` / ``contours`` 是带自己分页元数据的嵌套 dict。
+_BUDGET_PAGE_KEYS = (METRIC_ITEMS, "objects", METRIC_PIXELS, METRIC_CONTOURS, METRIC_POINTS)
 
 
 _BUDGET_STRING_PREVIEW = 160
 
 
-def _trim_list_to_fit(
-    data: dict[str, Any], key: str, max_bytes: int
-) -> bool:
-    """把 ``data[key]`` 二分裁剪到「塞得进 max_bytes」的最大前缀；返回是否裁过。"""
-    seq = data.get(key)
-    if not isinstance(seq, list) or not seq:
-        return False
-    if payload_bytes(data) <= max_bytes:
-        return False
-    low, high = 0, len(seq)
+def _int_or(value: Any, default: int | None) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return default
+    return int(value)
+
+
+def _page_items(value: Any) -> list[Any] | None:
+    """取出分页容器里的数据列表：顶层 list 或嵌套 ``{items: [...]}``。"""
+    if isinstance(value, list):
+        return value
+    if isinstance(value, Mapping):
+        items = value.get("items")
+        if isinstance(items, list):
+            return items
+    return None
+
+
+def _page_total(container: Mapping[str, Any], key: str) -> int | None:
+    """分页容器的总项数；点集（points/contours）没有总数时返回 None。"""
+    if key == "objects":
+        return _int_or(container.get("count"), None)
+    if key == METRIC_PIXELS:
+        return _int_or(container.get("requested"), None)
+    if key == METRIC_ITEMS:
+        for name in ("region_count", "objects_total", "length"):
+            total = _int_or(container.get(name), None)
+            if total is not None:
+                return total
+        return None
+    return _int_or(container.get("length"), None)
+
+
+def _rewrite_nested_page(container: dict[str, Any], key: str, kept: int) -> None:
+    """回写嵌套分页容器（tuple.items / image.pixels / points / contours）的元数据。"""
+    offset = _int_or(container.get("offset"), 0) or 0
+    total = _page_total(container, key)
+    container["returned"] = kept
+    if container.get("mode") == MODE_SUMMARY:
+        # summary 模式本来就只给首段采样、不按 offset 翻页（见 summarize_values），
+        # 不要把它原有的 next_offset 提示改成不存在的续页位置。
+        container["truncated"] = True
+        return
+    if total is None:
+        # 点集没有可用的总数：被裁剪即视为还有后续，由 next_offset 续页。
+        container["truncated"] = True
+        container["next_offset"] = offset + kept if kept else None
+        return
+    container["truncated"] = (offset + kept) < total
+    container["next_offset"] = offset + kept if container["truncated"] else None
+
+
+def _explicit_indices(data: Mapping[str, Any]) -> list[Any] | None:
+    """请求里显式给出的 ``object_indices``（存在即不是按 offset 翻页）。"""
+    request = data.get("request")
+    if isinstance(request, Mapping):
+        explicit = request.get("object_indices")
+        if isinstance(explicit, list) and explicit:
+            return explicit
+    return None
+
+
+def _rewrite_top_level_page(data: dict[str, Any], key: str, kept: int) -> None:
+    """回写顶层分页元数据（objects / Region×Image 统计的 items）。"""
+    offset = _int_or(data.get("offset"), 0) or 0
+    data["returned"] = kept
+    if key == METRIC_ITEMS and data.get("mode") == "region_stats":
+        # 统计模式按对象分页，每个对象返回 len(channels) 条；裁剪粒度是整组，
+        # 所以「覆盖到的对象数」= kept // group，next_offset 也按对象计。
+        channels = data.get("channels")
+        group = len(channels) if isinstance(channels, list) and channels else 1
+        covered = kept // max(1, group)
+        indices = data.get("object_indices")
+        if isinstance(indices, list):
+            data["object_indices"] = indices[:covered]
+        if _explicit_indices(data) is not None:
+            # 显式 object_indices 不是按 offset 翻页：被裁剪时只能显式标记不完整，
+            # 由 budget.trimmed_pages 说明原因，不能让 next_offset 指到错误位置。
+            data["truncated"] = True
+            data["next_offset"] = None
+            return
+        total = _page_total(data, key)
+        data["truncated"] = total is None or (offset + covered) < total
+        data["next_offset"] = offset + covered if data["truncated"] and covered else None
+        return
+    if _explicit_indices(data) is not None:
+        data["truncated"] = True
+        data["next_offset"] = None
+        return
+    total = _page_total(data, key)
+    data["truncated"] = total is None or (offset + kept) < total
+    data["next_offset"] = offset + kept if data["truncated"] and kept else None
+
+
+def _apply_page_trim(
+    data: dict[str, Any],
+    key: str,
+    items: Sequence[Any],
+    indices: list[int] | None,
+    group: int = 1,
+) -> None:
+    value = data.get(key)
+    if isinstance(value, list):
+        data[key] = list(items)
+        if indices is not None:
+            # 统计模式一个对象对应 group 条记录，索引按对象数截断。
+            data["object_indices"] = list(indices[: len(items) // group])
+        _rewrite_top_level_page(data, key, len(items))
+        return
+    if isinstance(value, Mapping):
+        container = dict(value)
+        container["items"] = list(items)
+        _rewrite_nested_page(container, key, len(items))
+        data[key] = container
+
+
+def _trim_page_to_fit(
+    data: dict[str, Any], key: str, max_bytes: int, budget: dict[str, Any]
+) -> tuple[int, int]:
+    """二分裁剪 ``data[key]`` 的分页项，返回 ``(kept, 原始项数)``。
+
+    裁剪粒度：Region×Image 统计按**完整对象组**（该对象的所有通道）裁剪，
+    保证 ``next_offset`` 续页覆盖全部对象；其余容器按单项裁剪。
+
+    每次测量前先把本次裁剪的事实写进 ``budget.trimmed_pages``，所以判定用的
+    字节数**包含裁剪说明本身**，不会出现「裁到刚好、加完说明又超预算」。
+    """
+    items = _page_items(data.get(key))
+    if items is None or not items:
+        return 0, 0
+    original = list(items)
+    total = len(original)
+    raw_indices = data.get("object_indices")
+    original_indices = list(raw_indices) if isinstance(raw_indices, list) else None
+    group = 1
+    if key == METRIC_ITEMS and data.get("mode") == "region_stats":
+        channels = data.get("channels")
+        group = len(channels) if isinstance(channels, list) and channels else 1
+    group = max(1, min(group, total))
+    notes = budget.get("trimmed_pages")
+
+    def apply(kept: int) -> None:
+        pages = dict(notes) if isinstance(notes, Mapping) else {}
+        pages[key] = {"returned": kept, "available_in_page": total}
+        budget["trimmed_pages"] = pages
+        _apply_page_trim(data, key, original[:kept], original_indices, group)
+
+    low, high = 0, total // group
+    best = 0
     while low < high:
         middle = (low + high + 1) // 2
-        data[key] = seq[:middle]
+        apply(middle * group)
         if payload_bytes(data) <= max_bytes:
+            best = middle
             low = middle
         else:
             high = middle - 1
-    data[key] = seq[:low]
-    return low < len(seq)
+    kept = best * group
+    apply(kept)
+    return kept, total
 
 
 def fit_budget(payload: Mapping[str, Any], max_bytes: int) -> dict[str, Any]:
@@ -1218,13 +1371,17 @@ def fit_budget(payload: Mapping[str, Any], max_bytes: int) -> dict[str, Any]:
 
     按「代价从小到大」逐级降级，每一步都写进 ``budget``：
 
-    1. 裁分页列表尾部（``items`` / ``objects`` / ``pixels`` / ``contours`` / ``points``）；
+    1. 裁分页容器尾部（顶层 ``items`` / ``objects``，嵌套 ``pixels`` /
+       ``points`` / ``contours``），并**回写** ``returned`` / ``truncated`` /
+       ``next_offset`` / ``object_indices``，保证按 ``next_offset`` 续页可达全部数据；
     2. 长字符串截成预览（``note`` 之类的说明可以短，不能把结果挤爆）；
     3. 仍超限则只保留标量骨架，并列出 ``dropped_for_budget``。
 
-    每一级都用**真实序列化字节数**判定（二分查找最大可行前缀），所以预算说明
-    本身占的字节也被算进去，不会出现「裁完又被自己的说明撑破」。
-    绝不静默截断：任何一步生效都会在 ``budget.trimmed`` / ``dropped_for_budget`` 里留痕。
+    每一级都用与线上工具输出**完全一致**的序列化（``dumps``：``ensure_ascii=False``
+    + ``indent=2``）的 UTF-8 字节数判定（二分查找最大可行前缀），所以预算说明
+    本身占的字节、中文多字节与缩进都被算进去，不会出现「裁完仍超预算」。
+    绝不静默截断：任何一步生效都会在 ``budget.trimmed`` / ``trimmed_pages`` /
+    ``dropped_for_budget`` 里留痕。
     """
     data = dict(payload)
     # 与 Inspector 自己的时间预算合并：同一个 budget 字段同时说明字节与耗时约束。
@@ -1248,11 +1405,11 @@ def fit_budget(payload: Mapping[str, Any], max_bytes: int) -> dict[str, Any]:
     if shortened:
         budget["shortened_strings"] = shortened
 
-    # 先裁**最大**的列表：它占字节最多，保留小列表（例如用户明确要的点集）更有价值。
+    # 先裁**最大**的分页容器：它占字节最多，保留小容器（例如用户明确要的点集）更有价值。
     present = [
         key
-        for key in _BUDGET_LIST_KEYS
-        if isinstance(data.get(key), list) and data.get(key)
+        for key in _BUDGET_PAGE_KEYS
+        if _page_items(data.get(key))
     ]
     present.sort(key=lambda key: -payload_bytes({key: data[key]}))
     for key in present:
@@ -1261,19 +1418,65 @@ def fit_budget(payload: Mapping[str, Any], max_bytes: int) -> dict[str, Any]:
         # 先占位，保证裁剪判定时预算说明本身的字节已经计入。
         if key not in budget["trimmed"]:
             budget["trimmed"].append(key)
-        if not _trim_list_to_fit(data, key, max_bytes):
+        kept, total = _trim_page_to_fit(data, key, max_bytes, budget)
+        if kept >= total:
             budget["trimmed"].remove(key)
+            pages = budget.get("trimmed_pages")
+            if isinstance(pages, Mapping):
+                pages = {name: note for name, note in pages.items() if name != key}
+                if pages:
+                    budget["trimmed_pages"] = pages
+                else:
+                    budget.pop("trimmed_pages", None)
+        elif kept == 0:
+            # 单条都塞不进预算：翻页无从续起，必须直接告诉调用方提高 max_bytes。
+            budget.setdefault("cannot_fit_single_item", []).append(key)
 
     if payload_bytes(data) > max_bytes:
-        minimal = {
-            key: value
-            for key, value in data.items()
-            if key == "budget" or isinstance(value, bool)
-        }
-        minimal["budget"] = budget
-        minimal["dropped_for_budget"] = sorted(key for key in data if key not in minimal)
+        # 连一条记录都放不下（通常是 max_bytes 小于「固定协议外壳」本身）。
+        # 逐级退化成更小的骨架，保证输出**始终**不超预算，并让调用方看得出
+        # 「还有多少没发」以及该把 max_bytes 提到多少。
         budget["oversized"] = True
-        data = minimal
+        skeleton_keys = (
+            "ok", "mode", "object_type", "object_name", "run_id", "offset",
+            "limit", "returned", "truncated", "next_offset", "count",
+            "region_count", "objects_total", "channels",
+        )
+        skeleton = {key: data[key] for key in skeleton_keys if key in data}
+        dropped = sorted(key for key in data if key not in skeleton and key != "budget")
+        full_budget = dict(budget)
+        candidates: list[dict[str, Any]] = []
+        for budget_view in (full_budget, {
+            key: full_budget[key]
+            for key in ("max_bytes", "bytes_truncated", "oversized", "trimmed")
+            if key in full_budget
+        }):
+            for note, extra in (
+                (f"max_bytes 小于固定协议外壳，已退化为分页骨架；请提高 max_bytes"
+                 f"（当前 {max_bytes}，建议 >= 8192）", {"dropped_for_budget": dropped}),
+                ("max_bytes 过小，已退化为分页骨架；请提高 max_bytes", {}),
+                (None, {}),
+            ):
+                candidate = dict(skeleton)
+                candidate.update(extra)
+                candidate["budget"] = budget_view
+                if note is not None:
+                    candidate["note"] = note
+                candidates.append(candidate)
+        # 兜底：只留结论与最小预算标记；仍放不下时退到空对象（不超预算是硬约束）。
+        candidates.append(
+            {"ok": bool(data.get("ok", True)),
+             "budget": {"max_bytes": max_bytes, "oversized": True, "budget_impossible": True}}
+        )
+        candidates.append({"ok": bool(data.get("ok", True))})
+        candidates.append({})
+        for candidate in candidates:
+            if payload_bytes(candidate) <= max_bytes:
+                data = candidate
+                break
+        else:
+            # 连 "{}" 都放不下（max_bytes=1）：只能返回空对象。
+            data = {}
     return data
 
 
@@ -1296,11 +1499,6 @@ def stat_metric_sources(metrics: Iterable[str]) -> dict[str, str]:
         elif metric == STAT_ENTROPY:
             sources[metric] = "halcon:entropy_gray"
     return sources
-
-
-def dumps(payload: Mapping[str, Any]) -> str:
-    """统一 JSON 序列化：UTF-8 中文不转义，NaN/Inf 已在 encode_scalar 处理。"""
-    return json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False)
 
 
 __all__ = [

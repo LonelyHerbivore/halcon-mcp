@@ -33,6 +33,7 @@ from halcon_mcp.runtime.contract import (
     RunRequest,
     SampleSpec,
     ValidateRequest,
+    payload_bytes,
 )
 from halcon_mcp.writers.hdevelop import render_program
 
@@ -849,7 +850,7 @@ def test_t10_10_thousand_region_batch_stays_within_budget(
     assert 0 < len(page["items"]) < 1000
     assert page["budget"]["trimmed"] == ["items"]
 
-    # 分批翻页：后半段仍然能取到，且索引不重复。
+    # 分批翻页：从首页的 next_offset 续页。
     first = runtime.inspect(
         InspectRequest(
             run_id=run_id,
@@ -859,24 +860,39 @@ def test_t10_10_thousand_region_batch_stays_within_budget(
             limit=500,
         )
     )
-    second = runtime.inspect(
-        InspectRequest(
-            run_id=run_id,
-            region_ref="Many",
-            image_ref="Image",
-            metrics=("mean",),
-            limit=500,
-            offset=500,
-        )
-    )
     first_indices = [entry["region_index"] for entry in first["items"]]
-    second_indices = [entry["region_index"] for entry in second["items"]]
-    assert len(first_indices) == 500
-    assert len(second_indices) == 500
-    assert set(first_indices).isdisjoint(second_indices)
-    assert first["truncated"] is True and first["next_offset"] == 500
-    assert second["truncated"] is False and second["next_offset"] is None
-    assert all(entry["metrics"]["mean"] is not None for entry in second["items"])
+    # 默认预算 131072 下 500 条带中文说明的统计项**放不下**：按真实字节裁剪后
+    # 首页会变小（这正是 M10 验收 §5.1/§5.2 的修复目标），必须靠 next_offset 续页。
+    assert 0 < len(first_indices) < 500
+    assert first["returned"] == len(first_indices)
+    assert first["truncated"] is True
+    assert first["next_offset"] == len(first_indices)
+    assert first["object_indices"] == first_indices
+    assert payload_bytes(first) <= contract.DEFAULT_INSPECT_BYTES
+    # 从首页 next_offset 继续翻页，必须覆盖全部 1000 个对象且互不重复。
+    seen = list(first_indices)
+    offset = first["next_offset"]
+    for _ in range(100):
+        page = runtime.inspect(
+            InspectRequest(
+                run_id=run_id,
+                region_ref="Many",
+                image_ref="Image",
+                metrics=("mean",),
+                limit=500,
+                offset=offset,
+            )
+        )
+        assert page["returned"] == len(page["items"])
+        assert page["object_indices"] == [entry["region_index"] for entry in page["items"]]
+        assert payload_bytes(page) <= contract.DEFAULT_INSPECT_BYTES
+        seen.extend(entry["region_index"] for entry in page["items"])
+        if page["next_offset"] is None:
+            assert page["truncated"] is False
+            break
+        assert page["next_offset"] > offset
+        offset = page["next_offset"]
+    assert sorted(seen) == list(range(1, 1001))
 
     # 昂贵指标按需：不请求就不算，请求了才出现在结果里。
     cheap = runtime.inspect(

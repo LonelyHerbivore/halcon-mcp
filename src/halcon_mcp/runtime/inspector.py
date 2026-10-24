@@ -981,38 +981,42 @@ def region_statistics(
         "domain_area": int(ha.area_center(ha.get_domain(image))[0][0]),
     }
     items: list[dict[str, Any]] = []
+    # **按对象**分组排列（对象外层、通道内层）：`items` 的前缀因此总是对应
+    # `object_indices` 的前缀，字节预算裁剪后 `next_offset` 才能连续续页，
+    # 不会出现「只发了 channel 1 的一段、其余对象整体丢失」。
+    channel_images: list[tuple[int, Any, str]] = []
     for channel in channels:
         channel_image = image if channel_count == 1 else ha.access_channel(image, channel)
-        dtype = str(ha.get_image_type(channel_image)[0])
-        if not indices:
-            continue
+        channel_images.append((channel, channel_image, str(ha.get_image_type(channel_image)[0])))
+    if indices:
         selected = _select_objects(ha, region, indices, total)
         for position, index in enumerate(indices):
-            if not deadline.check():
-                items.append(
-                    {
-                        "region_index": index,
-                        "channel": channel,
-                        "skipped": "time_budget",
-                        "note": "时间预算耗尽，该对象未计算；请缩小 limit/offset 或提高 time_budget_ms",
-                    }
-                )
-                continue
             single = ha.select_obj(selected, position + 1)
-            items.append(
-                _region_stat_entry(
-                    ha,
-                    index=index,
-                    region_single=single,
-                    image=channel_image,
-                    metrics=requested,
-                    channel=channel,
-                    domain_policy=domain_policy,
-                    dtype=dtype,
-                    percentiles=percentiles,
-                    deadline=deadline,
+            for channel, channel_image, dtype in channel_images:
+                if not deadline.check():
+                    items.append(
+                        {
+                            "region_index": index,
+                            "channel": channel,
+                            "skipped": "time_budget",
+                            "note": "时间预算耗尽，该对象未计算；请缩小 limit/offset 或提高 time_budget_ms",
+                        }
+                    )
+                    continue
+                items.append(
+                    _region_stat_entry(
+                        ha,
+                        index=index,
+                        region_single=single,
+                        image=channel_image,
+                        metrics=requested,
+                        channel=channel,
+                        domain_policy=domain_policy,
+                        dtype=dtype,
+                        percentiles=percentiles,
+                        deadline=deadline,
+                    )
                 )
-            )
     payload: dict[str, Any] = {
         "mode": "region_stats",
         "object_type": OBJECT_TYPE_REGION,

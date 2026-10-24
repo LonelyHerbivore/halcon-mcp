@@ -492,12 +492,49 @@ def check_t10_3(ctx: runtime_tools.RuntimeToolContext, workdir: Path) -> None:
         and page.get("next_offset") == 13,
         f"count={page.get('count')} indices={[entry['index'] for entry in page.get('objects') or []]}",
     )
+    budgeted_objects = budgeted.get("objects") or []
     record(
         "T10-3 字节上限生效且显式标注（max_bytes=32768）",
         budgeted.get("budget", {}).get("bytes_truncated") is True
-        and len(budgeted.get("objects") or []) < 1000
+        and 0 < len(budgeted_objects) < 1000
         and budgeted.get("budget", {}).get("max_bytes") == 32768,
-        f"objects={len(budgeted.get('objects') or [])} budget={budgeted.get('budget')}",
+        f"objects={len(budgeted_objects)} budget={budgeted.get('budget')}",
+    )
+    wire_bytes = len(runtime_tools.dumps_tool(budgeted).encode("utf-8"))
+    record(
+        "T10-3 线上 UTF-8 字节数（ensure_ascii=False + indent=2）不超 max_bytes",
+        wire_bytes <= 32768 and wire_bytes == contract.payload_bytes(budgeted),
+        f"wire={wire_bytes} payload_bytes={contract.payload_bytes(budgeted)} 预算=32768",
+    )
+    record(
+        "T10-3 裁剪后分页元数据自洽（returned/truncated/next_offset）",
+        budgeted.get("returned") == len(budgeted_objects)
+        and budgeted.get("truncated") is True
+        and budgeted.get("next_offset") == len(budgeted_objects),
+        f"returned={budgeted.get('returned')} len={len(budgeted_objects)} "
+        f"next={budgeted.get('next_offset')}",
+    )
+    # 按 next_offset 连续翻页必须覆盖全部 1000 个对象（T10-3 / T10-10 的静默丢对象回归）。
+    seen_objects: list[int] = []
+    cursor = 0
+    for _ in range(100):
+        page = runtime_tools.inspect_runtime(
+            ctx, run_id, object_ref="Many",
+            metrics=["area", "center", "circularity", "bbox"], detail="items",
+            limit=200, offset=cursor, max_bytes=32768,
+        )
+        entries = page.get("objects") or []
+        seen_objects.extend(entry["index"] for entry in entries)
+        assert page.get("returned") == len(entries)
+        assert len(runtime_tools.dumps_tool(page).encode("utf-8")) <= 32768
+        next_cursor = page.get("next_offset")
+        if next_cursor is None:
+            break
+        cursor = next_cursor
+    record(
+        "T10-3 按 next_offset 续页覆盖 1000/1000 个对象，无重复无丢失",
+        sorted(seen_objects) == list(range(1, 1001)),
+        f"collected={len(seen_objects)} unique={len(set(seen_objects))}",
     )
     runtime_tools.release_runtime_objects(ctx, run_id)
 
@@ -947,32 +984,52 @@ def check_t10_10(ctx: runtime_tools.RuntimeToolContext, workdir: Path) -> None:
         limit=1000, max_bytes=32768,
     )
     elapsed_ms = (time.perf_counter() - started) * 1000
-    first = runtime_tools.inspect_runtime(
-        ctx, run_id, region_ref="Many", image_ref="Image", metrics=["mean"], limit=500
-    )
-    second = runtime_tools.inspect_runtime(
-        ctx, run_id, region_ref="Many", image_ref="Image", metrics=["mean"], limit=500, offset=500
-    )
-    first_indices = [entry["region_index"] for entry in first.get("items") or []]
-    second_indices = [entry["region_index"] for entry in second.get("items") or []]
+    page_items = page.get("items") or []
     record(
         "T10-10 1000 Region 单次请求受字节预算裁剪并标注",
         page.get("ok") is True
         and page.get("region_count") == 1000
         and page.get("budget", {}).get("bytes_truncated") is True
-        and 0 < len(page.get("items") or []) < 1000,
-        f"returned={len(page.get('items') or [])} budget={page.get('budget')} 耗时={elapsed_ms:.1f}ms",
+        and 0 < len(page_items) < 1000
+        and len(runtime_tools.dumps_tool(page).encode("utf-8")) <= 32768,
+        f"returned={len(page_items)} wire={len(runtime_tools.dumps_tool(page).encode('utf-8'))} "
+        f"budget={page.get('budget')} 耗时={elapsed_ms:.1f}ms",
         elapsed_ms=round(elapsed_ms, 2),
     )
     record(
-        "T10-10 分两页取完 1000 个 Region，索引不重叠",
-        len(first_indices) == 500
-        and len(second_indices) == 500
-        and set(first_indices).isdisjoint(second_indices)
-        and first.get("next_offset") == 500
-        and second.get("next_offset") is None,
-        f"first={len(first_indices)} second={len(second_indices)} "
-        f"disjoint={set(first_indices).isdisjoint(second_indices)}",
+        "T10-10 裁剪后 returned/truncated/next_offset/object_indices 与实际 items 一致",
+        page.get("returned") == len(page_items)
+        and page.get("truncated") is True
+        and page.get("next_offset") == len(page_items)
+        and page.get("object_indices") == [entry["region_index"] for entry in page_items],
+        f"returned={page.get('returned')} len={len(page_items)} "
+        f"next={page.get('next_offset')} idx={len(page.get('object_indices') or [])}",
+    )
+    # 独立翻页场景：从 0 开始按 next_offset 连续取，必须覆盖 1000 个对象。
+    collected: list[int] = []
+    cursor = 0
+    pages_used = 0
+    for _ in range(200):
+        chunk = runtime_tools.inspect_runtime(
+            ctx, run_id, region_ref="Many", image_ref="Image", metrics=["mean"],
+            limit=500, offset=cursor, max_bytes=32768,
+        )
+        entries = chunk.get("items") or []
+        collected.extend(entry["region_index"] for entry in entries)
+        pages_used += 1
+        assert chunk.get("returned") == len(entries)
+        assert chunk.get("object_indices") == [entry["region_index"] for entry in entries]
+        assert len(runtime_tools.dumps_tool(chunk).encode("utf-8")) <= 32768
+        next_cursor = chunk.get("next_offset")
+        if next_cursor is None:
+            assert chunk.get("truncated") is False
+            break
+        assert next_cursor > cursor
+        cursor = next_cursor
+    record(
+        "T10-10 按 next_offset 连续翻页覆盖 1000/1000 个 Region（max_bytes=32768）",
+        sorted(collected) == list(range(1, 1001)),
+        f"pages={pages_used} collected={len(collected)} unique={len(set(collected))}",
     )
     cheap = runtime_tools.inspect_runtime(
         ctx, run_id, region_ref="Many", image_ref="Image", metrics=["mean"], limit=2

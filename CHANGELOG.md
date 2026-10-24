@@ -41,11 +41,32 @@
 - 空 Region / 无有效像素：指标返回 `null` + 说明，不把 HALCON 的 `0.0` 当均值。
 - 引用只在 Worker 进程内有效；`run.json` 只记引用清单与 epoch，重启后必须重跑。
 
+### 修复（M10 / M10.1 独立验收 P1，2026-10-24 r2）
+- **P1 `max_bytes` 口径**：`contract.payload_bytes()` 之前数的是**字符数**，且未计
+  `indent=2` 缩进与 UTF-8 多字节，导致 32768 预算实际发出 57 KB（1.76×）。现改为
+  按 `dumps()`（`ensure_ascii=False` + `indent=2`）文本的 UTF-8 字节数判定，
+  与 `dumps_tool()` 的线上输出同一口径。
+- **P1 裁剪后分页元数据**：`fit_budget()` 之前只改列表本身，`returned` /
+  `truncated` / `next_offset` / `object_indices` 仍是裁剪前的值——按 `next_offset`
+  翻页会**静默丢对象**（实测 1000 个 Region 只取回 868）。现裁剪后统一回写，
+  并新增 `budget.trimmed_pages`（本页保留数 / 本页原有数）与
+  `budget.cannot_fit_single_item`（单条都放不进预算）。按 `next_offset` 连续翻页
+  实测覆盖 1000/1000，无重复无丢失。
+- **P2 嵌套分页容器**：`pixels` / `points` / `contours`（以及 Tuple 的 `items`）
+  之前只认顶层 list，超限时整块丢弃。现同样被裁到分页内并回写嵌套元数据，
+  pixels 续页实测覆盖 800/800 个坐标。
+- 多通道统计结果改为**按对象分组**（对象外层、通道内层），保证预算裁剪粒度是
+  「一个对象的全部通道」，`next_offset` 续页不会只拿到部分通道。
+- 预算小于固定协议外壳时逐级退化为分页骨架并标 `budget.oversized`，输出
+  **始终**不超 `max_bytes`（此前会直接发出超预算的骨架）。
+
 ### 本机验证
-- HALCON 24.11.1.0：`scripts/e2e_m10_inspector.py` → **PASS 41 / FAIL 0 / SKIP 0**
-  （T10-1 面积 1592–1740、中心与 HALCON 逐项一致；T10-5 byte/uint2/real 逐点一致；
-  T10-6 与独立 Python 真值差 < 1e-9；T10-10 1000 Region 分两页取完且字节预算生效）。
-- 全量 `bash scripts/check.sh`：ALL CHECKS PASSED；pytest 543 passed（带绑定）。
+- HALCON 24.11.1.0：`scripts/e2e_m10_inspector.py` → **PASS 45 / FAIL 0 / SKIP 0**
+  （新增 4 步预算断言：线上字节不超预算、裁剪后元数据自洽、按 next_offset
+  续页覆盖 1000/1000）。
+- 独立探针 `tmp/m10-fix-logs/probe_budget_fix.py`：**PASS 15 / FAIL 0**。
+- 全量 `bash scripts/check.sh`：ALL CHECKS PASSED；pytest 522 passed / 4 skipped
+  （无绑定）、556 passed（带绑定）；M9 E2E PASS 20 / FAIL 0。
 
 ## [Unreleased] — M9：真实脚本执行和结果采集（2026-10-24）
 
