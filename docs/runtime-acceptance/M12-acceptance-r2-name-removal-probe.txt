@@ -1,0 +1,4 @@
+build_golden additionalProperties = None (缺省=允许)
+build_golden properties = ['background_mask', 'evidence_dir', 'image_path', 'mark_verified', 'max_area', 'min_area', 'offset', 'output_path', 'verified_by']
+isError= False
+ok= True count= 16 error= null

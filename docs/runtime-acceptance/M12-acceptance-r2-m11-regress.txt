@@ -1,0 +1,43 @@
+[PASS] T11-0 Runtime 解释器 — 已找到装了绑定的解释器: D:\Halcon MCP\.venv-runtime\Scripts\python.exe
+[PASS] T11-0 基线执行 #1（Region/XLD 引用） — status=ok refs=['CoinsXld', 'Image', 'SelectedRegions']
+[PASS] T11-0 基线执行 #2（Region/XLD 引用） — status=ok refs=['CoinsXld', 'Image', 'SelectedRegions']
+[PASS] T11-V1a 打开 4000x3000 原图并返回原图尺寸/dtype — view_id=view_2149352f8156 source={'kind': 'file', 'ref': 'D:\\Halcon MCP\\tmp\\m11-e2e\\v1_big.png', 'file': 'D:\\Halcon MCP\\tmp\\m11-e2e\\v1_big.png', 'sha256': '303a6d2e952085a159f4843775e26dddadb2ad97c0dcf675eec9964bfb501fab', 'run_id': None, 'width': 4000, 'height': 3000, 'dtype': 'byte', 'channels': 1, 'domain_area': 12000000}
+[PASS] T11-V1b native_roi 宽高/逐像素/原图坐标一致（解码后与 crop_rectangle1 对比） — roi=(1200,1600)..(1799,2399) 800x600 mismatch=0 roundtrip=True
+[PASS] T11-V1c 源 PNG 文件 SHA-256 未变 — sha=303a6d2e952085a1
+[PASS] T11-V1d 1:1 视野标注 exact_native_1to1（不称重采样） — fidelity=exact_native_1to1
+[PASS] T11-V2a 连续 zoom ×2/×4/×8 的中心不漂移 — zooms=[2.0, 4.0, 8.0] centers=[{'row': 1500.0, 'column': 2000.0}, {'row': 1500.0, 'column': 2000.0}, {'row': 1500.0, 'column': 2000.0}]
+[PASS] T11-V2b 可见范围包含中心，ROI=viewport/zoom 且保真度标签正确 — roi=50x38 visible={'row1': 1481.5, 'column1': 1975.5, 'row2': 1519.5, 'column2': 2025.5, 'note': '连续坐标（像素中心），可能越过图像边界；越界部分没有像素'} fidelity=nearest_integer_upscale
+[PASS] T11-V2c0 第一次 pan 即按 zoom 换算（不依赖连续两次才正确） — center={'row': 1505.0, 'column': 1990.0}
+[PASS] T11-V2c pan（显示像素）按 zoom 换算，两次累计精确相加 — center={'row': 1510.0, 'column': 1980.0} expected=(1510.0, 1980.0)
+[PASS] T11-V3a ×1/×2/×4/×8 的每个显示像素都等于其原始采样值 — 不一致像素数（最差一轮）=0 fidelity={'1.0': 'exact_native_1to1', '2.0': 'nearest_integer_upscale', '4.0': 'nearest_integer_upscale', '8.0': 'nearest_integer_upscale'}
+[PASS] T11-V3b 放大后再取 native_roi 仍与原图逐点一致（不累计重采样） — roi=30x20
+[PASS] T11-V3c 缩小图明确标注为 display（重采样，不称原始无损） — fidelity=nearest_resampled_downscale note=display 不是原始数据：只有 fidelity=exact_native_1to1 且未叠加图层时与原图像素一致。...
+[PASS] T11-V4a Region + XLD + 编号图层可见且都被应用 — applied={'regions': (16, None), 'xld': (16, None), 'indices': (16, 4), 'alpha': (None, None)} changed_px=46
+[PASS] T11-V4b 隐藏图层后同一视野无残留（逐点等于无图层渲染） — hidden_layers_included=False diff=0
+[PASS] T11-V4c 原始 Region 面积 / XLD 浮点长度逐项不变 — areas相等=True lengths相等=True
+[PASS] T11-V5a 硬币 Region 数量为 16（可逐对象 focus） — count=16
+[PASS] T11-V5b focus(index=3) 命中第 3 个硬币的 bbox 且铺满视野 — bbox=[71, 145, 116, 190] center={'row': 93.5, 'column': 167.5} zoom=4.347826087
+[PASS] T11-V5c 超范围/不存在的对象给出明确错误类别 — range={'kind': 'object_index_out_of_range', 'message': '对象索引 9999 超出范围 1..16'} missing={'kind': 'object_not_found', 'message': "run run_20261024T162136954867_74e70dc9 没有图标对象 'NoSuchRegions'"}
+[PASS] T11-V5d 非整数中心坐标原样保留（不隐式取整） — center={'row': 100.75, 'column': 200.25}
+[PASS] T11-V5e 边界视野的 ROI 被裁到图像内并显式标注 clipped — native_roi={'row1': 0, 'column1': 0, 'row2': 150, 'column2': 150, 'width': 151, 'height': 151, 'clipped_to_image': True}
+[PASS] T11-V6a 8-bit 灰度 PNG 无损（解码类型与像素一致） — roundtrip={'available': True, 'size_match': True, 'dtype_match': True, 'channels_match': True, 'source_dtype': 'byte', 'decoded_dtype': 'byte', 'checked_pixels': 64, 'pixels_equal': True, 'method': 'HALCON read_image 重新解码后逐点比较（不是文件哈希比较）'}
+[PASS] T11-V6b 8-bit RGB PNG 无损（3 通道保留） — channels=3 pixels_equal=True
+[PASS] T11-V6c 16-bit 灰度端到端解码：类型 uint2 与 65535 等值不变 — decoded_dtype=uint2 values=[0, 1234, 32768, 65535]
+[PASS] T11-V6d real 不伪造无损 PNG：返回声明映射的显示图 + 原始值提示 — fidelity=native_roi_linear_mapped mapping={'kind': 'linear_minmax_to_byte', 'source_dtype': 'real', 'source_min': -2.5, 'source_max': 250.0}
+[PASS] T11-V7a 两次相同 run 的同视口坐标/倍率/ROI/像素完全一致 — center={'row': 56.5, 'column': 213.0} zoom=5.319148936 roi={'row1': 34, 'column1': 190, 'row2': 80, 'column2': 236, 'width': 47, 'height': 47, 'clipped_to_image': False} pixels_equal=True
+[PASS] T11-V7b ROI 裁剪与图层渲染不修改算法数据（两次 run 面积一致） — areas=[1646, 1714, 1690, 1636]...
+[info] mcp python = D:\Halcon MCP\.venv\Scripts\python.exe / worker python = D:\Halcon MCP\.venv-runtime\Scripts\python.exe
+[PASS] T11-V8a Runtime MCP 仍暴露 M11 八工具（原五 + Viewport 三；M12 起总数为 11） — tools=['build_golden', 'capture_view', 'compare_runs', 'get_run_variables', 'inspect_runtime', 'open_view', 'release_runtime_objects', 'run_hdevelop', 'sweep_parameters', 'update_view', 'validate_hdevelop']
+[PASS] T11-V8b run_hdevelop 真实执行并捕获 Image/Region/XLD — status=ok refs=['CoinsXld', 'Image', 'SelectedRegions']
+[PASS] T11-V8c open_view 建立视图并返回原图尺寸 — view_id=view_a72b17570932 source={'kind': 'object_ref', 'ref': 'run_20261024T162144204315_e425bd11:Image', 'file': None, 'sha256': None, 'run_id': 'run_20261024T162144204315_e425bd11', 'width': 300, 'height': 300, 'dtype': 'byte', 'channels': 1, 'domain_area': 90000}
+[PASS] T11-V8d update_view(focus) 定位到第 1 个硬币 — focus=[27.0, 69.0, 72.0, 113.0] zoom=4.347826087
+[PASS] T11-V8e update_view(zoom ×2 / pan) 连续调整成功 — zoom=8.695652174 center={'row': 50.88, 'column': 90.08}
+[PASS] T11-V8f 仅用 MCP 工具按原图坐标查像素（无临时 Python 绘图代码） — pixels=[108, 89, 95, 91]
+[PASS] T11-V8g capture_view 同时返回 JSON 元数据与真实 PNG 图像内容块 — content_types=['text', 'image', 'image']
+[PASS] T11-V8h stdout 全程纯 JSON-RPC（诊断只在 stderr） — stdout_lines=10 non_protocol=0
+[PASS] T11-V8i 工具轨迹已保留（可复核调用序列与参数） — trace=D:\Halcon MCP\tmp\m11-e2e\t11-v8-tool-trace.json tools=['run_hdevelop', 'open_view', 'update_view', 'update_view', 'update_view', 'capture_view', 'inspect_runtime', 'capture_view']
+[PASS] 源文件只读（.hdev / .png 哈希未变） — script=0176a1706541 image=e18532cfa51c
+[UNVERIFIED] T11-V8 视觉模型内部是否再次缩放 — 本机只能证明 MCP 传输的是未缩放的 PNG；客户端/模型内部是否再缩放不可验证，因此不声称视觉模型逐像素查看了全图
+[info] 证据已写入 D:\Halcon MCP\tmp\m11-e2e\e2e-m11.json
+
+PASS 38 / FAIL 0 / SKIP 0 / UNVERIFIED 1

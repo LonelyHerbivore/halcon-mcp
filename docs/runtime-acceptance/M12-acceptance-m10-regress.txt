@@ -1,0 +1,13 @@
+[PASS] T10-10 昂贵指标按需计算（不请求不算，请求才算） — percentiles={'p50': 123.0, 'p95': 127.0, 'method': 'nearest_rank（不插值）', 'requested': [50.0, 95.0]}
+[PASS] T10-11 points 按 point_offset 续页覆盖单对象 40000 点，无重复无丢失 — pages=604 collected=40000 unique=40000 每页 resume=point_offset=True
+[PASS] T10-11 points 多对象续页覆盖 100/100 个对象（不静默跳过整批） — pages=408 objects=100 counts=[121]
+[PASS] T10-11 contours 按 point_offset 续页覆盖全部 400 点 — pages=7 per_object=[400] point_count=400
+[PASS] T10-11 把点偏移误传给顶层 offset 时给出 offset_note（不静默返回空） — offset_note=offset=100 是**对象分页偏移**，已超出对象总数 1，因此本页没有对象/点集。点集的 next_offset 是**点偏移**，续页时请传给 poi
+[PASS] T10-12 max_bytes 低于下界时显式拒绝（invalid_request），不发越界响应 — wire=245 code=invalid_request min=128
+[PASS] T10-12 max_bytes 等于下界时线上字节仍不超预算 — wire=118 budget=128 oversized=True
+[PASS] 源文件只读（.hdev / .png 哈希未变） — script=0176a1706541 image=e18532cfa51c
+[PASS] Worker 进程清理（close 后无残留） — 残留 Worker 进程数=0
+[info] 证据已写入 D:\Halcon MCP\tmp\m10-accept-b\e2e-m10.json
+
+PASS 51 / FAIL 0 / SKIP 0
+EXIT=0

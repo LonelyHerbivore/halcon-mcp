@@ -1,0 +1,6 @@
+compare_runs ['run_ids'] -> ok=False code='invalid_argument' kind='invalid_argument' same=True msg=compare_runs 至少需要两个 run_id
+compare_runs ['run_ids'] -> ok=False code='geometry_unavailable' kind='geometry_unavailable' same=True msg=所有 run 都没有可用的 Region 几何。引用只存在于创建它的 Worker 进程内；跨会话比较请用 sweep_
+inspect_runtime ['run_id', 'object_ref'] -> ok=False code='invalid_request' kind='invalid_request' same=True msg=未知的 run_id: run_missing（先调用 run_hdevelop）
+get_run_variables ['run_id'] -> ok=False code='not_found' kind='not_found' same=True msg=未知的 run_id: run_missing（先调用 run_hdevelop）
+build_golden ['image_path'] -> ok=False code='input_missing' kind='input_missing' same=True msg=图像文件不存在: nope.png
+sweep_parameters ['script', 'grid'] -> ok=False code='invalid_request' kind='invalid_request' same=True msg=脚本不存在或不可访问: nope.hdev（FileNotFoundError）

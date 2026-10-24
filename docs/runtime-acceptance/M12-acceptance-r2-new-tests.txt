@@ -1,0 +1,19 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.10, pytest-8.4.2, pluggy-1.7.0
+cachedir: .cache\pytest
+rootdir: D:\Halcon MCP
+configfile: pyproject.toml
+plugins: anyio-4.15.1, timeout-2.4.0
+timeout: 120.0s
+timeout method: thread
+timeout func_only: False
+collected 626 items / 619 deselected / 3 skipped / 7 selected
+
+tests\test_runtime_experiment.py ...                                     [ 42%]
+tests\test_runtime_tools.py ....                                         [100%]
+
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_runtime_experiment_halcon.py:38: could not import 'halcon': No module named 'halcon'
+SKIPPED [1] tests\test_runtime_halcon.py:40: could not import 'halcon': No module named 'halcon'
+SKIPPED [1] tests\test_runtime_viewport_halcon.py:31: could not import 'halcon': No module named 'halcon'
+================ 7 passed, 3 skipped, 619 deselected in 1.04s =================

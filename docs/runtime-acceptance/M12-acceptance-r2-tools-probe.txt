@@ -1,0 +1,9 @@
+RAW: {"jsonrpc":"2.0","id":1,"result":{"capabilities":{"prompts":{"listChanged":false},"resources":{"listChanged":false,"subscribe":false},"tools":{"listChanged":false}},"instructions":"本服务在本机真实执行 HALCON 2
+RAW: {"jsonrpc":"2.0","id":2,"result":{"tools":[{"description":"只加载一个 .hdev/.hdvp，由 HALCON 判定格式与语法，**不执行任何语句**。返回 run_id、退出码、HALCON 版本、脚本 SHA-256、procedure 列表；失败时返回结构化错误位置（procedure / body_line / physical_
+RUNTIME_TOOL_COUNT= 11
+RUNTIME_TOOLS= ['build_golden', 'capture_view', 'compare_runs', 'get_run_variables', 'inspect_runtime', 'open_view', 'release_runtime_objects', 'run_hdevelop', 'sweep_parameters', 'update_view', 'validate_hdevelop']
+RAW: {"jsonrpc":"2.0","id":3,"result":{"content":[{"text":"{\n  \"ok\": false,\n  \"error\": {\n    \"code\": \"invalid_argument\",\n    \"kind\": \"invalid_argument\",\n    \"message\": \"compare_runs 至少需
+ERROR_CODE= invalid_argument ERROR_KIND= invalid_argument SAME= True
+BUILD_GOLDEN_PROPS= ['background_mask', 'evidence_dir', 'image_path', 'mark_verified', 'max_area', 'min_area', 'offset', 'output_path', 'verified_by']
+STDERR_HAS_DIAG= True
+RC= 0

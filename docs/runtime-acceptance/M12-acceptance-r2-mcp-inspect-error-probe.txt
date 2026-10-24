@@ -1,0 +1,5 @@
+MCP inspect_runtime: ok=False keys=['code', 'kind', 'message'] code='invalid_request' kind='invalid_request'
+MCP update_view: ok=False keys=['kind', 'message'] code=None kind='view_not_found'
+MCP capture_view: ok=False keys=['kind', 'message'] code=None kind='view_not_found'
+MCP release_runtime_objects: ok=True keys=[] code=None kind=None
+MCP open_view: ok=False keys=['kind', 'message'] code=None kind='view_expired'

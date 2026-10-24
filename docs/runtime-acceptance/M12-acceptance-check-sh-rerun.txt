@@ -1,0 +1,93 @@
+[env] PROJECT_ROOT=/d/Halcon MCP
+[env] TEMP=D:\Halcon MCP\tmp
+[env] PYTHON=/d/Halcon MCP/.venv/Scripts/python.exe
+
+=== deps ===
+[env] PROJECT_ROOT=/d/Halcon MCP
+[env] TEMP=D:\Halcon MCP\tmp
+[env] PYTHON=/d/Halcon MCP/.venv/Scripts/python.exe
+[info] uv=/c/Users/asus/.local/bin/uv  uv 0.11.3 (45da18ac3 2026-04-01 x86_64-pc-windows-msvc)
+
+--- uv lock --check --offline ---
+Resolved 51 packages in 1ms
+[PASS] uv lock --check --offline
+
+--- uv sync --locked --extra dev --check --offline ---
+Would use project environment at: .venv
+Resolved 51 packages in 1ms
+Checked 43 packages in 3ms
+Would make no changes
+[PASS] uv sync --locked --extra dev --check --offline
+
+DEPENDENCY GATE PASSED
+[PASS] deps
+
+=== ruff ===
+All checks passed!
+[PASS] ruff
+
+=== mypy ===
+Success: no issues found in 40 source files
+[PASS] mypy
+
+=== gate-self-test ===
+........                                                                 [100%]
+8 passed in 60.47s (0:01:00)
+[PASS] gate-self-test
+
+=== pytest ===
+[gate] 门禁内部运行：已剔除 8 项门禁自测（防递归）
+........................................................................ [ 11%]
+........................................................................ [ 23%]
+........................................................................ [ 35%]
+........................................................................ [ 47%]
+........................................................................ [ 58%]
+........................................................................ [ 70%]
+.......................ss............................................... [ 82%]
+.......................................s................................ [ 94%]
+...................................                                      [100%]
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_runtime_experiment_halcon.py:38: could not import 'halcon': No module named 'halcon'
+SKIPPED [1] tests\test_runtime_halcon.py:40: could not import 'halcon': No module named 'halcon'
+SKIPPED [1] tests\test_runtime_viewport_halcon.py:31: could not import 'halcon': No module named 'halcon'
+SKIPPED [1] tests\test_runtime_probes.py:297: could not import 'halcon': No module named 'halcon'
+SKIPPED [1] tests\test_runtime_probes.py:306: could not import 'halcon': No module named 'halcon'
+SKIPPED [1] tests\test_runtime_worker.py:137: could not import 'halcon': No module named 'halcon'
+608 passed, 6 skipped in 52.26s
+[PASS] pytest
+
+=== mcp-sdk ===
+[stderr] echo called with '阈值 threshold'
+{
+  "server_name": "halcon-mcp-probe",
+  "protocol_version": "2025-11-25",
+  "tools": [
+    "echo"
+  ],
+  "schema": {
+    "properties": {
+      "text": {
+        "title": "Text",
+        "type": "string"
+      }
+    },
+    "required": [
+      "text"
+    ],
+    "type": "object",
+    "title": "echoArguments"
+  },
+  "call_result": [
+    "echo:阈值 threshold"
+  ],
+  "is_error": false
+}
+MCP_SDK_STDIO_PROBE: PASS
+[PASS] mcp-sdk
+
+=== cli ===
+halcon-mcp 0.1.0
+[PASS] cli
+
+ALL CHECKS PASSED
+EXIT=0

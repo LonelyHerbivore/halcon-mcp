@@ -1,0 +1,12 @@
+--- 旧 21d732c ---
+ counts = {'matched': 0, 'merged': 0, 'split': 1, 'shifted': 1, 'false_positive': 0, 'missed': 1} error_count = 3
+ split  = [(2, [1, 2])]
+ shifted= [(1, 1)]
+ missed = [1] fp = []
+ note   = None
+--- 新 5769f97 ---
+ counts = {'matched': 0, 'merged': 0, 'split': 1, 'shifted': 0, 'false_positive': 0, 'missed': 0} error_count = 1
+ split  = [(2, [1, 2])]
+ shifted= []
+ missed = [] fp = []
+ note   = 1 个位移配对同时落入更具体的 merged/split 归因，只按 merged/split 记一次（避免同一缺陷重复计数）
