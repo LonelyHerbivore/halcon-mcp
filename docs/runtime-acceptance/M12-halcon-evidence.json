@@ -1,0 +1,19 @@
+{
+  "halcon_version": "24.11.1.0",
+  "golden_count": 16,
+  "golden_sha256": "a45450393105783b6ee09725dea05d510676c9de78a6474259bb986e3e46890d",
+  "source_sha256": "0176a170654156600113f84526c6b40a2e40ed85ca5259ff7ec0b0501cebfdca",
+  "image_sha256": "e18532cfa51c8bcb96902dd037860df20e76c666390cdb35746b89e95dd54506",
+  "t12_1_best": {
+    "parameters": {
+      "DynOffset": 7
+    },
+    "count": 16,
+    "verdict": "pass",
+    "run_id": "run_20261024T141049030415_223d6fb7",
+    "evidence_dir": "D:\\Halcon MCP\\tmp\\m12-evidence\\sweep\\sweep_t12-1_20261024T221048_e8f7e3"
+  },
+  "t12_1_baseline_count": 5,
+  "t12_3_timeout_status": "timeout",
+  "source_integrity_unchanged": true
+}

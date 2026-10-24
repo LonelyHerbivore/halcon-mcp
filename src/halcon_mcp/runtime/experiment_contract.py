@@ -1,0 +1,1113 @@
+"""M12 实验契约层：参数网格、Region 几何、空间匹配与差异归因（**纯逻辑**）。
+
+本模块**不导入** ``halcon``，因此可以在只装知识 MCP 依赖的开发环境里被完整
+单测覆盖；真正接触 Region/HObject 的部分在 :mod:`halcon_mcp.runtime.experiment`
+与 :mod:`halcon_mcp.runtime.worker`。
+
+设计依据（v0.2 §M12 与 T12-1..T12-4）：
+
+1. **数量不等于正确**。``CoinCount=16`` 只说明对象个数碰巧对上了：一个误拆分
+   加一个漏检同样能得到 16。因此本模块的判定核心是**空间对应**——
+   一一匹配（IoU + 中心距离），并把「合并 / 拆分 / 位移 / 假阳性 / 漏检」
+   分别归因，而不是把 ``count == expected`` 当通过。
+2. **几何必须可离线复算**。Region 用**游程编码（RLE）**保存：``(row, col_begin,
+   col_end)``。本机实测（HALCON 24.11.1.0，16 枚硬币）用纯 Python 从 RLE 复算
+   ``area`` / 质心与 HALCON ``area_center`` **逐位相同**，两区域的 IoU 与
+   ``intersection``+``union2`` 完全相同。因此跨进程、跨会话的比较不需要重新
+   拉起 HALCON，也不需要把像素推给 Agent。
+3. **几何降级必须声明**。对象过多或游程过长时会退化成「面积+质心+bbox」的
+   圆近似，此时 IoU 标 ``approx=True``，绝不把近似值当精确值汇报。
+4. **无真值不称最优**。没有独立 Golden 时只返回探索结果，``selection_basis``
+   为 ``exploration``，且明确写出「不构成精度验收」。
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+# ---------------------------------------------------------------------------
+# 常量
+# ---------------------------------------------------------------------------
+
+# Golden / sweep 证据的 schema 版本；结构变更时必须递增，避免旧证据被误读。
+GOLDEN_SCHEMA_VERSION = 1
+SWEEP_SCHEMA_VERSION = 1
+
+# 单次 sweep 的默认/上限预算（T12-1 的「试验预算内」由此定义）。
+DEFAULT_MAX_RUNS = 12
+MAX_SWEEP_RUNS = 64
+DEFAULT_MAX_SECONDS = 120.0
+MAX_SWEEP_SECONDS = 3600.0
+DEFAULT_TIMEOUT_PER_RUN = 30.0
+
+# 网格展开上限：超过即拒绝，而不是悄悄截断掉用户没看见的候选。
+MAX_GRID_COMBINATIONS = 256
+MAX_GRID_PARAMS = 16
+MAX_GRID_VALUES = 64
+
+# 空间匹配默认阈值。
+DEFAULT_IOU_THRESHOLD = 0.5
+DEFAULT_CENTER_TOLERANCE = 3.0
+# 「合并/拆分」的判据：与目标的重叠不能太小，否则任意两块都会误判。
+DEFAULT_MERGE_OVERLAP = 0.3
+
+# 单次评估最多接受多少个对象；超出直接拒绝（不对半个结果做判定）。
+MAX_SHAPES = 512
+# 每个对象最多保留多少条游程；超出则该对象降级为圆近似并标记 reduced。
+MAX_SHAPE_RUNS = 20000
+# 结果 JSON 里最多回显多少个差异对象（其余只给计数，避免撑爆上下文）。
+MAX_DIFF_DETAILS = 32
+
+# 差异类别（返回值里的键名固定，便于 Agent 机读）。
+DIFF_MATCHED = "matched"
+DIFF_MERGED = "merged"
+DIFF_SPLIT = "split"
+DIFF_SHIFTED = "shifted"
+DIFF_FALSE_POSITIVE = "false_positive"
+DIFF_MISSED = "missed"
+
+DIFF_KINDS = (
+    DIFF_MATCHED,
+    DIFF_MERGED,
+    DIFF_SPLIT,
+    DIFF_SHIFTED,
+    DIFF_FALSE_POSITIVE,
+    DIFF_MISSED,
+)
+
+# 判定与选择依据。
+VERDICT_PASS = "pass"
+VERDICT_GEOMETRY_FAILED = "geometry_failed"
+VERDICT_NOT_EVALUATED = "not_evaluated"
+SELECTION_GOLDEN = "golden"
+SELECTION_EXPLORATION = "exploration"
+
+EXPLORATION_NOTE = (
+    "未提供独立 Golden：本次只返回探索结果（数量/面积/中心），"
+    "不构成精度验收，也不声称某个参数最优。"
+)
+
+# Worker 侧 golden 构建使用的独立管线（与 detect_coins 的 mean_image 不同）。
+GOLDEN_METHOD = "median_background_dyn_threshold"
+GOLDEN_PIPELINE_NOTE = (
+    "独立管线：median_image(circle) 估计背景 → dyn_threshold('dark') → fill_up → "
+    "connection → area 筛选。刻意不复用被测脚本的 mean_image 参数，"
+    "因此不是把算法预测复制成真值。"
+)
+
+
+class ExperimentError(ValueError):
+    """实验请求不合法（在启动 Worker 之前就该拒绝）。"""
+
+    def __init__(self, message: str, *, kind: str = "invalid_request") -> None:
+        super().__init__(message)
+        self.kind = kind
+
+
+# ---------------------------------------------------------------------------
+# Region 几何：游程编码 + 纯 Python 复算
+# ---------------------------------------------------------------------------
+
+Run = tuple[int, int, int]  # (row, column_begin, column_end)，闭区间
+
+
+@dataclass(frozen=True)
+class Shape:
+    """一个 Region 对象的几何摘要 + 可选游程。
+
+    坐标一律 **row/column、0 起**，与 HALCON 原图网格一致。``runs`` 为 ``None``
+    表示该对象已降级（游程过长被截断），此时 :func:`shape_iou` 只能用圆近似。
+    """
+
+    index: int
+    area: int
+    row: float
+    column: float
+    bbox: tuple[int, int, int, int]
+    circularity: float | None = None
+    runs: tuple[Run, ...] | None = None
+    reduced: bool = False
+    run_count: int = 0
+
+    def as_dict(self, *, include_runs: bool = True) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "index": self.index,
+            "area": self.area,
+            "row": round(self.row, 6),
+            "column": round(self.column, 6),
+            "bbox": list(self.bbox),
+            "reduced": self.reduced,
+            "run_count": self.run_count,
+        }
+        if self.circularity is not None:
+            payload["circularity"] = round(self.circularity, 6)
+        if include_runs and self.runs is not None:
+            payload["runs"] = [list(run) for run in self.runs]
+        return payload
+
+
+def shape_from_runs(
+    index: int,
+    runs: Iterable[Sequence[int]],
+    *,
+    circularity: float | None = None,
+    max_runs: int = MAX_SHAPE_RUNS,
+) -> Shape:
+    """从游程复算面积、质心与 bbox（不发散、不做浮点累积误差放大）。
+
+    ``area`` 与质心公式与 HALCON ``area_center`` 的定义一致（像素按整数格点、
+    质心为面积加权平均）。本机实测 16/16 枚硬币与 HALCON 输出**逐位相同**。
+    """
+    collected: list[Run] = []
+    area = 0
+    row_sum = 0
+    column_sum = 0.0
+    row1 = row2 = None
+    column1 = column2 = None
+    truncated = False
+    for raw in runs:
+        row, begin, end = int(raw[0]), int(raw[1]), int(raw[2])
+        if end < begin:
+            continue
+        length = end - begin + 1
+        if len(collected) < max_runs:
+            collected.append((row, begin, end))
+        else:
+            truncated = True
+        area += length
+        row_sum += row * length
+        column_sum += (begin + end) / 2.0 * length
+        row1 = row if row1 is None else min(row1, row)
+        row2 = row if row2 is None else max(row2, row)
+        column1 = begin if column1 is None else min(column1, begin)
+        column2 = end if column2 is None else max(column2, end)
+    if area == 0 or row1 is None or row2 is None or column1 is None or column2 is None:
+        raise ExperimentError("Region 为空（area=0），无法建立几何摘要", kind="empty_region")
+    return Shape(
+        index=int(index),
+        area=area,
+        row=row_sum / area,
+        column=column_sum / area,
+        bbox=(row1, column1, row2, column2),
+        circularity=circularity,
+        runs=None if truncated else tuple(collected),
+        reduced=truncated,
+        run_count=len(collected),
+    )
+
+
+def _runs_by_row(runs: Sequence[Run]) -> dict[int, list[tuple[int, int]]]:
+    grouped: dict[int, list[tuple[int, int]]] = {}
+    for row, begin, end in runs:
+        grouped.setdefault(row, []).append((begin, end))
+    return grouped
+
+
+def _interval_intersection(
+    left: Sequence[tuple[int, int]], right: Sequence[tuple[int, int]]
+) -> int:
+    """同一行内两组闭区间集合的交集长度（双指针归并）。"""
+    total = 0
+    i = j = 0
+    while i < len(left) and j < len(right):
+        a1, a2 = left[i]
+        b1, b2 = right[j]
+        low = max(a1, b1)
+        high = min(a2, b2)
+        if low <= high:
+            total += high - low + 1
+        if a2 < b2:
+            i += 1
+        else:
+            j += 1
+    return total
+
+
+def rle_intersection_area(a: Sequence[Run], b: Sequence[Run]) -> int:
+    """两个游程集合的交集像素数（精确，等价于 HALCON ``intersection`` 的面积）。"""
+    left = _runs_by_row(a)
+    right = _runs_by_row(b)
+    if len(left) > len(right):
+        left, right = right, left
+    total = 0
+    for row, intervals in left.items():
+        other = right.get(row)
+        if other:
+            total += _interval_intersection(intervals, other)
+    return total
+
+
+def _circle_intersection(area_a: int, area_b: int, distance: float) -> float:
+    """两个等面积圆（半径由面积反推）的近似交叠面积。
+
+    只在游程被截断/降级时使用；结果必须与 ``approx=True`` 一起返回。
+    """
+    radius_a = math.sqrt(area_a / math.pi)
+    radius_b = math.sqrt(area_b / math.pi)
+    if distance >= radius_a + radius_b:
+        return 0.0
+    if distance <= abs(radius_a - radius_b):
+        return math.pi * min(radius_a, radius_b) ** 2
+    # 标准两圆交叠面积公式。
+    d = distance
+    a_term = radius_a**2 * math.acos(
+        max(-1.0, min(1.0, (d**2 + radius_a**2 - radius_b**2) / (2 * d * radius_a)))
+    )
+    b_term = radius_b**2 * math.acos(
+        max(-1.0, min(1.0, (d**2 + radius_b**2 - radius_a**2) / (2 * d * radius_b)))
+    )
+    cross = 0.5 * math.sqrt(
+        max(
+            0.0,
+            (-d + radius_a + radius_b)
+            * (d + radius_a - radius_b)
+            * (d - radius_a + radius_b)
+            * (d + radius_a + radius_b),
+        )
+    )
+    return a_term + b_term - cross
+
+
+@dataclass(frozen=True)
+class Overlap:
+    """一对 Shape 的重叠度量。``approx`` 表示用了圆近似而非精确游程。"""
+
+    iou: float
+    intersection: float
+    union: float
+    coverage_of_b: float
+    approx: bool
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "iou": round(self.iou, 6),
+            "intersection": round(self.intersection, 3),
+            "union": round(self.union, 3),
+            "coverage_of_b": round(self.coverage_of_b, 6),
+            "approx": self.approx,
+        }
+
+
+def shape_overlap(a: Shape, b: Shape) -> Overlap:
+    """两个 Shape 的 IoU。
+
+    两者都有完整游程时用精确归并；任一降级则退回等面积圆近似并标 ``approx``。
+    """
+    distance = math.hypot(a.row - b.row, a.column - b.column)
+    if a.runs is not None and b.runs is not None:
+        intersection = float(rle_intersection_area(a.runs, b.runs))
+        union = float(a.area + b.area) - intersection
+        iou = 0.0 if union <= 0 else intersection / union
+        coverage = 0.0 if b.area <= 0 else intersection / float(b.area)
+        return Overlap(iou=iou, intersection=intersection, union=union,
+                       coverage_of_b=coverage, approx=False)
+    intersection = _circle_intersection(a.area, b.area, distance)
+    union = max(1.0, float(a.area + b.area) - intersection)
+    return Overlap(
+        iou=intersection / union,
+        intersection=intersection,
+        union=union,
+        coverage_of_b=intersection / float(b.area) if b.area else 0.0,
+        approx=True,
+    )
+
+
+def center_distance(a: Shape, b: Shape) -> float:
+    """两个 Shape 质心的欧氏距离（row/column 原图坐标）。"""
+    return math.hypot(a.row - b.row, a.column - b.column)
+
+
+def shapes_from_payload(items: Iterable[Mapping[str, Any]]) -> list[Shape]:
+    """把已落盘的 ``shapes.json`` 条目还原成 Shape（跨会话比较用）。
+
+    没有 ``runs`` 的条目按 ``reduced`` 处理——绝不假设降级条目拥有完整几何。
+    """
+    shapes: list[Shape] = []
+    for item in items:
+        runs_raw = item.get("runs")
+        runs = tuple((int(r[0]), int(r[1]), int(r[2])) for r in runs_raw) if runs_raw else None
+        shapes.append(
+            Shape(
+                index=int(item.get("index") or len(shapes) + 1),
+                area=int(item.get("area") or 0),
+                row=float(item.get("row") or 0.0),
+                column=float(item.get("column") or 0.0),
+                bbox=tuple(int(v) for v in (item.get("bbox") or (0, 0, 0, 0))),  # type: ignore[arg-type]
+                circularity=(
+                    float(item["circularity"]) if item.get("circularity") is not None else None
+                ),
+                runs=runs,
+                reduced=bool(item.get("reduced", runs is None)),
+                run_count=int(item.get("run_count") or (len(runs) if runs else 0)),
+            )
+        )
+    return shapes
+
+
+# ---------------------------------------------------------------------------
+# 参数网格（受限网格搜索）
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class GridSpec:
+    """一个参数的取值范围：``values``（离散）与 ``start/stop/step``（等距）二选一。
+
+    **不做随机采样、不做自适应优化**：M12 明确先实现受限网格搜索，预算内的
+    每个候选都是可复现、可枚举、可列举的。
+    """
+
+    name: str
+    values: tuple[float | int, ...] | None = None
+    start: float | int | None = None
+    stop: float | int | None = None
+    step: float | int | None = None
+    integer: bool = False
+
+    def expand(self) -> list[float | int]:
+        if self.values is not None:
+            if not self.values:
+                raise ExperimentError(f"参数 {self.name} 的 values 不能为空")
+            if len(self.values) > MAX_GRID_VALUES:
+                raise ExperimentError(
+                    f"参数 {self.name} 的 values 超过 {MAX_GRID_VALUES} 个"
+                )
+            return list(self.values)
+        if self.start is None or self.stop is None or self.step is None:
+            raise ExperimentError(
+                f"参数 {self.name} 需要 values，或同时给 start/stop/step"
+            )
+        step = float(self.step)
+        if step <= 0:
+            raise ExperimentError(f"参数 {self.name} 的 step 必须 > 0")
+        low, high = float(self.start), float(self.stop)
+        if high < low:
+            raise ExperimentError(f"参数 {self.name} 的 stop({high}) 小于 start({low})")
+        count = int(math.floor((high - low) / step + 1e-9)) + 1
+        if count > MAX_GRID_VALUES:
+            raise ExperimentError(
+                f"参数 {self.name} 展开出 {count} 个取值，超过 {MAX_GRID_VALUES}"
+            )
+        expanded: list[float | int] = []
+        for position in range(count):
+            value = low + step * position
+            if self.integer:
+                expanded.append(int(round(value)))
+            else:
+                expanded.append(round(value, 10))
+        return expanded
+
+
+def parse_grid(raw: Mapping[str, Any]) -> tuple[GridSpec, ...]:
+    """把请求里的 ``grid``（``{name: {...}}``）解析成有序的 GridSpec 列表。
+
+    参数顺序按请求里给出的键顺序保留（Python dict 有序），这样候选的枚举顺序
+    稳定可复现，证据里的 ``candidate_index`` 才有意义。
+    """
+    if not isinstance(raw, Mapping) or not raw:
+        raise ExperimentError("grid 必须是非空对象：{参数名: {values|start/stop/step}}")
+    if len(raw) > MAX_GRID_PARAMS:
+        raise ExperimentError(f"grid 最多 {MAX_GRID_PARAMS} 个参数")
+    specs: list[GridSpec] = []
+    for name, spec in raw.items():
+        if not isinstance(name, str) or not name.isidentifier():
+            raise ExperimentError(f"grid 参数名不是合法标识符: {name!r}")
+        if not isinstance(spec, Mapping):
+            raise ExperimentError(f"grid[{name}] 必须是对象（values 或 start/stop/step）")
+        unknown = set(spec) - {"values", "start", "stop", "step", "integer"}
+        if unknown:
+            raise ExperimentError(
+                f"grid[{name}] 有未知字段: {sorted(unknown)}；"
+                "允许 values / start / stop / step / integer"
+            )
+        values = spec.get("values")
+        if values is not None:
+            if not isinstance(values, (list, tuple)):
+                raise ExperimentError(f"grid[{name}].values 必须是数组")
+            if not values:
+                raise ExperimentError(f"grid[{name}].values 不能为空")
+            scalar_values = tuple(_as_scalar(value, f"grid[{name}].values") for value in values)
+            specs.append(GridSpec(name=name, values=scalar_values))  # type: ignore[arg-type]
+            continue
+        ranged = GridSpec(
+            name=name,
+            start=_as_scalar(spec.get("start"), f"grid[{name}].start"),
+            stop=_as_scalar(spec.get("stop"), f"grid[{name}].stop"),
+            step=_as_scalar(spec.get("step"), f"grid[{name}].step"),
+            integer=bool(spec.get("integer", False)),
+        )
+        # 在解析阶段就展开一次：把「缺 start/stop/step」「step<=0」「stop<start」
+        # 这类错误挡在启动 Worker 之前，而不是等到跑了一半才报。
+        ranged.expand()
+        specs.append(ranged)
+    return tuple(specs)
+
+
+def _as_scalar(value: Any, label: str) -> float | int | None:
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ExperimentError(f"{label} 必须是数字: {value!r}")
+    return int(value) if isinstance(value, int) else float(value)
+
+
+def expand_grid(specs: Sequence[GridSpec]) -> list[dict[str, float | int]]:
+    """笛卡尔积展开；重复组合只保留第一次出现（顺序稳定）。"""
+    combos: list[dict[str, float | int]] = [{}]
+    for spec in specs:
+        values = spec.expand()
+        next_combos: list[dict[str, float | int]] = []
+        for base in combos:
+            for value in values:
+                merged = dict(base)
+                merged[spec.name] = value
+                next_combos.append(merged)
+        combos = next_combos
+        if len(combos) > MAX_GRID_COMBINATIONS:
+            raise ExperimentError(
+                f"网格展开出超过 {MAX_GRID_COMBINATIONS} 个候选：请缩小范围，"
+                "或显式用 max_runs 指定更小的试验预算"
+            )
+    return combos
+
+
+# ---------------------------------------------------------------------------
+# 空间匹配与差异归因（T12-2 的核心）
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Match:
+    """一个预测对象与一个 Golden 对象的对应关系。"""
+
+    predicted_index: int
+    golden_index: int
+    iou: float
+    center_distance: float
+    approx: bool
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "predicted_index": self.predicted_index,
+            "golden_index": self.golden_index,
+            "iou": round(self.iou, 6),
+            "center_distance": round(self.center_distance, 4),
+            "approx": self.approx,
+        }
+
+
+@dataclass
+class GeometryDiff:
+    """一次「预测 vs Golden」的空间比较结果。
+
+    ``matches`` 只含达到 IoU 与中心距离双阈值的一一对应；其余落在
+    ``merged`` / ``split`` / ``shifted`` / ``false_positive`` / ``missed`` 五类里，
+    每一类都单独可计数——这样「数量碰巧相同」不会掩盖错误结构。
+    """
+
+    matches: list[Match] = field(default_factory=list)
+    merged: list[dict[str, Any]] = field(default_factory=list)
+    split: list[dict[str, Any]] = field(default_factory=list)
+    shifted: list[dict[str, Any]] = field(default_factory=list)
+    false_positives: list[dict[str, Any]] = field(default_factory=list)
+    missed: list[dict[str, Any]] = field(default_factory=list)
+    iou_threshold: float = DEFAULT_IOU_THRESHOLD
+    center_tolerance: float = DEFAULT_CENTER_TOLERANCE
+    approx_pairs: int = 0
+
+    @property
+    def counts(self) -> dict[str, int]:
+        return {
+            DIFF_MATCHED: len(self.matches),
+            DIFF_MERGED: len(self.merged),
+            DIFF_SPLIT: len(self.split),
+            DIFF_SHIFTED: len(self.shifted),
+            DIFF_FALSE_POSITIVE: len(self.false_positives),
+            DIFF_MISSED: len(self.missed),
+        }
+
+    @property
+    def error_count(self) -> int:
+        """除「一一对应」外的所有异常项数量。"""
+        counts = self.counts
+        return sum(counts[key] for key in DIFF_KINDS if key != DIFF_MATCHED)
+
+    @property
+    def mean_iou(self) -> float | None:
+        if not self.matches:
+            return None
+        return sum(match.iou for match in self.matches) / len(self.matches)
+
+    @property
+    def min_iou(self) -> float | None:
+        if not self.matches:
+            return None
+        return min(match.iou for match in self.matches)
+
+    @property
+    def max_center_distance(self) -> float | None:
+        if not self.matches:
+            return None
+        return max(match.center_distance for match in self.matches)
+
+    def as_dict(self, *, detail: bool = True) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "counts": self.counts,
+            "error_count": self.error_count,
+            "iou_threshold": self.iou_threshold,
+            "center_tolerance": self.center_tolerance,
+            "mean_iou": None if self.mean_iou is None else round(self.mean_iou, 6),
+            "min_iou": None if self.min_iou is None else round(self.min_iou, 6),
+            "max_center_distance": (
+                None if self.max_center_distance is None else round(self.max_center_distance, 4)
+            ),
+            "approx_pairs": self.approx_pairs,
+        }
+        if detail:
+            payload["matches"] = [match.as_dict() for match in self.matches]
+            for key, items in (
+                (DIFF_MERGED, self.merged),
+                (DIFF_SPLIT, self.split),
+                (DIFF_SHIFTED, self.shifted),
+                (DIFF_FALSE_POSITIVE, self.false_positives),
+                (DIFF_MISSED, self.missed),
+            ):
+                payload[key] = _trim(items)
+        return payload
+
+
+def _trim(items: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [dict(item) for item in items[:MAX_DIFF_DETAILS]]
+
+
+def diff_shapes(
+    predicted: Sequence[Shape],
+    golden: Sequence[Shape],
+    *,
+    iou_threshold: float = DEFAULT_IOU_THRESHOLD,
+    center_tolerance: float = DEFAULT_CENTER_TOLERANCE,
+    merge_overlap: float = DEFAULT_MERGE_OVERLAP,
+) -> GeometryDiff:
+    """把预测对象与 Golden 做一一匹配并归因（含合并/拆分/位移/假阳性/漏检）。
+
+    算法分三步，全部确定性：
+
+    1. 计算所有配对的重叠（精确游程归并，降级对象用圆近似）；
+       ``IoU < iou_threshold`` 的配对直接丢弃，避免「挨着就算匹配」。
+    2. 按 IoU 降序贪心一一匹配；**IoU 相同的配对按索引升序决定**，保证同样输入
+       永远得到同样结果（T12-3 的可复现要求）。
+    3. 未匹配项按几何关系归因：
+       - 一个 Golden 覆盖多个预测 → ``split``（误拆分）；
+       - 多个 Golden 被一个预测覆盖 → ``merged``（粘连/漏检的常见形态）；
+       - 一对一但中心距离超阈值 → ``shifted``（位移）；
+       - 剩下的预测 → ``false_positive``；剩下的 Golden → ``missed``。
+    """
+    diff = GeometryDiff(iou_threshold=iou_threshold, center_tolerance=center_tolerance)
+    if not predicted or not golden:
+        diff.false_positives = [_shape_brief(shape) for shape in predicted]
+        diff.missed = [_shape_brief(shape) for shape in golden]
+        return diff
+
+    pairs: list[tuple[float, float, int, int, bool]] = []
+    overlap_cache: dict[tuple[int, int], Overlap] = {}
+    for left in predicted:
+        for right in golden:
+            overlap = shape_overlap(left, right)
+            overlap_cache[(left.index, right.index)] = overlap
+            if overlap.approx:
+                diff.approx_pairs += 1
+            distance = center_distance(left, right)
+            if overlap.iou >= iou_threshold:
+                pairs.append((overlap.iou, distance, left.index, right.index, overlap.approx))
+
+    # 排序键里带上索引，保证同分时结果稳定（不依赖输入顺序或哈希）。
+    pairs.sort(key=lambda item: (-item[0], item[1], item[2], item[3]))
+
+    used_predicted: set[int] = set()
+    used_golden: set[int] = set()
+    tentative: list[tuple[Shape, Shape, float, float, bool]] = []
+    for iou, distance, predicted_index, golden_index, approx in pairs:
+        if predicted_index in used_predicted or golden_index in used_golden:
+            continue
+        used_predicted.add(predicted_index)
+        used_golden.add(golden_index)
+        tentative.append(
+            (
+                _by_index(predicted, predicted_index),
+                _by_index(golden, golden_index),
+                iou,
+                distance,
+                approx,
+            )
+        )
+
+    # 被接受但中心偏得太远的匹配降级为 shifted：数量对了、位置不对。
+    for predicted_shape, golden_shape, iou, distance, approx in tentative:
+        if distance <= center_tolerance:
+            diff.matches.append(
+                Match(
+                    predicted_index=predicted_shape.index,
+                    golden_index=golden_shape.index,
+                    iou=iou,
+                    center_distance=distance,
+                    approx=approx,
+                )
+            )
+        else:
+            diff.shifted.append(
+                {
+                    **_shape_brief(predicted_shape),
+                    "golden_index": golden_shape.index,
+                    "iou": round(iou, 6),
+                    "center_distance": round(distance, 4),
+                    "reason": "中心距离超过容差：面积/轮廓重叠够但位置偏移",
+                }
+            )
+            used_predicted.discard(predicted_shape.index)
+            used_golden.discard(golden_shape.index)
+
+    leftover_predicted = [shape for shape in predicted if shape.index not in used_predicted]
+    leftover_golden = [shape for shape in golden if shape.index not in used_golden]
+
+    # 拆分：一个 Golden 的像素被两个及以上预测覆盖（各自 coverage 达标）。
+    for golden_shape in leftover_golden:
+        covering = [
+            shape
+            for shape in leftover_predicted
+            if overlap_cache[(shape.index, golden_shape.index)].coverage_of_b >= merge_overlap
+        ]
+        if len(covering) >= 2:
+            diff.split.append(
+                {
+                    "golden_index": golden_shape.index,
+                    "golden": _shape_brief(golden_shape),
+                    "predicted_indices": [shape.index for shape in covering],
+                    "reason": "同一个 Golden 被多个预测对象覆盖：误拆分",
+                }
+            )
+            for shape in covering:
+                leftover_predicted.remove(shape)
+            leftover_golden = [item for item in leftover_golden if item.index != golden_shape.index]
+
+    # 合并：一个预测覆盖多个 Golden（粘连时最典型）。
+    for predicted_shape in list(leftover_predicted):
+        covered = [
+            shape
+            for shape in leftover_golden
+            if overlap_cache[(predicted_shape.index, shape.index)].coverage_of_b >= merge_overlap
+        ]
+        if len(covered) >= 2:
+            diff.merged.append(
+                {
+                    **_shape_brief(predicted_shape),
+                    "golden_indices": [shape.index for shape in covered],
+                    "reason": "一个预测对象覆盖多个 Golden：粘连或漏检",
+                }
+            )
+            leftover_predicted.remove(predicted_shape)
+            leftover_golden = [item for item in leftover_golden if item.index not in {
+                shape.index for shape in covered
+            }]
+
+    diff.false_positives = [_shape_brief(shape) for shape in leftover_predicted]
+    diff.missed = [_shape_brief(shape) for shape in leftover_golden]
+    return diff
+
+
+def _by_index(shapes: Sequence[Shape], index: int) -> Shape:
+    for shape in shapes:
+        if shape.index == index:
+            return shape
+    raise ExperimentError(f"内部错误：找不到索引 {index} 的 Shape")
+
+
+def _shape_brief(shape: Shape) -> dict[str, Any]:
+    return {
+        "index": shape.index,
+        "area": shape.area,
+        "row": round(shape.row, 4),
+        "column": round(shape.column, 4),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Golden（独立真值）
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Golden:
+    """独立审核过的真值：每枚目标对象的轮廓/中心。
+
+    ``verified=False`` 时只是「候选真值」，:func:`evaluate_golden` 会把它当
+    探索依据而不是精度依据——避免把自己生成的标注冒充独立审核结论。
+    """
+
+    shapes: tuple[Shape, ...]
+    source_image_sha256: str = ""
+    method: str = ""
+    note: str = ""
+    verified: bool = False
+    verified_by: str | None = None
+    schema_version: int = GOLDEN_SCHEMA_VERSION
+
+    def as_dict(self, *, include_runs: bool = True) -> dict[str, Any]:
+        return {
+            "schema_version": self.schema_version,
+            "kind": "m12_coin_golden",
+            "count": len(self.shapes),
+            "source_image_sha256": self.source_image_sha256,
+            "method": self.method,
+            "note": self.note,
+            "verified": self.verified,
+            "verified_by": self.verified_by,
+            "shapes": [shape.as_dict(include_runs=include_runs) for shape in self.shapes],
+        }
+
+
+def load_golden(path: Path) -> Golden:
+    """读取 Golden JSON；结构不对时明确拒绝，不做「尽力解析」。"""
+    import json
+
+    try:
+        raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise ExperimentError(f"Golden 文件读不到: {path}（{exc}）", kind="golden_missing") from exc
+    except json.JSONDecodeError as exc:
+        raise ExperimentError(f"Golden 不是合法 JSON: {path}（{exc}）", kind="golden_invalid") from exc
+    return golden_from_dict(raw, source=str(path))
+
+
+def golden_from_dict(raw: Mapping[str, Any], *, source: str = "inline") -> Golden:
+    if not isinstance(raw, Mapping):
+        raise ExperimentError(f"Golden 必须是对象: {source}", kind="golden_invalid")
+    version = raw.get("schema_version", GOLDEN_SCHEMA_VERSION)
+    if int(version) != GOLDEN_SCHEMA_VERSION:
+        raise ExperimentError(
+            f"Golden schema_version={version} 与当前实现 {GOLDEN_SCHEMA_VERSION} 不符",
+            kind="golden_invalid",
+        )
+    items = raw.get("shapes")
+    if not isinstance(items, list) or not items:
+        raise ExperimentError(f"Golden 缺少非空 shapes 数组: {source}", kind="golden_invalid")
+    shapes = shapes_from_payload(items)
+    if len(shapes) > MAX_SHAPES:
+        raise ExperimentError(
+            f"Golden 有 {len(shapes)} 个对象，超过上限 {MAX_SHAPES}", kind="golden_invalid"
+        )
+    for shape in shapes:
+        if shape.area <= 0:
+            raise ExperimentError(
+                f"Golden 第 {shape.index} 个对象面积为 0", kind="golden_invalid"
+            )
+    return Golden(
+        shapes=tuple(shapes),
+        source_image_sha256=str(raw.get("source_image_sha256") or ""),
+        method=str(raw.get("method") or ""),
+        note=str(raw.get("note") or ""),
+        verified=bool(raw.get("verified", False)),
+        verified_by=(str(raw["verified_by"]) if raw.get("verified_by") else None),
+    )
+
+
+def save_golden(golden: Golden, path: Path) -> dict[str, Any]:
+    """写出 Golden 并返回文件指纹（供报告引用）。"""
+    import hashlib
+    import json
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = json.dumps(golden.as_dict(include_runs=True), ensure_ascii=False, indent=2) + "\n"
+    path.write_text(text, encoding="utf-8", newline="\n")
+    return {
+        "path": str(path),
+        "bytes": path.stat().st_size,
+        "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+    }
+
+
+# ---------------------------------------------------------------------------
+# 单次评估（run → 指标 → 与 Golden 的空间判定）
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class RunMetrics:
+    """一次运行的可量化结果（全部来自 HALCON 真实返回，不推断）。"""
+
+    status: str
+    count: int | None = None
+    areas: tuple[int, ...] = ()
+    centers: tuple[tuple[float, float], ...] = ()
+    shapes: tuple[Shape, ...] = ()
+    shapes_reduced: bool = False
+    image_sha256: str = ""
+
+    @property
+    def area_mean(self) -> float | None:
+        if not self.areas:
+            return None
+        return sum(self.areas) / len(self.areas)
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "status": self.status,
+            "count": self.count,
+            "area_min": min(self.areas) if self.areas else None,
+            "area_max": max(self.areas) if self.areas else None,
+            "area_mean": None if self.area_mean is None else round(self.area_mean, 3),
+            "centers": [[round(row, 4), round(column, 4)] for row, column in self.centers],
+            "shapes_extracted": len(self.shapes),
+            "shapes_reduced": self.shapes_reduced,
+            "image_sha256": self.image_sha256,
+        }
+
+
+@dataclass
+class Verdict:
+    """一次运行相对 Golden 的判定。**数量不参与通过条件**。"""
+
+    verdict: str
+    selection_basis: str
+    reason: str
+    count: int | None
+    golden_count: int | None
+    diff: GeometryDiff | None = None
+
+    @property
+    def passed(self) -> bool:
+        return self.verdict == VERDICT_PASS
+
+    def as_dict(self, *, detail: bool = True) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "verdict": self.verdict,
+            "passed": self.passed,
+            "selection_basis": self.selection_basis,
+            "reason": self.reason,
+            "count": self.count,
+            "golden_count": self.golden_count,
+            "count_matches": (
+                None
+                if self.count is None or self.golden_count is None
+                else self.count == self.golden_count
+            ),
+            "count_is_not_correctness": (
+                "数量相同不等于正确：误拆分 + 漏检同样可以得到相同数量，"
+                "本判定以空间一一对应与差异归因为准"
+            ),
+        }
+        if self.diff is not None:
+            payload["geometry"] = self.diff.as_dict(detail=detail)
+        return payload
+
+
+def evaluate_against_golden(
+    metrics: RunMetrics,
+    golden: Golden | None,
+    *,
+    iou_threshold: float = DEFAULT_IOU_THRESHOLD,
+    center_tolerance: float = DEFAULT_CENTER_TOLERANCE,
+) -> Verdict:
+    """用空间对应判定一次运行；**绝不**用 ``count == golden_count`` 判通过。
+
+    - 没有 Golden：``verdict=not_evaluated``、``selection_basis=exploration``，
+      只返回探索指标；
+    - 有 Golden 但 Golden 未标 ``verified``：仍做空间比较，但判定降级为
+      ``not_evaluated``（不能把未审核的标注当验收依据）；
+    - Golden 已审核：所有对象一一对应且无任何差异项才 ``pass``，否则
+      ``geometry_failed`` 并列出合并/拆分/位移/假阳性/漏检。
+    """
+    if metrics.count is None:
+        return Verdict(
+            verdict=VERDICT_NOT_EVALUATED,
+            selection_basis=SELECTION_EXPLORATION,
+            reason=f"本次运行状态为 {metrics.status}，没有可用的检测结果，未做空间比较",
+            count=None,
+            golden_count=len(golden.shapes) if golden else None,
+        )
+    if golden is None:
+        return Verdict(
+            verdict=VERDICT_NOT_EVALUATED,
+            selection_basis=SELECTION_EXPLORATION,
+            reason=EXPLORATION_NOTE,
+            count=metrics.count,
+            golden_count=None,
+        )
+    if not metrics.shapes:
+        return Verdict(
+            verdict=VERDICT_NOT_EVALUATED,
+            selection_basis=SELECTION_EXPLORATION,
+            reason="本次运行没有抽取到 Region 几何，无法做空间比较（不代表检测正确）",
+            count=metrics.count,
+            golden_count=len(golden.shapes),
+        )
+    diff = diff_shapes(
+        metrics.shapes,
+        golden.shapes,
+        iou_threshold=iou_threshold,
+        center_tolerance=center_tolerance,
+    )
+    if not golden.verified:
+        return Verdict(
+            verdict=VERDICT_NOT_EVALUATED,
+            selection_basis=SELECTION_EXPLORATION,
+            reason=(
+                "Golden 未标记 verified：仍给出空间比较结果，但它只是候选真值，"
+                "不构成精度验收（需独立审核后重跑）"
+            ),
+            count=metrics.count,
+            golden_count=len(golden.shapes),
+            diff=diff,
+        )
+    if diff.error_count == 0 and len(diff.matches) == len(golden.shapes) == metrics.count:
+        return Verdict(
+            verdict=VERDICT_PASS,
+            selection_basis=SELECTION_GOLDEN,
+            reason=(
+                f"{metrics.count} 个预测与 {len(golden.shapes)} 个 Golden 一一对应，"
+                f"IoU≥{iou_threshold}、中心距离≤{center_tolerance}"
+            ),
+            count=metrics.count,
+            golden_count=len(golden.shapes),
+            diff=diff,
+        )
+    return Verdict(
+        verdict=VERDICT_GEOMETRY_FAILED,
+        selection_basis=SELECTION_GOLDEN,
+        reason=_failure_reason(diff, metrics.count, len(golden.shapes)),
+        count=metrics.count,
+        golden_count=len(golden.shapes),
+        diff=diff,
+    )
+
+
+def _failure_reason(diff: GeometryDiff, count: int | None, golden_count: int) -> str:
+    counts = diff.counts
+    parts = [
+        f"matched={counts[DIFF_MATCHED]}",
+        f"merged={counts[DIFF_MERGED]}",
+        f"split={counts[DIFF_SPLIT]}",
+        f"shifted={counts[DIFF_SHIFTED]}",
+        f"false_positive={counts[DIFF_FALSE_POSITIVE]}",
+        f"missed={counts[DIFF_MISSED]}",
+    ]
+    head = f"数量 {count} / Golden {golden_count}"
+    if count == golden_count:
+        head += "（数量相同也不能判通过）"
+    return head + "；差异：" + ", ".join(parts)
+
+
+def rank_key(entry: Mapping[str, Any]) -> tuple[Any, ...]:
+    """候选排序键（越小越好），全部确定性、可复现。
+
+    排序优先级：状态成功 → matched 多 → error 少 → min IoU 高 → mean IoU 高
+    → 候选序号（稳定兜底）。没有 Golden 时 matched/error 都为 0，于是退化为
+    「成功优先 + 候选序号」，不假装在优化精度。
+    """
+    geometry = entry.get("geometry") or {}
+    counts = geometry.get("counts") or {}
+    ok = 0 if entry.get("status") == "ok" else 1
+    return (
+        ok,
+        -int(counts.get(DIFF_MATCHED) or 0),
+        int(geometry.get("error_count") or 0),
+        -(float(geometry.get("min_iou") or 0.0)),
+        -(float(geometry.get("mean_iou") or 0.0)),
+        int(entry.get("candidate_index") or 0),
+    )
+
+
+def select_best(entries: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
+    """从候选里选出最优项；空列表返回 ``None``。"""
+    if not entries:
+        return None
+    best = min(entries, key=lambda entry: rank_key(entry))
+    return dict(best)
+
+
+# ---------------------------------------------------------------------------
+# 证据表（CSV / JSON 索引）
+# ---------------------------------------------------------------------------
+
+CSV_COLUMNS = (
+    "candidate_index",
+    "run_id",
+    "status",
+    "exit_status",
+    "parameters",
+    "count",
+    "area_min",
+    "area_max",
+    "area_mean",
+    "matched",
+    "merged",
+    "split",
+    "shifted",
+    "false_positive",
+    "missed",
+    "min_iou",
+    "mean_iou",
+    "max_center_distance",
+    "verdict",
+    "image_sha256",
+    "source_unchanged",
+    "overlay_path",
+    "run_dir",
+)
+
+
+def _csv_cell(value: Any) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, Mapping):
+        # 嵌套对象整体按一个字段处理：先拼接再统一加引号，否则内层引号会把
+        # 外层字段提前截断（实测 `note=a,b"c` 会让整行错列）。
+        return _csv_quote(";".join(f"{key}={_csv_cell(item)}" for key, item in value.items()))
+    return _csv_quote(str(value))
+
+
+def _csv_quote(text: str) -> str:
+    """按 RFC 4180 转义：含逗号/引号/换行时整体加引号并把内层引号加倍。"""
+    if any(char in text for char in ',"\n'):
+        return '"' + text.replace('"', '""') + '"'
+    return text
+
+
+def entries_to_csv(entries: Sequence[Mapping[str, Any]]) -> str:
+    """把运行表渲染成 CSV（固定列顺序，缺失值留空而不是丢列）。"""
+    lines = [",".join(CSV_COLUMNS)]
+    for entry in entries:
+        geometry = entry.get("geometry") or {}
+        counts = geometry.get("counts") or {}
+        values = {
+            "candidate_index": entry.get("candidate_index"),
+            "run_id": entry.get("run_id"),
+            "status": entry.get("status"),
+            "exit_status": entry.get("exit_status"),
+            "parameters": entry.get("parameters"),
+            "count": entry.get("count"),
+            "area_min": entry.get("area_min"),
+            "area_max": entry.get("area_max"),
+            "area_mean": entry.get("area_mean"),
+            "matched": counts.get(DIFF_MATCHED),
+            "merged": counts.get(DIFF_MERGED),
+            "split": counts.get(DIFF_SPLIT),
+            "shifted": counts.get(DIFF_SHIFTED),
+            "false_positive": counts.get(DIFF_FALSE_POSITIVE),
+            "missed": counts.get(DIFF_MISSED),
+            "min_iou": geometry.get("min_iou"),
+            "mean_iou": geometry.get("mean_iou"),
+            "max_center_distance": geometry.get("max_center_distance"),
+            "verdict": entry.get("verdict"),
+            "image_sha256": entry.get("image_sha256"),
+            "source_unchanged": entry.get("source_unchanged"),
+            "overlay_path": (entry.get("overlay") or {}).get("path"),
+            "run_dir": entry.get("run_dir"),
+        }
+        lines.append(",".join(_csv_cell(values[column]) for column in CSV_COLUMNS))
+    return "\n".join(lines) + "\n"

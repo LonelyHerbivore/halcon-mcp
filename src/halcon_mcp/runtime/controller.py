@@ -784,6 +784,71 @@ class RuntimeController:
         """关闭全部视图（不释放 run 的对象引用）。"""
         return self.view("close", {}, timeout_seconds=timeout_seconds)
 
+    # -- M12：实验（几何抽取 / 证据叠加图） ---------------------------------
+
+    def experiment(
+        self,
+        action: str,
+        payload: Mapping[str, Any],
+        *,
+        run_id: str,
+        timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
+        cancel_event: Any = None,
+    ) -> dict[str, Any]:
+        """``kind="experiment"`` 作业：在**当前** Worker 的对象引用上取几何/画图。
+
+        与 M10 ``inspect`` 同一套生命周期语义：引用只在创建它的 Worker 进程里
+        有效，Worker 重启后返回 ``object_expired``，绝不悄悄重新执行脚本。
+        作业落在原 run 目录的 ``experiments/<job_id>/``，不占新的 run 命名空间。
+        """
+        job_id = f"experiment_{action}_{uuid.uuid4().hex[:12]}"
+        record: dict[str, Any] = {}
+        if run_id:
+            with contextlib.suppress(ContractError):
+                record = load_run(self.config, run_id)
+        job = {
+            "job_id": job_id,
+            "kind": "experiment",
+            "action": action,
+            "run_id": run_id,
+            "expected_epoch": (record.get("object_refs") or {}).get("worker_epoch"),
+            **dict(payload),
+        }
+        if run_id:
+            job_dir = self._inspect_dir(run_id, job_id)
+        else:
+            # Golden 构建不依赖任何 run（直接读图像文件），落在 work 的 scratch 下。
+            job_dir = self.config.resolved_work_dir() / "scratch" / job_id
+            job_dir.mkdir(parents=True, exist_ok=True)
+        outcome = self._dispatch(
+            job,
+            run_dir=job_dir,
+            timeout_seconds=timeout_seconds,
+            cancel_event=cancel_event,
+            result_name="experiment-result.json",
+        )
+        result = dict(outcome.get("result") or {})
+        status = outcome["status"]
+        result.setdefault("status", status)
+        if status != STATUS_OK:
+            failure = outcome.get("failure")
+            result["ok"] = False
+            result.setdefault(
+                "error",
+                {
+                    "kind": (failure.kind if failure else KIND_UNKNOWN),
+                    "message": (failure.message if failure else "实验作业未完成"),
+                },
+            )
+        result["job_id"] = job_id
+        result["run_id"] = run_id
+        result["worker"] = {
+            "pid": (outcome.get("worker") or {}).get("pid"),
+            "restarts": (outcome.get("worker") or {}).get("restarts"),
+        }
+        _write_json(job_dir / "experiment.json", result)
+        return result
+
     # -- 内部 --------------------------------------------------------------
 
     def _check_allowed(self, script: Path, *, label: str = "脚本") -> None:

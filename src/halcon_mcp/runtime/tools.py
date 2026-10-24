@@ -48,6 +48,24 @@ from halcon_mcp.runtime.contract import (
     dumps,
     normalize_metrics,
 )
+from halcon_mcp.runtime.experiment_contract import (
+    DEFAULT_CENTER_TOLERANCE,
+    DEFAULT_IOU_THRESHOLD,
+    DEFAULT_MAX_RUNS,
+    DEFAULT_MAX_SECONDS,
+    DEFAULT_TIMEOUT_PER_RUN,
+    MAX_SWEEP_RUNS,
+    MAX_SWEEP_SECONDS,
+)
+from halcon_mcp.runtime.sweep import (
+    CompareRequest,
+    SweepRequest,
+    parse_inline_golden,
+    run_sweep,
+)
+from halcon_mcp.runtime.sweep import (
+    compare_runs as _compare_runs,
+)
 from halcon_mcp.runtime.viewport_contract import (
     DEFAULT_VIEWPORT_HEIGHT,
     DEFAULT_VIEWPORT_WIDTH,
@@ -81,6 +99,17 @@ class Controller(Protocol):
         payload: Mapping[str, Any],
         *,
         image_path: Path | None = None,
+        timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
+        cancel_event: Any = None,
+    ) -> dict[str, Any]:
+        ...
+
+    def experiment(
+        self,
+        action: str,
+        payload: Mapping[str, Any],
+        *,
+        run_id: str,
         timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
         cancel_event: Any = None,
     ) -> dict[str, Any]:
@@ -559,6 +588,234 @@ def _view_call(
             return _error(exc.kind, str(exc))
 
 
+def sweep_parameters(
+    ctx: RuntimeToolContext,
+    script: str,
+    grid: Mapping[str, Any],
+    base_constants: Mapping[str, Any] | None = None,
+    outputs: list[str] | None = None,
+    object_name: str = "SelectedRegions",
+    image_name: str = "Image",
+    golden: Mapping[str, Any] | None = None,
+    golden_path: str | None = None,
+    max_runs: int | None = None,
+    max_seconds: float | None = None,
+    timeout_seconds: float | None = None,
+    stop_on_pass: bool = True,
+    iou_threshold: float = DEFAULT_IOU_THRESHOLD,
+    center_tolerance: float = DEFAULT_CENTER_TOLERANCE,
+    name: str | None = None,
+    evidence_dir: str | None = None,
+    include_overlay: bool = True,
+    input_paths: list[str] | None = None,
+) -> dict[str, Any]:
+    """M12：受限网格搜索参数，用真实运行指标 + 独立 Golden 判优。
+
+    与 M9 的执行路径完全一致：每个候选都走 ``RuntimeController.run()``（隔离
+    副本改写常量、原脚本字节不变、超时/取消照常生效），并把 ``run.json`` 落盘，
+    因此每行实验表都能回指一次真实运行。**数量相同不判通过**：判定只看与
+    Golden 的空间一一对应与差异归因。
+    """
+    if not ctx.enabled:
+        return ctx.disabled()
+    if not (script or "").strip():
+        return _error("invalid_argument", "script 不能为空")
+    if iou_threshold <= 0 or iou_threshold > 1:
+        return _error("invalid_argument", "iou_threshold 必须在 (0, 1]")
+    if center_tolerance < 0:
+        return _error("invalid_argument", "center_tolerance 必须 >= 0")
+    try:
+        golden_value = parse_inline_golden(golden)
+    except Exception as exc:
+        return _error(getattr(exc, "kind", "golden_invalid"), str(exc))
+    sweep_controller = ctx.controller
+    assert sweep_controller is not None
+    run_limit = max(1, min(int(max_runs or DEFAULT_MAX_RUNS), MAX_SWEEP_RUNS))
+    time_limit = max(1.0, min(float(max_seconds or DEFAULT_MAX_SECONDS), MAX_SWEEP_SECONDS))
+    request = SweepRequest(
+        script=Path(script).expanduser(),
+        grid=dict(grid or {}),
+        base_constants=dict(base_constants or {}),
+        outputs=tuple(outputs or ("CoinCount", "Area", "Row", "Column")),
+        object_name=object_name,
+        image_name=image_name,
+        # 不管调用方怎么配，几何比较的两个对象都必须捕获，否则无法判定。
+        capture_iconic=tuple(dict.fromkeys((object_name, image_name))),
+        name=name,
+        max_runs=run_limit,
+        max_seconds=time_limit,
+        timeout_seconds=float(timeout_seconds or DEFAULT_TIMEOUT_PER_RUN),
+        stop_on_pass=bool(stop_on_pass),
+        iou_threshold=float(iou_threshold),
+        center_tolerance=float(center_tolerance),
+        evidence_dir=Path(evidence_dir).expanduser() if evidence_dir else None,
+        golden=golden_value,
+        golden_path=Path(golden_path).expanduser() if golden_path else None,
+        include_overlay=bool(include_overlay),
+        input_paths=tuple(Path(path).expanduser() for path in (input_paths or ())),
+    )
+    if request.golden_path is not None and not request.golden_path.is_file():
+        return _error(
+            "golden_missing",
+            f"golden_path 指向的文件不存在: {request.golden_path}",
+        )
+    with ctx.lock:
+        try:
+            return run_sweep(sweep_controller, request)
+        except ContractError as exc:
+            return _error(exc.kind, str(exc))
+        except ValueError as exc:
+            return _error(getattr(exc, "kind", "invalid_argument"), str(exc))
+
+
+def compare_runs(
+    ctx: RuntimeToolContext,
+    run_ids: list[str],
+    golden: Mapping[str, Any] | None = None,
+    golden_path: str | None = None,
+    object_name: str = "SelectedRegions",
+    image_name: str = "Image",
+    iou_threshold: float = DEFAULT_IOU_THRESHOLD,
+    center_tolerance: float = DEFAULT_CENTER_TOLERANCE,
+    evidence_dir: str | None = None,
+    timeout_seconds: float | None = None,
+) -> dict[str, Any]:
+    """M12：比较多个 run 的分割轮廓与指标，**拒绝「数量正确即通过」**。
+
+    几何优先读 ``<run_dir>/shapes.json``（``sweep_parameters`` 会落盘），
+    否则在**当前** Worker 会话里实时抽取；引用跨进程会返回 ``object_expired``，
+    此时明确说明「请在同一会话运行或改用 sweep_parameters」，不假装比较过。
+    """
+    if not ctx.enabled:
+        return ctx.disabled()
+    cleaned = [str(run_id).strip() for run_id in (run_ids or []) if str(run_id).strip()]
+    if len(cleaned) < 2:
+        return _error("invalid_argument", "compare_runs 至少需要两个 run_id")
+    if iou_threshold <= 0 or iou_threshold > 1:
+        return _error("invalid_argument", "iou_threshold 必须在 (0, 1]")
+    try:
+        golden_value = parse_inline_golden(golden)
+    except Exception as exc:
+        return _error(getattr(exc, "kind", "golden_invalid"), str(exc))
+    compare_controller = ctx.controller
+    assert compare_controller is not None
+    request = CompareRequest(
+        run_ids=tuple(cleaned),
+        golden=golden_value,
+        golden_path=Path(golden_path).expanduser() if golden_path else None,
+        object_name=object_name,
+        image_name=image_name,
+        iou_threshold=float(iou_threshold),
+        center_tolerance=float(center_tolerance),
+        timeout_seconds=float(timeout_seconds or DEFAULT_TIMEOUT_PER_RUN),
+        evidence_dir=Path(evidence_dir).expanduser() if evidence_dir else None,
+    )
+    if request.golden_path is not None and not request.golden_path.is_file():
+        return _error(
+            "golden_missing",
+            f"golden_path 指向的文件不存在: {request.golden_path}",
+        )
+    with ctx.lock:
+        try:
+            return _compare_runs(compare_controller, request, runs_dir=ctx.runs_dir)
+        except ContractError as exc:
+            return _error(exc.kind, str(exc))
+        except ValueError as exc:
+            return _error(getattr(exc, "kind", "invalid_argument"), str(exc))
+
+
+def build_golden(
+    ctx: RuntimeToolContext,
+    image_path: str,
+    name: str | None = None,
+    output_path: str | None = None,
+    background_mask: int = 41,
+    offset: float = 4.0,
+    min_area: int = 1300,
+    max_area: int = 2100,
+    mark_verified: bool = False,
+    verified_by: str | None = None,
+    evidence_dir: str | None = None,
+) -> dict[str, Any]:
+    """用独立管线从图像生成 **候选** Golden，并可落盘成 JSON。
+
+    这是开发/验收工具，不是判定工具：``mark_verified`` 默认关闭，只有人工或
+    独立验收方审核后才应置为 true。未标 verified 的 Golden 只会让
+    ``sweep_parameters``/``compare_runs`` 走探索模式。
+    """
+    if not ctx.enabled:
+        return ctx.disabled()
+    if not (image_path or "").strip():
+        return _error("invalid_argument", "image_path 不能为空")
+    if min_area <= 0 or max_area <= min_area:
+        return _error("invalid_argument", "需要 0 < min_area < max_area")
+    image = Path(image_path).expanduser()
+    if not image.is_file():
+        return _error("input_missing", f"图像文件不存在: {image}")
+    controller = ctx.controller
+    assert controller is not None
+    with ctx.lock:
+        try:
+            payload = controller.experiment(
+                "golden",
+                {
+                    "image_path": str(image.resolve()),
+                    "background_mask": int(background_mask),
+                    "offset": float(offset),
+                    "min_area": int(min_area),
+                    "max_area": int(max_area),
+                },
+                run_id="",
+                timeout_seconds=DEFAULT_TIMEOUT_SECONDS,
+            )
+        except ContractError as exc:
+            return _error(exc.kind, str(exc))
+    if not payload.get("ok"):
+        return payload
+    from halcon_mcp.runtime.experiment_contract import (
+        GOLDEN_PIPELINE_NOTE,
+        golden_from_dict,
+        save_golden,
+    )
+
+    candidate = {
+        "schema_version": 1,
+        "kind": "m12_coin_golden",
+        "source_image_sha256": payload.get("image_sha256"),
+        "method": payload.get("method"),
+        "note": GOLDEN_PIPELINE_NOTE,
+        "verified": bool(mark_verified),
+        "verified_by": verified_by or ("auto:mark_verified" if mark_verified else None),
+        "shapes": payload.get("shapes"),
+    }
+    golden = golden_from_dict(candidate, source="build_golden")
+    result: dict[str, Any] = {
+        "ok": True,
+        "image_path": str(image),
+        "image_sha256": payload.get("image_sha256"),
+        "image_width": payload.get("image_width"),
+        "image_height": payload.get("image_height"),
+        "count": len(golden.shapes),
+        "verified": golden.verified,
+        "verified_by": golden.verified_by,
+        "method": golden.method,
+        "note": golden.note,
+        "golden": golden.as_dict(include_runs=True),
+        "verification_note": (
+            "mark_verified=false：这是候选真值，只能作为探索依据；"
+            "独立审核后再置 true 才能用于精度验收"
+        )
+        if not golden.verified
+        else "已标记 verified；请确认审核人/方式已记录在 verified_by",
+    }
+    if output_path:
+        target = Path(output_path).expanduser()
+        if not target.is_absolute() and evidence_dir:
+            target = Path(evidence_dir).expanduser() / target
+        result["saved"] = save_golden(golden, target)
+    return result
+
+
 def release_runtime_objects(
     ctx: RuntimeToolContext,
     run_id: str | None = None,
@@ -582,14 +839,17 @@ def dumps_tool(payload: Mapping[str, Any]) -> str:
 __all__ = [
     "Controller",
     "RuntimeToolContext",
+    "build_golden",
     "capture_view",
     "close_views",
+    "compare_runs",
     "dumps_tool",
     "get_run_variables",
     "inspect_runtime",
     "open_view",
     "release_runtime_objects",
     "run_hdevelop",
+    "sweep_parameters",
     "update_view",
     "validate_hdevelop",
 ]

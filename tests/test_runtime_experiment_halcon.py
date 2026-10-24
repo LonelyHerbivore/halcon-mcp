@@ -1,0 +1,620 @@
+"""M12：真实 HALCON 24.11 的实验引擎测试（T12-1..T12-4）。
+
+运行方式（借用独立 Runtime 环境的 site-packages，不改产品依赖）::
+
+    PYTHONPATH=".venv-runtime/Lib/site-packages" \\
+        .venv/Scripts/python.exe -m pytest tests/test_runtime_experiment_halcon.py -q
+
+覆盖：
+
+- **T12-1**：从 ``DynOffset=12``（5 枚）出发，在试验预算内自动找到
+  ``DynOffset≈3–7``、16 枚、且与**独立 Golden** 一一对应；
+- **T12-2**：构造粘连 / 拆分+漏检 / 位移 / 假阳性+漏检，使**数量仍是 16**，
+  ``compare_runs`` 必须判 ``geometry_failed`` 并点名 ``count_only_trap``；
+- **T12-3**：相同输入/参数重复运行结果可复现；超时/失败/取消不丢历史；
+- **T12-4**：源脚本与输入图 SHA-256 前后不变，叠加图落在证据目录。
+
+Golden 由**独立管线**（median 背景 + 动态阈值）生成，不复用被测脚本的
+``mean_image`` 参数；本测试把它标为 ``verified`` 仅用于验证判定机制本身，
+人工/独立 Agent 的正式审核结论见 ``docs/runtime-acceptance/M12-development.md``。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import threading
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from halcon_mcp.runtime import contract, controller
+from halcon_mcp.runtime import experiment_contract as ec
+from halcon_mcp.runtime import tools as runtime_tools
+from halcon_mcp.runtime.contract import RunRequest, SampleSpec
+from halcon_mcp.writers.hdevelop import render_program
+
+pytest.importorskip("halcon")
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+COIN_SCRIPT = PROJECT_ROOT / "halcon test" / "detect_coins.hdev"
+COIN_IMAGE = PROJECT_ROOT / "halcon test" / "test img.png"
+EXPECTED_COUNT = 16
+
+
+def _sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+@pytest.fixture(scope="module")
+def runtime(tmp_path_factory: pytest.TempPathFactory) -> controller.RuntimeController:
+    base = tmp_path_factory.mktemp("m12-halcon")
+    config = controller.RuntimeWorkerConfig(home=base / "home", work_dir=base / "work")
+    ctl = controller.RuntimeController(config)
+    yield ctl
+    ctl.close()
+
+
+@pytest.fixture(scope="module")
+def golden(runtime: controller.RuntimeController) -> ec.Golden:
+    """独立管线的 Golden（16 枚），并核对它与被测脚本的中心差别。"""
+    payload = runtime.experiment(
+        "golden",
+        {
+            "image_path": str(COIN_IMAGE),
+            "background_mask": 41,
+            "offset": 4,
+            "min_area": 1300,
+            "max_area": 2100,
+        },
+        run_id="",
+    )
+    assert payload.get("ok"), payload
+    assert payload["count"] == EXPECTED_COUNT, payload["count"]
+    assert payload["image_sha256"] == _sha(COIN_IMAGE)
+    shapes = ec.shapes_from_payload(payload["shapes"])
+    return ec.Golden(
+        shapes=tuple(shapes),
+        source_image_sha256=payload["image_sha256"],
+        method=payload["method"],
+        note=payload["pipeline"],
+        verified=True,
+        verified_by="tests/test_runtime_experiment_halcon.py（机制验证）",
+    )
+
+
+def _ctx(runtime: controller.RuntimeController) -> runtime_tools.RuntimeToolContext:
+    return runtime_tools.RuntimeToolContext(
+        controller=runtime, runs_dir=runtime.config.resolved_runs_dir()
+    )
+
+
+# ---------------------------------------------------------------------------
+# T12-1：从 5 枚自动迭代到「16 枚且与 Golden 一一对应」
+# ---------------------------------------------------------------------------
+
+
+def test_t12_1_dynoffset12_baseline_has_five(
+    runtime: controller.RuntimeController,
+) -> None:
+    """基线：DynOffset=12 只检出 5 枚（T9-3 的失败参数基线必须仍然成立）。"""
+    result = runtime.run(
+        RunRequest(
+            script=COIN_SCRIPT,
+            constants={"DynOffset": 12},
+            outputs=("CoinCount", "Area", "Row", "Column"),
+            sample=SampleSpec(limit=32, mode="items"),
+            capture_iconic=("SelectedRegions", "Image"),
+        )
+    )
+    assert result["status"] == contract.STATUS_OK
+    assert result["variables"]["CoinCount"]["items"] == [5]
+    assert result["source_unchanged"] is True
+
+
+def test_t12_1_sweep_finds_golden_matching_parameters(
+    runtime: controller.RuntimeController, golden: ec.Golden, tmp_path: Path
+) -> None:
+    """T12-1：预算内自动从 5 枚找到 3–7、16 枚、与 Golden 一一对应的参数。"""
+    ctx = _ctx(runtime)
+    source_before = _sha(COIN_SCRIPT)
+    image_before = _sha(COIN_IMAGE)
+    # 受限网格只接受正步长，所以用显式降序 values 从 12 出发（顺序即枚举顺序）。
+    result = runtime_tools.sweep_parameters(
+        ctx,
+        str(COIN_SCRIPT),
+        {"DynOffset": {"values": [12, 11, 10, 9, 8, 7, 6, 5, 4, 3]}},
+        golden=golden.as_dict(include_runs=True),
+        input_paths=[str(COIN_IMAGE)],
+        max_runs=10,
+        max_seconds=120.0,
+        timeout_seconds=60.0,
+        stop_on_pass=True,
+        evidence_dir=str(tmp_path / "sweep"),
+        name="t12-1",
+    )
+
+    assert result["ok"] is True, result.get("error")
+    # 起点 5 枚是失败的，说明判定不是「数量对就算」
+    first = result["entries"][0]
+    assert first["parameters"] == {"DynOffset": 12}
+    assert first["count"] == 5
+    assert first["verdict"] == "geometry_failed"
+
+    best = result["selection"]["best"]
+    assert best is not None
+    assert best["verdict"] == "pass"
+    assert 3 <= best["parameters"]["DynOffset"] <= 7, best["parameters"]
+    assert best["count"] == EXPECTED_COUNT
+    geometry = best["geometry"]
+    assert geometry["counts"]["matched"] == EXPECTED_COUNT
+    assert geometry["error_count"] == 0
+    assert geometry["min_iou"] >= 0.5
+    # 一一对应：16 个 Golden 全部被匹配到
+    assert result["selection"]["basis"] == "golden"
+    assert result["summary"]["passing_candidates"] >= 1
+
+    # 每次运行都有真实 run 证据（run.json + shapes.json）
+    for entry in result["entries"]:
+        run_dir = Path(entry["run_dir"])
+        assert (run_dir / "run.json").is_file()
+        if entry["status"] == "ok":
+            assert (run_dir / "shapes.json").is_file()
+
+    # 证据表同时落盘 CSV/JSON，且 CSV 里含「数量 5、失败」这一行
+    evidence = Path(result["evidence"]["dir"])
+    assert (evidence / "sweep.csv").is_file()
+    assert (evidence / "sweep.json").is_file()
+    csv_text = (evidence / "sweep.csv").read_text(encoding="utf-8-sig")
+    assert "geometry_failed" in csv_text
+    assert "pass" in csv_text
+
+    # T12-4：原脚本与输入图在整轮 sweep 前后字节不变
+    assert result["source_integrity"]["unchanged"] is True
+    assert _sha(COIN_SCRIPT) == source_before
+    assert _sha(COIN_IMAGE) == image_before
+    assert result["source_integrity"]["before"][str(COIN_IMAGE.resolve())] == image_before
+
+
+def test_t12_1_sweep_without_golden_is_exploration(
+    runtime: controller.RuntimeController, tmp_path: Path
+) -> None:
+    """没有 Golden 时只给探索结果，措辞必须明确「不构成精度验收」。"""
+    result = runtime_tools.sweep_parameters(
+        _ctx(runtime),
+        str(COIN_SCRIPT),
+        {"DynOffset": {"values": [12, 5]}},
+        max_runs=2,
+        stop_on_pass=False,
+        evidence_dir=str(tmp_path / "explore"),
+        include_overlay=False,
+    )
+    assert result["ok"] is True
+    assert result["selection"]["basis"] == "exploration"
+    assert "不构成精度验收" in result["selection"]["note"]
+    assert all(entry["verdict"] == "not_evaluated" for entry in result["entries"])
+
+
+# ---------------------------------------------------------------------------
+# T12-2：数量不变但空间错误的四类扰动
+# ---------------------------------------------------------------------------
+
+_PIPELINE = (
+    "read_image (Image, '{image}')",
+    "mean_image (Image, MeanImage, 51, 51)",
+    "dyn_threshold (Image, MeanImage, RegionDyn, 5, 'dark')",
+    "closing_circle (RegionDyn, RegionClosed, 2.0)",
+    "fill_up (RegionClosed, RegionFilled)",
+    "opening_circle (RegionFilled, RegionOpened, 1.0)",
+    "connection (RegionOpened, ConnectedRegions)",
+    "select_shape (ConnectedRegions, SelectedRegions, ['area','circularity'], "
+    "'and', [900,0.70], [1800,1.0])",
+)
+
+# 每个扰动都让**数量仍是 16**，但空间结构错：误拆分 + 漏检 / 粘连 + 假阳性 /
+# 位移 / 漏检 + 假阳性。构造方式全部用真实 HALCON 算子，不是伪造的数值。
+#
+# 关键细节：结果最终写回**同名变量** ``SelectedRegions``（HDevEngine 允许覆盖，
+# 本机实测通过）。这样 ``compare_runs`` 用默认 ``object_name`` 就能取到几何，
+# 无需为每个扰动单独指定对象名——也避免「换个名字就绕开比较」的漏洞。
+_PERTURBATIONS: dict[str, tuple[str, ...]] = {
+    "split_plus_missed": (
+        "select_obj (SelectedRegions, Coin1, 1)",
+        "smallest_rectangle1 (Coin1, R1, C1, R2, C2)",
+        "MidCol := (C1 + C2) / 2",
+        "gen_rectangle1 (Cut, R1, MidCol, R2, MidCol)",
+        "difference (Coin1, Cut, Coin1Parts)",
+        "connection (Coin1Parts, Halves)",
+        "select_obj (SelectedRegions, Rest, [2,3,4,5,6,7,8,9,10,11,12,13,14,15])",
+        "concat_obj (Rest, Halves, SelectedRegions)",
+    ),
+    "merged_plus_false_positive": (
+        "select_obj (SelectedRegions, Coin1, 1)",
+        "select_obj (SelectedRegions, Coin2, 2)",
+        "union2 (Coin1, Coin2, Merged)",
+        "select_obj (SelectedRegions, Rest, [3,4,5,6,7,8,9,10,11,12,13,14,15,16])",
+        "gen_circle (Blob, 20.0, 20.0, 9.0)",
+        "concat_obj (Rest, Merged, Tmp)",
+        "concat_obj (Tmp, Blob, SelectedRegions)",
+    ),
+    "shifted": (
+        "select_obj (SelectedRegions, Coin1, 1)",
+        "move_region (Coin1, Moved, 8, 8)",
+        "select_obj (SelectedRegions, Rest, [2,3,4,5,6,7,8,9,10,11,12,13,14,15,16])",
+        "concat_obj (Rest, Moved, SelectedRegions)",
+    ),
+    "missed_plus_false_positive": (
+        "select_obj (SelectedRegions, Rest, [2,3,4,5,6,7,8,9,10,11,12,13,14,15,16])",
+        "gen_circle (Blob, 15.0, 285.0, 8.0)",
+        "concat_obj (Rest, Blob, SelectedRegions)",
+    ),
+}
+
+
+def _write_perturbed_script(workdir: Path, name: str) -> Path:
+    statements = [line.format(image=COIN_IMAGE.as_posix()) for line in _PIPELINE]
+    statements.extend(_PERTURBATIONS[name])
+    statements.extend(
+        [
+            "count_obj (SelectedRegions, CoinCount)",
+            "area_center (SelectedRegions, Area, Row, Column)",
+        ]
+    )
+    script = workdir / f"perturbed_{name}.hdev"
+    script.write_text(
+        render_program(statements=tuple(statements)), encoding="utf-8", newline="\n"
+    )
+    return script
+
+
+@pytest.mark.parametrize("name", sorted(_PERTURBATIONS))
+def test_t12_2_same_count_but_geometry_failed(
+    runtime: controller.RuntimeController,
+    golden: ec.Golden,
+    workdir: Path,
+    name: str,
+) -> None:
+    """T12-2：四类扰动都保持 16 个对象，compare_runs 必须拒绝「数量正确即通过」。"""
+    script = _write_perturbed_script(workdir, name)
+    result = runtime.run(
+        RunRequest(
+            script=script,
+            outputs=("CoinCount", "Area", "Row", "Column"),
+            sample=SampleSpec(limit=32, mode="items"),
+            capture_iconic=("SelectedRegions", "Image"),
+        )
+    )
+    assert result["status"] == contract.STATUS_OK, result.get("failure")
+    assert result["variables"]["CoinCount"]["items"] == [EXPECTED_COUNT]
+
+    good = runtime.run(
+        RunRequest(
+            script=COIN_SCRIPT,
+            constants={"DynOffset": 5},
+            outputs=("CoinCount", "Area", "Row", "Column"),
+            sample=SampleSpec(limit=32, mode="items"),
+            capture_iconic=("SelectedRegions", "Image"),
+        )
+    )
+    assert good["variables"]["CoinCount"]["items"] == [EXPECTED_COUNT]
+
+    # 两个 run 都在同一 Worker 会话里：几何可以实时抽取
+    comparisons = runtime_tools.compare_runs(
+        _ctx(runtime),
+        [good["run_id"], result["run_id"]],
+        golden=golden.as_dict(include_runs=True),
+    )
+    assert comparisons["ok"] is True, comparisons.get("error")
+    verdicts = {entry["run_id"]: entry for entry in comparisons["verdicts"]}
+    assert verdicts[good["run_id"]]["verdict"] == "pass"
+    broken = verdicts[result["run_id"]]
+    assert broken["verdict"] == "geometry_failed"
+    assert broken["count_matches"] is True
+    assert broken["count"] == EXPECTED_COUNT
+    counts = broken["geometry"]["counts"]
+    # 至少一类空间错误被识别出来（不同扰动对应不同类别）
+    assert (
+        counts["split"]
+        + counts["merged"]
+        + counts["shifted"]
+        + counts["false_positive"]
+        + counts["missed"]
+    ) >= 1, counts
+    # 数量陷阱被显式点名
+    assert comparisons["count_only_trap"], comparisons
+    assert comparisons["count_only_trap"][0]["run_id"] == result["run_id"]
+
+
+def test_t12_2_perturbation_kinds_are_distinguished(
+    runtime: controller.RuntimeController, golden: ec.Golden, workdir: Path
+) -> None:
+    """四类扰动应被归到不同差异类别，而不是笼统的一句「不一致」。"""
+    seen: dict[str, dict[str, int]] = {}
+    for name in _PERTURBATIONS:
+        script = _write_perturbed_script(workdir, name)
+        result = runtime.run(
+            RunRequest(
+                script=script,
+                outputs=("CoinCount", "Area"),
+                sample=SampleSpec(limit=32, mode="items"),
+                capture_iconic=("SelectedRegions",),
+            )
+        )
+        shapes = runtime.experiment(
+            "shapes", {"object_name": "SelectedRegions"}, run_id=result["run_id"]
+        )
+        assert shapes.get("ok"), shapes
+        metrics = ec.RunMetrics(
+            status=result["status"],
+            count=EXPECTED_COUNT,
+            shapes=tuple(ec.shapes_from_payload(shapes["shapes"])),
+        )
+        verdict = ec.evaluate_against_golden(metrics, golden)
+        assert verdict.verdict == ec.VERDICT_GEOMETRY_FAILED
+        seen[name] = verdict.diff.counts if verdict.diff else {}
+
+    assert seen["split_plus_missed"]["split"] >= 1
+    assert seen["split_plus_missed"]["missed"] >= 1
+    assert seen["merged_plus_false_positive"]["merged"] >= 1
+    assert seen["merged_plus_false_positive"]["false_positive"] >= 1
+    assert seen["shifted"]["shifted"] >= 1 or seen["shifted"]["missed"] >= 1
+    assert seen["missed_plus_false_positive"]["missed"] >= 1
+    assert seen["missed_plus_false_positive"]["false_positive"] >= 1
+
+
+# ---------------------------------------------------------------------------
+# T12-3：可复现 + 超时/失败/取消保留历史
+# ---------------------------------------------------------------------------
+
+
+def test_t12_3_repeated_run_is_reproducible(
+    runtime: controller.RuntimeController, golden: ec.Golden
+) -> None:
+    """相同输入 + 相同参数必须得到逐位相同的几何。"""
+    shapes: list[list[dict[str, Any]]] = []
+    for _ in range(2):
+        result = runtime.run(
+            RunRequest(
+                script=COIN_SCRIPT,
+                constants={"DynOffset": 5},
+                outputs=("CoinCount", "Area", "Row", "Column"),
+                sample=SampleSpec(limit=32, mode="items"),
+                capture_iconic=("SelectedRegions",),
+            )
+        )
+        payload = runtime.experiment(
+            "shapes", {"object_name": "SelectedRegions"}, run_id=result["run_id"]
+        )
+        assert payload.get("ok")
+        shapes.append(payload["shapes"])
+    assert shapes[0] == shapes[1]
+
+    first = ec.shapes_from_payload(shapes[0])
+    second = ec.shapes_from_payload(shapes[1])
+    diff = ec.diff_shapes(first, second)
+    assert diff.error_count == 0
+    assert diff.counts["matched"] == EXPECTED_COUNT
+    # 与 Golden 的判定也必须一致
+    metrics = ec.RunMetrics(status="ok", count=EXPECTED_COUNT, shapes=tuple(first))
+    assert ec.evaluate_against_golden(metrics, golden).verdict == ec.VERDICT_PASS
+
+
+def test_t12_3_timeout_keeps_history(
+    runtime: controller.RuntimeController, workdir: Path
+) -> None:
+    """超时是真实状态（124），且运行记录与 sweep 表都保留这一行。"""
+    looping = workdir / "looping.hdev"
+    looping.write_text(
+        render_program(
+            statements=(
+                "Count := 0",
+                "while (Count >= 0)",
+                "  Count := Count + 1",
+                "endwhile",
+            )
+        ),
+        encoding="utf-8",
+        newline="\n",
+    )
+    timeout_run = runtime.run(
+        RunRequest(script=looping, outputs=("Count",), timeout_seconds=2.0)
+    )
+    assert timeout_run["status"] == contract.STATUS_TIMEOUT
+    assert timeout_run["exit_status"] == 124
+    record = json.loads((Path(timeout_run["run_dir"]) / "run.json").read_text("utf-8"))
+    assert record["status"] == "timeout"
+
+    result = runtime_tools.sweep_parameters(
+        _ctx(runtime),
+        str(looping),
+        {"TimeoutProbe": {"values": [1]}},
+        max_runs=1,
+        timeout_seconds=2.0,
+        stop_on_pass=False,
+        include_overlay=False,
+        evidence_dir=str(workdir / "timeout-sweep"),
+    )
+    assert result["ok"] is True
+    entry = result["entries"][0]
+    assert entry["status"] == "timeout"
+    assert entry["verdict"] == "not_evaluated"
+    assert (Path(entry["run_dir"]) / "run.json").is_file()
+    # Worker 被杀后下一次运行仍然成功
+    after = runtime.run(
+        RunRequest(
+            script=COIN_SCRIPT,
+            constants={"DynOffset": 5},
+            outputs=("CoinCount",),
+            sample=SampleSpec(limit=4, mode="items"),
+        )
+    )
+    assert after["status"] == contract.STATUS_OK
+    assert after["variables"]["CoinCount"]["items"] == [EXPECTED_COUNT]
+
+
+def test_t12_3_failed_candidate_keeps_history(
+    runtime: controller.RuntimeController, workdir: Path
+) -> None:
+    """语法错误的候选也要进表（status=failed + 结构化 failure），不能凭空消失。"""
+    broken = workdir / "broken.hdev"
+    broken.write_text(
+        render_program(statements=("no_such_operator (A, B)",)),
+        encoding="utf-8",
+        newline="\n",
+    )
+    result = runtime_tools.sweep_parameters(
+        _ctx(runtime),
+        str(broken),
+        {"DynOffset": {"values": [5]}},
+        max_runs=1,
+        stop_on_pass=False,
+        include_overlay=False,
+        evidence_dir=str(workdir / "failed-sweep"),
+    )
+    assert result["ok"] is True
+    entry = result["entries"][0]
+    assert entry["status"] == "failed"
+    assert entry["failure"], entry
+    assert entry["verdict"] == "not_evaluated"
+    assert (Path(entry["run_dir"]) / "run.json").is_file()
+    csv_text = (Path(result["evidence"]["dir"]) / "sweep.csv").read_text("utf-8-sig")
+    assert "failed" in csv_text
+
+
+def test_t12_3_cancellation_keeps_completed_candidates(
+    runtime: controller.RuntimeController, workdir: Path
+) -> None:
+    """取消后已完成的候选保留、未跑的标 not_run，reason 明确写「调用方取消」。"""
+    event = threading.Event()
+    cancelled_after_first = _CancelAfterRuns(runtime, event, run_limit=1)
+    # 直接在 run_sweep 层驱动，才能把 cancel_event 传进去（工具层不暴露取消入口）
+    from halcon_mcp.runtime import sweep as sweep_mod
+
+    request = sweep_mod.SweepRequest(
+        script=COIN_SCRIPT,
+        grid={"DynOffset": {"values": [5, 7, 3]}},
+        max_runs=3,
+        stop_on_pass=False,
+        include_overlay=False,
+        evidence_dir=workdir / "cancel-sweep",
+    )
+    result = sweep_mod.run_sweep(cancelled_after_first, request, cancel_event=event)
+    assert result["ok"] is True
+    assert result["candidates_run"] >= 1
+    assert result["stopped_early"] is True
+    assert "取消" in (result["stop_reason"] or "")
+    assert result["candidates_not_run"]
+    assert {item["status"] for item in result["candidates_not_run"]} == {"not_run"}
+    for entry in result["entries"]:
+        assert (Path(entry["run_dir"]) / "run.json").is_file()
+
+    # 用一个不做取消的控制器对比：同样的网格不会提前结束
+    normal = sweep_mod.run_sweep(
+        runtime,
+        sweep_mod.SweepRequest(
+            script=COIN_SCRIPT,
+            grid={"DynOffset": {"values": [5]}},
+            max_runs=1,
+            include_overlay=False,
+            evidence_dir=workdir / "cancel-control",
+        ),
+    )
+    assert normal["candidates_run"] == 1
+
+
+class _CancelAfterRuns:
+    """包一层控制器：跑满 N 次后置位 cancel_event（模拟调用方取消）。"""
+
+    def __init__(self, inner: Any, event: threading.Event, *, run_limit: int) -> None:
+        self.inner = inner
+        self.event = event
+        self.run_limit = run_limit
+        self.calls = 0
+
+    def run(self, request: Any, *, cancel_event: Any = None) -> dict[str, Any]:
+        self.calls += 1
+        if self.calls > self.run_limit:
+            self.event.set()
+            raise AssertionError("取消后不应继续执行候选")
+        result = self.inner.run(request, cancel_event=cancel_event)
+        if self.calls >= self.run_limit:
+            self.event.set()
+        return result
+
+    def experiment(self, action: str, payload: Any, **kwargs: Any) -> dict[str, Any]:
+        return self.inner.experiment(action, payload, **kwargs)
+
+
+# ---------------------------------------------------------------------------
+# T12-4：原图不变 + 叠加证据
+# ---------------------------------------------------------------------------
+
+
+def test_t12_4_overlay_is_written_but_sources_unchanged(
+    runtime: controller.RuntimeController, golden: ec.Golden, workdir: Path
+) -> None:
+    """T12-4：叠加图落在证据目录，原图/脚本哈希不变，原始对象未被改。"""
+    image_before = _sha(COIN_IMAGE)
+    script_before = _sha(COIN_SCRIPT)
+    result = runtime_tools.sweep_parameters(
+        _ctx(runtime),
+        str(COIN_SCRIPT),
+        {"DynOffset": {"values": [12, 5]}},
+        golden=golden.as_dict(include_runs=True),
+        input_paths=[str(COIN_IMAGE)],
+        max_runs=2,
+        stop_on_pass=False,
+        evidence_dir=str(workdir / "overlay"),
+    )
+    assert result["ok"] is True
+    overlays = [entry.get("overlay") for entry in result["entries"]]
+    assert all(entry and entry.get("path") for entry in overlays)
+    for overlay in overlays:
+        path = Path(overlay["path"])
+        assert path.is_file()
+        assert path.stat().st_size > 0
+        assert overlay["channels"] == 3
+        # 叠加图必须与源图不同（确实画了东西），且不是原图的副本
+        assert _sha(path) != image_before
+
+    assert result["source_integrity"]["unchanged"] is True
+    assert _sha(COIN_IMAGE) == image_before
+    assert _sha(COIN_SCRIPT) == script_before
+    # 每次运行都记录了输入图 SHA-256（T12-4 的逐次证据）
+    for entry in result["entries"]:
+        assert entry["image_sha256"] == image_before
+
+
+def test_t12_4_shapes_geometry_is_lossless_vs_halcon(
+    runtime: controller.RuntimeController,
+) -> None:
+    """RLE 几何与 HALCON 的 area_center **逐位相同**（否则空间判定不可信）。"""
+    result = runtime.run(
+        RunRequest(
+            script=COIN_SCRIPT,
+            constants={"DynOffset": 5},
+            outputs=("CoinCount", "Area", "Row", "Column"),
+            sample=SampleSpec(limit=32, mode="items"),
+            capture_iconic=("SelectedRegions",),
+        )
+    )
+    payload = runtime.experiment(
+        "shapes", {"object_name": "SelectedRegions"}, run_id=result["run_id"]
+    )
+    assert payload.get("ok")
+    shapes = ec.shapes_from_payload(payload["shapes"])
+    halcon_areas = result["variables"]["Area"]["items"]
+    halcon_rows = result["variables"]["Row"]["items"]
+    halcon_columns = result["variables"]["Column"]["items"]
+    assert len(shapes) == len(halcon_areas) == EXPECTED_COUNT
+    for shape, area, row, column in zip(
+        shapes, halcon_areas, halcon_rows, halcon_columns, strict=True
+    ):
+        assert shape.area == int(area)
+        # 落盘的 row/column 保留 6 位小数（证据可读性），因此比对容差取 1e-6；
+        # 面积是整数，必须逐位相同。
+        assert abs(shape.row - float(row)) <= 1e-6
+        assert abs(shape.column - float(column)) <= 1e-6
+    # 用 RLE 重建的 Region 与 HALCON 输出的面积必须完全一致
+    assert sum(shape.area for shape in shapes) == sum(int(value) for value in halcon_areas)

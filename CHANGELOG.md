@@ -2,6 +2,49 @@
 
 本项目更新记录使用中文。版本遵循语义化版本号；以下测试状态均以仓库内验收报告为依据。
 
+## [Unreleased] — M12：真实指标驱动的自动参数迭代（2026-10-24）
+
+按 `docs/agent-runtime-development-plan-v0.2.md` §M12 实现，开发与自测报告见
+`docs/runtime-acceptance/M12-development.md`。
+
+### 新增
+- **Runtime MCP 三个工具**（总数为 11；知识 MCP 仍严格 7 工具）：
+  - `sweep_parameters`：受限网格搜索，逐候选真实执行并采集版本/输入图 SHA-256/
+    参数/数量/面积/中心/状态，`max_runs`/`max_seconds` 双预算，未跑候选标 `not_run`；
+  - `compare_runs`：多个 run 的分割轮廓两两比较 + 与独立 Golden 的空间判定；
+  - `build_golden`：用独立管线（median 背景 + 动态阈值）生成**候选**真值，
+    默认 `mark_verified=false`。
+- `RuntimeController.experiment()` 与 `worker` 的 `kind="experiment"` 作业
+  （`shapes` / `overlay` / `golden`），复用 M10 的对象引用生命周期语义。
+- CLI：`halcon-mcp runtime sweep|compare|golden`。
+
+### 判定口径（核心变化）
+- **数量不等于正确性**：每个预测与 Golden 做 IoU + 中心距离的一一匹配，差异分五类
+  归因（merged / split / shifted / false_positive / missed）。一个误拆分加一个漏检
+  即使仍是 16 个对象，也会被判 `geometry_failed` 并列进 `count_only_trap`。
+- **无 Golden 或 Golden 未审核**：只返回探索结果，`selection.basis=exploration`，
+  不声称某个参数最优，也不产生精度验收 PASS。
+
+### 证据
+- 每次候选：`run.json`（脚本/输入 SHA-256、参数、状态、耗时、failure）+
+  `shapes.json`（RLE 游程几何）。
+- 每轮：`sweep.json` / `sweep.csv`（23 固定列，utf-8-sig）/ `images/candidate_NN.png`，
+  以及 `source_integrity`（运行前后哈希对照，T12-4）。
+
+### 修复
+- `worker._run_program_call`：`HDevProgram` 构造期失败时 `call` 未绑定，失败路径
+  仍去读控制变量，导致 Worker 自己的 `UnboundLocalError` 冒充 HALCON 失败、
+  候选失败历史丢原因（T12-3 防的正是这种形态）。
+
+### 验证
+- `pytest tests`：616 passed / 6 skipped（无绑定）、668 passed（带 HALCON 绑定）；
+- `ruff`、`mypy`（40 源文件）、`bash scripts/check.sh` 全通过；
+- `scripts/e2e_m12_experiment.py`（真实 HALCON）：**PASS 32 / FAIL 0 / SKIP 0 /
+  UNVERIFIED 1**（UNVERIFIED 项即「Golden 是否已人工审核」）；
+- 真实 HALCON 24.11.1.0：DynOffset=12（5 枚）→ 预算内命中 DynOffset=7（16 枚、
+  与独立 Golden 16/16 对应），四类「数量仍 16」扰动全部被拒。
+- Golden 的独立审核状态同为 **UNVERIFIED**，见报告 §7.1。
+
 ## [Unreleased] — M11 P1 小修：失败请求不再污染视图图层（2026-10-24）
 
 `docs/runtime-acceptance/M11-acceptance-r2.md` §5.1（P1）指出：`display`/`both`

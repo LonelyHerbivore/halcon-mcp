@@ -1,16 +1,17 @@
-# Runtime MCP 接口契约（M11 实现版）
+# Runtime MCP 接口契约（M12 实现版）
 
 > 独立的**可选执行服务**。与只读知识 MCP（七工具）进程/权限分离：知识 MCP 永远
 > 不导入 `halcon`、永远不执行 `.hdev`；Runtime MCP 只在用户显式启动
 > `halcon-mcp runtime serve` 时存在。完整行为依据见
-> `docs/agent-runtime-development-plan-v0.2.md` §M9 / §M10 / §M10.1 / §M11
+> `docs/agent-runtime-development-plan-v0.2.md` §M9 / §M10 / §M10.1 / §M11 / §M12
 > 与本文件。
 >
 > 版本：M9 定义执行（三工具）；M10 增加统一对象检查与 Region×Image 灰度统计
 > （`inspect_runtime`、`release_runtime_objects`）；M11 增加 Agent Viewport
-> （`open_view`、`update_view`、`capture_view`）。当前 Runtime 共**八工具**。
-> **M11 只新增工具，原五工具的 schema 与行为一字未改**（兼容性证据见
-> `docs/runtime-acceptance/M11-development.md` §3）；知识 MCP 仍严格**七工具**。
+> （`open_view`、`update_view`、`capture_view`）；M12 增加实验引擎
+> （`sweep_parameters`、`compare_runs`、`build_golden`）。当前 Runtime 共**十一工具**。
+> **M12 只新增工具，原八工具的 schema 与行为一字未改**（兼容性证据见
+> `docs/runtime-acceptance/M12-development.md` §3）；知识 MCP 仍严格**七工具**。
 
 ## 1. 启动方式与前置条件
 
@@ -34,7 +35,7 @@
 | 执行未启用 | 全部工具统一返回 `ok=false` + `error.code="runtime_disabled"`，服务本身仍可启动 |
 | 退出清理 | `serve()` 用 `try/finally` 关闭 `RuntimeController`（M9 验收 D2） |
 
-## 2. 八个工具
+## 2. 十一个工具
 
 ### 2.1 `validate_hdevelop`
 
@@ -433,6 +434,81 @@ native_roi 另带 `mapping{}`（real 等非 PNG 原生类型时）。
 三种状态互斥：`ok=true` / `status="expired"`（失效）/ `status="not_found"`（未知 id）
 / `status="failed"`（其它拒绝）。
 
+### 2.9 实验引擎：`sweep_parameters` / `compare_runs` / `build_golden`（M12）
+
+三个工具共用一条原则：**数量不等于正确性**。判定只看预测 Region 与独立 Golden
+之间的**空间一一对应**（IoU + 中心距离），把差异分别归因为
+`matched` / `merged` / `split` / `shifted` / `false_positive` / `missed`。
+
+#### `sweep_parameters`
+
+| 输入 | 类型 | 默认 | 说明 |
+|---|---|---|---|
+| `script` | str | — | 待执行的 `.hdev`/`.hdvp`（受 `--allow-root` 约束） |
+| `grid` | object | — | `{参数: {values:[...]}}` 或 `{参数: {start,stop,step,integer}}`；笛卡尔积 ≤256 |
+| `base_constants` | object | `{}` | 每个候选都套用的公共常量（隔离副本改写，原脚本不变） |
+| `outputs` | list[str] | `CoinCount/Area/Row/Column` | 要采集的控制变量 |
+| `object_name` / `image_name` | str | `SelectedRegions` / `Image` | 参与几何比较的对象；**无论是否传都会并入 `capture_iconic`** |
+| `golden` / `golden_path` | object / str | — | 独立 Golden（内联或文件）；都没有则为探索模式 |
+| `max_runs` / `max_seconds` | int / float | 12 / 120 | 双预算；超出的候选标 `not_run` |
+| `timeout_seconds` | float | 30 | 单次运行超时（超时后 Worker 进程树被杀并自动重启） |
+| `stop_on_pass` | bool | true | 命中 `pass` 后提前结束 |
+| `iou_threshold` / `center_tolerance` | float | 0.5 / 3.0 | 匹配门槛 |
+| `evidence_dir` | str | `tmp/m12-sweep` | 证据根目录（实际写入 `<dir>/<sweep_id>/`） |
+| `include_overlay` | bool | true | 是否生成叠加证据图 |
+| `input_paths` | list[str] | `[]` | **显式输入图**：参与运行前后 SHA-256 核对（T12-4） |
+
+回执要点：
+
+- `entries[]`：每个候选一行（`candidate_index` / `parameters` / `run_id` /
+  `status` / `exit_status` / `count` / `area_*` / `centers` / `image_sha256` /
+  `verdict` / `verdict_reason` / `geometry` / `overlay` / `run_dir`）；
+- `selection`：`basis` 为 `golden`（Golden 已 `verified`）或 `exploration`；
+  `best` 的排序键是「成功 → matched 多 → error 少 → min IoU 高 → mean IoU 高 →
+  候选序号」，同分可复现；
+- `summary.count_same_but_geometry_failed`：数量与 Golden 相同但判失败的候选序号，
+  用来直接暴露「数量陷阱」；
+- `source_integrity`：`{before, after, unchanged, note}`，脚本与显式输入图的
+  SHA-256 对照；
+- `evidence`：`sweep.json` / `sweep.csv`（23 固定列，utf-8-sig）/ `images/` 路径与
+  文件指纹。
+
+#### `compare_runs`
+
+比较两个及以上 run 的分割轮廓。几何优先读 `<run_dir>/shapes.json`
+（`sweep_parameters` 会落盘），否则在**当前** Worker 会话里实时抽取；引用跨进程
+失效时返回 `geometry_unavailable` 并说明「请在同一会话重跑或改用
+`sweep_parameters`」，不假装比较过。
+
+- `verdicts[]`：每个 run 的 `verdict` / `count_matches` / `geometry`；
+- `count_only_trap[]`：**数量与 Golden 相同但空间判定失败**的 run（含 `label`、
+  `run_id`、`count`、`message`）；
+- `comparisons[]`：两两 `diff_shapes`（`available=false` 表示缺几何，不是「一致」）。
+
+#### `build_golden`
+
+用**独立于被测脚本**的管线生成候选 Golden：
+`median_image(circle) → dyn_threshold('dark') → fill_up → connection →
+select_shape(area)`。参数 `background_mask` / `offset` / `min_area` / `max_area`
+可控；`output_path` 给出时落盘 JSON（含 `source_image_sha256`），供
+`golden_path` 复用。
+
+**`mark_verified` 默认 false**：未标 `verified` 的 Golden 只让判定降级为
+`not_evaluated / exploration`，不产生「精度验收 PASS」。只有人工或独立验收方审核后
+才应置 true。
+
+#### `kind="experiment"` 作业与证据落盘
+
+三个工具都通过 `RuntimeController.experiment(action, payload, run_id=...)` 派发
+`kind="experiment"` 作业（action = `shapes` / `overlay` / `golden`）。
+生命周期与 M10 一致：对象引用只在创建它的 Worker 进程内有效，
+Worker 重启/释放/逐出后返回 `object_expired`。作业目录：
+
+- 有 `run_id`：`<run_dir>/experiments/<job_id>/`
+- 无 `run_id`（Golden）：`<work_dir>/scratch/<job_id>/`
+
+作业类型不执行 HDevEngine，只读已捕获对象或独立读图。
+
 ## 3. 状态与退出码（四种「非成功」必须可区分）
 
 | status | exit_status | 含义 |
@@ -502,13 +578,17 @@ native_roi 另带 `mapping{}`（real 等非 PNG 原生类型时）。
 
 - 知识 MCP 仍是七工具、只读、不执行 `.hdev`；新增 `runtime` 子命令不改动
   `serve` 的任何行为与 schema。
-- Runtime MCP 是**另一个 server**（`halcon-runtime`，M10 起五工具、M11 起八工具），
-  需要单独启动与单独配置；不启用时知识 MCP 的能力与 M8 完全一致。
+- Runtime MCP 是**另一个 server**（`halcon-runtime`，M10 起五工具、M11 起八工具、
+  M12 起十一工具），需要单独启动与单独配置；不启用时知识 MCP 的能力与 M8 完全一致。
 - **M11 的兼容性边界**：新增 `open_view` / `update_view` / `capture_view` 三个工具，
   原五工具（`validate_hdevelop` / `run_hdevelop` / `get_run_variables` /
   `inspect_runtime` / `release_runtime_objects`）的名称、参数与返回结构**完全未改**；
   只是 `RuntimeController` 协议多了一个 `view()`、`worker.py` 多了一个
   `kind="view"` 作业类型。知识 MCP 工具数**仍为 7**，schema 未变。
+- **M12 的兼容性边界**：新增 `sweep_parameters` / `compare_runs` / `build_golden`
+  三个工具，原八工具名称、参数与返回结构**完全未改**；`RuntimeController` 协议多了
+  一个 `experiment()`、`worker.py` 多了一个 `kind="experiment"` 作业类型。
+  M12 只做**受限网格搜索**（不随机采样、不自适应），所有候选可枚举、可复现。
 - 两个 server 的 stdout 都只承载 JSON-RPC；Worker/HALCON 日志写 stderr 与
   `<runs_dir>/../work/worker-*.stderr.log`。`capture_view` 返回的
   `ImageContent` 是 MCP 协议内的图像块，**不是** stdout 里的额外文本。
@@ -564,5 +644,20 @@ halcon-mcp runtime view capture --image "halcon test/test img.png" \
 > 相对路径按**调用方 CWD** 绝对化后再送进 Worker（Worker 的 CWD 是 `work/`，
 > 若按 Worker CWD 解析，同一路径会变成「文件不存在」）。
 
-`runtime run` / `runtime inspect` 成功返回 0、失败返回 1、参数错误返回 2；
+```sh
+# M12：受限网格搜索（Golden 可用文件路径或内联对象；缺省即探索模式）
+halcon-mcp runtime golden "halcon test/test img.png" \
+    --output tmp/golden.json --json
+halcon-mcp runtime sweep "halcon test/detect_coins.hdev" \
+    --grid 'DynOffset={"values":[12,11,10,9,8,7,6,5]}' \
+    --golden tmp/golden.json --input "halcon test/test img.png" \
+    --max-runs 8 --evidence-dir tmp/m12-sweep --json
+halcon-mcp runtime compare <run_a> <run_b> --golden tmp/golden.json --json
+```
+
+> Golden 默认 `verified=false`；`sweep`/`compare` 会把它当探索依据，`basis` 显示为
+> `exploration`。只有 `--mark-verified`（已独立审核）后才会出现精度判定 `pass`。
+
+`runtime run` / `runtime inspect` / `runtime sweep` / `runtime compare` /
+`runtime golden` 成功返回 0、失败返回 1、参数错误返回 2；
 `--json` 结果与 MCP 工具完全一致（同一 `RuntimeController`）。诊断走 stderr。

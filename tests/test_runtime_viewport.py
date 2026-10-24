@@ -521,19 +521,26 @@ def _server(view_ctx: runtime_tools.RuntimeToolContext) -> Any:
 
 
 def test_runtime_server_exposes_eight_tools(view_ctx: runtime_tools.RuntimeToolContext) -> None:
-    """M11：原五工具保留，新增三个 viewport 工具，共 8 个；知识 MCP 仍 7 个。"""
+    """M11 的 8 个工具全部保留；M12 再追加三个实验工具（共 11 个）。
+
+    M12 只**新增**工具，原八工具的 schema 与行为未改（见 M12 开发报告 §3）；
+    知识 MCP 仍严格 7 个工具。
+    """
     listed = asyncio.run(_server(view_ctx).list_tools())
     names = sorted(tool.name for tool in listed)
-    assert names == [
+    assert names == sorted([
+        "build_golden",
         "capture_view",
+        "compare_runs",
         "get_run_variables",
         "inspect_runtime",
         "open_view",
         "release_runtime_objects",
         "run_hdevelop",
+        "sweep_parameters",
         "update_view",
         "validate_hdevelop",
-    ]
+    ])
 
 
 def test_view_tool_schemas_expose_expected_fields(

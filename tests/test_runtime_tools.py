@@ -33,13 +33,18 @@ pytest.importorskip("mcp")
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
+# M12：Runtime 从 8 工具增至 11（新增 sweep_parameters / compare_runs / build_golden）。
+# 原八工具的名称、参数与返回结构一字未改（见 M12 开发报告 §3 的兼容性证据）。
 RUNTIME_TOOLS = [
+    "build_golden",
     "capture_view",
+    "compare_runs",
     "get_run_variables",
     "inspect_runtime",
     "open_view",
     "release_runtime_objects",
     "run_hdevelop",
+    "sweep_parameters",
     "update_view",
     "validate_hdevelop",
 ]
@@ -394,7 +399,7 @@ def _runtime_server(ctx: runtime_tools.RuntimeToolContext) -> Any:
 
 
 def test_runtime_server_lists_exactly_expected_tools(ctx: runtime_tools.RuntimeToolContext) -> None:
-    """M10 起是五工具（新增 inspect_runtime / release_runtime_objects）。"""
+    """M12 起是十一工具（M10 五 + M11 三 + M12 三）。"""
     server = _runtime_server(ctx)
     listed = asyncio.run(server.list_tools())
     assert sorted(tool.name for tool in listed) == RUNTIME_TOOLS

@@ -34,9 +34,14 @@ INSTRUCTIONS = (
     "错误位置与耗时。它是**可选**的执行服务，与只读知识 MCP 分开启动。\n"
     "使用顺序：validate_hdevelop 先确认脚本能被 HALCON 加载 → run_hdevelop 真实执行 → "
     "get_run_variables 按需取变量（不重新执行）→ inspect_runtime 看对象属性 → "
-    "open_view/update_view/capture_view 在原始坐标上聚焦、放大、取原尺寸 ROI。\n"
+    "open_view/update_view/capture_view 在原始坐标上聚焦、放大、取原尺寸 ROI → "
+    "sweep_parameters/compare_runs 做真实指标驱动的参数迭代与轮廓比较。\n"
     "运行成功不等于算法正确：结果里只报告 HALCON 真实返回的数值、对象个数和错误原因，"
     "不做图像推理，也不声称检测结果正确。\n"
+    "**数量不等于正确性**：sweep_parameters/compare_runs 用独立 Golden 做空间一一对应"
+    "（IoU + 中心距离），把合并/拆分/位移/假阳性/漏检分别归因；"
+    "一个误拆分加一个漏检同样可能得到 16 个对象。没有 Golden 时只返回探索结果，"
+    "不声称某个参数最优。\n"
     "脚本必须位于授权工作目录内；执行有超时上限，超时/取消会强制结束 Worker 进程树。"
 )
 
@@ -366,6 +371,140 @@ def create_server(
             timeout_seconds=timeout_seconds,
         )
         return _capture_content(payload)
+
+    # -- M12 Experiment Engine ---------------------------------------------
+
+    @server.tool(
+        description=(
+            "M12 受限网格搜索：对候选参数组合逐个真实执行 HDevelop 脚本，"
+            "记录每次运行的版本/输入图 SHA-256/参数/数量/面积/中心/状态，"
+            "并与独立 Golden 做**空间一一对应**判定（IoU + 中心距离），"
+            "把合并/拆分/位移/假阳性/漏检分别归因。"
+            "grid 形如 {DynOffset: {start:3, stop:7, step:1, integer:true}} "
+            "或 {参数: {values:[...]}}；base_constants 是每个候选都套用的公共常量。"
+            "**数量相同不判通过**：一个误拆分加一个漏检同样得到 16。"
+            "没有 golden/golden_path 时只返回探索结果，不声称最优。"
+            "每次运行都落盘 run.json，网格表写 sweep.csv/sweep.json 与叠加图。"
+            "预算由 max_runs / max_seconds 限制，超出的候选明确标 not_run。"
+        )
+    )
+    def sweep_parameters(
+        script: str,
+        grid: dict[str, Any],
+        base_constants: dict[str, int | float | str | bool] | None = None,
+        outputs: list[str] | None = None,
+        object_name: str = "SelectedRegions",
+        image_name: str = "Image",
+        golden: dict[str, Any] | None = None,
+        golden_path: str | None = None,
+        max_runs: int | None = None,
+        max_seconds: float | None = None,
+        timeout_seconds: float | None = None,
+        stop_on_pass: bool = True,
+        iou_threshold: float = 0.5,
+        center_tolerance: float = 3.0,
+        name: str | None = None,
+        evidence_dir: str | None = None,
+        include_overlay: bool = True,
+        input_paths: list[str] | None = None,
+    ) -> str:
+        return runtime_tools.dumps_tool(
+            runtime_tools.sweep_parameters(
+                context,
+                script,
+                grid,
+                base_constants=base_constants,
+                outputs=outputs,
+                object_name=object_name,
+                image_name=image_name,
+                golden=golden,
+                golden_path=golden_path,
+                max_runs=max_runs,
+                max_seconds=max_seconds,
+                timeout_seconds=timeout_seconds,
+                stop_on_pass=stop_on_pass,
+                iou_threshold=iou_threshold,
+                center_tolerance=center_tolerance,
+                name=name,
+                evidence_dir=evidence_dir,
+                include_overlay=include_overlay,
+                input_paths=input_paths,
+            )
+        )
+
+    @server.tool(
+        description=(
+            "M12 比较多个 run 的分割结果：数量、面积、中心差异 + 与独立 Golden 的"
+            "空间一一对应（IoU/中心距离）+ **差异归因**（合并/拆分/位移/假阳性/漏检）。"
+            "刻意拒绝『数量正确即通过』：数量与 Golden 相同但存在任意差异项时，"
+            "verdict=geometry_failed 并列进 count_only_trap。"
+            "几何优先读 run 目录里的 shapes.json（sweep_parameters 会落盘），"
+            "否则在当前 Worker 会话里实时抽取；引用跨进程失效时明确说明，不假装比较过。"
+        )
+    )
+    def compare_runs(
+        run_ids: list[str],
+        golden: dict[str, Any] | None = None,
+        golden_path: str | None = None,
+        object_name: str = "SelectedRegions",
+        image_name: str = "Image",
+        iou_threshold: float = 0.5,
+        center_tolerance: float = 3.0,
+        evidence_dir: str | None = None,
+        timeout_seconds: float | None = None,
+    ) -> str:
+        return runtime_tools.dumps_tool(
+            runtime_tools.compare_runs(
+                context,
+                run_ids,
+                golden=golden,
+                golden_path=golden_path,
+                object_name=object_name,
+                image_name=image_name,
+                iou_threshold=iou_threshold,
+                center_tolerance=center_tolerance,
+                evidence_dir=evidence_dir,
+                timeout_seconds=timeout_seconds,
+            )
+        )
+
+    @server.tool(
+        description=(
+            "M12 用**独立于被测脚本**的管线（median 背景 + 动态阈值 + area 筛选）"
+            "从图像生成候选 Golden（16 枚硬币的中心/轮廓/游程）。"
+            "默认 mark_verified=false：这只是候选真值，只能作为探索依据；"
+            "独立审核后置 true 才能用于精度验收。"
+            "output_path 给出时落盘 JSON（含 source_image_sha256），供 "
+            "sweep_parameters/compare_runs 的 golden_path 复用。"
+        )
+    )
+    def build_golden(
+        image_path: str,
+        output_path: str | None = None,
+        background_mask: int = 41,
+        offset: float = 4.0,
+        min_area: int = 1300,
+        max_area: int = 2100,
+        mark_verified: bool = False,
+        verified_by: str | None = None,
+        name: str | None = None,
+        evidence_dir: str | None = None,
+    ) -> str:
+        return runtime_tools.dumps_tool(
+            runtime_tools.build_golden(
+                context,
+                image_path,
+                name=name,
+                output_path=output_path,
+                background_mask=background_mask,
+                offset=offset,
+                min_area=min_area,
+                max_area=max_area,
+                mark_verified=mark_verified,
+                verified_by=verified_by,
+                evidence_dir=evidence_dir,
+            )
+        )
 
     return server
 

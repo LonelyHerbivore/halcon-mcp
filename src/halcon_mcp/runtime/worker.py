@@ -356,6 +356,10 @@ def _run_program_call(
     iconic_names = list(job.get("iconic") or [])
 
     started = time.perf_counter()
+    # ``call`` 可能根本建不起来（``HDevProgram`` 构造期就报语法错）：这种失败
+    # 路径下读控制变量必然失败，不能直接拿未绑定的名字去取（会把自己的
+    # UnboundLocalError 冒充成 HALCON 失败，M12 候选失败历史因此丢过原因）。
+    call: Any = None
     try:
         program = _load_program(ha, script)
         call = ha.HDevProgramCall(program)
@@ -372,7 +376,7 @@ def _run_program_call(
             ),
         )
         # 失败后只读控制变量：绝不对这个 call 读 iconic（M8 D3）。
-        if outputs:
+        if outputs and call is not None:
             variables, errors = _read_control_vars(
                 call.get_control_var_by_name, outputs, sample, after_failure=True
             )
@@ -689,6 +693,31 @@ def _view_job(job: dict[str, Any], result_path: Path | None) -> dict[str, Any]:
     return payload
 
 
+def _experiment_job(job: dict[str, Any], result_path: Path | None) -> dict[str, Any]:
+    """M12：在已捕获对象上抽取 Region 几何 / 生成证据叠加图（不执行脚本）。"""
+    from halcon_mcp.runtime.experiment import handle_experiment_job
+    from halcon_mcp.runtime.experiment_contract import ExperimentError
+
+    ha = _halcon()
+    store = object_store()
+    base = result_path.parent if result_path is not None else Path.cwd()
+    try:
+        payload = handle_experiment_job(ha, store, job, output_dir=base / "images")
+    except ExperimentError as exc:
+        # 实验层的拒绝自带类别（object_expired / object_not_found / too_many_objects …），
+        # 必须原样上抛；交给 classify_runtime_error 只会退化成 unknown。
+        return {
+            "status": STATUS_FAILED,
+            "ok": False,
+            "error": {"kind": exc.kind, "message": str(exc)},
+            "run_id": job.get("run_id"),
+            "worker_epoch": WORKER_EPOCH,
+        }
+    payload.setdefault("worker_epoch", WORKER_EPOCH)
+    payload.setdefault("status", STATUS_OK if payload.get("ok") else STATUS_FAILED)
+    return payload
+
+
 def _inspect_job(job: dict[str, Any]) -> dict[str, Any]:
     """M10：处理 ``inspect`` / ``release`` 作业（不执行脚本）。"""
     from halcon_mcp.runtime.inspector import (
@@ -737,7 +766,11 @@ def execute_job(
     }
     try:
         kind = str(job.get("kind") or "run")
-        if kind == "view":
+        if kind == "experiment":
+            # M12：几何抽取与叠加图只在已捕获的对象上工作，不执行 HDevEngine。
+            payload["halcon_version"] = _halcon_version()
+            result = _experiment_job(job, result_path)
+        elif kind == "view":
             # M11：Viewport 作业同样不读脚本、不执行 HDevEngine，只在本进程里做
             # 裁剪/缩放/叠加与 PNG 输出。
             payload["halcon_version"] = _halcon_version()

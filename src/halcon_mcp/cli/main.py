@@ -381,6 +381,102 @@ def build_parser() -> argparse.ArgumentParser:
     runtime_view.add_argument("--runtime-python", type=Path, default=None)
     runtime_view.add_argument("--runs-dir", type=Path, default=None)
     runtime_view.add_argument("--json", action="store_true", help="以 JSON 输出到 stdout")
+
+    # -- M12 实验引擎（受限网格搜索 / 运行比较 / Golden 构建） ----------------
+    runtime_sweep = runtime_sub.add_parser(
+        "sweep", help="M12 受限网格搜索参数：真实运行 + 独立 Golden 空间判定"
+    )
+    runtime_sweep.add_argument("path", type=Path, help="待执行的 .hdev（绝对路径最稳）")
+    runtime_sweep.add_argument(
+        "--grid",
+        action="append",
+        default=None,
+        metavar="NAME={...}",
+        help=(
+            "参数网格（JSON，可重复）：{\"values\":[3,5,7]} 或 "
+            "{\"start\":3,\"stop\":7,\"step\":1,\"integer\":true}"
+        ),
+    )
+    runtime_sweep.add_argument(
+        "--constant",
+        action="append",
+        default=None,
+        metavar="NAME=VALUE",
+        help="公共常量（每个候选都套用；可重复）",
+    )
+    runtime_sweep.add_argument(
+        "--golden", type=Path, default=None, help="独立 Golden JSON（缺省即探索模式）"
+    )
+    runtime_sweep.add_argument(
+        "--object", default="SelectedRegions", help="要比较的 Region 对象名"
+    )
+    runtime_sweep.add_argument("--image-object", default="Image", help="原图对象名")
+    runtime_sweep.add_argument(
+        "--output", action="append", default=None, metavar="NAME",
+        help="要采集的控制变量名（默认 CoinCount/Area/Row/Column）",
+    )
+    runtime_sweep.add_argument("--max-runs", type=int, default=None, help="试验次数预算")
+    runtime_sweep.add_argument("--max-seconds", type=float, default=None, help="时间预算")
+    runtime_sweep.add_argument("--timeout", type=float, default=None, help="单次运行超时秒数")
+    runtime_sweep.add_argument(
+        "--no-stop-on-pass", action="store_true", help="找到通过项后仍继续跑完预算"
+    )
+    runtime_sweep.add_argument("--iou", type=float, default=0.5, help="IoU 匹配阈值")
+    runtime_sweep.add_argument(
+        "--center-tolerance", type=float, default=3.0, help="中心距离容差（像素）"
+    )
+    runtime_sweep.add_argument("--name", default=None, help="证据目录名后缀")
+    runtime_sweep.add_argument(
+        "--evidence-dir", type=Path, default=None, help="证据输出目录（默认 tmp/m12-sweep）"
+    )
+    runtime_sweep.add_argument(
+        "--no-overlay", action="store_true", help="不生成叠加证据图"
+    )
+    runtime_sweep.add_argument(
+        "--input",
+        action="append",
+        default=None,
+        type=Path,
+        metavar="PATH",
+        help="显式输入图（参与运行前后 SHA-256 核对；可重复）",
+    )
+    runtime_sweep.add_argument("--runtime-python", type=Path, default=None)
+    runtime_sweep.add_argument("--runs-dir", type=Path, default=None)
+    runtime_sweep.add_argument("--json", action="store_true", help="以 JSON 输出到 stdout")
+
+    runtime_compare = runtime_sub.add_parser(
+        "compare", help="M12 比较多个 run 的分割轮廓（拒绝数量正确即通过）"
+    )
+    runtime_compare.add_argument("run_ids", nargs="+", help="两个及以上 run_id")
+    runtime_compare.add_argument("--golden", type=Path, default=None)
+    runtime_compare.add_argument("--object", default="SelectedRegions")
+    runtime_compare.add_argument("--image-object", default="Image")
+    runtime_compare.add_argument("--iou", type=float, default=0.5)
+    runtime_compare.add_argument("--center-tolerance", type=float, default=3.0)
+    runtime_compare.add_argument("--evidence-dir", type=Path, default=None)
+    runtime_compare.add_argument("--timeout", type=float, default=None)
+    runtime_compare.add_argument("--runtime-python", type=Path, default=None)
+    runtime_compare.add_argument("--runs-dir", type=Path, default=None)
+    runtime_compare.add_argument("--json", action="store_true", help="以 JSON 输出到 stdout")
+
+    runtime_golden = runtime_sub.add_parser(
+        "golden", help="M12 用独立管线生成候选 Golden（默认不标 verified）"
+    )
+    runtime_golden.add_argument("image", type=Path, help="原图路径")
+    runtime_golden.add_argument("--output", type=Path, default=None, help="写出的 Golden JSON")
+    runtime_golden.add_argument("--background-mask", type=int, default=41)
+    runtime_golden.add_argument("--offset", type=float, default=4.0)
+    runtime_golden.add_argument("--min-area", type=int, default=1300)
+    runtime_golden.add_argument("--max-area", type=int, default=2100)
+    runtime_golden.add_argument(
+        "--mark-verified",
+        action="store_true",
+        help="标记 verified（仅在已完成独立审核时使用）",
+    )
+    runtime_golden.add_argument("--verified-by", default=None)
+    runtime_golden.add_argument("--runtime-python", type=Path, default=None)
+    runtime_golden.add_argument("--runs-dir", type=Path, default=None)
+    runtime_golden.add_argument("--json", action="store_true", help="以 JSON 输出到 stdout")
     return parser
 
 
@@ -1130,6 +1226,13 @@ def cmd_runtime(args: argparse.Namespace) -> int:
             else:
                 _report_view(payload)
             return 0 if payload.get("ok") else 1
+        elif args.runtime_action in ("sweep", "compare", "golden"):
+            payload = _cmd_runtime_experiment(ctx, args)
+            if args.json:
+                print(json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False))
+            else:
+                _report_experiment(payload)
+            return 0 if payload.get("ok") else 1
         elif args.runtime_action == "release":
             payload = runtime_tools.release_runtime_objects(ctx, args.run_id)
             if args.json:
@@ -1413,6 +1516,126 @@ def _report_view(payload: dict[str, Any]) -> None:
             f"{key}: {entry.get('width')}x{entry.get('height')} "
             f"fidelity={entry.get('fidelity')} path={entry.get('path')}"
         )
+
+
+def _parse_grid_specs(items: list[str] | None) -> dict[str, Any]:
+    """把 ``--grid NAME={json}`` 解析成 sweep 的 grid 对象。"""
+    grid: dict[str, Any] = {}
+    for item in items or []:
+        if "=" not in item:
+            raise ValueError(f"--grid 需要 NAME={{...}} 形式: {item!r}")
+        name, _, raw = item.partition("=")
+        name = name.strip()
+        if not name:
+            raise ValueError(f"--grid 缺少参数名: {item!r}")
+        try:
+            spec = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"--grid {name} 的取值不是合法 JSON: {exc}") from exc
+        if not isinstance(spec, dict):
+            raise ValueError(f"--grid {name} 必须是 JSON 对象")
+        grid[name] = spec
+    return grid
+
+
+def _cmd_runtime_experiment(ctx: Any, args: argparse.Namespace) -> dict[str, Any]:
+    """``runtime sweep|compare|golden`` 的 CLI 入口（与 MCP 工具同一实现）。"""
+    from halcon_mcp.runtime import tools as runtime_tools
+
+    if args.runtime_action == "sweep":
+        try:
+            grid = _parse_grid_specs(args.grid)
+            constants = _parse_assignments(args.constant, "--constant")
+        except ValueError as exc:
+            return {"ok": False, "error": {"kind": "invalid_argument", "message": str(exc)}}
+        return runtime_tools.sweep_parameters(
+            ctx,
+            str(args.path),
+            grid,
+            base_constants=constants,
+            outputs=args.output,
+            object_name=args.object,
+            image_name=args.image_object,
+            golden_path=str(args.golden) if args.golden else None,
+            max_runs=args.max_runs,
+            max_seconds=args.max_seconds,
+            timeout_seconds=args.timeout,
+            stop_on_pass=not args.no_stop_on_pass,
+            iou_threshold=args.iou,
+            center_tolerance=args.center_tolerance,
+            name=args.name,
+            evidence_dir=str(args.evidence_dir) if args.evidence_dir else None,
+            include_overlay=not args.no_overlay,
+            input_paths=[str(path) for path in (args.input or ())],
+        )
+    if args.runtime_action == "compare":
+        return runtime_tools.compare_runs(
+            ctx,
+            list(args.run_ids),
+            golden_path=str(args.golden) if args.golden else None,
+            object_name=args.object,
+            image_name=args.image_object,
+            iou_threshold=args.iou,
+            center_tolerance=args.center_tolerance,
+            evidence_dir=str(args.evidence_dir) if args.evidence_dir else None,
+            timeout_seconds=args.timeout,
+        )
+    return runtime_tools.build_golden(
+        ctx,
+        str(args.image),
+        output_path=str(args.output) if args.output else None,
+        background_mask=args.background_mask,
+        offset=args.offset,
+        min_area=args.min_area,
+        max_area=args.max_area,
+        mark_verified=args.mark_verified,
+        verified_by=args.verified_by,
+    )
+
+
+def _report_experiment(payload: dict[str, Any]) -> None:
+    """实验类结果的终端摘要（详细数据由 --json 或证据目录提供）。"""
+    if payload.get("error"):
+        _err(f"{payload['error'].get('kind')}: {payload['error'].get('message')}")
+    action = "sweep" if "sweep_id" in payload else (
+        "compare" if "comparisons" in payload else "golden"
+    )
+    if action == "golden":
+        _info(
+            f"golden: count={payload.get('count')} verified={payload.get('verified')} "
+            f"image_sha256={payload.get('image_sha256')}"
+        )
+        saved = payload.get("saved") or {}
+        if saved:
+            _info(f"已写出: {saved.get('path')} sha256={saved.get('sha256')}")
+        return
+    if action == "compare":
+        summary = payload.get("summary") or {}
+        _info(
+            f"compare: runs={summary.get('runs')} passing={summary.get('passing')} "
+            f"geometry_failed={summary.get('geometry_failed')} "
+            f"basis={summary.get('selection_basis')}"
+        )
+        for trap in payload.get("count_only_trap") or []:
+            _err(f"数量陷阱: {trap.get('label')} count={trap.get('count')} — {trap.get('message')}")
+        for entry in payload.get("verdicts") or []:
+            _info(
+                f"{entry.get('label')} {entry.get('run_id')}: count={entry.get('count')} "
+                f"verdict={entry.get('verdict')}"
+            )
+        return
+    summary = payload.get("summary") or {}
+    selection = payload.get("selection") or {}
+    _info(
+        f"sweep: runs={summary.get('runs')}/{payload.get('candidates_total')} "
+        f"passing={summary.get('passing_candidates')} basis={summary.get('selection_basis')}"
+    )
+    _err(f"最优候选: {selection.get('best_parameters')} "
+         f"verdict={summary.get('best_verdict')} run_id={summary.get('best_run_id')}")
+    if payload.get("stop_reason"):
+        _info(f"提前结束: {payload['stop_reason']}")
+    evidence = payload.get("evidence") or {}
+    _info(f"证据: {evidence.get('json')} / {evidence.get('csv')}")
 
 
 def _report_inspect(payload: dict[str, Any], as_json: bool) -> int:

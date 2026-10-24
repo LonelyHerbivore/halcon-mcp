@@ -1,0 +1,950 @@
+"""M12 实验编排（父进程侧）：``sweep_parameters`` 与 ``compare_runs``。
+
+本模块**不导入** ``halcon``：所有像素/几何都通过 Controller 派发给 Worker 作业，
+因此可以在只装知识 MCP 依赖的环境里用假控制器做纯逻辑单测。
+
+三条不可让步的约束（对应 T12-2 / T12-3 / T12-4）：
+
+1. **数量不是正确性**。每次运行都要拿 Region 几何与 Golden 做空间一一对应；
+   只要出现合并/拆分/位移/假阳性/漏检，即使 ``count == golden_count`` 也判失败。
+2. **历史不丢**。每次候选都先经 ``RuntimeController.run()`` 落盘 ``run.json``
+   （含脚本/输入 SHA-256、参数、状态、耗时），再写实验表；超时、失败、取消
+   同样进表，不允许因为「没成功」就把它从证据里抹掉。
+3. **原图不可变**。运行前后核对源脚本与输入图哈希；叠加图只画在图像副本上。
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import json
+import shutil
+import time
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Protocol
+
+from halcon_mcp.runtime.experiment_contract import (
+    DEFAULT_CENTER_TOLERANCE,
+    DEFAULT_MAX_RUNS,
+    DEFAULT_MAX_SECONDS,
+    DEFAULT_TIMEOUT_PER_RUN,
+    SWEEP_SCHEMA_VERSION,
+    ExperimentError,
+    Golden,
+    RunMetrics,
+    Shape,
+    Verdict,
+    diff_shapes,
+    entries_to_csv,
+    evaluate_against_golden,
+    expand_grid,
+    golden_from_dict,
+    load_golden,
+    parse_grid,
+    select_best,
+    shapes_from_payload,
+)
+
+
+class ExperimentController(Protocol):
+    """实验编排依赖的最小控制器接口（便于用假实现做纯逻辑单测）。"""
+
+    def run(self, request: Any, *, cancel_event: Any = None) -> dict[str, Any]:
+        ...
+
+    def experiment(
+        self,
+        action: str,
+        payload: Mapping[str, Any],
+        *,
+        run_id: str,
+        timeout_seconds: float = DEFAULT_TIMEOUT_PER_RUN,
+        cancel_event: Any = None,
+    ) -> dict[str, Any]:
+        ...
+
+
+@dataclass
+class SweepRequest:
+    """``sweep_parameters`` 的请求。
+
+    ``base_constants`` 是每个候选都会先套用的公共常量（例如 ``MeanMaskSize``）；
+    ``grid`` 里的参数覆盖同名常量。两者都只在**隔离副本**里改写，用户原
+    ``.hdev`` 字节不变。
+    """
+
+    script: Path
+    grid: Mapping[str, Any]
+    base_constants: Mapping[str, Any] = field(default_factory=dict)
+    outputs: tuple[str, ...] = ("CoinCount", "Area", "Row", "Column")
+    object_name: str = "SelectedRegions"
+    image_name: str = "Image"
+    capture_iconic: tuple[str, ...] = ()
+    name: str | None = None
+    max_runs: int = DEFAULT_MAX_RUNS
+    max_seconds: float = DEFAULT_MAX_SECONDS
+    timeout_seconds: float = DEFAULT_TIMEOUT_PER_RUN
+    stop_on_pass: bool = True
+    iou_threshold: float = 0.5
+    center_tolerance: float = DEFAULT_CENTER_TOLERANCE
+    evidence_dir: Path | None = None
+    golden: Golden | None = None
+    golden_path: Path | None = None
+    include_overlay: bool = True
+    # 显式输入图（T12-4：运行前后都要核对哈希）。脚本里 `read_image(Image, ImagePath)`
+    # 这类间接路径无法从字面量发现，因此必须允许调用方显式声明。
+    input_paths: tuple[Path, ...] = ()
+
+
+def resolve_golden(request: SweepRequest) -> Golden | None:
+    """按优先级取 Golden：内联对象 → 文件路径。都没有时返回 ``None``（探索模式）。"""
+    if request.golden is not None:
+        return request.golden
+    if request.golden_path is not None:
+        return load_golden(request.golden_path)
+    return None
+
+
+def _entry_from_run(
+    result: Mapping[str, Any],
+    *,
+    candidate_index: int,
+    parameters: Mapping[str, Any],
+    request: SweepRequest,
+) -> dict[str, Any]:
+    """把一次 ``run_hdevelop`` 的结果转成实验表的一行（不推断任何未返回的值）。"""
+    variables = result.get("variables") or {}
+    count = _first_int(variables.get("CoinCount"))
+    areas = _int_list(variables.get("Area"))
+    rows = _float_list(variables.get("Row"))
+    columns = _float_list(variables.get("Column"))
+    centers = list(zip(rows, columns, strict=False))
+    if count is None and areas:
+        count = len(areas)
+    inputs = result.get("inputs") or []
+    image_sha = next(
+        (str(item.get("sha256")) for item in inputs if item.get("exists") and item.get("sha256")),
+        "",
+    )
+    entry: dict[str, Any] = {
+        "candidate_index": candidate_index,
+        "parameters": dict(parameters),
+        "run_id": result.get("run_id"),
+        "status": result.get("status"),
+        "exit_status": result.get("exit_status"),
+        "ok": bool(result.get("ok")),
+        "duration_ms": result.get("duration_ms"),
+        "halcon_version": result.get("halcon_version"),
+        "script": result.get("script"),
+        "script_sha256": result.get("script_sha256"),
+        "executed_script_sha256": result.get("executed_script_sha256"),
+        "constants_applied": result.get("constants_applied"),
+        "constants_skipped": result.get("constants_skipped"),
+        "count": count,
+        "area_min": min(areas) if areas else None,
+        "area_max": max(areas) if areas else None,
+        "area_mean": round(sum(areas) / len(areas), 3) if areas else None,
+        "centers": [[round(row, 4), round(column, 4)] for row, column in centers],
+        "centers_complete": len(centers) == count if count is not None else False,
+        "image_sha256": image_sha,
+        "source_unchanged": result.get("source_unchanged"),
+        "run_dir": result.get("run_dir"),
+        "failure": (result.get("failure") or {}).get("kind") if result.get("failure") else None,
+    }
+    if result.get("failure"):
+        entry["failure_message"] = (result["failure"] or {}).get("message")
+    if request.object_name not in (result.get("object_refs") or {}).get("iconic", []):
+        entry["object_capture_note"] = (
+            f"本次运行没有捕获 {request.object_name!r}：几何比较不可用，"
+            "请确认 capture_iconic 生效（脚本必须成功执行）"
+        )
+    return entry
+
+
+def _first_int(value: Any) -> int | None:
+    items = _items(value)
+    if not items:
+        return None
+    try:
+        return int(items[0])
+    except (TypeError, ValueError):
+        return None
+
+
+def _items(value: Any) -> list[Any]:
+    if isinstance(value, Mapping):
+        raw = value.get("items")
+        return list(raw) if isinstance(raw, list) else []
+    if isinstance(value, (list, tuple)):
+        return list(value)
+    return []
+
+
+def _int_list(value: Any) -> list[int]:
+    result: list[int] = []
+    for item in _items(value):
+        try:
+            result.append(int(item))
+        except (TypeError, ValueError):
+            continue
+    return result
+
+
+def _float_list(value: Any) -> list[float]:
+    result: list[float] = []
+    for item in _items(value):
+        try:
+            result.append(float(item))
+        except (TypeError, ValueError):
+            continue
+    return result
+
+
+def _metrics_from_entry(entry: Mapping[str, Any], shapes: Sequence[Shape]) -> RunMetrics:
+    areas = tuple(int(value) for value in (entry.get("_areas") or ()))
+    centers = tuple(
+        (float(pair[0]), float(pair[1])) for pair in (entry.get("centers") or ())
+    )
+    return RunMetrics(
+        status=str(entry.get("status") or ""),
+        count=entry.get("count"),
+        areas=areas,
+        centers=centers,
+        shapes=tuple(shapes),
+        shapes_reduced=any(shape.reduced for shape in shapes),
+        image_sha256=str(entry.get("image_sha256") or ""),
+    )
+
+
+# ---------------------------------------------------------------------------
+# sweep_parameters
+# ---------------------------------------------------------------------------
+
+
+def run_sweep(
+    controller: ExperimentController,
+    request: SweepRequest,
+    *,
+    cancel_event: Any = None,
+) -> dict[str, Any]:
+    """受限网格搜索：逐候选真实执行、取几何、按 Golden 判定、落盘证据。"""
+    started = time.monotonic()
+    specs = parse_grid(request.grid)
+    candidates = expand_grid(specs)
+    golden = resolve_golden(request)
+    sweep_id = _sweep_id(request.name)
+    evidence_dir = _evidence_dir(request, sweep_id)
+    evidence_dir.mkdir(parents=True, exist_ok=True)
+    images_dir = evidence_dir / "images"
+    if request.include_overlay:
+        images_dir.mkdir(parents=True, exist_ok=True)
+
+    # T12-4：把「运行前后输入图/脚本哈希不变」做成结构性保证，而不是靠肉眼。
+    source_hashes_before = _hash_paths([request.script, *request.input_paths])
+    entries: list[dict[str, Any]] = []
+    unrun: list[dict[str, Any]] = []
+    stopped_early = False
+    stop_reason: str | None = None
+    best: dict[str, Any] | None = None
+
+    for position, parameters in enumerate(candidates):
+        elapsed = time.monotonic() - started
+        if len(entries) >= request.max_runs:
+            stopped_early = True
+            stop_reason = f"已达到 max_runs={request.max_runs} 的试验预算"
+        elif elapsed >= request.max_seconds:
+            stopped_early = True
+            stop_reason = f"已达到 max_seconds={request.max_seconds} 的时间预算"
+        if stopped_early:
+            unrun = [
+                {"candidate_index": index + 1, "parameters": candidate,
+                 "status": "not_run", "reason": stop_reason}
+                for index, candidate in enumerate(candidates[position:], start=position)
+            ]
+            break
+        if cancel_event is not None and getattr(cancel_event, "is_set", lambda: False)():
+            stopped_early = True
+            stop_reason = "调用方取消：已完成的候选保留在证据里"
+            unrun = [
+                {"candidate_index": index + 1, "parameters": candidate,
+                 "status": "not_run", "reason": stop_reason}
+                for index, candidate in enumerate(candidates[position:], start=position)
+            ]
+            break
+
+        entry = _run_candidate(
+            controller,
+            request,
+            parameters,
+            candidate_index=position + 1,
+            golden=golden,
+            images_dir=images_dir if request.include_overlay else None,
+            cancel_event=cancel_event,
+        )
+        entries.append(entry)
+        if entry.get("verdict") == "pass" and request.stop_on_pass:
+            stopped_early = True
+            stop_reason = (
+                f"候选 {entry['candidate_index']} 已通过独立 Golden 的空间判定；"
+                "按 stop_on_pass 提前结束"
+            )
+            unrun = [
+                {"candidate_index": index + 1, "parameters": candidate,
+                 "status": "not_run", "reason": stop_reason}
+                for index, candidate in enumerate(candidates[position + 1:], start=position + 1)
+            ]
+            break
+        best = select_best(entries)
+
+    best = select_best(entries)
+    summary = _summarize(entries, golden, best)
+    source_hashes_after = _hash_paths([request.script, *request.input_paths])
+    payload: dict[str, Any] = {
+        "ok": True,
+        "schema_version": SWEEP_SCHEMA_VERSION,
+        "sweep_id": sweep_id,
+        "status": "ok",
+        "script": str(request.script),
+        "grid": {spec.name: list(spec.expand()) for spec in specs},
+        "base_constants": dict(request.base_constants),
+        "candidates_total": len(candidates),
+        "candidates_run": len(entries),
+        "candidates_not_run": unrun,
+        "stopped_early": stopped_early,
+        "stop_reason": stop_reason,
+        "budget": {
+            "max_runs": request.max_runs,
+            "max_seconds": request.max_seconds,
+            "timeout_seconds_per_run": request.timeout_seconds,
+            "elapsed_seconds": round(time.monotonic() - started, 3),
+            "runs_completed": len(entries),
+        },
+        "selection": {
+            "basis": summary["selection_basis"],
+            "best": best,
+            "note": summary["selection_note"],
+        },
+        "summary": summary,
+        "golden": (
+            None
+            if golden is None
+            else {
+                "count": len(golden.shapes),
+                "verified": golden.verified,
+                "verified_by": golden.verified_by,
+                "method": golden.method,
+                "source_image_sha256": golden.source_image_sha256,
+                "note": golden.note,
+            }
+        ),
+        "entries": entries,
+        "evidence": {
+            "dir": str(evidence_dir),
+            "json": str(evidence_dir / "sweep.json"),
+            "csv": str(evidence_dir / "sweep.csv"),
+            "images_dir": str(images_dir) if request.include_overlay else None,
+        },
+        "object_name": request.object_name,
+        "image_name": request.image_name,
+        # 判定门槛随证据一起落盘：调用方可以只用 shapes.json 离线复算。
+        "iou_threshold": request.iou_threshold,
+        "center_tolerance": request.center_tolerance,
+        # T12-4：源文件与输入图在整个 sweep 前后的哈希对照。
+        "source_integrity": {
+            "before": source_hashes_before,
+            "after": source_hashes_after,
+            "unchanged": source_hashes_before == source_hashes_after,
+            "note": (
+                "脚本与显式输入图在 sweep 前后逐一比对 SHA-256；"
+                "叠加图只画在图像副本上，不写回原文件"
+            ),
+        },
+        "finished_at": _now(),
+    }
+    _write_evidence(evidence_dir, payload)
+    payload["evidence"]["csv_sha256"] = _file_sha(evidence_dir / "sweep.csv")
+    payload["evidence"]["json_sha256"] = _file_sha(evidence_dir / "sweep.json")
+    return payload
+
+
+def _run_candidate(
+    controller: ExperimentController,
+    request: SweepRequest,
+    parameters: Mapping[str, Any],
+    *,
+    candidate_index: int,
+    golden: Golden | None,
+    images_dir: Path | None,
+    cancel_event: Any,
+) -> dict[str, Any]:
+    from halcon_mcp.runtime.contract import RunRequest, SampleSpec
+
+    constants = dict(request.base_constants)
+    constants.update(parameters)
+    capture = tuple(dict.fromkeys((*request.capture_iconic, request.object_name, request.image_name)))
+    try:
+        run_request = RunRequest(
+            script=request.script,
+            constants=constants,
+            outputs=tuple(request.outputs),
+            sample=SampleSpec(limit=128, mode="items"),
+            timeout_seconds=request.timeout_seconds,
+            capture_iconic=capture,
+            capture_control=("CoinCount",),
+            # 显式输入图同样进 `inputs[]`，于是每次运行都带输入 SHA-256（T12-4）。
+            extra_inputs=tuple(request.input_paths),
+        )
+    except Exception as exc:  # 参数非法：也要留在表里，不能让候选凭空消失
+        return {
+            "candidate_index": candidate_index,
+            "parameters": dict(parameters),
+            "status": "rejected",
+            "ok": False,
+            "error": {"kind": getattr(exc, "kind", "invalid_request"), "message": str(exc)},
+            "verdict": "not_evaluated",
+        }
+    result = controller.run(run_request, cancel_event=cancel_event)
+    entry = _entry_from_run(
+        result, candidate_index=candidate_index, parameters=parameters, request=request
+    )
+    entry["_areas"] = _int_list((result.get("variables") or {}).get("Area"))
+
+    shapes: list[Shape] = []
+    if entry.get("status") == "ok":
+        extracted = _extract_shapes(controller, request, entry, cancel_event=cancel_event)
+        if extracted is not None:
+            shapes, saved = extracted
+            entry["shapes_path"] = saved
+            entry["shapes_count"] = len(shapes)
+        else:
+            entry["shapes_note"] = "未能从 Worker 取到 Region 几何：本次几何比较不可用"
+    metrics = _metrics_from_entry(entry, shapes)
+    verdict = evaluate_against_golden(
+        metrics,
+        golden,
+        iou_threshold=request.iou_threshold,
+        center_tolerance=request.center_tolerance,
+    )
+    entry["verdict"] = verdict.verdict
+    entry["verdict_reason"] = verdict.reason
+    entry["geometry"] = verdict.as_dict(detail=True).get("geometry")
+    entry.pop("_areas", None)
+
+    if images_dir is not None and shapes and entry.get("status") == "ok":
+        overlay = _render_overlay(
+            controller, request, entry, shapes=shapes, verdict=verdict,
+            images_dir=images_dir, cancel_event=cancel_event,
+        )
+        if overlay is not None:
+            entry["overlay"] = overlay
+    return entry
+
+
+def _extract_shapes(
+    controller: ExperimentController,
+    request: SweepRequest,
+    entry: Mapping[str, Any],
+    *,
+    cancel_event: Any,
+) -> tuple[list[Shape], str] | None:
+    run_id = str(entry.get("run_id") or "")
+    if not run_id:
+        return None
+    payload = controller.experiment(
+        "shapes",
+        {"object_name": request.object_name, "image_name": request.image_name},
+        run_id=run_id,
+        timeout_seconds=request.timeout_seconds,
+        cancel_event=cancel_event,
+    )
+    if not payload.get("ok"):
+        return None
+    raw_shapes = list(payload.get("shapes") or ())
+    shapes = shapes_from_payload(raw_shapes)
+    run_dir = Path(str(entry.get("run_dir") or ""))
+    saved = ""
+    if run_dir.is_dir():
+        path = run_dir / "shapes.json"
+        path.write_text(
+            json.dumps(
+                {
+                    "run_id": run_id,
+                    "object_name": request.object_name,
+                    "count": len(shapes),
+                    "shapes": raw_shapes,
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+            + "\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        saved = str(path)
+    return shapes, saved
+
+
+def _render_overlay(
+    controller: ExperimentController,
+    request: SweepRequest,
+    entry: Mapping[str, Any],
+    *,
+    shapes: Sequence[Shape],
+    verdict: Verdict,
+    images_dir: Path,
+    cancel_event: Any,
+) -> dict[str, Any] | None:
+    geometry = (verdict.as_dict(detail=True).get("geometry") or {}) if verdict.diff else {}
+    highlight = {
+        "false_positive_indices": [
+            item.get("index") for item in geometry.get("false_positive") or ()
+        ],
+        "missed_golden_indices": [
+            item.get("index") for item in geometry.get("missed") or ()
+        ],
+        "shifted_predicted_indices": [
+            item.get("index") for item in geometry.get("shifted") or ()
+        ],
+    }
+    filename = f"candidate_{int(entry.get('candidate_index') or 0):02d}.png"
+    golden_shapes: list[dict[str, Any]] = []
+    if verdict.diff is not None:
+        golden_shapes = [
+            shape.as_dict(include_runs=True) for shape in _golden_shapes_for_overlay(request)
+        ]
+    payload = controller.experiment(
+        "overlay",
+        {
+            "object_name": request.object_name,
+            "image_name": request.image_name,
+            "filename": filename,
+            "golden_shapes": golden_shapes,
+            "highlight": highlight,
+        },
+        run_id=str(entry.get("run_id") or ""),
+        timeout_seconds=request.timeout_seconds,
+        cancel_event=cancel_event,
+    )
+    if not payload.get("ok"):
+        return {"error": payload.get("error"), "note": "叠加图生成失败；几何结果仍有效"}
+    source = Path(str(payload.get("path") or ""))
+    target = images_dir / filename
+    if source.is_file():
+        shutil.copyfile(source, target)
+        payload["path"] = str(target)
+        payload["job_path"] = str(source)
+    return payload
+
+
+def _golden_shapes_for_overlay(request: SweepRequest) -> tuple[Shape, ...]:
+    """取本次请求的 Golden 形状（供叠加图绘制）；没有 Golden 时返回空元组。"""
+    golden = resolve_golden(request)
+    return golden.shapes if golden is not None else ()
+
+
+def _summarize(
+    entries: Sequence[Mapping[str, Any]],
+    golden: Golden | None,
+    best: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    passing = [entry for entry in entries if entry.get("verdict") == "pass"]
+    statuses: dict[str, int] = {}
+    for entry in entries:
+        status = str(entry.get("status") or "unknown")
+        statuses[status] = statuses.get(status, 0) + 1
+    if golden is None:
+        basis = "exploration"
+        note = (
+            "未提供独立 Golden：只在预算内枚举候选并回放真实指标，"
+            "不声称某个参数最优，也不构成精度验收。"
+        )
+    elif not golden.verified:
+        basis = "exploration"
+        note = (
+            "Golden 未标记 verified：已给出空间比较，但只能作为探索依据；"
+            "独立审核后重跑才能作为精度验收。"
+        )
+    else:
+        basis = "golden"
+        note = (
+            "最优候选按「通过空间判定 → matched 多 → 差异少 → min/mean IoU 高」"
+            "排序；数量相同但空间不符的候选不会胜出。"
+        )
+    return {
+        "selection_basis": basis,
+        "selection_note": note,
+        "runs": len(entries),
+        "passing_candidates": len(passing),
+        "status_counts": statuses,
+        "best_candidate_index": (best or {}).get("candidate_index"),
+        "best_parameters": (best or {}).get("parameters"),
+        "best_count": (best or {}).get("count"),
+        "best_verdict": (best or {}).get("verdict"),
+        "best_run_id": (best or {}).get("run_id"),
+        "count_same_but_geometry_failed": [
+            entry.get("candidate_index")
+            for entry in entries
+            if entry.get("verdict") == "geometry_failed"
+            and entry.get("count") is not None
+            and golden is not None
+            and entry.get("count") == len(golden.shapes)
+        ],
+    }
+
+
+def _evidence_dir(request: SweepRequest, sweep_id: str) -> Path:
+    if request.evidence_dir is not None:
+        return Path(request.evidence_dir).expanduser().resolve() / sweep_id
+    return (Path.cwd() / "tmp" / "m12-sweep").resolve() / sweep_id
+
+
+def _sweep_id(name: str | None) -> str:
+    import uuid
+
+    stamp = time.strftime("%Y%m%dT%H%M%S")
+    suffix = uuid.uuid4().hex[:6]
+    cleaned = "".join(char for char in (name or "sweep") if char.isalnum() or char in "-_")
+    return f"sweep_{cleaned or 'sweep'}_{stamp}_{suffix}"
+
+
+def _write_evidence(evidence_dir: Path, payload: Mapping[str, Any]) -> None:
+    evidence_dir.mkdir(parents=True, exist_ok=True)
+    json_path = evidence_dir / "sweep.json"
+    json_path.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    csv_path = evidence_dir / "sweep.csv"
+    # utf-8-sig：Excel 直接打开中文/千分位不会乱码；字节口径由 sha256 固定。
+    csv_path.write_text(
+        entries_to_csv(payload.get("entries") or ()), encoding="utf-8-sig", newline=""
+    )
+
+
+def _file_sha(path: Path) -> str | None:
+    import hashlib
+
+    if not path.is_file():
+        return None
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _hash_paths(paths: Sequence[Path]) -> dict[str, str | None]:
+    """按绝对路径记录 SHA-256（去重、保持顺序）；读不到时值为 ``None``。"""
+    result: dict[str, str | None] = {}
+    for path in paths:
+        try:
+            key = str(Path(path).resolve())
+        except OSError:
+            key = str(path)
+        result.setdefault(key, _file_sha(Path(path)))
+    return result
+
+
+def _now() -> str:
+    from datetime import UTC, datetime
+
+    return datetime.now(UTC).isoformat(timespec="milliseconds")
+
+
+# ---------------------------------------------------------------------------
+# compare_runs
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class CompareRequest:
+    """``compare_runs`` 的请求：至少两个 run，可选独立 Golden。"""
+
+    run_ids: tuple[str, ...]
+    golden: Golden | None = None
+    golden_path: Path | None = None
+    iou_threshold: float = 0.5
+    center_tolerance: float = DEFAULT_CENTER_TOLERANCE
+    object_name: str = "SelectedRegions"
+    image_name: str = "Image"
+    timeout_seconds: float = DEFAULT_TIMEOUT_PER_RUN
+    evidence_dir: Path | None = None
+
+
+def compare_runs(
+    controller: ExperimentController,
+    request: CompareRequest,
+    *,
+    runs_dir: Path,
+    cancel_event: Any = None,
+) -> dict[str, Any]:
+    """比较多个 run 的分割结果：数量、面积/中心差异 + 空间一致性 + Golden 判定。
+
+    **拒绝「数量正确即通过」**：每个 run 的 ``verdict`` 只由空间判定决定；
+    数量相同但存在合并/拆分/位移/假阳性/漏检时，``verdict=geometry_failed``，
+    并在 ``count_only_trap`` 里明确点名。
+    """
+    if len(request.run_ids) < 2:
+        raise ExperimentError("compare_runs 至少需要两个 run_id", kind="invalid_request")
+    golden = request.golden if request.golden is not None else (
+        load_golden(request.golden_path) if request.golden_path is not None else None
+    )
+    loaded: list[dict[str, Any]] = []
+    missing: list[dict[str, Any]] = []
+    for run_id in request.run_ids:
+        item = _load_run_geometry(
+            controller, run_id, runs_dir=runs_dir, request=request, cancel_event=cancel_event
+        )
+        if item.get("ok"):
+            loaded.append(item)
+        else:
+            missing.append(item)
+    if not loaded:
+        return {
+            "ok": False,
+            "status": "failed",
+            "error": {
+                "kind": "geometry_unavailable",
+                "message": (
+                    "所有 run 都没有可用的 Region 几何。引用只存在于创建它的 Worker "
+                    "进程内；跨会话比较请用 sweep_parameters（会把 shapes.json 落到 "
+                    "run 目录），或在同一 Worker 会话里重新 run_hdevelop 并捕获对象。"
+                ),
+            },
+            "runs": missing,
+        }
+    for index, item in enumerate(loaded, start=1):
+        item["label"] = f"run{index}"
+    comparisons = [_compare_pair(loaded[0], other, request) for other in loaded[1:]]
+    verdicts = []
+    for item in loaded:
+        metrics = RunMetrics(
+            status=str(item.get("status") or ""),
+            count=item.get("count"),
+            areas=tuple(int(value) for value in item.get("areas") or ()),
+            centers=tuple(
+                (float(pair[0]), float(pair[1])) for pair in item.get("centers") or ()
+            ),
+            shapes=tuple(item.get("shapes") or ()),
+            shapes_reduced=any(shape.reduced for shape in item.get("shapes") or ()),
+            image_sha256=str(item.get("image_sha256") or ""),
+        )
+        verdict = evaluate_against_golden(
+            metrics,
+            golden,
+            iou_threshold=request.iou_threshold,
+            center_tolerance=request.center_tolerance,
+        )
+        verdicts.append(
+            {
+                "label": item["label"],
+                "run_id": item.get("run_id"),
+                **verdict.as_dict(detail=True),
+            }
+        )
+    count_only_trap = [
+        {
+            "label": entry["label"],
+            "run_id": entry["run_id"],
+            "count": entry["count"],
+            "message": (
+                "数量与 Golden 相同但空间判定失败：误拆分 + 漏检、位移或假阳性都可能"
+                "让数量碰巧对上，compare_runs 不会因此判通过"
+            ),
+        }
+        for entry in verdicts
+        if entry.get("count_matches") and entry.get("verdict") == "geometry_failed"
+    ]
+    summary = {
+        "runs": len(loaded),
+        "missing_runs": len(missing),
+        "passing": sum(1 for entry in verdicts if entry.get("passed")),
+        "geometry_failed": sum(
+            1 for entry in verdicts if entry.get("verdict") == "geometry_failed"
+        ),
+        "not_evaluated": sum(
+            1 for entry in verdicts if entry.get("verdict") == "not_evaluated"
+        ),
+        "selection_basis": verdicts[0].get("selection_basis") if verdicts else "exploration",
+    }
+    payload: dict[str, Any] = {
+        "ok": True,
+        "status": "ok",
+        "schema_version": SWEEP_SCHEMA_VERSION,
+        "object_name": request.object_name,
+        "iou_threshold": request.iou_threshold,
+        "center_tolerance": request.center_tolerance,
+        "runs": [
+            {
+                "label": item["label"],
+                "run_id": item.get("run_id"),
+                "status": item.get("status"),
+                "count": item.get("count"),
+                "area_mean": item.get("area_mean"),
+                "geometry_source": item.get("geometry_source"),
+                "image_sha256": item.get("image_sha256"),
+                "script_sha256": item.get("script_sha256"),
+            }
+            for item in loaded
+        ],
+        "unavailable_runs": missing,
+        "verdicts": verdicts,
+        "comparisons": comparisons,
+        "count_only_trap": count_only_trap,
+        "summary": summary,
+        "note": (
+            "比较基于原始 Region 几何（游程），不是渲染图；"
+            "数量相同不等于分割正确"
+        ),
+        "finished_at": _now(),
+    }
+    if request.evidence_dir is not None:
+        out = Path(request.evidence_dir).expanduser().resolve()
+        out.mkdir(parents=True, exist_ok=True)
+        path = out / f"compare_{_sweep_id('compare').split('_', 2)[-1]}.json"
+        path.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        payload["evidence"] = {"path": str(path), "sha256": _file_sha(path)}
+    return payload
+
+
+def _load_run_geometry(
+    controller: ExperimentController,
+    run_id: str,
+    *,
+    runs_dir: Path,
+    request: CompareRequest,
+    cancel_event: Any,
+) -> dict[str, Any]:
+    """优先读已落盘的 ``shapes.json``；否则尝试在**当前** Worker 里实时抽取。"""
+    run_dir = Path(runs_dir) / run_id
+    record_path = run_dir / "run.json"
+    if not record_path.is_file():
+        return {
+            "ok": False,
+            "run_id": run_id,
+            "error": {
+                "kind": "run_not_found",
+                "message": f"未知的 run_id: {run_id}（{record_path} 不存在）",
+            },
+        }
+    try:
+        record = json.loads(record_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return {
+            "ok": False,
+            "run_id": run_id,
+            "error": {"kind": "run_invalid", "message": f"运行记录损坏: {exc}"},
+        }
+    shapes_path = run_dir / "shapes.json"
+    shapes: list[Shape] = []
+    source = ""
+    if shapes_path.is_file():
+        try:
+            payload = json.loads(shapes_path.read_text(encoding="utf-8"))
+            shapes = shapes_from_payload(payload.get("shapes") or ())
+            source = "shapes.json"
+        except (OSError, json.JSONDecodeError):
+            shapes = []
+    if not shapes:
+        live = controller.experiment(
+            "shapes",
+            {"object_name": request.object_name, "image_name": request.image_name},
+            run_id=run_id,
+            timeout_seconds=request.timeout_seconds,
+            cancel_event=cancel_event,
+        )
+        if live.get("ok"):
+            shapes = shapes_from_payload(live.get("shapes") or ())
+            source = "worker_live"
+    variables = record.get("variables") or {}
+    count = _first_int(variables.get("CoinCount"))
+    areas = _int_list(variables.get("Area"))
+    rows = _float_list(variables.get("Row"))
+    columns = _float_list(variables.get("Column"))
+    if count is None and areas:
+        count = len(areas)
+    inputs = record.get("inputs") or []
+    image_sha = next(
+        (str(item.get("sha256")) for item in inputs if item.get("exists") and item.get("sha256")),
+        "",
+    )
+    return {
+        "ok": True,
+        "run_id": run_id,
+        "status": record.get("status"),
+        "count": count,
+        "areas": areas,
+        "centers": list(zip(rows, columns, strict=False)),
+        "area_mean": round(sum(areas) / len(areas), 3) if areas else None,
+        "shapes": shapes,
+        "geometry_source": source or "none",
+        "image_sha256": image_sha,
+        "script_sha256": record.get("script_sha256"),
+        "source_unchanged": record.get("source_unchanged"),
+    }
+
+
+def _compare_pair(
+    base: Mapping[str, Any], other: Mapping[str, Any], request: CompareRequest
+) -> dict[str, Any]:
+    """两个 run 之间的一一匹配（不做 Golden 判定，只给相互一致性）。
+
+    ``shapes`` 缺失时明确标 ``available=false``，而不是把「没有几何」当成
+    「完全一致」。
+    """
+    left = list(base.get("shapes") or ())
+    right = list(other.get("shapes") or ())
+    if not left or not right:
+        return {
+            "left": base.get("label"),
+            "right": other.get("label"),
+            "available": False,
+            "note": "至少一个 run 没有 Region 几何：只能比较数量/面积/中心摘要",
+            "count_left": base.get("count"),
+            "count_right": other.get("count"),
+        }
+    diff = diff_shapes(
+        left,
+        right,
+        iou_threshold=request.iou_threshold,
+        center_tolerance=request.center_tolerance,
+    )
+    return {
+        "left": base.get("label"),
+        "right": other.get("label"),
+        "available": True,
+        **diff.as_dict(detail=True),
+        "identical": diff.error_count == 0 and len(diff.matches) == len(left) == len(right),
+    }
+
+
+def parse_inline_golden(raw: Mapping[str, Any] | None) -> Golden | None:
+    """从 MCP 请求里的内联对象构造 Golden（``None`` 表示未提供）。"""
+    if raw is None:
+        return None
+    return golden_from_dict(raw, source="inline")
+
+
+def write_csv(path: Path, entries: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """把任意条目表写成 CSV（供 CLI/测试复用同一列定义）。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    buffer = io.StringIO()
+    buffer.write(entries_to_csv(entries))
+    path.write_text(buffer.getvalue(), encoding="utf-8-sig", newline="")
+    return {"path": str(path), "sha256": _file_sha(path)}
+
+
+__all__ = [
+    "CompareRequest",
+    "ExperimentController",
+    "SweepRequest",
+    "compare_runs",
+    "csv",
+    "parse_inline_golden",
+    "resolve_golden",
+    "run_sweep",
+    "write_csv",
+]
