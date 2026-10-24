@@ -42,6 +42,9 @@ INSTRUCTIONS = (
     "（IoU + 中心距离），把合并/拆分/位移/假阳性/漏检分别归因；"
     "一个误拆分加一个漏检同样可能得到 16 个对象。没有 Golden 时只返回探索结果，"
     "不声称某个参数最优。\n"
+    "**审核状态严格校验**：Golden 的 verified 只接受布尔值；标了 true 但缺审核证据"
+    "（reviewer / reviewed_at / method / annotation_sha256）时结论为 UNVERIFIED，"
+    "机制测试用途只验证判定逻辑，不构成人工精度验收。\n"
     "脚本必须位于授权工作目录内；执行有超时上限，超时/取消会强制结束 Worker 进程树。"
 )
 
@@ -472,8 +475,12 @@ def create_server(
         description=(
             "M12 用**独立于被测脚本**的管线（median 背景 + 动态阈值 + area 筛选）"
             "从图像生成候选 Golden（16 枚硬币的中心/轮廓/游程）。"
-            "默认 mark_verified=false：这只是候选真值，只能作为探索依据；"
-            "独立审核后置 true 才能用于精度验收。"
+            "默认 mark_verified=false：这只是候选真值，只能作为探索依据。"
+            "**不自我认证**：mark_verified=true 必须同时给出 review="
+            "{reviewer, reviewed_at(带时区), method, annotation_sha256}，"
+            "否则结构化拒绝 golden_review_incomplete 且不落盘。"
+            "purpose 声明用途：candidate（候选）/ mechanism_test（只验证判定逻辑）"
+            "/ formal_review（正式人工审核）。"
             "output_path 给出时落盘 JSON（含 source_image_sha256），供 "
             "sweep_parameters/compare_runs 的 golden_path 复用。"
         )
@@ -487,6 +494,8 @@ def create_server(
         max_area: int = 2100,
         mark_verified: bool = False,
         verified_by: str | None = None,
+        purpose: str = "candidate",
+        review: dict[str, Any] | None = None,
         evidence_dir: str | None = None,
     ) -> str:
         return runtime_tools.dumps_tool(
@@ -500,6 +509,8 @@ def create_server(
                 max_area=max_area,
                 mark_verified=mark_verified,
                 verified_by=verified_by,
+                purpose=purpose,
+                review=review,
                 evidence_dir=evidence_dir,
             )
         )

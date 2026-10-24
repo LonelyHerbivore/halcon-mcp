@@ -155,7 +155,12 @@ def _coin_field(count: int = 16) -> list[ec.Shape]:
 
 
 def test_identical_detection_passes() -> None:
-    golden = ec.Golden(shapes=tuple(_coin_field()), verified=True, verified_by="test")
+    golden = ec.Golden(
+        shapes=tuple(_coin_field()),
+        verified=True,
+        verified_by="test",
+        purpose=ec.GOLDEN_PURPOSE_MECHANISM,
+    )
     metrics = ec.RunMetrics(status="ok", count=16, shapes=tuple(_coin_field()))
     verdict = ec.evaluate_against_golden(metrics, golden)
     assert verdict.verdict == ec.VERDICT_PASS
@@ -188,7 +193,12 @@ def test_split_plus_missed_with_same_count_fails() -> None:
     assert len(golden) == 16
     assert len(predicted) == 16  # 数量完全相同
 
-    golden_obj = ec.Golden(shapes=tuple(golden), verified=True, verified_by="test")
+    golden_obj = ec.Golden(
+        shapes=tuple(golden),
+        verified=True,
+        verified_by="test",
+        purpose=ec.GOLDEN_PURPOSE_MECHANISM,
+    )
     metrics = ec.RunMetrics(status="ok", count=16, shapes=tuple(predicted))
     verdict = ec.evaluate_against_golden(metrics, golden_obj)
 
@@ -473,7 +483,11 @@ def test_sweep_finds_the_golden_matching_candidate(tmp_path: Path) -> None:
     request = sweep_mod.SweepRequest(
         script=Path("coin.hdev"),
         grid={"DynOffset": {"values": [3, 5, 7]}},
-        golden=ec.Golden(shapes=tuple(golden_shapes), verified=True),
+        golden=ec.Golden(
+            shapes=tuple(golden_shapes),
+            verified=True,
+            purpose=ec.GOLDEN_PURPOSE_MECHANISM,
+        ),
         evidence_dir=tmp_path,
         include_overlay=False,
     )
@@ -687,7 +701,11 @@ def test_compare_runs_flags_same_count_geometry_failure(tmp_path: Path) -> None:
         _FakeController({}),
         sweep_mod.CompareRequest(
             run_ids=("run_good", "run_broken"),
-            golden=ec.Golden(shapes=tuple(golden), verified=True),
+            golden=ec.Golden(
+                shapes=tuple(golden),
+                verified=True,
+                purpose=ec.GOLDEN_PURPOSE_MECHANISM,
+            ),
         ),
         runs_dir=runs_dir,
     )
@@ -808,3 +826,230 @@ def test_run_metrics_dict_omits_missing_values() -> None:
     assert payload["count"] is None
     assert payload["area_mean"] is None
     assert payload["centers"] == []
+
+
+# ---------------------------------------------------------------------------
+# 8. Golden 审核状态与证据（Ticket #2 / R2 / ADR-0005 / T05）
+# ---------------------------------------------------------------------------
+
+
+def _golden_raw(**overrides: Any) -> dict[str, Any]:
+    """构造一份合法的 Golden 原始字典（默认是不带审核证据的候选）。"""
+    raw: dict[str, Any] = {
+        "schema_version": ec.GOLDEN_SCHEMA_VERSION,
+        "shapes": [shape.as_dict(include_runs=True) for shape in _coin_field()],
+    }
+    raw.update(overrides)
+    return raw
+
+
+def test_verified_accepts_only_strict_booleans() -> None:
+    """verified 只接受 JSON 布尔；字符串 ``"false"`` 不得再被 bool() 转成真。"""
+    for raw in (True, False):
+        assert ec.golden_from_dict(_golden_raw(verified=raw)).verified is raw
+    # 缺字段 = 候选真值（保持旧文件的兼容读取路径）
+    assert ec.golden_from_dict(_golden_raw()).verified is False
+    # 其余类型逐项结构化拒绝：字符串、null、数值、容器
+    for bad in ("false", "true", None, 0, 1, 0.0, [], {"value": True}):
+        with pytest.raises(ec.ExperimentError) as excinfo:
+            ec.golden_from_dict(_golden_raw(verified=bad))
+        error = excinfo.value
+        assert error.kind == "golden_invalid", bad
+        assert error.field == "verified", bad
+        assert error.expected == "boolean", bad
+
+
+def _review_block(**overrides: Any) -> dict[str, Any]:
+    """一份完整、自洽的正式审核证据块（标注指纹与 shapes 实际一致）。"""
+    block: dict[str, Any] = {
+        "reviewer": "林爷",
+        "reviewed_at": "2026-10-24T19:30:00-07:00",
+        "method": "逐枚对照原图核对中心/区域/轮廓",
+        "annotation_sha256": ec.annotation_fingerprint(tuple(_coin_field())),
+        "record": "tmp/local-loop/ticket-02/review.json",
+    }
+    block.update(overrides)
+    return block
+
+
+def test_golden_review_block_roundtrips_with_fingerprint() -> None:
+    """正式审核证据必须能落盘再读回，且标注指纹与实际 shapes 绑定。"""
+    raw = _golden_raw(verified=True, purpose="formal_review", review=_review_block())
+    golden = ec.golden_from_dict(raw)
+    assert golden.purpose == ec.GOLDEN_PURPOSE_FORMAL
+    assert golden.review is not None
+    assert golden.review.reviewed_at == "2026-10-24T19:30:00-07:00"
+    stored = golden.as_dict()
+    restored = ec.golden_from_dict(stored)
+    assert restored.review == golden.review
+    assert restored.purpose == golden.purpose
+
+
+def test_golden_rejects_review_fingerprint_mismatch() -> None:
+    """审核标注指纹与实际标注不一致 → 加载即报错（不能悄悄降级）。"""
+    raw = _golden_raw(
+        verified=True, purpose="formal_review", review=_review_block(annotation_sha256="0" * 64)
+    )
+    with pytest.raises(ec.ExperimentError) as excinfo:
+        ec.golden_from_dict(raw)
+    error = excinfo.value
+    assert error.kind == "golden_review_mismatch"
+    assert error.field == "review.annotation_sha256"
+    assert error.expected == ec.annotation_fingerprint(tuple(_coin_field()))
+
+
+def test_golden_rejects_review_time_without_timezone() -> None:
+    """审核时间必须带时区，否则「什么时候审的」无法复现。"""
+    raw = _golden_raw(
+        verified=True, purpose="formal_review", review=_review_block(reviewed_at="2026-10-24T19:30:00")
+    )
+    with pytest.raises(ec.ExperimentError) as excinfo:
+        ec.golden_from_dict(raw)
+    assert excinfo.value.kind == "golden_invalid"
+    assert excinfo.value.field == "review.reviewed_at"
+
+
+def test_golden_rejects_unknown_purpose() -> None:
+    with pytest.raises(ec.ExperimentError) as excinfo:
+        ec.golden_from_dict(_golden_raw(purpose="looks-good"))
+    assert excinfo.value.kind == "golden_invalid"
+    assert excinfo.value.field == "purpose"
+
+
+def _golden(shapes: Any = None, **kwargs: Any) -> ec.Golden:
+    """按用途构造 Golden；机制测试用途显式声明，避免误当精度结论。"""
+    return ec.Golden(shapes=tuple(shapes if shapes is not None else _coin_field()), **kwargs)
+
+
+def test_bare_verified_true_without_review_is_unverified() -> None:
+    """Ticket #2：只有布尔 true、没有审核证据时不得产出精度结论。"""
+    golden = _golden(verified=True, verified_by="someone")
+    metrics = ec.RunMetrics(status="ok", count=16, shapes=tuple(_coin_field()))
+    verdict = ec.evaluate_against_golden(metrics, golden)
+    assert verdict.verdict == ec.VERDICT_NOT_EVALUATED
+    assert verdict.acceptance == ec.ACCEPTANCE_UNVERIFIED
+    assert verdict.selection_basis == ec.SELECTION_UNVERIFIED
+    assert "审核证据" in verdict.reason
+    payload = verdict.as_dict()
+    assert payload["acceptance"] == ec.ACCEPTANCE_UNVERIFIED
+    assert payload["missing_review_fields"], "必须逐项披露缺了哪些证据字段"
+
+
+def test_formal_review_with_evidence_yields_precision() -> None:
+    shapes = _coin_field()
+    golden = _golden(
+        shapes,
+        verified=True,
+        purpose=ec.GOLDEN_PURPOSE_FORMAL,
+        review=ec.GoldenReview(
+            reviewer="林爷",
+            reviewed_at="2026-10-24T19:30:00-07:00",
+            method="逐枚对照原图",
+            annotation_sha256=ec.annotation_fingerprint(tuple(shapes)),
+            record="tmp/local-loop/ticket-02/review.json",
+        ),
+    )
+    metrics = ec.RunMetrics(status="ok", count=16, shapes=tuple(shapes))
+    verdict = ec.evaluate_against_golden(metrics, golden)
+    assert verdict.verdict == ec.VERDICT_PASS
+    assert verdict.acceptance == ec.ACCEPTANCE_PRECISION
+    assert verdict.selection_basis == ec.SELECTION_GOLDEN
+    assert verdict.missing_review_fields == ()
+
+
+def test_mechanism_test_golden_reports_mechanism_acceptance() -> None:
+    """机制测试 Golden 可以验证判定逻辑，但结论只能是 mechanism_test。"""
+    shapes = _coin_field()
+    golden = _golden(shapes, verified=True, purpose=ec.GOLDEN_PURPOSE_MECHANISM)
+    metrics = ec.RunMetrics(status="ok", count=16, shapes=tuple(shapes))
+    verdict = ec.evaluate_against_golden(metrics, golden)
+    assert verdict.verdict == ec.VERDICT_PASS
+    assert verdict.acceptance == ec.ACCEPTANCE_MECHANISM
+    assert verdict.selection_basis == ec.SELECTION_GOLDEN
+    assert "机制" in verdict.reason
+
+
+def _formal_golden(shapes: Any = None) -> ec.Golden:
+    shapes = list(shapes if shapes is not None else _coin_field())
+    return ec.Golden(
+        shapes=tuple(shapes),
+        verified=True,
+        purpose=ec.GOLDEN_PURPOSE_FORMAL,
+        review=ec.GoldenReview(
+            reviewer="林爷",
+            reviewed_at="2026-10-24T19:30:00-07:00",
+            method="逐枚对照原图",
+            annotation_sha256=ec.annotation_fingerprint(tuple(shapes)),
+            record="tmp/local-loop/ticket-02/review.json",
+        ),
+    )
+
+
+def test_sweep_discloses_golden_purpose_and_review(tmp_path: Path) -> None:
+    """公开 sweep 回执必须带用途与审核证据，落盘证据同样可复查。"""
+    shapes = _coin_field()
+    controller = _FakeController(_plan_from_shapes({5.0: shapes}))
+    request = sweep_mod.SweepRequest(
+        script=Path("coin.hdev"),
+        grid={"DynOffset": {"values": [5]}},
+        golden=_formal_golden(shapes),
+        evidence_dir=tmp_path,
+        include_overlay=False,
+    )
+    result = sweep_mod.run_sweep(controller, request)
+    golden_block = result["golden"]
+    assert golden_block["purpose"] == ec.GOLDEN_PURPOSE_FORMAL
+    assert golden_block["review"]["reviewer"] == "林爷"
+    assert golden_block["missing_review_fields"] == []
+    entry = result["entries"][0]
+    assert entry["acceptance"] == ec.ACCEPTANCE_PRECISION
+    assert result["selection"]["acceptance"] == ec.ACCEPTANCE_PRECISION
+    stored = json.loads((Path(result["evidence"]["dir"]) / "sweep.json").read_text("utf-8"))
+    assert stored["golden"]["purpose"] == ec.GOLDEN_PURPOSE_FORMAL
+    assert stored["entries"][0]["acceptance"] == ec.ACCEPTANCE_PRECISION
+
+
+def test_sweep_bare_verified_true_is_unverified_but_keeps_geometry(tmp_path: Path) -> None:
+    """旧文件（bare verified=true 缺证据）读入后按票据给 UNVERIFIED，不拒绝。"""
+    shapes = _coin_field()
+    legacy = ec.golden_from_dict(
+        {
+            "schema_version": 1,
+            "verified": True,
+            "shapes": [shape.as_dict(include_runs=True) for shape in shapes],
+        }
+    )
+    controller = _FakeController(_plan_from_shapes({5.0: shapes}))
+    result = sweep_mod.run_sweep(
+        controller,
+        sweep_mod.SweepRequest(
+            script=Path("coin.hdev"),
+            grid={"DynOffset": {"values": [5]}},
+            golden=legacy,
+            evidence_dir=tmp_path,
+            include_overlay=False,
+        ),
+    )
+    entry = result["entries"][0]
+    assert entry["verdict"] == ec.VERDICT_NOT_EVALUATED
+    assert entry["acceptance"] == ec.ACCEPTANCE_UNVERIFIED
+    assert entry["missing_review_fields"]
+    # 空间比较结果仍然保留，便于人工核对
+    assert entry["geometry"] is not None
+    assert result["selection"]["basis"] == ec.SELECTION_UNVERIFIED
+
+
+def test_compare_runs_discloses_acceptance_and_review(tmp_path: Path) -> None:
+    shapes = _coin_field()
+    runs_dir = tmp_path / "runs"
+    _write_run(runs_dir, "run_a", shapes=shapes, count=16)
+    _write_run(runs_dir, "run_b", shapes=shapes, count=16)
+    result = sweep_mod.compare_runs(
+        _FakeController({}),
+        sweep_mod.CompareRequest(run_ids=("run_a", "run_b"), golden=_formal_golden(shapes)),
+        runs_dir=runs_dir,
+    )
+    assert result["golden"]["purpose"] == ec.GOLDEN_PURPOSE_FORMAL
+    assert result["golden"]["review"]["reviewer"] == "林爷"
+    assert result["verdicts"][0]["acceptance"] == ec.ACCEPTANCE_PRECISION
+    assert result["summary"]["acceptance"] == ec.ACCEPTANCE_PRECISION

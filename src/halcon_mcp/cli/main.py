@@ -471,9 +471,25 @@ def build_parser() -> argparse.ArgumentParser:
     runtime_golden.add_argument(
         "--mark-verified",
         action="store_true",
-        help="标记 verified（仅在已完成独立审核时使用）",
+        help="标记 verified（必须同时给 --review-json，否则结构化拒绝且不落盘）",
     )
     runtime_golden.add_argument("--verified-by", default=None)
+    runtime_golden.add_argument(
+        "--purpose",
+        default="candidate",
+        choices=["candidate", "mechanism_test", "formal_review"],
+        help="Golden 用途：候选 / 机制测试 / 正式人工审核",
+    )
+    runtime_golden.add_argument(
+        "--review-json",
+        default=None,
+        metavar="JSON",
+        help=(
+            "审核证据（JSON 对象）："
+            '{"reviewer":..., "reviewed_at":带时区, "method":..., '
+            '"annotation_sha256":...}'
+        ),
+    )
     runtime_golden.add_argument("--runtime-python", type=Path, default=None)
     runtime_golden.add_argument("--runs-dir", type=Path, default=None)
     runtime_golden.add_argument("--json", action="store_true", help="以 JSON 输出到 stdout")
@@ -1580,6 +1596,17 @@ def _cmd_runtime_experiment(ctx: Any, args: argparse.Namespace) -> dict[str, Any
             evidence_dir=str(args.evidence_dir) if args.evidence_dir else None,
             timeout_seconds=args.timeout,
         )
+    review: dict[str, Any] | None = None
+    if getattr(args, "review_json", None):
+        try:
+            parsed = json.loads(args.review_json)
+        except json.JSONDecodeError as exc:
+            return {"ok": False, "error": {"code": "invalid_argument", "kind": "invalid_argument",
+                                          "message": f"--review-json 不是合法 JSON: {exc}"}}
+        if not isinstance(parsed, dict):
+            return {"ok": False, "error": {"code": "invalid_argument", "kind": "invalid_argument",
+                                          "message": "--review-json 必须是 JSON 对象"}}
+        review = parsed
     return runtime_tools.build_golden(
         ctx,
         str(args.image),
@@ -1590,6 +1617,8 @@ def _cmd_runtime_experiment(ctx: Any, args: argparse.Namespace) -> dict[str, Any
         max_area=args.max_area,
         mark_verified=args.mark_verified,
         verified_by=args.verified_by,
+        purpose=args.purpose,
+        review=review,
     )
 
 
@@ -1602,9 +1631,12 @@ def _report_experiment(payload: dict[str, Any]) -> None:
     )
     if action == "golden":
         _info(
-            f"golden: count={payload.get('count')} verified={payload.get('verified')} "
-            f"image_sha256={payload.get('image_sha256')}"
+            f"golden: count={payload.get('count')} purpose={payload.get('purpose')} "
+            f"verified={payload.get('verified')} image_sha256={payload.get('image_sha256')}"
         )
+        note = payload.get("verification_note")
+        if note:
+            _info(note)
         saved = payload.get("saved") or {}
         if saved:
             _info(f"已写出: {saved.get('path')} sha256={saved.get('sha256')}")
@@ -1614,7 +1646,7 @@ def _report_experiment(payload: dict[str, Any]) -> None:
         _info(
             f"compare: runs={summary.get('runs')} passing={summary.get('passing')} "
             f"geometry_failed={summary.get('geometry_failed')} "
-            f"basis={summary.get('selection_basis')}"
+            f"basis={summary.get('selection_basis')} acceptance={summary.get('acceptance')}"
         )
         for trap in payload.get("count_only_trap") or []:
             _err(f"数量陷阱: {trap.get('label')} count={trap.get('count')} — {trap.get('message')}")
@@ -1628,7 +1660,8 @@ def _report_experiment(payload: dict[str, Any]) -> None:
     selection = payload.get("selection") or {}
     _info(
         f"sweep: runs={summary.get('runs')}/{payload.get('candidates_total')} "
-        f"passing={summary.get('passing_candidates')} basis={summary.get('selection_basis')}"
+        f"passing={summary.get('passing_candidates')} basis={summary.get('selection_basis')} "
+        f"acceptance={summary.get('acceptance')}"
     )
     _err(f"最优候选: {selection.get('best_parameters')} "
          f"verdict={summary.get('best_verdict')} run_id={summary.get('best_run_id')}")

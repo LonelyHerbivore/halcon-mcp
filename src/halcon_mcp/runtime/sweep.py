@@ -30,6 +30,7 @@ from halcon_mcp.runtime.experiment_contract import (
     DEFAULT_MAX_RUNS,
     DEFAULT_MAX_SECONDS,
     DEFAULT_TIMEOUT_PER_RUN,
+    GOLDEN_PURPOSE_MECHANISM,
     SWEEP_SCHEMA_VERSION,
     ExperimentError,
     Golden,
@@ -328,22 +329,12 @@ def run_sweep(
         },
         "selection": {
             "basis": summary["selection_basis"],
+            "acceptance": summary["acceptance"],
             "best": best,
             "note": summary["selection_note"],
         },
         "summary": summary,
-        "golden": (
-            None
-            if golden is None
-            else {
-                "count": len(golden.shapes),
-                "verified": golden.verified,
-                "verified_by": golden.verified_by,
-                "method": golden.method,
-                "source_image_sha256": golden.source_image_sha256,
-                "note": golden.note,
-            }
-        ),
+        "golden": None if golden is None else golden.evidence_block(),
         "entries": entries,
         "evidence": {
             "dir": str(evidence_dir),
@@ -434,6 +425,10 @@ def _run_candidate(
     )
     entry["verdict"] = verdict.verdict
     entry["verdict_reason"] = verdict.reason
+    entry["acceptance"] = verdict.acceptance
+    entry["golden_purpose"] = verdict.golden_purpose
+    if verdict.missing_review_fields:
+        entry["missing_review_fields"] = list(verdict.missing_review_fields)
     entry["geometry"] = verdict.as_dict(detail=True).get("geometry")
     entry["golden_count"] = verdict.golden_count
     entry["count_delta"] = (
@@ -566,26 +561,10 @@ def _summarize(
     for entry in entries:
         status = str(entry.get("status") or "unknown")
         statuses[status] = statuses.get(status, 0) + 1
-    if golden is None:
-        basis = "exploration"
-        note = (
-            "未提供独立 Golden：只在预算内枚举候选并回放真实指标，"
-            "不声称某个参数最优，也不构成精度验收。"
-        )
-    elif not golden.verified:
-        basis = "exploration"
-        note = (
-            "Golden 未标记 verified：已给出空间比较，但只能作为探索依据；"
-            "独立审核后重跑才能作为精度验收。"
-        )
-    else:
-        basis = "golden"
-        note = (
-            "最优候选按「通过空间判定 → matched 多 → 差异少 → min/mean IoU 高」"
-            "排序；数量相同但空间不符的候选不会胜出。"
-        )
+    basis, acceptance, note = _selection_story(golden)
     return {
         "selection_basis": basis,
+        "acceptance": acceptance,
         "selection_note": note,
         "runs": len(entries),
         "passing_candidates": len(passing),
@@ -616,6 +595,49 @@ def _summarize(
             if entry.get("count_delta") not in (None, 0)
         ],
     }
+
+
+def _selection_story(golden: Golden | None) -> tuple[str, str, str]:
+    """按 Golden 的用途与审核证据给出「依据 / 结论性质 / 说明」三件套。
+
+    Ticket #2 要求候选、机制测试、正式审核三种用途分别披露；旧的
+    「verified 即 golden 依据」把机制测试与正式验收混成一件事。
+    """
+    if golden is None:
+        return (
+            "exploration",
+            "exploration",
+            "未提供独立 Golden：只在预算内枚举候选并回放真实指标，"
+            "不声称某个参数最优，也不构成精度验收。",
+        )
+    if not golden.verified:
+        return (
+            "exploration",
+            "exploration",
+            "Golden 未标记 verified：已给出空间比较，但只能作为探索依据；"
+            "独立审核后重跑才能作为精度验收。",
+        )
+    if golden.purpose == GOLDEN_PURPOSE_MECHANISM:
+        return (
+            "golden",
+            "mechanism_test",
+            "机制测试用途的 Golden：结论只验证判定逻辑本身，不构成人工精度验收；"
+            "排序按「通过空间判定 → matched 多 → 差异少 → min/mean IoU 高」。",
+        )
+    if golden.missing_review_fields:
+        return (
+            "unverified",
+            "unverified",
+            "Golden 标了 verified=true 但审核证据不完整（缺 "
+            + "、".join(f"review.{name}" for name in golden.missing_review_fields)
+            + "）：只披露空间比较，结论为 UNVERIFIED。",
+        )
+    return (
+        "golden",
+        "precision",
+        "最优候选按「通过空间判定 → matched 多 → 差异少 → min/mean IoU 高」"
+        "排序；数量相同但空间不符的候选不会胜出。",
+    )
 
 
 def _evidence_dir(request: SweepRequest, sweep_id: str) -> Path:
@@ -792,9 +814,12 @@ def compare_runs(
         for entry in verdicts
         if entry.get("count_delta") not in (None, 0)
     ]
+    golden_basis, golden_acceptance, _ = _selection_story(golden)
     summary = {
         "runs": len(loaded),
         "missing_runs": len(missing),
+        "acceptance": golden_acceptance,
+        "selection_basis": golden_basis,
         "passing": sum(1 for entry in verdicts if entry.get("passed")),
         "geometry_failed": sum(
             1 for entry in verdicts if entry.get("verdict") == "geometry_failed"
@@ -802,8 +827,9 @@ def compare_runs(
         "not_evaluated": sum(
             1 for entry in verdicts if entry.get("verdict") == "not_evaluated"
         ),
-        "selection_basis": verdicts[0].get("selection_basis") if verdicts else "exploration",
     }
+    if not loaded:
+        summary["selection_basis"] = "exploration"
     payload: dict[str, Any] = {
         "ok": True,
         "status": "ok",
@@ -825,6 +851,7 @@ def compare_runs(
             for item in loaded
         ],
         "unavailable_runs": missing,
+        "golden": None if golden is None else golden.evidence_block(),
         "verdicts": verdicts,
         "comparisons": comparisons,
         "count_only_trap": count_only_trap,

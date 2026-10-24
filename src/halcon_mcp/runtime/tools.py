@@ -54,6 +54,7 @@ from halcon_mcp.runtime.experiment_contract import (
     DEFAULT_MAX_RUNS,
     DEFAULT_MAX_SECONDS,
     DEFAULT_TIMEOUT_PER_RUN,
+    GOLDEN_SCHEMA_VERSION,
     MAX_SWEEP_RUNS,
     MAX_SWEEP_SECONDS,
 )
@@ -122,9 +123,36 @@ def _error(code: str, message: str, **extra: Any) -> dict[str, Any]:
     历史原因，工具层用 ``error.code``、实验/运行层用 ``error.kind``；调用方不得不
     同时兼容两种字段。这里同时给出 ``code`` 与 ``kind``（同一个值），深层
     ``sweep``/``compare`` 也照此对齐，保证一处失败只有一个错误标识。
+
+    **字段级诊断**（``field`` / ``expected`` / ``actual`` / ``missing_review_fields``）
+    一律放进 ``error`` 内部：调用方读一个错误对象就能定位问题，不必去顶层翻。
     """
-    payload: dict[str, Any] = {"ok": False, "error": {"code": code, "kind": code, "message": message}}
+    error: dict[str, Any] = {"code": code, "kind": code, "message": message}
+    for name in _ERROR_DETAIL_KEYS:
+        if name in extra:
+            error[name] = extra.pop(name)
+    payload: dict[str, Any] = {"ok": False, "error": error}
     payload.update(extra)
+    return payload
+
+
+# 结构化错误里允许出现的字段级诊断键。
+_ERROR_DETAIL_KEYS = ("field", "expected", "actual", "missing_review_fields")
+
+
+def _error_from_exception(exc: Exception, *, fallback: str = "invalid_argument") -> dict[str, Any]:
+    """把 ``ExperimentError`` 的字段级信息搬进结构化错误（Ticket #2）。
+
+    调用方需要区分「Golden 不合法」的**哪一种**不合法：类型错误、指纹冲突、
+    审核证据不全各有各的补救办法。因此 ``field`` / ``expected`` / ``actual``
+    原样带到 ``error`` 里，不埋在 message 里让人去正则。
+    """
+    payload = _error(getattr(exc, "kind", fallback), str(exc))
+    error = payload["error"]
+    for name in ("field", "expected", "actual"):
+        value = getattr(exc, name, None)
+        if value is not None:
+            error[name] = value
     return payload
 
 
@@ -633,7 +661,7 @@ def sweep_parameters(
     try:
         golden_value = parse_inline_golden(golden)
     except Exception as exc:
-        return _error(getattr(exc, "kind", "golden_invalid"), str(exc))
+        return _error_from_exception(exc, fallback="golden_invalid")
     sweep_controller = ctx.controller
     assert sweep_controller is not None
     run_limit = max(1, min(int(max_runs or DEFAULT_MAX_RUNS), MAX_SWEEP_RUNS))
@@ -702,7 +730,7 @@ def compare_runs(
     try:
         golden_value = parse_inline_golden(golden)
     except Exception as exc:
-        return _error(getattr(exc, "kind", "golden_invalid"), str(exc))
+        return _error_from_exception(exc, fallback="golden_invalid")
     compare_controller = ctx.controller
     assert compare_controller is not None
     request = CompareRequest(
@@ -740,16 +768,21 @@ def build_golden(
     max_area: int = 2100,
     mark_verified: bool = False,
     verified_by: str | None = None,
+    purpose: str = "candidate",
+    review: Mapping[str, Any] | None = None,
     evidence_dir: str | None = None,
 ) -> dict[str, Any]:
     """用独立管线从图像生成 **候选** Golden，并可落盘成 JSON。
 
     这是开发/验收工具，不是判定工具：``mark_verified`` 默认关闭，只有人工或
     独立验收方审核后才应置为 true。未标 verified 的 Golden 只会让
-    ``sweep_parameters``/``compare_runs`` 走探索模式。``verified_by`` 应记录
-    审核人/日期/方法；``mark_verified=true`` 却不给 ``verified_by`` 时仍按
-    ``auto:mark_verified`` 落盘，但回执会带 ``warning``，避免出现「自称已审核
-    却无人可追溯」的 Golden 而不被察觉。
+    ``sweep_parameters``/``compare_runs`` 走探索模式。
+
+    **不自我认证**（Ticket #2 / ADR-0005）：``mark_verified=true`` 必须同时给出
+    完整审核证据 ``review={reviewer, reviewed_at, method, annotation_sha256}``，
+    否则结构化拒绝 ``golden_review_incomplete`` 且不落盘。``purpose`` 声明这份
+    Golden 的用途（candidate / mechanism_test / formal_review）；mechanism_test
+    只验证判定逻辑，不构成人工精度验收。
     """
     if not ctx.enabled:
         return ctx.disabled()
@@ -782,21 +815,43 @@ def build_golden(
         return payload
     from halcon_mcp.runtime.experiment_contract import (
         GOLDEN_PIPELINE_NOTE,
+        ExperimentError,
         golden_from_dict,
         save_golden,
     )
 
+    review_payload: dict[str, Any] | None = None
+    if isinstance(review, Mapping):
+        review_payload = dict(review)
+    elif review is not None:
+        return _error(
+            "golden_invalid",
+            f"review 必须是对象，实际是 {type(review).__name__}",
+            field="review",
+            expected="object",
+        )
+    if mark_verified:
+        rejection = _verify_review_completeness(review_payload)
+        if rejection is not None:
+            return rejection
     candidate = {
-        "schema_version": 1,
+        "schema_version": GOLDEN_SCHEMA_VERSION,
         "kind": "m12_coin_golden",
         "source_image_sha256": payload.get("image_sha256"),
         "method": payload.get("method"),
         "note": GOLDEN_PIPELINE_NOTE,
-        "verified": bool(mark_verified),
-        "verified_by": verified_by or ("auto:mark_verified" if mark_verified else None),
+        "purpose": purpose,
+        "verified": mark_verified,
+        "verified_by": verified_by or (str(review_payload["reviewer"]) if review_payload else None),
         "shapes": payload.get("shapes"),
     }
-    golden = golden_from_dict(candidate, source="build_golden")
+    if review_payload is not None:
+        candidate["review"] = review_payload
+    try:
+        golden = golden_from_dict(candidate, source="build_golden")
+    except ExperimentError as exc:
+        # 指纹冲突/类型错误：明确拒绝，不写半个 Golden 文件。
+        return _error_from_exception(exc, fallback="golden_invalid")
     result: dict[str, Any] = {
         "ok": True,
         "image_path": str(image),
@@ -804,26 +859,18 @@ def build_golden(
         "image_width": payload.get("image_width"),
         "image_height": payload.get("image_height"),
         "count": len(golden.shapes),
+        "purpose": golden.purpose,
         "verified": golden.verified,
         "verified_by": golden.verified_by,
+        "review": golden.review.as_dict() if golden.review is not None else None,
         "method": golden.method,
         "note": golden.note,
         "golden": golden.as_dict(include_runs=True),
-        "verification_note": (
-            "mark_verified=false：这是候选真值，只能作为探索依据；"
-            "独立审核后再置 true 才能用于精度验收"
-        )
-        if not golden.verified
-        else "已标记 verified；请确认审核人/方式已记录在 verified_by",
+        "verification_note": _verification_note(golden),
         # 明确区分「输入图 sha」与「Golden 文件 sha」：报告里曾把前者当作后者引用。
         "golden_sha256": None,
         "golden_file": None,
     }
-    if mark_verified and not verified_by:
-        result["warning"] = (
-            "mark_verified=true 但未给 verified_by：无法追溯到审核人/方法，"
-            "该 Golden 不应作为独立人工真值使用"
-        )
     if output_path:
         target = Path(output_path).expanduser()
         if not target.is_absolute() and evidence_dir:
@@ -833,6 +880,58 @@ def build_golden(
         result["golden_sha256"] = saved.get("sha256")
         result["golden_file"] = saved.get("path")
     return result
+
+
+def _verify_review_completeness(review: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """写入门禁：``mark_verified=true`` 时审核证据必须齐全（Ticket #2）。
+
+    返回 ``None`` 表示可以写；否则返回结构化拒绝。注意这里只管**新写入**：
+    读取旧文件时 ``verified=true`` 缺证据仍按票据降级为 UNVERIFIED，不改读入行为。
+    """
+    from halcon_mcp.runtime.experiment_contract import REVIEW_FIELDS
+
+    if review is None:
+        return _error(
+            "golden_review_incomplete",
+            "mark_verified=true 但未提供 review 审核证据：生成管线不得自我认证。"
+            "请先完成独立人工审核，再传 review={reviewer, reviewed_at, method, "
+            "annotation_sha256}。",
+            missing_review_fields=list(REVIEW_FIELDS),
+        )
+    missing = [name for name in REVIEW_FIELDS if not str(review.get(name) or "").strip()]
+    if missing:
+        return _error(
+            "golden_review_incomplete",
+            "mark_verified=true 但审核证据不完整，缺：" + "、".join(missing)
+            + "。审核必须可追溯到人、带时区的时间、方法与实际标注指纹。",
+            missing_review_fields=missing,
+        )
+    return None
+
+
+def _verification_note(golden: Any) -> str:
+    """按用途与审核证据给出准确的结论性质说明。"""
+    from halcon_mcp.runtime.experiment_contract import (
+        GOLDEN_PURPOSE_FORMAL,
+        GOLDEN_PURPOSE_MECHANISM,
+    )
+
+    if not golden.verified:
+        return (
+            "mark_verified=false：这是候选真值，只能作为探索依据；"
+            "独立审核后再置 true 才能用于精度验收"
+        )
+    if golden.purpose == GOLDEN_PURPOSE_MECHANISM:
+        return (
+            "mechanism_test：本 Golden 仅用于验证判定逻辑本身，"
+            "不构成人工精度验收；正式精度仍需独立人工审核证据"
+        )
+    if golden.purpose == GOLDEN_PURPOSE_FORMAL:
+        return "formal_review：审核证据齐全，可作为精度验收依据（仍需同图 SHA-256 一致）"
+    return (
+        f"verified=true 但 purpose={golden.purpose}：几何判定可用，"
+        "精度结论仍需 purpose=formal_review 且有完整审核证据"
+    )
 
 
 def release_runtime_objects(

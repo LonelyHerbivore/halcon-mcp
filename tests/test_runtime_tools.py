@@ -720,7 +720,12 @@ def test_build_golden_reports_golden_file_sha256(ctx: runtime_tools.RuntimeToolC
 def test_build_golden_warns_when_marked_verified_without_reviewer(
     ctx: runtime_tools.RuntimeToolContext, tmp_path: Path
 ) -> None:
-    """``mark_verified=true`` 却没给 ``verified_by`` 时必须给出可追溯性警告。"""
+    """Ticket #2 改了规则：没有审核证据时不再落盘 verified=true，而是结构化拒绝。
+
+    旧行为（写 ``auto:mark_verified`` + warning）让生成管线可以自我认证，
+    ADR-0005 与 #2 要求审核证据可追溯，因此这里改为拒绝。候选路径
+    （``mark_verified=false``）保持原样，仍给出不含糊的说明。
+    """
     shapes = [
         {
             "index": 1,
@@ -741,15 +746,317 @@ def test_build_golden_warns_when_marked_verified_without_reviewer(
     golden_ctx = runtime_tools.RuntimeToolContext(
         controller=_GoldenController(), runs_dir=tmp_path / "runs"
     )
-    payload = runtime_tools.build_golden(golden_ctx, str(image), mark_verified=True)
-    assert payload["verified"] is True
-    assert payload["verified_by"] == "auto:mark_verified"
-    assert "warning" in payload and "verified_by" in payload["warning"]
-    # 明确记录人工审核信息时不产生该警告
-    reviewed = runtime_tools.build_golden(
+    rejected = runtime_tools.build_golden(golden_ctx, str(image), mark_verified=True)
+    assert rejected["ok"] is False
+    assert rejected["error"]["code"] == "golden_review_incomplete"
+    assert "reviewer" in rejected["error"]["missing_review_fields"]
+    # 候选路径不变：不标 verified，明确说明只能探索
+    candidate = runtime_tools.build_golden(golden_ctx, str(image))
+    assert candidate["ok"] is True
+    assert candidate["verified"] is False
+    assert candidate["purpose"] == "candidate"
+    assert "候选真值" in candidate["verification_note"]
+
+
+# ---------------------------------------------------------------------------
+# Ticket #2：build_golden 的写入门禁（不得自我认证）
+# ---------------------------------------------------------------------------
+
+
+def _sha256_text_shape(index: int) -> dict[str, Any]:
+    return {
+        "index": index,
+        "area": 9,
+        "row": 5.0,
+        "column": 5.0,
+        "bbox": [4, 4, 6, 6],
+        "runs": [[row, 4, 6] for row in range(4, 7)],
+    }
+
+
+def test_build_golden_mark_verified_without_review_is_rejected(
+    tmp_path: Path,
+) -> None:
+    """mark_verified=true 缺审核证据时必须结构化拒绝，且不落盘任何 Golden 文件。"""
+    shapes = [_sha256_text_shape(1)]
+
+    class _Controller(_FakeController):
+        def experiment(self, action, payload, *, run_id, timeout_seconds=30.0, cancel_event=None):
+            return {"ok": True, "image_sha256": "f" * 64, "method": "m", "shapes": shapes}
+
+    image = tmp_path / "img.png"
+    image.write_bytes(b"fake-image")
+    target = tmp_path / "golden.json"
+    golden_ctx = runtime_tools.RuntimeToolContext(
+        controller=_Controller(), runs_dir=tmp_path / "runs"
+    )
+    payload = runtime_tools.build_golden(
+        golden_ctx, str(image), output_path=str(target), mark_verified=True
+    )
+    assert payload["ok"] is False
+    error = payload["error"]
+    assert error["code"] == error["kind"] == "golden_review_incomplete"
+    assert "reviewer" in error["message"] or "review" in error["message"]
+    assert error["missing_review_fields"]
+    assert not target.exists(), "被拒绝的审核声明不得写出 Golden 文件"
+
+
+def test_build_golden_mark_verified_with_full_review_writes_evidence(
+    tmp_path: Path,
+) -> None:
+    """证据齐全时写出 v2 Golden，并把审核块与实际标注指纹一起落盘。"""
+    from halcon_mcp.runtime import experiment_contract as ec
+
+    shapes = [_sha256_text_shape(1)]
+    fingerprint = ec.annotation_fingerprint(ec.shapes_from_payload(shapes))
+
+    class _Controller(_FakeController):
+        def experiment(self, action, payload, *, run_id, timeout_seconds=30.0, cancel_event=None):
+            return {"ok": True, "image_sha256": "f" * 64, "method": "m", "shapes": shapes}
+
+    image = tmp_path / "img.png"
+    image.write_bytes(b"fake-image")
+    target = tmp_path / "golden.json"
+    golden_ctx = runtime_tools.RuntimeToolContext(
+        controller=_Controller(), runs_dir=tmp_path / "runs"
+    )
+    payload = runtime_tools.build_golden(
         golden_ctx,
         str(image),
+        output_path=str(target),
         mark_verified=True,
-        verified_by="审核人：林爷 / 2026-10-24 / 逐枚对照原图",
+        purpose="formal_review",
+        review={
+            "reviewer": "林爷",
+            "reviewed_at": "2026-10-24T19:30:00-07:00",
+            "method": "逐枚对照原图",
+            "annotation_sha256": fingerprint,
+            "record": "tmp/local-loop/ticket-02/review.json",
+        },
     )
-    assert "warning" not in reviewed
+    assert payload["ok"] is True
+    assert payload["verified"] is True
+    assert payload["purpose"] == "formal_review"
+    assert payload["review"]["annotation_sha256"] == fingerprint
+    assert target.is_file()
+    stored = json.loads(target.read_text(encoding="utf-8"))
+    assert stored["schema_version"] == ec.GOLDEN_SCHEMA_VERSION
+    assert stored["review"]["reviewer"] == "林爷"
+    # 落盘后还能被读回（加载时重新核对指纹）
+    assert ec.load_golden(target).review is not None
+
+
+# ---------------------------------------------------------------------------
+# Ticket #2：公开 MCP 入口（sweep/compare）的审核状态与证据校验
+# ---------------------------------------------------------------------------
+
+
+class _ShapeController(_FakeController):
+    """run/experiment 都返回固定 16 枚几何，用于纯协议层校验。"""
+
+    def __init__(self, shapes: list[dict[str, Any]]) -> None:
+        super().__init__()
+        self.shapes = shapes
+
+    def run(self, request: RunRequest, *, cancel_event: Any = None) -> dict[str, Any]:
+        self.ran.append(request)
+        return {
+            "ok": True,
+            "run_id": f"run_shape_{len(self.ran):03d}",
+            "status": STATUS_OK,
+            "exit_status": 0,
+            "script_sha256": "a" * 64,
+            "source_unchanged": True,
+            "inputs": [{"path": "img.png", "exists": True, "sha256": "e" * 64}],
+            "object_refs": {"iconic": list(request.capture_iconic)},
+            "run_dir": str(Path("tmp") / "runs"),
+            "variables": {
+                "CoinCount": {"items": [len(self.shapes)], "length": 1},
+                "Area": {"items": [item["area"] for item in self.shapes],
+                         "length": len(self.shapes)},
+                "Row": {"items": [item["row"] for item in self.shapes],
+                        "length": len(self.shapes)},
+                "Column": {"items": [item["column"] for item in self.shapes],
+                           "length": len(self.shapes)},
+            },
+        }
+
+    def experiment(self, action, payload, *, run_id, timeout_seconds=30.0, cancel_event=None):
+        if action == "shapes":
+            return {"ok": True, "count": len(self.shapes), "shapes": self.shapes}
+        if action == "overlay":
+            return {"ok": False, "error": {"kind": "unavailable", "message": "测试不绘图"}}
+        return {"ok": True, "image_sha256": "e" * 64, "method": "m", "shapes": self.shapes}
+
+
+def _grid_shapes() -> list[dict[str, Any]]:
+    shapes = []
+    index = 1
+    for row in range(4):
+        for column in range(4):
+            center_row = 60 + row * 40
+            center_column = 60 + column * 40
+            shapes.append(
+                {
+                    "index": index,
+                    "area": 121,
+                    "row": float(center_row),
+                    "column": float(center_column),
+                    "bbox": [center_row - 5, center_column - 5, center_row + 5, center_column + 5],
+                    "runs": [[r, center_column - 5, center_column + 5]
+                             for r in range(center_row - 5, center_row + 6)],
+                }
+            )
+            index += 1
+    return shapes
+
+
+def _mcp_call(server: Any, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    result = asyncio.run(server.call_tool(tool, arguments))
+    return json.loads("".join(block.text for block in result.content))  # type: ignore[union-attr]
+
+
+def test_mcp_sweep_rejects_string_verified_with_structured_error(tmp_path: Path) -> None:
+    """公开入口：``verified="false"`` 不再被读成真，而是字段级结构化错误。"""
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    shapes = _grid_shapes()
+    ctx = runtime_tools.RuntimeToolContext(
+        controller=_ShapeController(shapes), runs_dir=tmp_path / "runs"
+    )
+    server = create_server(ctx)
+    payload = _mcp_call(
+        server,
+        "sweep_parameters",
+        {
+            "script": str(tmp_path / "coin.hdev"),
+            "grid": {"DynOffset": {"values": [5]}},
+            "golden": {"verified": "false", "shapes": shapes},
+            "evidence_dir": str(tmp_path / "sweep"),
+            "include_overlay": False,
+        },
+    )
+    assert payload["ok"] is False
+    error = payload["error"]
+    assert error["code"] == error["kind"] == "golden_invalid"
+    assert error["field"] == "verified"
+    assert error["expected"] == "boolean"
+    assert error["actual"] == "false"
+    # 请求被拒绝时不产生证据目录（不假装跑过）
+    assert not (tmp_path / "sweep").exists()
+
+
+def test_mcp_sweep_discloses_purpose_and_acceptance(tmp_path: Path) -> None:
+    """公开入口：回执与落盘证据同时给出用途、审核证据与结论性质。"""
+    from halcon_mcp.runtime import experiment_contract as ec
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    shapes = _grid_shapes()
+    parsed = ec.shapes_from_payload(shapes)
+    golden = {
+        "purpose": "formal_review",
+        "verified": True,
+        "shapes": shapes,
+        "review": {
+            "reviewer": "林爷",
+            "reviewed_at": "2026-10-24T19:30:00-07:00",
+            "method": "逐枚对照原图",
+            "annotation_sha256": ec.annotation_fingerprint(parsed),
+            "record": "tmp/local-loop/ticket-02/review.json",
+        },
+    }
+    ctx = runtime_tools.RuntimeToolContext(
+        controller=_ShapeController(shapes), runs_dir=tmp_path / "runs"
+    )
+    server = create_server(ctx)
+    payload = _mcp_call(
+        server,
+        "sweep_parameters",
+        {
+            "script": str(tmp_path / "coin.hdev"),
+            "grid": {"DynOffset": {"values": [5]}},
+            "golden": golden,
+            "evidence_dir": str(tmp_path / "sweep"),
+            "include_overlay": False,
+        },
+    )
+    assert payload["ok"] is True
+    assert payload["golden"]["purpose"] == "formal_review"
+    assert payload["golden"]["review"]["reviewer"] == "林爷"
+    assert payload["golden"]["missing_review_fields"] == []
+    assert payload["selection"]["acceptance"] == "precision"
+    assert payload["entries"][0]["acceptance"] == "precision"
+    stored = json.loads(
+        (Path(payload["evidence"]["dir"]) / "sweep.json").read_text(encoding="utf-8")
+    )
+    assert stored["golden"]["purpose"] == "formal_review"
+    assert stored["selection"]["acceptance"] == "precision"
+
+
+def test_mcp_compare_reports_unverified_when_review_missing(tmp_path: Path) -> None:
+    """公开入口：bare verified=true 缺审核证据 → UNVERIFIED，但仍给出空间比较。"""
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    shapes = _grid_shapes()
+    runs_dir = tmp_path / "runs"
+    run_dir = runs_dir / "run_a"
+    run_dir.mkdir(parents=True)
+    (run_dir / "run.json").write_text(
+        json.dumps(
+            {
+                "run_id": "run_a",
+                "status": "ok",
+                "exit_status": 0,
+                "script_sha256": "a" * 64,
+                "source_unchanged": True,
+                "inputs": [{"path": "img.png", "exists": True, "sha256": "e" * 64}],
+                "variables": {
+                    "CoinCount": {"items": [len(shapes)], "length": 1},
+                    "Area": {"items": [item["area"] for item in shapes],
+                             "length": len(shapes)},
+                    "Row": {"items": [item["row"] for item in shapes],
+                            "length": len(shapes)},
+                    "Column": {"items": [item["column"] for item in shapes],
+                               "length": len(shapes)},
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    (run_dir / "shapes.json").write_text(
+        json.dumps({"run_id": "run_a", "count": len(shapes), "shapes": shapes}),
+        encoding="utf-8",
+    )
+    (runs_dir / "run_b").mkdir(parents=True)
+    (runs_dir / "run_b" / "run.json").write_text(
+        (run_dir / "run.json").read_text(encoding="utf-8").replace("run_a", "run_b"),
+        encoding="utf-8",
+    )
+    (runs_dir / "run_b" / "shapes.json").write_text(
+        (run_dir / "shapes.json").read_text(encoding="utf-8").replace("run_a", "run_b"),
+        encoding="utf-8",
+    )
+
+    ctx = runtime_tools.RuntimeToolContext(
+        controller=_ShapeController(shapes), runs_dir=runs_dir
+    )
+    server = create_server(ctx)
+    payload = _mcp_call(
+        server,
+        "compare_runs",
+        {
+            "run_ids": ["run_a", "run_b"],
+            "golden": {"verified": True, "shapes": shapes},
+        },
+    )
+    assert payload["ok"] is True
+    assert payload["golden"]["verified"] is True
+    assert payload["golden"]["review"] is None
+    assert payload["golden"]["missing_review_fields"]
+    assert payload["summary"]["acceptance"] == "unverified"
+    assert payload["summary"]["selection_basis"] == "unverified"
+    for verdict in payload["verdicts"]:
+        assert verdict["verdict"] == "not_evaluated"
+        assert verdict["acceptance"] == "unverified"
+        assert verdict["geometry"] is not None  # 空间比较结果仍然保留

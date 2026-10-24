@@ -81,6 +81,7 @@ def golden(runtime: controller.RuntimeController) -> ec.Golden:
         note=payload["pipeline"],
         verified=True,
         verified_by="tests/test_runtime_experiment_halcon.py（机制验证）",
+        purpose=ec.GOLDEN_PURPOSE_MECHANISM,
     )
 
 

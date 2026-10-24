@@ -715,6 +715,7 @@ def main(argv: list[str] | None = None) -> int:
             note=golden.note,
             verified=True,
             verified_by="scripts/e2e_m12_experiment.py（机制验证，非人工审核）",
+            purpose=ec.GOLDEN_PURPOSE_MECHANISM,
         )
         verified_file = workdir / "golden_mechanism.json"
         ec.save_golden(verified_golden, verified_file)

@@ -34,7 +34,9 @@ from typing import Any
 # ---------------------------------------------------------------------------
 
 # Golden / sweep 证据的 schema 版本；结构变更时必须递增，避免旧证据被误读。
-GOLDEN_SCHEMA_VERSION = 1
+# v2 = Ticket #2：新增 ``purpose`` 与 ``review`` 审核证据块（v1 文件仍可读）。
+GOLDEN_SCHEMA_VERSION = 2
+GOLDEN_SCHEMA_VERSIONS = (1, 2)
 SWEEP_SCHEMA_VERSION = 1
 
 # 单次 sweep 的默认/上限预算（T12-1 的「试验预算内」由此定义）。
@@ -85,6 +87,22 @@ VERDICT_GEOMETRY_FAILED = "geometry_failed"
 VERDICT_NOT_EVALUATED = "not_evaluated"
 SELECTION_GOLDEN = "golden"
 SELECTION_EXPLORATION = "exploration"
+SELECTION_UNVERIFIED = "unverified"
+
+# Golden 用途：候选真值 / 机制测试 / 正式验收（ADR-0005 第 5 条）。
+GOLDEN_PURPOSE_CANDIDATE = "candidate"
+GOLDEN_PURPOSE_MECHANISM = "mechanism_test"
+GOLDEN_PURPOSE_FORMAL = "formal_review"
+GOLDEN_PURPOSES = (GOLDEN_PURPOSE_CANDIDATE, GOLDEN_PURPOSE_MECHANISM, GOLDEN_PURPOSE_FORMAL)
+
+# 结论性质：精度验收 / 仅判定逻辑验证 / 探索 / 证据不足未验证。
+ACCEPTANCE_PRECISION = "precision"
+ACCEPTANCE_MECHANISM = "mechanism_test"
+ACCEPTANCE_EXPLORATION = "exploration"
+ACCEPTANCE_UNVERIFIED = "unverified"
+
+# 正式验收 Golden 必须留存的审核证据字段（ADR-0005 第 3 条）。
+REVIEW_FIELDS = ("reviewer", "reviewed_at", "method", "annotation_sha256")
 
 EXPLORATION_NOTE = (
     "未提供独立 Golden：本次只返回探索结果（数量/面积/中心），"
@@ -101,11 +119,27 @@ GOLDEN_PIPELINE_NOTE = (
 
 
 class ExperimentError(ValueError):
-    """实验请求不合法（在启动 Worker 之前就该拒绝）。"""
+    """实验请求不合法（在启动 Worker 之前就该拒绝）。
 
-    def __init__(self, message: str, *, kind: str = "invalid_request") -> None:
+    ``field`` / ``expected`` / ``actual`` 只在**字段级**类型错误时出现，让调用方
+    不只看到「Golden 不合法」，还能定位到哪个字段、期望什么、实际拿到什么
+    （Ticket #2：verified 用严格布尔，类型错误必须结构化）。
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        kind: str = "invalid_request",
+        field: str | None = None,
+        expected: str | None = None,
+        actual: Any = None,
+    ) -> None:
         super().__init__(message)
         self.kind = kind
+        self.field = field
+        self.expected = expected
+        self.actual = actual
 
 
 # ---------------------------------------------------------------------------
@@ -772,11 +806,42 @@ def _shape_brief(shape: Shape) -> dict[str, Any]:
 
 
 @dataclass(frozen=True)
+class GoldenReview:
+    """一次人工审核的证据（Ticket #2 / ADR-0005 第 3 条）。
+
+    ``annotation_sha256`` 必须等于**实际审核的标注**指纹（见
+    :func:`annotation_fingerprint`），而不是随手填的字符串：加载时会重新计算
+    并逐字比对，不一致直接报 ``golden_review_mismatch``。
+    """
+
+    reviewer: str
+    reviewed_at: str
+    method: str
+    annotation_sha256: str
+    record: str | None = None
+
+    def as_dict(self) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "reviewer": self.reviewer,
+            "reviewed_at": self.reviewed_at,
+            "method": self.method,
+            "annotation_sha256": self.annotation_sha256,
+        }
+        if self.record:
+            payload["record"] = self.record
+        return payload
+
+
+@dataclass(frozen=True)
 class Golden:
     """独立审核过的真值：每枚目标对象的轮廓/中心。
 
     ``verified=False`` 时只是「候选真值」，:func:`evaluate_golden` 会把它当
     探索依据而不是精度依据——避免把自己生成的标注冒充独立审核结论。
+
+    ``purpose`` 说明这份标注**打算**用来做什么（候选 / 机制测试 / 正式审核）；
+    ``review`` 是它**实际**有什么审核证据。两者分开，是因为「声明用途」不等于
+    「已审核」：只有 review 证据齐全并核对通过，才可能给出精度结论。
     """
 
     shapes: tuple[Shape, ...]
@@ -785,20 +850,157 @@ class Golden:
     note: str = ""
     verified: bool = False
     verified_by: str | None = None
+    purpose: str = GOLDEN_PURPOSE_CANDIDATE
+    review: GoldenReview | None = None
     schema_version: int = GOLDEN_SCHEMA_VERSION
 
     def as_dict(self, *, include_runs: bool = True) -> dict[str, Any]:
-        return {
+        payload: dict[str, Any] = {
             "schema_version": self.schema_version,
             "kind": "m12_coin_golden",
             "count": len(self.shapes),
             "source_image_sha256": self.source_image_sha256,
             "method": self.method,
             "note": self.note,
+            "purpose": self.purpose,
             "verified": self.verified,
             "verified_by": self.verified_by,
             "shapes": [shape.as_dict(include_runs=include_runs) for shape in self.shapes],
         }
+        if self.review is not None:
+            payload["review"] = self.review.as_dict()
+        return payload
+
+    @property
+    def missing_review_fields(self) -> tuple[str, ...]:
+        """正式审核还缺哪些字段；空元组表示证据齐全。"""
+        if self.review is None:
+            return REVIEW_FIELDS
+        return tuple(
+            name
+            for name in REVIEW_FIELDS
+            if not str(getattr(self.review, name) or "").strip()
+        )
+
+    def evidence_block(self) -> dict[str, Any]:
+        """公开回执里的 Golden 证据块（Ticket #2：用途、审核证据、缺项一次说清）。"""
+        return {
+            "count": len(self.shapes),
+            "purpose": self.purpose,
+            "verified": self.verified,
+            "verified_by": self.verified_by,
+            "method": self.method,
+            "source_image_sha256": self.source_image_sha256,
+            "note": self.note,
+            "review": self.review.as_dict() if self.review is not None else None,
+            "missing_review_fields": list(self.missing_review_fields),
+        }
+
+
+def annotation_fingerprint(shapes: Sequence[Shape]) -> str:
+    """计算**实际标注**的规范指纹（Ticket #2）。
+
+    只取几何事实（index / area / 质心 / bbox / 游程），按 index 排序后做规范化
+    JSON 再取 SHA-256。审核记录里写这个值，就能证明「当时审的是这一版标注」：
+    任何一枚硬币被挪动、增删或轮廓变化都会改变指纹。
+    """
+    import hashlib
+    import json
+
+    canonical = [
+        {
+            "index": shape.index,
+            "area": shape.area,
+            "row": round(shape.row, 6),
+            "column": round(shape.column, 6),
+            "bbox": list(shape.bbox),
+            "runs": [list(run) for run in shape.runs] if shape.runs is not None else None,
+            "reduced": shape.reduced,
+        }
+        for shape in sorted(shapes, key=lambda item: item.index)
+    ]
+    text = json.dumps(canonical, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _review_text(raw: Mapping[str, Any], key: str, *, source: str) -> str:
+    """review 块里的字符串字段：非字符串一律结构化拒绝（不 str() 猜）。"""
+    value = raw.get(key)
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise ExperimentError(
+            f"Golden 字段 review.{key} 必须是字符串，实际是 {type(value).__name__}: {value!r}"
+            f"（{source}）",
+            kind="golden_invalid",
+            field=f"review.{key}",
+            expected="string",
+            actual=value,
+        )
+    return value.strip()
+
+
+def review_from_dict(
+    raw: Any,
+    *,
+    shapes: Sequence[Shape],
+    source: str = "inline",
+) -> GoldenReview | None:
+    """解析审核证据块；缺字段留空（由评价层判 UNVERIFIED），类型错误/指纹冲突报错。"""
+    if raw is None:
+        return None
+    if not isinstance(raw, Mapping):
+        raise ExperimentError(
+            f"Golden 的 review 必须是对象，实际是 {type(raw).__name__}（{source}）",
+            kind="golden_invalid",
+            field="review",
+            expected="object",
+            actual=raw,
+        )
+    reviewer = _review_text(raw, "reviewer", source=source)
+    reviewed_at = _review_text(raw, "reviewed_at", source=source)
+    method = _review_text(raw, "method", source=source)
+    annotation_sha256 = _review_text(raw, "annotation_sha256", source=source).lower()
+    record = _review_text(raw, "record", source=source) or None
+    if reviewed_at and not _has_timezone(reviewed_at):
+        raise ExperimentError(
+            f"Golden 的 review.reviewed_at 必须带时区（例如 2026-10-24T19:30:00-07:00），"
+            f"实际是 {reviewed_at!r}（{source}）",
+            kind="golden_invalid",
+            field="review.reviewed_at",
+            expected="ISO-8601 with timezone",
+            actual=reviewed_at,
+        )
+    if annotation_sha256:
+        actual = annotation_fingerprint(shapes)
+        if annotation_sha256 != actual:
+            raise ExperimentError(
+                f"Golden 审核标注指纹与实际标注不一致：review.annotation_sha256="
+                f"{annotation_sha256}，实际标注={actual}（{source}）。"
+                "审核记录对应的不是这份标注，不能作为精度依据。",
+                kind="golden_review_mismatch",
+                field="review.annotation_sha256",
+                expected=actual,
+                actual=annotation_sha256,
+            )
+    return GoldenReview(
+        reviewer=reviewer,
+        reviewed_at=reviewed_at,
+        method=method,
+        annotation_sha256=annotation_sha256,
+        record=record,
+    )
+
+
+def _has_timezone(value: str) -> bool:
+    """``reviewed_at`` 是否带时区（``Z`` 或 ±HH:MM）。"""
+    from datetime import datetime
+
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    return parsed.tzinfo is not None
 
 
 def load_golden(path: Path) -> Golden:
@@ -818,7 +1020,7 @@ def golden_from_dict(raw: Mapping[str, Any], *, source: str = "inline") -> Golde
     if not isinstance(raw, Mapping):
         raise ExperimentError(f"Golden 必须是对象: {source}", kind="golden_invalid")
     version = raw.get("schema_version", GOLDEN_SCHEMA_VERSION)
-    if int(version) != GOLDEN_SCHEMA_VERSION:
+    if int(version) not in GOLDEN_SCHEMA_VERSIONS:
         raise ExperimentError(
             f"Golden schema_version={version} 与当前实现 {GOLDEN_SCHEMA_VERSION} 不符",
             kind="golden_invalid",
@@ -836,13 +1038,48 @@ def golden_from_dict(raw: Mapping[str, Any], *, source: str = "inline") -> Golde
             raise ExperimentError(
                 f"Golden 第 {shape.index} 个对象面积为 0", kind="golden_invalid"
             )
+    purpose = raw.get("purpose", GOLDEN_PURPOSE_CANDIDATE)
+    if not isinstance(purpose, str) or purpose not in GOLDEN_PURPOSES:
+        raise ExperimentError(
+            f"Golden 的 purpose 必须是 {list(GOLDEN_PURPOSES)} 之一，实际是 {purpose!r}"
+            f"（{source}）",
+            kind="golden_invalid",
+            field="purpose",
+            expected=" / ".join(GOLDEN_PURPOSES),
+            actual=purpose,
+        )
     return Golden(
         shapes=tuple(shapes),
         source_image_sha256=str(raw.get("source_image_sha256") or ""),
         method=str(raw.get("method") or ""),
         note=str(raw.get("note") or ""),
-        verified=bool(raw.get("verified", False)),
+        verified=_strict_bool(raw, "verified", source=source),
         verified_by=(str(raw["verified_by"]) if raw.get("verified_by") else None),
+        purpose=purpose,
+        review=review_from_dict(raw.get("review"), shapes=shapes, source=source),
+    )
+
+
+def _strict_bool(raw: Mapping[str, Any], key: str, *, source: str) -> bool:
+    """严格布尔解析（Ticket #2 / R2）：只认 JSON ``true`` / ``false``。
+
+    历史实现用 ``bool(raw.get(key, False))``，于是字符串 ``"false"`` 被读成
+    ``True``，未审核标注被当成审核结论参与精度判定。这里：
+    - 缺字段 → ``False``（旧文件仍可读取，语义是「没有审核标记」）；
+    - 显式 ``null`` 或其他非布尔 → 结构化错误，绝不猜测调用方意图。
+    """
+    if key not in raw:
+        return False
+    value = raw[key]
+    if isinstance(value, bool):
+        return value
+    raise ExperimentError(
+        f"Golden 字段 {key} 必须是布尔值，实际是 {type(value).__name__}: {value!r}"
+        f"（{source}）",
+        kind="golden_invalid",
+        field=key,
+        expected="boolean",
+        actual=value,
     )
 
 
@@ -900,7 +1137,13 @@ class RunMetrics:
 
 @dataclass
 class Verdict:
-    """一次运行相对 Golden 的判定。**数量不参与通过条件**。"""
+    """一次运行相对 Golden 的判定。**数量不参与通过条件**。
+
+    ``acceptance`` 与 ``verdict`` 是两件事：``verdict`` 说几何对不对，
+    ``acceptance`` 说这个结论**能当什么用**（精度验收 / 仅机制验证 / 探索 /
+    证据不足未验证）。Ticket #2 要求布尔 true 单独出现时也要核验证据，因此
+    ``verdict=pass`` 不必然等于 ``acceptance=precision``。
+    """
 
     verdict: str
     selection_basis: str
@@ -908,6 +1151,9 @@ class Verdict:
     count: int | None
     golden_count: int | None
     diff: GeometryDiff | None = None
+    acceptance: str = ACCEPTANCE_EXPLORATION
+    missing_review_fields: tuple[str, ...] = ()
+    golden_purpose: str = GOLDEN_PURPOSE_CANDIDATE
 
     @property
     def passed(self) -> bool:
@@ -917,7 +1163,9 @@ class Verdict:
         payload: dict[str, Any] = {
             "verdict": self.verdict,
             "passed": self.passed,
+            "acceptance": self.acceptance,
             "selection_basis": self.selection_basis,
+            "golden_purpose": self.golden_purpose,
             "reason": self.reason,
             "count": self.count,
             "golden_count": self.golden_count,
@@ -938,6 +1186,8 @@ class Verdict:
                 "本判定以空间一一对应与差异归因为准"
             ),
         }
+        if self.missing_review_fields:
+            payload["missing_review_fields"] = list(self.missing_review_fields)
         if self.diff is not None:
             payload["geometry"] = self.diff.as_dict(detail=detail)
         return payload
@@ -954,10 +1204,14 @@ def evaluate_against_golden(
 
     - 没有 Golden：``verdict=not_evaluated``、``selection_basis=exploration``，
       只返回探索指标；
-    - 有 Golden 但 Golden 未标 ``verified``：仍做空间比较，但判定降级为
-      ``not_evaluated``（不能把未审核的标注当验收依据）；
-    - Golden 已审核：所有对象一一对应且无任何差异项才 ``pass``，否则
-      ``geometry_failed`` 并列出合并/拆分/位移/假阳性/漏检。
+    - Golden 未标 ``verified``：仍做空间比较，但判定降级为 ``not_evaluated``
+      （不能把未审核的标注当验收依据）；
+    - ``verified=true`` 但**审核证据不全**：``acceptance=unverified``，
+      逐项列出缺哪些字段——布尔 true 单独出现时不足以给出精度结论（Ticket #2）；
+    - ``verified=true`` 且审核证据齐全：所有对象一一对应才 ``pass``，否则
+      ``geometry_failed``；``acceptance=precision``；
+    - ``purpose=mechanism_test``：允许给出几何结论用于验证判定逻辑本身，但
+      ``acceptance=mechanism_test``——机制测试永远不冒充正式精度。
     """
     if metrics.count is None:
         return Verdict(
@@ -993,6 +1247,8 @@ def evaluate_against_golden(
         return Verdict(
             verdict=VERDICT_NOT_EVALUATED,
             selection_basis=SELECTION_EXPLORATION,
+            acceptance=ACCEPTANCE_EXPLORATION,
+            golden_purpose=golden.purpose,
             reason=(
                 "Golden 未标记 verified：仍给出空间比较结果，但它只是候选真值，"
                 "不构成精度验收（需独立审核后重跑）"
@@ -1001,13 +1257,37 @@ def evaluate_against_golden(
             golden_count=len(golden.shapes),
             diff=diff,
         )
+    mechanism = golden.purpose == GOLDEN_PURPOSE_MECHANISM
+    missing = () if mechanism else golden.missing_review_fields
+    if missing:
+        return Verdict(
+            verdict=VERDICT_NOT_EVALUATED,
+            selection_basis=SELECTION_UNVERIFIED,
+            acceptance=ACCEPTANCE_UNVERIFIED,
+            golden_purpose=golden.purpose,
+            missing_review_fields=missing,
+            reason=(
+                "Golden 标了 verified=true 但审核证据不完整（缺 "
+                + "、".join(f"review.{name}" for name in missing)
+                + "）：布尔 true 本身不能作为精度依据，结论为 UNVERIFIED"
+            ),
+            count=metrics.count,
+            golden_count=len(golden.shapes),
+            diff=diff,
+        )
+    acceptance = ACCEPTANCE_MECHANISM if mechanism else ACCEPTANCE_PRECISION
+    basis = SELECTION_GOLDEN
+    prefix = "机制测试用途：" if mechanism else ""
     if diff.error_count == 0 and len(diff.matches) == len(golden.shapes) == metrics.count:
         return Verdict(
             verdict=VERDICT_PASS,
-            selection_basis=SELECTION_GOLDEN,
+            selection_basis=basis,
+            acceptance=acceptance,
+            golden_purpose=golden.purpose,
             reason=(
-                f"{metrics.count} 个预测与 {len(golden.shapes)} 个 Golden 一一对应，"
+                f"{prefix}{metrics.count} 个预测与 {len(golden.shapes)} 个 Golden 一一对应，"
                 f"IoU≥{iou_threshold}、中心距离≤{center_tolerance}"
+                + ("（仅验证判定逻辑，不构成人工精度验收）" if mechanism else "")
             ),
             count=metrics.count,
             golden_count=len(golden.shapes),
@@ -1015,8 +1295,10 @@ def evaluate_against_golden(
         )
     return Verdict(
         verdict=VERDICT_GEOMETRY_FAILED,
-        selection_basis=SELECTION_GOLDEN,
-        reason=_failure_reason(diff, metrics.count, len(golden.shapes)),
+        selection_basis=basis,
+        acceptance=acceptance,
+        golden_purpose=golden.purpose,
+        reason=prefix + _failure_reason(diff, metrics.count, len(golden.shapes)),
         count=metrics.count,
         golden_count=len(golden.shapes),
         diff=diff,

@@ -440,6 +440,33 @@ native_roi 另带 `mapping{}`（real 等非 PNG 原生类型时）。
 之间的**空间一一对应**（IoU + 中心距离），把差异分别归因为
 `matched` / `merged` / `split` / `shifted` / `false_positive` / `missed`。
 
+#### Golden 审核字段与兼容策略（Ticket #2 / ADR-0005）
+
+Golden 的 schema 为 **v2**（v1 文件仍可读）。新增/强化的字段：
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `verified` | **严格布尔** | 只接受 JSON `true`/`false`；缺字段等价 `false`；显式 `null`、字符串、数值、容器返回 `golden_invalid`（带 `field`/`expected`/`actual`） |
+| `purpose` | str | `candidate`（默认）/ `mechanism_test` / `formal_review`；其他值 `golden_invalid` |
+| `review.reviewer` | str | 独立审核人 |
+| `review.reviewed_at` | str | **必须带时区**的 ISO-8601（如 `2026-10-24T19:30:00-07:00`） |
+| `review.method` | str | 审核方法 |
+| `review.annotation_sha256` | str | **实际审核标注**的规范化指纹；与 `shapes` 复算不符时 `golden_review_mismatch` |
+| `review.record` | str? | 审核记录的位置/标识（可选，正式精度应有） |
+
+结论性质由 `acceptance` 独立披露（与 `verdict` 分开）：
+
+| `acceptance` | 触发条件 | 含义 |
+|---|---|---|
+| `precision` | `verified=true` + `purpose=formal_review` + `review` 四字段齐全 | 可作精度验收依据 |
+| `mechanism_test` | `verified=true` + `purpose=mechanism_test` | 只验证判定逻辑，**不构成**人工精度验收 |
+| `unverified` | `verified=true` 但审核证据不全 | 仍给空间比较，结论 UNVERIFIED（逐项列出 `missing_review_fields`） |
+| `exploration` | 无 Golden / `verified=false` | 仅探索 |
+
+兼容性：旧的「只有布尔 `verified=true`」文件**仍能读入**，但按上表降级为
+`unverified`，不会因为缺证据就拒绝加载；`build_golden(mark_verified=true)`
+属于**新写入**，缺审核证据时 `golden_review_incomplete` 且不落盘。
+
 #### `sweep_parameters`
 
 | 输入 | 类型 | 默认 | 说明 |
@@ -462,8 +489,12 @@ native_roi 另带 `mapping{}`（real 等非 PNG 原生类型时）。
 
 - `entries[]`：每个候选一行（`candidate_index` / `parameters` / `run_id` /
   `status` / `exit_status` / `count` / `area_*` / `centers` / `image_sha256` /
-  `verdict` / `verdict_reason` / `geometry` / `overlay` / `run_dir`）；
-- `selection`：`basis` 为 `golden`（Golden 已 `verified`）或 `exploration`；
+  `verdict` / `verdict_reason` / `acceptance` / `golden_purpose` /
+  `missing_review_fields` / `geometry` / `overlay` / `run_dir`）；
+- `golden`：`{count, purpose, verified, verified_by, method, source_image_sha256,
+  note, review, missing_review_fields}`——用途、审核证据与缺项一次说清；
+- `selection`：`basis` 为 `golden`（有审核依据）、`unverified`（声明 true 但证据
+  不全）或 `exploration`；`acceptance` 与 `basis` 同值域见上表；
   `best` 的排序键是「成功 → matched 多 → error 少 → min IoU 高 → mean IoU 高 →
   候选序号」，同分可复现；
 - `summary.count_same_but_geometry_failed`：数量与 Golden 相同但判失败的候选序号，
@@ -483,7 +514,9 @@ native_roi 另带 `mapping{}`（real 等非 PNG 原生类型时）。
 失效时返回 `geometry_unavailable` 并说明「请在同一会话重跑或改用
 `sweep_parameters`」，不假装比较过。
 
-- `verdicts[]`：每个 run 的 `verdict` / `count_matches` / `count_delta` / `geometry`；
+- `golden`：与 `sweep_parameters` 同结构的证据块（用途 / 审核证据 / 缺项）；
+- `verdicts[]`：每个 run 的 `verdict` / `acceptance` / `count_matches` /
+  `count_delta` / `geometry`；`summary.acceptance` 给出整批的结论性质；
 - `count_only_trap[]`：**数量与 Golden 相同但空间判定失败**的 run（含 `label`、
   `run_id`、`count`、`message`）；
 - `count_mismatches[]`：**数量与 Golden 不同**的 run（含 `count` / `golden_count` /
@@ -507,10 +540,16 @@ select_shape(area)`。参数 `background_mask` / `offset` / `min_area` / `max_ar
 `not_evaluated / exploration`，不产生「精度验收 PASS」。只有人工或独立验收方审核后
 才应置 true。
 
+**不自我认证**（Ticket #2）：`mark_verified=true` 必须同时传
+`review={reviewer, reviewed_at, method, annotation_sha256}`，缺任一项返回
+`golden_review_incomplete`（`error.missing_review_fields` 列出缺项）并且**不写任何
+文件**。`review.annotation_sha256` 与实际 `shapes` 不符返回
+`golden_review_mismatch`。`verified_by` 仍可给，缺省时取 `review.reviewer`。
+
 回执里 **`image_sha256` 是输入图指纹**、**`golden_sha256`/`golden_file` 是落盘
 Golden 文件的指纹与路径**（未给 `output_path` 时为 `null`）——两者不可混用，
-报告引用 Golden 时必须用后者。`mark_verified=true` 但没给 `verified_by` 时回执带
-`warning`，提示该 Golden 无法追溯到审核人/方法。
+报告引用 Golden 时必须用后者。回执另含 `purpose`、`review`、`verification_note`，
+说明这份 Golden 的用途与结论条件。
 
 #### `kind="experiment"` 作业与证据落盘
 
@@ -674,10 +713,18 @@ halcon-mcp runtime sweep "halcon test/detect_coins.hdev" \
     --golden tmp/golden.json --input "halcon test/test img.png" \
     --max-runs 8 --evidence-dir tmp/m12-sweep --json
 halcon-mcp runtime compare <run_a> <run_b> --golden tmp/golden.json --json
+
+# Ticket #2：标记已审核必须带审核证据，否则结构化拒绝且不落盘
+halcon-mcp runtime golden "halcon test/test img.png" --purpose formal_review \
+    --mark-verified --output tmp/golden-reviewed.json \\
+    --review-json '{"reviewer":"林爷","reviewed_at":"2026-10-24T19:30:00-07:00",
+                    "method":"逐枚对照原图","annotation_sha256":"<实际标注指纹>"}' --json
 ```
 
 > Golden 默认 `verified=false`；`sweep`/`compare` 会把它当探索依据，`basis` 显示为
-> `exploration`。只有 `--mark-verified`（已独立审核）后才会出现精度判定 `pass`。
+> `exploration`。`--mark-verified` 只接受**带完整审核证据**的写入；即使标了
+> `verified=true`，缺 `review` 证据时读入后仍按 `acceptance=unverified` 处理，
+> 不会出现精度判定 `pass`。机制测试用途（`--purpose mechanism_test`）只验证判定逻辑。
 
 `runtime run` / `runtime inspect` / `runtime sweep` / `runtime compare` /
 `runtime golden` 成功返回 0、失败返回 1、参数错误返回 2；
