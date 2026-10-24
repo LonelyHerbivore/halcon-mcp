@@ -760,6 +760,34 @@ def enabled_layers(layers: Mapping[str, Any]) -> dict[str, bool]:
     }
 
 
+# 每个叠加图层必需的引用字段（缺了就无法知道画什么）。
+LAYER_REQUIRED_REFS: dict[str, str] = {
+    LAYER_REGIONS: "region_ref",
+    LAYER_XLD: "xld_ref",
+    LAYER_INDICES: "region_ref",
+}
+
+
+def validate_layers(layers: Mapping[str, Any]) -> None:
+    """校验「已启用但缺引用」的图层，供**提交前**调用（先验证后提交）。
+
+    渲染器 ``_draw_layers`` 里也有同样的检查，但那里已经太晚：若调用方先写回
+    ``ViewState`` 再渲染，一次参数错误就会把视图永久卡在非法图层上（M11 复验
+    §5.1）。把判断抽到这里，提交前先跑一遍，失败请求就不会污染既有状态。
+    """
+    enabled = enabled_layers(layers)
+    for name, required_field in LAYER_REQUIRED_REFS.items():
+        if not enabled.get(name):
+            continue
+        if (layers.get(name) or {}).get(required_field):
+            continue
+        raise ContractError(
+            f"{name} 图层已开启但没有 {required_field}：无法确定要叠加什么。"
+            f"请给 layers.{name}.{required_field}，或把 layers.{name}.enabled 置为 false",
+            kind=KIND_LAYER_REQUIRED,
+        )
+
+
 # ---------------------------------------------------------------------------
 # 请求对象
 # ---------------------------------------------------------------------------
@@ -1072,6 +1100,8 @@ __all__ = [
     "display_to_source",
     "display_to_source_continuous",
     "enabled_layers",
+    "LAYER_REQUIRED_REFS",
+    "validate_layers",
     "fit_zoom_and_center",
     "iter_layer_refs",
     "linear_display_mapping",

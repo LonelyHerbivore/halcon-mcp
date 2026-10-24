@@ -762,6 +762,92 @@ def test_fix2_error_kinds_are_passed_through(
     assert "region_ref" in missing_ref["error"]["message"]
 
 
+def test_p1_rejected_layers_do_not_poison_the_view(
+    runtime: controller.RuntimeController, workdir: Path
+) -> None:
+    """复验 r2 §5.1：缺 *_ref 被拒后，视图不能被永久污染。
+
+    失败请求必须是**无副作用**的：紧随其后的普通 capture 仍要成功，且层配置
+    仍是失败前的有效值；反过来，成功请求的图层更新必须持久生效。
+    """
+    run = _view_fixture_run(runtime, workdir)
+    run_id = run["run_id"]
+    region_ref = f"{run_id}:SelectedRegions"
+    xld_ref = f"{run_id}:CoinsXld"
+
+    view = runtime.view(
+        "open",
+        {
+            "image_ref": f"{run_id}:Image",
+            "run_id": run_id,
+            "viewport_width": 300,
+            "viewport_height": 300,
+        },
+    )
+    view_id = view["view_id"]
+
+    # 1) 三个图层各发一次缺 ref 的请求，都必须被拒且注明缺哪个字段。
+    for layer, field in (("regions", "region_ref"), ("xld", "xld_ref"), ("indices", "region_ref")):
+        for mode in ("display", "both"):
+            rejected = runtime.view(
+                "capture",
+                {"view_id": view_id, "mode": mode, "layers": {layer: {"enabled": True}}},
+            )
+            assert rejected["ok"] is False, (layer, mode)
+            assert rejected["error"]["kind"] == "layer_required"
+            assert field in rejected["error"]["message"]
+
+        # 2) 紧接着的普通 capture 必须仍然成功（这就是「视图没变砖」）。
+        #    这一条是复验 §5.1 的直接症状；放在状态断言之前，失败时先看到污染本身。
+        after = runtime.view("capture", {"view_id": view_id, "mode": "display"})
+        assert after["ok"] is True, (
+            f"{layer} 缺 ref 被拒后普通 capture 仍应成功：{after.get('error')}"
+        )
+        assert after["display"]["layers_included"] is False
+        assert after["view"]["layers"][layer]["enabled"] is False, (
+            "被拒的 layers 不得写入视图状态"
+        )
+
+    # 3) update_view 的 layers 同样先验证后提交。
+    bad_update = runtime.view(
+        "update", {"view_id": view_id, "layers": {"xld": {"enabled": True}}}
+    )
+    assert bad_update["ok"] is False
+    assert bad_update["error"]["kind"] == "layer_required"
+    assert runtime.view("capture", {"view_id": view_id, "mode": "display"})["ok"] is True
+
+    # 4) 合法图层更新必须持久：下一次不带 layers 的 capture 仍带着它。
+    good = runtime.view(
+        "capture",
+        {
+            "view_id": view_id,
+            "mode": "display",
+            "layers": {"regions": {"enabled": True, "region_ref": region_ref}},
+        },
+    )
+    assert good["ok"] is True, good.get("error")
+    assert good["display"]["layers_included"] is True
+    persisted = runtime.view("capture", {"view_id": view_id, "mode": "display"})
+    assert persisted["ok"] is True
+    assert persisted["display"]["layers_included"] is True
+    applied = {entry["layer"]: entry for entry in persisted["display"]["layers"]}
+    assert applied["regions"]["ref"] == "SelectedRegions"
+
+    # 5) 再叠 xld 也仍然成功，且两个图层同时存在。
+    both = runtime.view(
+        "capture",
+        {
+            "view_id": view_id,
+            "mode": "display",
+            "layers": {"xld": {"enabled": True, "xld_ref": xld_ref}},
+        },
+    )
+    assert both["ok"] is True, both.get("error")
+    applied = {entry["layer"]: entry for entry in both["display"]["layers"]}
+    assert applied["regions"]["ref"] == "SelectedRegions"
+    assert applied["xld"]["ref"] == "CoinsXld"
+
+
 def test_fix3_lifecycle_reports_restart_separately_from_unknown(
     runtime: controller.RuntimeController, workdir: Path
 ) -> None:

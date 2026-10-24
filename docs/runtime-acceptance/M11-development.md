@@ -513,3 +513,110 @@ PYTHONPATH="$(pwd)/.venv-runtime/Lib/site-packages" \
 - **视觉模型内部是否再缩放**：仍为 UNVERIFIED（本机不可观测）。
 - **多 Worker 并发 / SID / ACL / Setup / 安装目录**：按约束未触碰。
 - **跨进程视图复用**：仍不支持，属既定设计（Worker 内存态）。
+
+---
+
+## 11. P1 小修：失败请求不得污染视图图层状态
+
+- 依据：`docs/runtime-acceptance/M11-acceptance-r2.md` §5.1（P1，必修）。
+  **该验收报告为只读，本回合未作任何修改。**
+- 范围：仅 `capture` / `update` 的图层提交时序与一条回归测试；工具数量、
+  协议输出、既有图层语义均未变。
+- 证据目录：`tmp/m11-p1/`（入库副本 `docs/runtime-acceptance/M11-p1-*.txt`）
+
+### 11.1 缺陷与根因
+
+复验 §5.1 指出：`display` / `both` 取图时若 `layers` 里的 `regions` / `xld` /
+`indices` 缺对应引用（`region_ref` / `xld_ref`），会被
+`ContractError(kind="layer_required")` 正确拒绝；**但拒绝之前 `ViewState.layers`
+已经被写入**（原 `capture_view` 先 `state.layers = merge_layers(...)`，再进
+`_draw_layers` 校验），于是视图被永久卡在非法图层配置上——此后即使不发
+`layers` 的普通 capture 也持续返回 `layer_required`，只能显式
+`enabled=false` 才恢复。`update_view` 是同一写法，存在同样的问题。
+
+根因是**校验时机晚于状态提交**：校验藏在渲染器内部，而渲染器只在校验通过后才
+有机会失败，调用方已无「原状态」可回退。
+
+### 11.2 修复方式（先验证后提交 + 异常回滚，双保险）
+
+1. **把校验前移并复用**：`viewport_contract.py` 新增
+   `LAYER_REQUIRED_REFS = {regions: region_ref, xld: xld_ref, indices: region_ref}`
+   与公开函数 `validate_layers(layers)`；`_draw_layers` 与提交路径共用同一份规则，
+   不会出现两套判据。
+2. **先验证后提交**：`capture_view` 把本次 `layers` 合并进**局部变量**
+   `candidate_layers` 并先 `validate_layers`，通过后才写 `state.layers`；
+   校验失败直接返回 `ok=false / kind=layer_required`，并带
+   `note="本次 layers 未写入视图状态；既有图层配置保持不变"`。
+   `update_view` 同样先校验，失败时连 `center` / `zoom` 都不做部分更新。
+3. **异常/失败回滚**：整次 capture 包在 `previous_layers = state.layers` 的
+   保护里，`_capture_with_layers` 抛异常或返回 `ok=false`（ROI 越界、写盘失败、
+   渲染拒绝等）时一律回滚。也就是说**任何失败请求都无副作用**，不只是缺 `*_ref`
+   这一种。
+
+成功路径语义不变：校验通过即写回 `state.layers`，后续 capture 继续沿用，
+`layers` 的持久化行为与 M11 实现一致。
+
+### 11.3 回归测试与失败前/成功后证据
+
+新增 `tests/test_runtime_viewport_halcon.py::test_p1_rejected_layers_do_not_poison_the_view`：
+用真 HALCON 跑 coin 流水线建视图，然后
+
+1. 对 `regions` / `xld` / `indices` × `display` / `both` 逐个发缺 `*_ref` 的
+   `layers`，断言 `kind == "layer_required"` 且消息里点名缺失字段；
+2. **紧接着发一次不带 `layers` 的普通 capture，断言 `ok is True`**（这就是
+   「视图没变砖」的直接症状）；
+3. 断言 `view.layers[*].enabled` 仍为 `False`；
+4. 发一次非法的 `update`（改 `layers` 同时改 `zoom`），断言同样被拒且视图不变；
+5. 再发一次**合法**的 `regions` 图层更新，断言其在后续 capture 中真实生效
+   （`applied["regions"]["ref"] == "SelectedRegions"`），再叠一层 `xld`
+   （`applied["xld"]["ref"] == "CoinsXld"`），证明成功路径仍持久化。
+
+```sh
+# 失败前：仅回退产品源码到上一提交，保留新测试
+git stash push -- src/halcon_mcp/runtime/viewport.py \
+                  src/halcon_mcp/runtime/viewport_contract.py
+PYTHONPATH="$(pwd)/.venv-runtime/Lib/site-packages" \
+  .venv/Scripts/python.exe -m pytest tests/test_runtime_viewport_halcon.py -q \
+  -k "p1"                                  # -> 1 failed（复现污染）
+git stash pop
+
+# 成功后
+PYTHONPATH="$(pwd)/.venv-runtime/Lib/site-packages" \
+  .venv/Scripts/python.exe -m pytest tests/test_runtime_viewport_halcon.py -q \
+  -k "p1"                                  # -> 1 passed
+```
+
+失败前输出正是复验描述的症状：
+
+```text
+E  AssertionError: regions 缺 ref 被拒后普通 capture 仍应成功：
+   {'kind': 'layer_required', 'message': 'regions 图层已开启但没有
+   region_ref：无法确定画哪个 Region。…'}
+```
+
+证据：`M11-p1-before.txt`（1 failed）、`M11-p1-after.txt`（1 passed）。
+
+### 11.4 复跑统计（本机 HALCON 24.11.1.0）
+
+| 命令 | 结果 | exit |
+|---|---|---|
+| `pytest tests/test_runtime_viewport.py -q` | **48 passed** | 0 |
+| `PYTHONPATH=.venv-runtime/Lib/site-packages pytest tests/test_runtime_viewport_halcon.py -q` | **12 passed** | 0 |
+| `.venv/Scripts/python.exe -m pytest tests -q` | **584 passed / 5 skipped**（skip 仅因 `.venv` 无 `halcon`） | 0 |
+| `PYTHONPATH=.venv-runtime/Lib/site-packages python -m pytest tests -q` | **622 passed** | 0 |
+| `ruff check src tests scripts packaging` | All checks passed | 0 |
+| `mypy src` | Success: no issues found in 37 source files | 0 |
+| `bash scripts/check.sh` | **ALL CHECKS PASSED** | 0 |
+
+> 过程中曾出现一次 `[FAIL] ruff`（新测试里残留未使用的 `import halcon as ha`），
+> 删除后 ruff 与 `check.sh` 均恢复正常；另发现编辑测试文件时把行尾由 CRLF 改成
+> LF，导致 `git diff` 出现 1800 行噪声，已恢复 CRLF，最终差异仅 86 行新增。
+
+### 11.5 本轮明确未做的事
+
+- 未修改 `M11-acceptance-r2.md`（只读验收报告）。
+- 未运行 Setup、未改 HALCON 安装、未做 SID / ACL，未触碰多 Worker。
+- 复验 §5.2（`layers` 是否应持久化的文档表述）与 §5.3（`roi` 改显示尺寸未同步
+  文档）属**建议/既有偏差**，本回合按范围约束**未改动**，仍留在
+  §9「遗留建议」项下。
+- 七/八工具兼容与 stdout 纯协议未受影响（全量含 MCP SDK stdio probe 与 CLI 门禁）。

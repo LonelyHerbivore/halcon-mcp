@@ -2,6 +2,29 @@
 
 本项目更新记录使用中文。版本遵循语义化版本号；以下测试状态均以仓库内验收报告为依据。
 
+## [Unreleased] — M11 P1 小修：失败请求不再污染视图图层（2026-10-24）
+
+`docs/runtime-acceptance/M11-acceptance-r2.md` §5.1（P1）指出：`display`/`both`
+取图时若 `layers` 的 `regions`/`xld`/`indices` 缺对应引用，请求会被
+`layer_required` 正确拒绝，但拒绝前已把本次图层写进 `ViewState`，导致此后的普通
+capture 持续失败、只能显式 `enabled=false` 才恢复。验收报告本身**未被修改**（只读）。
+
+### 修复
+- `viewport_contract.py` 新增 `LAYER_REQUIRED_REFS` 与 `validate_layers()`，
+  把「已启用但缺 `*_ref`」的判据抽成公共规则，渲染器与提交路径共用。
+- `capture_view` / `update_view` 改为**先验证后提交**：本次 `layers` 先合并到局部
+  变量并校验，通过后才写回 `ViewState`；失败返回 `ok=false`、
+  `kind=layer_required`，并注明「本次 layers 未写入视图状态」。
+- 失败路径统一**回滚**：渲染异常或结构化失败（ROI 越界、写盘失败等）同样恢复
+  原有图层，失败请求无副作用。
+- 新增回归测试 `test_p1_rejected_layers_do_not_poison_the_view`：九种非法组合被拒后
+  普通 capture 仍成功，且合法的图层更新依旧持久化。
+
+### 验证
+`pytest tests` 584 passed / 5 skipped（无绑定）、622 passed（带 HALCON 绑定）；
+`ruff`、`mypy`、`bash scripts/check.sh` 全部通过。证据见
+`docs/runtime-acceptance/M11-p1-*.txt`。
+
 ## [Unreleased] — M11 修复回合：独立验收 §8 的四项必修（2026-10-24）
 
 独立验收 `docs/runtime-acceptance/M11-acceptance.md` §8 列出四项「必须」缺陷，本轮全部修复；

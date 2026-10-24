@@ -69,6 +69,7 @@ from halcon_mcp.runtime.viewport_contract import (
     fit_zoom_and_center,
     linear_display_mapping,
     merge_layers,
+    validate_layers,
 )
 
 # 单次 capture 最多渲染多少个编号（每个都要开一次离屏窗口）。
@@ -989,6 +990,23 @@ def update_view(ha: Any, store: Any, views: ViewStore, job: Mapping[str, Any]) -
         return _lookup_failure(exc, view_id=view_id, known_views=views.view_ids())
     state = entry.state
     actions: list[str] = []
+    # 图层先验证（不改状态）：校验失败时连 center/zoom 都不应被部分更新。
+    candidate_layers: dict[str, Any] | None = None
+    if job.get("layers"):
+        candidates = merge_layers(base=state.layers, update=job["layers"])
+        try:
+            validate_layers(candidates)
+        except ContractError as exc:
+            return {
+                "ok": False,
+                "status": "failed",
+                "view_id": view_id,
+                "error": {"kind": exc.kind, "message": str(exc)},
+                "actions": actions,
+                "view": state.as_dict(),
+                "note": "本次 layers 未写入视图状态；既有图层配置保持不变",
+            }
+        candidate_layers = candidates
     if job.get("center_row") is not None and job.get("center_column") is not None:
         state.center_row, state.center_column = clamp_center(
             float(job["center_row"]),
@@ -1047,8 +1065,8 @@ def update_view(ha: Any, store: Any, views: ViewStore, job: Mapping[str, Any]) -
         state.viewport_width = int(job["viewport_width"])
         state.viewport_height = int(job["viewport_height"])
         actions.append("viewport")
-    if job.get("layers"):
-        state.layers = merge_layers(base=state.layers, update=job["layers"])
+    if candidate_layers is not None:
+        state.layers = candidate_layers
         actions.append("layers")
     state.updated_at = time.time()
     geometry = compute_geometry(
@@ -1161,9 +1179,59 @@ def capture_view(
     except ContractError as exc:
         return _lookup_failure(exc, view_id=view_id, known_views=views.view_ids())
     state = entry.state
+    # 先验证后提交：layers 先合并到局部变量并校验，只有整次 capture 真正成功
+    # 才写回 ViewState。否则一次缺 *_ref 的请求会把非法图层永久留在状态里，
+    # 让此后每次 display/both 都失败（M11 复验 §5.1）。
+    candidate_layers = state.layers
     if job.get("layers"):
-        state.layers = merge_layers(base=state.layers, update=job["layers"])
+        try:
+            candidate_layers = merge_layers(base=state.layers, update=job["layers"])
+            validate_layers(candidate_layers)
+        except ContractError as exc:
+            return {
+                "ok": False,
+                "status": "failed",
+                "view_id": view_id,
+                "error": {"kind": exc.kind, "message": str(exc)},
+                "view": state.as_dict(),
+                "note": "本次 layers 未写入视图状态；既有图层配置保持不变",
+            }
+    previous_layers = state.layers
+    state.layers = candidate_layers
     mode = str(job.get("mode") or "display")
+    try:
+        result = _capture_with_layers(
+            ha,
+            store,
+            views,
+            entry,
+            job,
+            output_dir=output_dir,
+            view_id=view_id,
+            mode=mode,
+        )
+    except Exception:
+        # 渲染期异常（例如引用在合并后才失效）同样不能留下半套图层配置。
+        state.layers = previous_layers
+        raise
+    if not result.get("ok"):
+        # 结构化失败（ROI 越界、写盘失败、渲染拒绝…）也回滚：失败请求必须无副作用。
+        state.layers = previous_layers
+    return result
+
+
+def _capture_with_layers(
+    ha: Any,
+    store: Any,
+    views: ViewStore,
+    entry: Any,
+    job: Mapping[str, Any],
+    *,
+    output_dir: Path,
+    view_id: str,
+    mode: str,
+) -> dict[str, Any]:
+    state = entry.state
     max_pixels = int(job.get("max_pixels") or MAX_CAPTURE_PIXELS)
     geometry = compute_geometry(
         width=state.width,
