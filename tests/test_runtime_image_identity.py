@@ -1,0 +1,768 @@
+"""Ticket #3：图像身份映射与 Golden 证据链（纯逻辑层）。
+
+覆盖 ADR-0005 决策 1/4 在本次票据里补齐的部分：
+
+- **单图/多图显式映射**：多图输入时不再「拿第一张哈希冒充」，而是要求调用方
+  用 ``image_path`` 显式指定哪一张是 Golden 的来源原图；
+- **同路径内容替换**：Golden 声明 ``source_image_path`` 时，磁盘当前内容与
+  声明的 ``source_image_sha256`` 不符 → 结构化错误，而不是继续评价；
+- **异图明确冲突**：相同几何配不同来源原图 → ``identity.status=conflict``
+  并带 ``code/field/expected/actual`` 的结构化错误，不再是只有一句 reason。
+
+真实 HALCON 部分在 ``tests/test_runtime_experiment_halcon.py`` 与
+``tmp/local-loop/ticket-03/`` 的 stdio 验收脚本里。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from halcon_mcp.runtime import experiment_contract as ec
+from halcon_mcp.runtime import sweep as sweep_mod
+
+
+def _disk_runs(row: float, column: float, radius: float = 10.0) -> list[list[int]]:
+    runs: list[list[int]] = []
+    r_int = int(radius)
+    for dr in range(-r_int, r_int + 1):
+        limit = int((radius**2 - dr**2) ** 0.5)
+        center_row = int(round(row)) + dr
+        runs.append([center_row, int(round(column)) - limit, int(round(column)) + limit])
+    return runs
+
+
+def _field(count: int = 16) -> list[ec.Shape]:
+    """4x4 的圆盘阵列，作为固定的 Golden / 预测几何。"""
+    shapes: list[ec.Shape] = []
+    index = 1
+    for row in range(4):
+        for column in range(4):
+            shapes.append(
+                ec.shape_from_runs(index, _disk_runs(60 + row * 40, 60 + column * 40))
+            )
+            index += 1
+    return shapes[:count]
+
+
+SHA_A = "a" * 64
+SHA_B = "b" * 64
+SHA_C = "c" * 64
+
+
+def _formal_golden(**overrides: Any) -> ec.Golden:
+    shapes = tuple(_field())
+    payload: dict[str, Any] = {
+        "shapes": shapes,
+        "source_image_sha256": SHA_A,
+        "verified": True,
+        "purpose": ec.GOLDEN_PURPOSE_FORMAL,
+        "review": ec.GoldenReview(
+            reviewer="林爷",
+            reviewed_at="2026-10-24T19:30:00-07:00",
+            method="逐枚对照原图",
+            annotation_sha256=ec.annotation_fingerprint(shapes),
+            record="tmp/local-loop/ticket-03/review.json",
+        ),
+    }
+    payload.update(overrides)
+    return ec.Golden(**payload)
+
+
+def _input(path: str, sha: str) -> dict[str, Any]:
+    return {"path": path, "exists": True, "sha256": sha, "bytes": 1024}
+
+
+def _metrics(inputs: list[dict[str, Any]], sha: str = "") -> ec.RunMetrics:
+    return ec.RunMetrics(
+        status="ok",
+        count=16,
+        shapes=tuple(_field()),
+        image_sha256=sha,
+        input_images=tuple(inputs),
+    )
+
+
+# ---------------------------------------------------------------------------
+# 1. 单图 / 多图显式映射
+# ---------------------------------------------------------------------------
+
+
+def test_declared_image_path_selects_the_golden_source_among_multiple_inputs() -> None:
+    """多图输入：调用方显式给 image_path 时，必须映射到那一张，而不是第一张。"""
+    identity = ec.resolve_image_identity(
+        golden=_formal_golden(),
+        input_images=(
+            _input("c:/data/other.png", SHA_B),
+            _input("c:/data/source.png", SHA_A),
+        ),
+        source_image_path="c:/data/source.png",
+    )
+    assert identity.status == ec.IDENTITY_MATCHED
+    assert identity.actual_sha256 == SHA_A
+    assert identity.actual_path == "c:/data/source.png"
+    assert identity.expected_sha256 == SHA_A
+
+
+def test_multiple_inputs_without_declared_path_stay_unverified() -> None:
+    """未声明 image_path 且输入多于一张：unverified，并列出候选供调用方补映射。"""
+    identity = ec.resolve_image_identity(
+        golden=_formal_golden(),
+        input_images=(_input("a.png", SHA_A), _input("b.png", SHA_B)),
+    )
+    assert identity.status == ec.IDENTITY_UNVERIFIED
+    assert identity.reason_kind == "ambiguous_inputs"
+    assert {item["path"] for item in identity.candidates} == {"a.png", "b.png"}
+    assert identity.actual_sha256 == ""
+
+
+def test_single_input_without_declared_path_is_still_matched() -> None:
+    """单图脚本保持 #2 行为：唯一输入即可作为身份依据。"""
+    identity = ec.resolve_image_identity(
+        golden=_formal_golden(),
+        input_images=(_input("only.png", SHA_A),),
+    )
+    assert identity.status == ec.IDENTITY_MATCHED
+    assert identity.actual_sha256 == SHA_A
+
+
+def test_golden_declared_source_path_acts_as_explicit_mapping() -> None:
+    """Golden 自己写了 source_image_path 时也是一次显式映射，不必再传参数。"""
+    identity = ec.resolve_image_identity(
+        golden=_formal_golden(source_image_path="c:/data/source.png"),
+        input_images=(
+            _input("c:/data/other.png", SHA_B),
+            _input("c:/data/source.png", SHA_A),
+        ),
+    )
+    assert identity.status == ec.IDENTITY_MATCHED
+    assert identity.actual_path == "c:/data/source.png"
+    assert identity.expected_path == "c:/data/source.png"
+
+
+def test_explicit_argument_overrides_golden_declared_path() -> None:
+    """调用方显式指定优先于 Golden 自带路径（否则无法纠正写错的文件）。"""
+    identity = ec.resolve_image_identity(
+        golden=_formal_golden(source_image_path="c:/data/stale.png"),
+        input_images=(
+            _input("c:/data/stale.png", SHA_B),
+            _input("c:/data/actual.png", SHA_A),
+        ),
+        source_image_path="c:/data/actual.png",
+    )
+    assert identity.status == ec.IDENTITY_MATCHED
+    assert identity.actual_path == "c:/data/actual.png"
+
+
+def test_declared_path_not_present_in_run_inputs_is_unverified() -> None:
+    """显式声明的原图没出现在本次运行的 inputs[] 里：不能凭空认定同图。"""
+    identity = ec.resolve_image_identity(
+        golden=_formal_golden(),
+        input_images=(_input("a.png", SHA_B),),
+        source_image_path="c:/data/source.png",
+    )
+    assert identity.status == ec.IDENTITY_UNVERIFIED
+    assert identity.reason_kind == "declared_input_not_observed"
+    assert identity.actual_sha256 == ""
+    assert identity.candidates
+
+
+# ---------------------------------------------------------------------------
+# 2. 异图：明确冲突回执
+# ---------------------------------------------------------------------------
+
+
+def test_conflicting_source_image_returns_structured_identity_error() -> None:
+    """同几何、不同来源原图：必须给出可机读的身份冲突，而不只是一句话。"""
+    identity = ec.resolve_image_identity(
+        golden=_formal_golden(),
+        input_images=(_input("other.png", SHA_B),),
+    )
+    assert identity.status == ec.IDENTITY_CONFLICT
+    assert identity.error is not None
+    error = identity.error
+    assert error["code"] == error["kind"] == "image_identity_conflict"
+    assert error["field"] == "source_image_sha256"
+    assert error["expected"] == SHA_A
+    assert error["actual"] == SHA_B
+    assert error["actual_path"] == "other.png"
+    assert identity.expected_sha256 == SHA_A
+    assert identity.actual_sha256 == SHA_B
+
+
+def test_verdict_exposes_identity_block_on_conflict() -> None:
+    """判定层：冲突时降级为 unverified，但 identity 块必须完整披露。"""
+    verdict = ec.evaluate_against_golden(
+        _metrics([_input("other.png", SHA_B)]), _formal_golden()
+    )
+    assert verdict.verdict == ec.VERDICT_NOT_EVALUATED
+    assert verdict.acceptance == ec.ACCEPTANCE_UNVERIFIED
+    assert verdict.image_identity == ec.IDENTITY_CONFLICT
+    payload = verdict.as_dict()
+    identity = payload["identity"]
+    assert identity["status"] == ec.IDENTITY_CONFLICT
+    assert identity["error"]["code"] == "image_identity_conflict"
+    # 几何结果不能被身份冲突抹掉（否则调用方无从判断是「没比较」还是「比较了但身份不符」）
+    assert payload["geometry"]["counts"]["matched"] == 16
+
+
+def test_verdict_identity_matched_keeps_precision() -> None:
+    """同图条件继续按 #2 的审核与几何规则评价：precision 不变。"""
+    verdict = ec.evaluate_against_golden(
+        _metrics([_input("source.png", SHA_A)]), _formal_golden()
+    )
+    assert verdict.acceptance == ec.ACCEPTANCE_PRECISION
+    assert verdict.identity is not None
+    assert verdict.identity.status == ec.IDENTITY_MATCHED
+
+
+# ---------------------------------------------------------------------------
+# 3. 声明指纹与实际内容冲突 / 同路径内容替换
+# ---------------------------------------------------------------------------
+
+
+def _write_image(path: Path, payload: bytes) -> str:
+    path.write_bytes(payload)
+    return hashlib.sha256(payload).hexdigest()
+
+
+def test_golden_source_content_replacement_is_rejected(tmp_path: Path) -> None:
+    """Golden 声明了 source_image_path，但磁盘内容已被替换 → 结构化错误。"""
+    image = tmp_path / "test img.png"
+    _write_image(image, b"original-bytes")
+    golden = _formal_golden(
+        source_image_path=str(image),
+        source_image_sha256=SHA_A,  # 声明的指纹与实际内容不符
+    )
+    with pytest.raises(ec.ExperimentError) as excinfo:
+        ec.verify_golden_source_image(golden)
+    error = excinfo.value
+    assert error.kind == "golden_source_replaced"
+    assert error.field == "source_image_sha256"
+    assert error.expected == SHA_A
+    assert error.actual == hashlib.sha256(b"original-bytes").hexdigest()
+
+
+def test_golden_source_content_match_passes_verification(tmp_path: Path) -> None:
+    """声明指纹与磁盘内容一致时通过，并回报实际校验到的指纹。"""
+    image = tmp_path / "test img.png"
+    actual = _write_image(image, b"original-bytes")
+    golden = _formal_golden(
+        source_image_path=str(image), source_image_sha256=actual
+    )
+    report = ec.verify_golden_source_image(golden)
+    assert report["ok"] is True
+    assert report["declared_sha256"] == actual
+    assert report["actual_sha256"] == actual
+    assert report["path"] == str(image)
+
+
+def test_golden_source_path_missing_does_not_claim_verification(tmp_path: Path) -> None:
+    """声明了路径但文件不在了：不报冲突，但也绝不能说「已核对」。"""
+    golden = _formal_golden(
+        source_image_path=str(tmp_path / "gone.png"), source_image_sha256=SHA_A
+    )
+    report = ec.verify_golden_source_image(golden)
+    assert report["ok"] is False
+    assert report["status"] == "missing"
+    assert report["declared_sha256"] == SHA_A
+    assert report["actual_sha256"] == ""
+
+
+def test_golden_without_declared_path_is_not_verified_silently(tmp_path: Path) -> None:
+    """没有 source_image_path 时只核对不了磁盘内容，明确标 not_declared。"""
+    report = ec.verify_golden_source_image(_formal_golden())
+    assert report["ok"] is False
+    assert report["status"] == "not_declared"
+
+
+def test_golden_source_path_roundtrips_through_schema(tmp_path: Path) -> None:
+    """新增 source_image_path 必须能落盘再读回，旧 v1/v2 文件仍可读。"""
+    golden = _formal_golden(source_image_path="c:/data/source.png")
+    saved = ec.save_golden(golden, tmp_path / "golden.json")
+    assert saved["sha256"]
+    restored = ec.load_golden(tmp_path / "golden.json")
+    assert restored.source_image_path == "c:/data/source.png"
+    assert restored.source_image_sha256 == SHA_A
+
+    legacy = json.loads((tmp_path / "golden.json").read_text(encoding="utf-8"))
+    legacy["schema_version"] = 2
+    legacy.pop("source_image_path")
+    (tmp_path / "legacy.json").write_text(json.dumps(legacy), encoding="utf-8")
+    old = ec.load_golden(tmp_path / "legacy.json")
+    assert old.source_image_path == ""
+    assert old.source_image_sha256 == SHA_A
+
+
+# ---------------------------------------------------------------------------
+# 4. sweep / compare 一致核验与证据链
+# ---------------------------------------------------------------------------
+
+
+class _IdentityController:
+    """按输入图返回固定几何；inputs[] 由测试指定，模拟真实 run 的输入指纹。"""
+
+    def __init__(
+        self,
+        shapes: list[ec.Shape],
+        inputs: list[dict[str, Any]],
+        *,
+        runs_dir: Path | None = None,
+    ) -> None:
+        self.shapes = shapes
+        self.inputs = inputs
+        # 真实 Controller 的 run_dir 一定落在 runs 目录下；给空串会让 sweep 把
+        # shapes.json 写到进程 CWD（测试污染仓库根目录）。
+        self.runs_dir = runs_dir
+        self.run_requests: list[Any] = []
+
+    def run(self, request: Any, *, cancel_event: Any = None) -> dict[str, Any]:
+        self.run_requests.append(request)
+        index = len(self.run_requests)
+        run_id = f"run_identity_{index:03d}"
+        run_dir = ""
+        if self.runs_dir is not None:
+            path = Path(self.runs_dir) / run_id
+            path.mkdir(parents=True, exist_ok=True)
+            run_dir = str(path)
+        return {
+            "run_id": run_id,
+            "status": "ok",
+            "exit_status": 0,
+            "ok": True,
+            "duration_ms": 5.0,
+            "halcon_version": "24.11.1.0",
+            "script": str(request.script),
+            "script_sha256": SHA_C,
+            "executed_script_sha256": SHA_C,
+            "constants_applied": {},
+            "constants_skipped": {},
+            "inputs": list(self.inputs),
+            "object_refs": {"iconic": list(request.capture_iconic)},
+            "variables": {
+                "CoinCount": {"items": [len(self.shapes)], "length": 1},
+                "Area": {"items": [s.area for s in self.shapes], "length": len(self.shapes)},
+                "Row": {"items": [s.row for s in self.shapes], "length": len(self.shapes)},
+                "Column": {
+                    "items": [s.column for s in self.shapes],
+                    "length": len(self.shapes),
+                },
+            },
+            "source_unchanged": True,
+            "run_dir": run_dir,
+        }
+
+    def experiment(self, action, payload, *, run_id, timeout_seconds=30.0, cancel_event=None):
+        if action == "shapes":
+            return {
+                "ok": True,
+                "count": len(self.shapes),
+                "shapes": [shape.as_dict(include_runs=True) for shape in self.shapes],
+            }
+        if action == "golden":
+            # build_golden 走的就是这条 Worker 作业；用固定几何 + 真实文件指纹回应。
+            image = Path(str(payload.get("image_path") or ""))
+            return {
+                "ok": True,
+                "image_path": str(image),
+                "image_sha256": hashlib.sha256(image.read_bytes()).hexdigest(),
+                "image_width": 300,
+                "image_height": 300,
+                "count": len(self.shapes),
+                "shapes": [shape.as_dict(include_runs=True) for shape in self.shapes],
+                "method": ec.GOLDEN_METHOD,
+                "pipeline": ec.GOLDEN_PIPELINE_NOTE,
+                "note": "fake",
+            }
+        return {"ok": False, "error": {"kind": "unavailable", "message": action}}
+
+
+def test_sweep_records_identity_for_each_entry(tmp_path: Path) -> None:
+    """sweep 每个候选都要带 identity 块，顶层给出统一汇总。"""
+    shapes = _field()
+    controller = _IdentityController(
+        shapes, [_input("source.png", SHA_A)], runs_dir=tmp_path / "runs"
+    )
+    result = sweep_mod.run_sweep(
+        controller,
+        sweep_mod.SweepRequest(
+            script=Path("coin.hdev"),
+            grid={"DynOffset": {"values": [5]}},
+            golden=_formal_golden(),
+            image_path=Path("source.png"),
+            evidence_dir=tmp_path,
+            include_overlay=False,
+        ),
+    )
+    entry = result["entries"][0]
+    assert entry["identity"]["status"] == ec.IDENTITY_MATCHED
+    assert entry["identity"]["actual_sha256"] == SHA_A
+    assert result["identity"]["status"] == ec.IDENTITY_MATCHED
+    assert result["identity"]["checked_entries"] == 1
+    assert result["entries"][0]["acceptance"] == ec.ACCEPTANCE_PRECISION
+
+
+def test_sweep_reports_conflict_in_summary_and_on_disk(tmp_path: Path) -> None:
+    """异图时 sweep 回执与落盘证据都要有明确冲突，且整批不升级为 precision。"""
+    shapes = _field()
+    controller = _IdentityController(
+        shapes, [_input("other.png", SHA_B)], runs_dir=tmp_path / "runs"
+    )
+    result = sweep_mod.run_sweep(
+        controller,
+        sweep_mod.SweepRequest(
+            script=Path("coin.hdev"),
+            grid={"DynOffset": {"values": [5]}},
+            golden=_formal_golden(),
+            evidence_dir=tmp_path,
+            include_overlay=False,
+        ),
+    )
+    assert result["identity"]["status"] == ec.IDENTITY_CONFLICT
+    assert result["identity"]["errors"][0]["code"] == "image_identity_conflict"
+    assert result["selection"]["acceptance"] == ec.ACCEPTANCE_UNVERIFIED
+    stored = json.loads(
+        (Path(result["evidence"]["dir"]) / "sweep.json").read_text(encoding="utf-8")
+    )
+    assert stored["identity"]["status"] == ec.IDENTITY_CONFLICT
+    assert stored["entries"][0]["identity"]["status"] == ec.IDENTITY_CONFLICT
+
+
+def test_sweep_evidence_separates_originals_display_and_derived(tmp_path: Path) -> None:
+    """AC4：证据里必须区分原图 / 显示图 / 派生材料。"""
+    shapes = _field()
+    controller = _IdentityController(
+        shapes, [_input("source.png", SHA_A)], runs_dir=tmp_path / "runs"
+    )
+    result = sweep_mod.run_sweep(
+        controller,
+        sweep_mod.SweepRequest(
+            script=Path("coin.hdev"),
+            grid={"DynOffset": {"values": [5]}},
+            golden=_formal_golden(),
+            image_path=Path("source.png"),
+            evidence_dir=tmp_path,
+            include_overlay=False,
+        ),
+    )
+    artifacts = result["artifacts"]
+    originals = {item["role"]: item for item in artifacts["originals"]}
+    assert originals["source_image"]["path"].endswith("source.png")
+    assert originals["source_image"]["sha256"] == SHA_A
+    assert originals["script"]["path"].endswith("coin.hdev")
+    assert artifacts["display"] == []
+    derived_roles = {item["role"] for item in artifacts["derived"]}
+    assert {"sweep_json", "sweep_csv"} <= derived_roles
+
+
+def test_compare_runs_uses_the_same_identity_rules(tmp_path: Path) -> None:
+    """compare 与 sweep 一致核验身份，并保留运行标识与原图指纹。"""
+    runs_dir = tmp_path / "runs"
+    shapes = _field()
+    for run_id, sha in (("run_a", SHA_A), ("run_b", SHA_A)):
+        run_dir = runs_dir / run_id
+        run_dir.mkdir(parents=True, exist_ok=True)
+        (run_dir / "run.json").write_text(
+            json.dumps(
+                {
+                    "run_id": run_id,
+                    "status": "ok",
+                    "exit_status": 0,
+                    "script_sha256": SHA_C,
+                    "source_unchanged": True,
+                    "inputs": [_input("source.png", sha)],
+                    "variables": {
+                        "CoinCount": {"items": [16], "length": 1},
+                        "Area": {"items": [s.area for s in shapes], "length": 16},
+                        "Row": {"items": [s.row for s in shapes], "length": 16},
+                        "Column": {"items": [s.column for s in shapes], "length": 16},
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        (run_dir / "shapes.json").write_text(
+            json.dumps(
+                {
+                    "run_id": run_id,
+                    "count": 16,
+                    "shapes": [s.as_dict(include_runs=True) for s in shapes],
+                }
+            ),
+            encoding="utf-8",
+        )
+    result = sweep_mod.compare_runs(
+        _IdentityController(shapes, []),
+        sweep_mod.CompareRequest(
+            run_ids=("run_a", "run_b"),
+            golden=_formal_golden(),
+            image_path=Path("source.png"),
+        ),
+        runs_dir=runs_dir,
+    )
+    assert result["identity"]["status"] == ec.IDENTITY_MATCHED
+    verdicts = {entry["label"]: entry for entry in result["verdicts"]}
+    assert verdicts["run1"]["identity"]["status"] == ec.IDENTITY_MATCHED
+    assert verdicts["run1"]["run_id"] == "run_a"
+    assert result["runs"][0]["image_sha256"] == SHA_A
+
+
+def test_compare_runs_reports_identity_conflict(tmp_path: Path) -> None:
+    """compare 的异图同样给明确冲突，不因为「只比较两个 run」而跳过核验。"""
+    runs_dir = tmp_path / "runs"
+    shapes = _field()
+    for run_id, sha in (("run_a", SHA_B), ("run_b", SHA_B)):
+        run_dir = runs_dir / run_id
+        run_dir.mkdir(parents=True, exist_ok=True)
+        (run_dir / "run.json").write_text(
+            json.dumps(
+                {
+                    "run_id": run_id,
+                    "status": "ok",
+                    "exit_status": 0,
+                    "script_sha256": SHA_C,
+                    "source_unchanged": True,
+                    "inputs": [_input("other.png", sha)],
+                    "variables": {
+                        "CoinCount": {"items": [16], "length": 1},
+                        "Area": {"items": [s.area for s in shapes], "length": 16},
+                        "Row": {"items": [s.row for s in shapes], "length": 16},
+                        "Column": {"items": [s.column for s in shapes], "length": 16},
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        (run_dir / "shapes.json").write_text(
+            json.dumps(
+                {
+                    "run_id": run_id,
+                    "count": 16,
+                    "shapes": [s.as_dict(include_runs=True) for s in shapes],
+                }
+            ),
+            encoding="utf-8",
+        )
+    result = sweep_mod.compare_runs(
+        _IdentityController(shapes, []),
+        sweep_mod.CompareRequest(run_ids=("run_a", "run_b"), golden=_formal_golden()),
+        runs_dir=runs_dir,
+    )
+    assert result["identity"]["status"] == ec.IDENTITY_CONFLICT
+    assert result["summary"]["acceptance"] == ec.ACCEPTANCE_UNVERIFIED
+    assert result["identity"]["errors"][0]["field"] == "source_image_sha256"
+
+
+# ---------------------------------------------------------------------------
+# 5. Golden 证据定位（AC3：审核记录与证据定位）
+# ---------------------------------------------------------------------------
+
+
+def test_sweep_golden_evidence_includes_annotation_and_review_locator(
+    tmp_path: Path,
+) -> None:
+    """Golden 证据块要能回指：文件路径、文件指纹、实际标注指纹、审核记录。"""
+    golden_path = tmp_path / "formal.json"
+    ec.save_golden(_formal_golden(), golden_path)
+    shapes = _field()
+    controller = _IdentityController(
+        shapes, [_input("source.png", SHA_A)], runs_dir=tmp_path / "runs"
+    )
+    result = sweep_mod.run_sweep(
+        controller,
+        sweep_mod.SweepRequest(
+            script=Path("coin.hdev"),
+            grid={"DynOffset": {"values": [5]}},
+            golden_path=golden_path,
+            image_path=Path("source.png"),
+            evidence_dir=tmp_path / "evidence",
+            include_overlay=False,
+        ),
+    )
+    source = result["golden_source"]
+    assert source["path"] == str(golden_path.resolve())
+    assert source["sha256"]
+    evidence = result["golden_evidence"]
+    assert evidence["annotation_sha256"] == ec.annotation_fingerprint(tuple(shapes))
+    assert evidence["review_annotation_sha256"] == ec.annotation_fingerprint(tuple(shapes))
+    assert evidence["review_record"] == "tmp/local-loop/ticket-03/review.json"
+    assert evidence["source_image_path"] is None
+    assert evidence["source_image_sha256"] == SHA_A
+    assert evidence["golden_file"] == str(golden_path.resolve())
+    assert evidence["golden_file_sha256"] == source["sha256"]
+
+
+# ---------------------------------------------------------------------------
+# 6. 公开入口（Runtime MCP / CLI 同一实现）
+# ---------------------------------------------------------------------------
+
+
+def _mcp_call(server: Any, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    import asyncio
+
+    result = asyncio.run(server.call_tool(tool, arguments))
+    return json.loads("".join(block.text for block in result.content))
+
+
+def test_mcp_sweep_accepts_image_path_and_reports_conflict(tmp_path: Path) -> None:
+    """公开 MCP：``image_path`` 必须能传进来，冲突走同一套回执。"""
+    from halcon_mcp.runtime import tools as runtime_tools
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    shapes = _field()
+    ctx = runtime_tools.RuntimeToolContext(
+        controller=_IdentityController(
+            shapes, [_input("other.png", SHA_B)], runs_dir=tmp_path / "runs"
+        ),
+        runs_dir=tmp_path / "runs",
+    )
+    payload = _mcp_call(
+        create_server(ctx),
+        "sweep_parameters",
+        {
+            "script": str(tmp_path / "coin.hdev"),
+            "grid": {"DynOffset": {"values": [5]}},
+            "golden": _formal_golden().as_dict(include_runs=True),
+            "image_path": "other.png",
+            "evidence_dir": str(tmp_path / "sweep"),
+            "include_overlay": False,
+        },
+    )
+    assert payload["ok"] is True
+    assert payload["identity"]["status"] == ec.IDENTITY_CONFLICT
+    assert payload["identity"]["errors"][0]["code"] == "image_identity_conflict"
+    entry_identity = payload["entries"][0]["identity"]
+    assert entry_identity["status"] == ec.IDENTITY_CONFLICT
+    # 冲突由 error 表达，reason_kind 只用于「未验证」的补救原因
+    assert entry_identity.get("reason_kind") is None
+    assert entry_identity["error"]["field"] == "source_image_sha256"
+    assert payload["selection"]["acceptance"] == ec.ACCEPTANCE_UNVERIFIED
+
+
+def test_mcp_sweep_schema_exposes_image_path(tmp_path: Path) -> None:
+    """公开工具的 input schema 必须能表达「哪张图是 Golden 来源原图」。"""
+    import asyncio
+
+    from halcon_mcp.runtime import tools as runtime_tools
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    ctx = runtime_tools.RuntimeToolContext(
+        controller=_IdentityController(_field(), []), runs_dir=tmp_path / "runs"
+    )
+    schemas = {
+        tool.name: tool.input_schema
+        for tool in asyncio.run(create_server(ctx).list_tools())
+    }
+    assert "image_path" in schemas["sweep_parameters"]["properties"]
+    assert "image_path" in schemas["compare_runs"]["properties"]
+
+
+def test_mcp_sweep_rejects_ambiguous_multi_input_with_reason(tmp_path: Path) -> None:
+    """多图未映射时公开回执必须给出 ambiguous_inputs 与候选清单。"""
+    from halcon_mcp.runtime import tools as runtime_tools
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    shapes = _field()
+    ctx = runtime_tools.RuntimeToolContext(
+        controller=_IdentityController(
+            shapes,
+            [_input("a.png", SHA_A), _input("b.png", SHA_B)],
+            runs_dir=tmp_path / "runs",
+        ),
+        runs_dir=tmp_path / "runs",
+    )
+    payload = _mcp_call(
+        create_server(ctx),
+        "sweep_parameters",
+        {
+            "script": str(tmp_path / "coin.hdev"),
+            "grid": {"DynOffset": {"values": [5]}},
+            "golden": _formal_golden().as_dict(include_runs=True),
+            "evidence_dir": str(tmp_path / "sweep"),
+            "include_overlay": False,
+        },
+    )
+    identity = payload["entries"][0]["identity"]
+    assert identity["status"] == ec.IDENTITY_UNVERIFIED
+    assert identity["reason_kind"] == ec.IDENTITY_REASON_AMBIGUOUS
+    assert len(identity["candidates"]) == 2
+    assert payload["selection"]["acceptance"] == ec.ACCEPTANCE_UNVERIFIED
+
+
+def test_mcp_sweep_rejects_replaced_golden_source_image(tmp_path: Path) -> None:
+    """同路径内容替换：公开入口必须结构化拒绝，不能照常评价。"""
+    from halcon_mcp.runtime import tools as runtime_tools
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    image = tmp_path / "test img.png"
+    image.write_bytes(b"replaced-content")
+    golden = _formal_golden(
+        source_image_path=str(image), source_image_sha256=SHA_A
+    )
+    ctx = runtime_tools.RuntimeToolContext(
+        controller=_IdentityController(_field(), [_input(str(image), SHA_A)]),
+        runs_dir=tmp_path / "runs",
+    )
+    payload = _mcp_call(
+        create_server(ctx),
+        "sweep_parameters",
+        {
+            "script": str(tmp_path / "coin.hdev"),
+            "grid": {"DynOffset": {"values": [5]}},
+            "golden": golden.as_dict(include_runs=True),
+            "evidence_dir": str(tmp_path / "sweep"),
+            "include_overlay": False,
+        },
+    )
+    assert payload["ok"] is False
+    error = payload["error"]
+    assert error["code"] == error["kind"] == ec.ERROR_GOLDEN_SOURCE_REPLACED
+    assert error["field"] == "source_image_sha256"
+    assert error["expected"] == SHA_A
+    assert not (tmp_path / "sweep").exists()
+
+
+def test_build_golden_records_source_image_path(tmp_path: Path) -> None:
+    """build_golden 写出的 Golden 必须带 source_image_path，供后续替换检测。"""
+    from halcon_mcp.runtime import tools as runtime_tools
+
+    image = tmp_path / "test img.png"
+    image.write_bytes(b"image-bytes")
+    ctx = runtime_tools.RuntimeToolContext(
+        controller=_IdentityController(_field(), []), runs_dir=tmp_path / "runs"
+    )
+    payload = runtime_tools.build_golden(
+        ctx, str(image), output_path=str(tmp_path / "golden.json")
+    )
+    assert payload["ok"] is True
+    stored = json.loads((tmp_path / "golden.json").read_text(encoding="utf-8"))
+    assert stored["source_image_path"] == str(image)
+    assert stored["source_image_sha256"] == hashlib.sha256(b"image-bytes").hexdigest()
+
+
+def test_cli_sweep_passes_image_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """CLI ``--image`` 与 MCP 走同一实现（不复制逻辑）。"""
+    from halcon_mcp.cli import main as cli_main
+    from halcon_mcp.runtime import tools as runtime_tools
+
+    captured: dict[str, Any] = {}
+
+    def spy(ctx, script, grid, **kwargs):
+        captured.update(kwargs)
+        return {"ok": True, "sweep_id": "s", "entries": [], "selection": {}, "summary": {}}
+
+    monkeypatch.setattr(runtime_tools, "sweep_parameters", spy)
+    parser = cli_main.build_parser()
+    args = parser.parse_args(
+        [
+            "runtime", "sweep", str(tmp_path / "coin.hdev"),
+            "--grid", 'DynOffset={"values":[5]}',
+            "--image", str(tmp_path / "source.png"),
+        ]
+    )
+    cli_main._cmd_runtime_experiment(object(), args)
+    assert captured["image_path"] == str(tmp_path / "source.png")

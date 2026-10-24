@@ -653,6 +653,7 @@ def sweep_parameters(
     evidence_dir: str | None = None,
     include_overlay: bool = True,
     input_paths: list[str] | None = None,
+    image_path: str | None = None,
 ) -> dict[str, Any]:
     """M12：受限网格搜索参数，用真实运行指标 + 独立 Golden 判优。
 
@@ -660,6 +661,10 @@ def sweep_parameters(
     副本改写常量、原脚本字节不变、超时/取消照常生效），并把 ``run.json`` 落盘，
     因此每行实验表都能回指一次真实运行。**数量相同不判通过**：判定只看与
     Golden 的空间一一对应与差异归因。
+
+    ``image_path``（Ticket #3）显式声明**哪一张输入图是 Golden 的来源原图**：
+    多图脚本缺了它就只能得到 ``unverified``（附 ``ambiguous_inputs`` 与候选清单），
+    不会被悄悄当成「第一张图」。
     """
     if not ctx.enabled:
         return ctx.disabled()
@@ -698,6 +703,7 @@ def sweep_parameters(
         golden_path=Path(golden_path).expanduser() if golden_path else None,
         include_overlay=bool(include_overlay),
         input_paths=tuple(Path(path).expanduser() for path in (input_paths or ())),
+        image_path=Path(image_path).expanduser() if image_path else None,
     )
     if request.golden_path is not None and not request.golden_path.is_file():
         return _error(
@@ -726,12 +732,16 @@ def compare_runs(
     center_tolerance: float = DEFAULT_CENTER_TOLERANCE,
     evidence_dir: str | None = None,
     timeout_seconds: float | None = None,
+    image_path: str | None = None,
 ) -> dict[str, Any]:
     """M12：比较多个 run 的分割轮廓与指标，**拒绝「数量正确即通过」**。
 
     几何优先读 ``<run_dir>/shapes.json``（``sweep_parameters`` 会落盘），
     否则在**当前** Worker 会话里实时抽取；引用跨进程会返回 ``object_expired``，
     此时明确说明「请在同一会话运行或改用 sweep_parameters」，不假装比较过。
+
+    ``image_path``（Ticket #3）与 ``sweep_parameters`` 同义：显式指定哪一张输入图
+    是 Golden 的来源原图，两个工具共用同一套身份判定。
     """
     if not ctx.enabled:
         return ctx.disabled()
@@ -756,6 +766,7 @@ def compare_runs(
         center_tolerance=float(center_tolerance),
         timeout_seconds=float(timeout_seconds or DEFAULT_TIMEOUT_PER_RUN),
         evidence_dir=Path(evidence_dir).expanduser() if evidence_dir else None,
+        image_path=Path(image_path).expanduser() if image_path else None,
     )
     if request.golden_path is not None and not request.golden_path.is_file():
         return _error(
@@ -854,6 +865,8 @@ def build_golden(
         "schema_version": GOLDEN_SCHEMA_VERSION,
         "kind": "m12_coin_golden",
         "source_image_sha256": payload.get("image_sha256"),
+        # Ticket #3：写下生成这份 Golden 的原图路径，后续才能检测「同路径内容替换」。
+        "source_image_path": str(image.expanduser().resolve()),
         "method": payload.get("method"),
         "note": GOLDEN_PIPELINE_NOTE,
         "purpose": purpose,
@@ -872,6 +885,7 @@ def build_golden(
         "ok": True,
         "image_path": str(image),
         "image_sha256": payload.get("image_sha256"),
+        "source_image_path": golden.source_image_path,
         "image_width": payload.get("image_width"),
         "image_height": payload.get("image_height"),
         "count": len(golden.shapes),

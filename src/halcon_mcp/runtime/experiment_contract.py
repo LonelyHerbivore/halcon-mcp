@@ -111,6 +111,18 @@ IDENTITY_CONFLICT = "conflict"
 # 必须区分，否则回执会把「不适用」读成「身份核验失败」。
 IDENTITY_NOT_APPLICABLE = "not_applicable"
 
+# 身份核验「没得到 matched/conflict」时的具体原因（Ticket #3）。三者都必须
+# 落到 ``unverified``，但补救办法完全不同：补 Golden 指纹 / 补输入指纹 /
+# 补显式映射。只回一句「缺身份」会让调用方无从下手。
+IDENTITY_REASON_NO_EXPECTED = "no_expected_sha256"
+IDENTITY_REASON_NO_INPUT = "no_input_image"
+IDENTITY_REASON_AMBIGUOUS = "ambiguous_inputs"
+IDENTITY_REASON_NOT_OBSERVED = "declared_input_not_observed"
+
+# 结构化错误 kind（Ticket #3 / ADR-0005 决策 4：冲突返回明确错误）。
+ERROR_IMAGE_IDENTITY_CONFLICT = "image_identity_conflict"
+ERROR_GOLDEN_SOURCE_REPLACED = "golden_source_replaced"
+
 # 正式验收 Golden 必须留存的审核证据字段（ADR-0005 第 3 条）。
 REVIEW_FIELDS = ("reviewer", "reviewed_at", "method", "annotation_sha256")
 
@@ -856,6 +868,9 @@ class Golden:
 
     shapes: tuple[Shape, ...]
     source_image_sha256: str = ""
+    # 声明 Golden 的来源原图路径（Ticket #3）：有了它才能在加载后核对磁盘内容是
+    # 否被替换，也才能在多图运行里把「哪一张」说清楚。空串表示未声明。
+    source_image_path: str = ""
     method: str = ""
     note: str = ""
     verified: bool = False
@@ -870,6 +885,7 @@ class Golden:
             "kind": "m12_coin_golden",
             "count": len(self.shapes),
             "source_image_sha256": self.source_image_sha256,
+            "source_image_path": self.source_image_path,
             "method": self.method,
             "note": self.note,
             "purpose": self.purpose,
@@ -910,7 +926,12 @@ class Golden:
         )
 
     def evidence_block(self) -> dict[str, Any]:
-        """公开回执里的 Golden 证据块（Ticket #2：用途、审核证据、缺项一次说清）。"""
+        """公开回执里的 Golden 证据块（Ticket #2：用途、审核证据、缺项一次说清）。
+
+        Ticket #3 追加两项证据定位：``annotation_sha256``（这份标注自己的指纹，
+        与 review 里声明的那个同源）和 ``review_record``（审核记录位置）。这样
+        只看回执就能回指「审的是哪一份标注、记录在哪」，不必再去翻 Golden 文件。
+        """
         return {
             "count": len(self.shapes),
             "purpose": self.purpose,
@@ -918,6 +939,9 @@ class Golden:
             "verified_by": self.verified_by,
             "method": self.method,
             "source_image_sha256": self.source_image_sha256,
+            "source_image_path": self.source_image_path,
+            "annotation_sha256": annotation_fingerprint(self.shapes),
+            "review_record": self.review.record if self.review is not None else None,
             "note": self.note,
             "review": self.review.as_dict() if self.review is not None else None,
             "missing_review_fields": list(self.missing_review_fields),
@@ -1030,6 +1054,230 @@ def _has_timezone(value: str) -> bool:
     return parsed.tzinfo is not None
 
 
+# ---------------------------------------------------------------------------
+# 图像身份（Ticket #3 / ADR-0005 决策 1、4）
+# ---------------------------------------------------------------------------
+
+
+def _normalized_path(value: str) -> str:
+    """把路径归一成可比较的形式；非法路径原样返回（比较退化为字符串相等）。"""
+    import os
+
+    if not value:
+        return ""
+    try:
+        return os.path.normcase(os.path.normpath(os.path.abspath(value)))
+    except OSError:
+        return os.path.normcase(value)
+
+
+@dataclass(frozen=True)
+class ImageIdentity:
+    """一次身份核验的完整结果（Ticket #3）。
+
+    ``status`` 只有四种取值，语义与 #2 保持一致（``matched`` / ``unverified`` /
+    ``conflict`` / ``not_applicable``）。#3 追加的是**可诊断性**：
+
+    - ``reason_kind`` 说明为什么没到 ``matched``（缺 Golden 指纹 / 运行没记录输入 /
+      多图未映射 / 声明的原图没出现在本次输入里），四者的补救办法不同；
+    - ``candidates`` 在多图未映射时列出本次运行的全部输入，供调用方补显式映射；
+    - ``error`` 在 ``conflict`` 时给出 ``code/field/expected/actual/actual_path``，
+      调用方不必去解析人话理由。
+    """
+
+    status: str = IDENTITY_UNVERIFIED
+    expected_sha256: str = ""
+    expected_path: str = ""
+    actual_sha256: str = ""
+    actual_path: str = ""
+    reason_kind: str = ""
+    candidates: tuple[dict[str, Any], ...] = ()
+    error: dict[str, Any] | None = None
+
+    @property
+    def matched(self) -> bool:
+        return self.status == IDENTITY_MATCHED
+
+    @property
+    def conflict(self) -> bool:
+        return self.status == IDENTITY_CONFLICT
+
+    def as_dict(self) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "status": self.status,
+            "expected_sha256": self.expected_sha256,
+            "actual_sha256": self.actual_sha256,
+            "expected_path": self.expected_path,
+            "actual_path": self.actual_path,
+        }
+        if self.reason_kind:
+            payload["reason_kind"] = self.reason_kind
+        if self.candidates:
+            payload["candidates"] = [dict(item) for item in self.candidates]
+        if self.error is not None:
+            payload["error"] = dict(self.error)
+        return payload
+
+
+def observed_inputs(
+    input_images: Iterable[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """只保留「文件存在且有指纹」的输入项，并按 path 去重。
+
+    ``exists`` 缺省视为 True：内部已收敛过的观测项（本函数的输出）本来就没有这个
+    键，再要求一次会把有效的指纹全部丢掉。``sweep`` / ``compare`` 与身份映射共用
+    同一份口径，避免「回执里的输入清单」和「身份判定用的输入清单」不一致。
+    """
+    observed: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for item in input_images:
+        if not isinstance(item, Mapping):
+            continue
+        if item.get("exists") is False or not item.get("sha256"):
+            continue
+        path = str(item.get("path") or "")
+        key = _normalized_path(path) or str(item.get("sha256"))
+        if key in seen:
+            continue
+        seen.add(key)
+        observed.append(
+            {
+                "path": path,
+                "sha256": str(item["sha256"]).strip().lower(),
+                "bytes": item.get("bytes"),
+            }
+        )
+    return observed
+
+
+def resolve_image_identity(
+    *,
+    golden: Golden | None,
+    input_images: Iterable[Mapping[str, Any]] = (),
+    source_image_path: str | Path | None = None,
+) -> ImageIdentity:
+    """把「运行实际读了哪张图」映射到「Golden 声明的来源原图」（Ticket #3）。
+
+    映射规则（显式优先，绝不猜）：
+
+    1. 调用方给了 ``source_image_path``（或 Golden 自己声明了 ``source_image_path``）
+       → 只在本次运行记录的输入里找那一条；找不到就是 ``unverified``
+       （``declared_input_not_observed``），**不**退化成「用另一张图的哈希顶上」。
+    2. 没给路径但运行只有一个输入 → 就用它（单图脚本保持 #2 行为）。
+    3. 没给路径且有多个输入 → ``unverified``（``ambiguous_inputs``），并把候选
+       全部列出来，让调用方显式指定。
+    4. 两侧指纹都有且不同 → ``conflict`` + 结构化 ``error``。
+
+    条目里没有 ``inputs[]`` 明细时，调用方改用 :meth:`RunMetrics.image_sha256`
+    这个单图汇总视图（见 :func:`_image_identity`），据此仍可完成 #2 的历史调用方式。
+    """
+    expected_sha = (golden.source_image_sha256 if golden is not None else "").strip().lower()
+    expected_path = str(
+        source_image_path if source_image_path is not None else (
+            golden.source_image_path if golden is not None else ""
+        )
+    ).strip()
+    observed = observed_inputs(input_images)
+
+    def _unverified(reason: str) -> ImageIdentity:
+        return ImageIdentity(
+            status=IDENTITY_UNVERIFIED,
+            expected_sha256=expected_sha,
+            expected_path=expected_path,
+            reason_kind=reason,
+            candidates=tuple(observed),
+        )
+
+    if not expected_sha:
+        return _unverified(IDENTITY_REASON_NO_EXPECTED)
+    if not observed:
+        return ImageIdentity(
+            status=IDENTITY_UNVERIFIED,
+            expected_sha256=expected_sha,
+            expected_path=expected_path,
+            reason_kind=IDENTITY_REASON_NO_INPUT,
+        )
+    if expected_path:
+        target = _normalized_path(expected_path)
+        actual = next(
+            (item for item in observed if _normalized_path(item["path"]) == target), None
+        )
+        if actual is None:
+            return _unverified(IDENTITY_REASON_NOT_OBSERVED)
+    elif len(observed) == 1:
+        actual = observed[0]
+    else:
+        return _unverified(IDENTITY_REASON_AMBIGUOUS)
+
+    actual_sha = str(actual["sha256"]).strip().lower()
+    if actual_sha == expected_sha:
+        return ImageIdentity(
+            status=IDENTITY_MATCHED,
+            expected_sha256=expected_sha,
+            expected_path=expected_path,
+            actual_sha256=actual_sha,
+            actual_path=str(actual["path"]),
+        )
+    return ImageIdentity(
+        status=IDENTITY_CONFLICT,
+        expected_sha256=expected_sha,
+        expected_path=expected_path,
+        actual_sha256=actual_sha,
+        actual_path=str(actual["path"]),
+        error={
+            "code": ERROR_IMAGE_IDENTITY_CONFLICT,
+            "kind": ERROR_IMAGE_IDENTITY_CONFLICT,
+            "message": (
+                "运行原图与 Golden 来源原图的 SHA-256 不一致：几何可能碰巧匹配，"
+                "但这不是同一张图的精度结论。请确认 Golden 的来源原图，"
+                "或改用与该图对应的 Golden 重新评价。"
+            ),
+            "field": "source_image_sha256",
+            "expected": expected_sha,
+            "actual": actual_sha,
+            "expected_path": expected_path,
+            "actual_path": str(actual["path"]),
+        },
+    )
+
+
+def verify_golden_source_image(golden: Golden) -> dict[str, Any]:
+    """核对 Golden 声明的来源原图**磁盘当前内容**是否仍是声明的那份（Ticket #3）。
+
+    这一层专门堵「同路径内容替换」：路径没变、声明指纹没变，但文件被换掉了。
+    只有声明了 ``source_image_path`` 才校验；未声明时明确返回 ``not_declared``，
+    绝不因为「没查」而回一句 ok。
+    """
+    from halcon_mcp.runtime.contract import file_sha256
+
+    declared = (golden.source_image_sha256 or "").strip().lower()
+    path = (golden.source_image_path or "").strip()
+    report: dict[str, Any] = {
+        "declared_sha256": declared,
+        "actual_sha256": "",
+        "path": path or None,
+    }
+    if not path:
+        return {**report, "ok": False, "status": "not_declared"}
+    candidate = Path(path).expanduser()
+    if not candidate.is_file():
+        return {**report, "ok": False, "status": "missing"}
+    actual = file_sha256(candidate).lower()
+    report["actual_sha256"] = actual
+    if not declared:
+        return {**report, "ok": False, "status": "no_declared_sha256"}
+    if actual != declared:
+        raise ExperimentError(
+            f"Golden 声明的来源原图内容已被替换：{path} 声明 {declared}，"
+            f"磁盘当前 {actual}。审核结论对应的是被替换前的那张图，不能继续作为精度依据。",
+            kind=ERROR_GOLDEN_SOURCE_REPLACED,
+            field="source_image_sha256",
+            expected=declared,
+            actual=actual,
+        )
+    return {**report, "ok": True, "status": "matched"}
+
+
 def load_golden(path: Path) -> Golden:
     """读取 Golden JSON；结构不对时明确拒绝，不做「尽力解析」。"""
     import json
@@ -1107,6 +1355,7 @@ def golden_from_dict(raw: Mapping[str, Any], *, source: str = "inline") -> Golde
     return Golden(
         shapes=tuple(shapes),
         source_image_sha256=str(raw.get("source_image_sha256") or ""),
+        source_image_path=str(raw.get("source_image_path") or ""),
         method=str(raw.get("method") or ""),
         note=str(raw.get("note") or ""),
         verified=_strict_bool(raw, "verified", source=source),
@@ -1170,6 +1419,10 @@ class RunMetrics:
     shapes: tuple[Shape, ...] = ()
     shapes_reduced: bool = False
     image_sha256: str = ""
+    # 本次运行实际读入的每个文件（path/exists/sha256），来自 run.json 的 inputs[]。
+    # Ticket #3：只有拿到明细才能做单图/多图显式映射；``image_sha256`` 是它的
+    # 单图汇总视图，保留给 #2 的既有调用方。
+    input_images: tuple[dict[str, Any], ...] = ()
 
     @property
     def area_mean(self) -> float | None:
@@ -1211,6 +1464,9 @@ class Verdict:
     missing_review_fields: tuple[str, ...] = ()
     golden_purpose: str = GOLDEN_PURPOSE_CANDIDATE
     image_identity: str = IDENTITY_UNVERIFIED
+    # Ticket #3：``image_identity`` 是给旧调用方的三态字符串；``identity`` 是它的
+    # 可诊断版本（为什么没匹配上、冲突时的结构化错误、多图候选清单）。
+    identity: ImageIdentity | None = None
 
     @property
     def passed(self) -> bool:
@@ -1244,6 +1500,8 @@ class Verdict:
                 "本判定以空间一一对应与差异归因为准"
             ),
         }
+        if self.identity is not None:
+            payload["identity"] = self.identity.as_dict()
         if self.missing_review_fields:
             payload["missing_review_fields"] = list(self.missing_review_fields)
         if self.diff is not None:
@@ -1257,6 +1515,7 @@ def evaluate_against_golden(
     *,
     iou_threshold: float = DEFAULT_IOU_THRESHOLD,
     center_tolerance: float = DEFAULT_CENTER_TOLERANCE,
+    source_image_path: str | Path | None = None,
 ) -> Verdict:
     """用空间对应判定一次运行；**绝不**用 ``count == golden_count`` 判通过。
 
@@ -1272,6 +1531,7 @@ def evaluate_against_golden(
       声明，候选真值不会因为被标了 true 就变成验收依据；
     - 正式精度要求同图：运行原图与 Golden 来源原图的 SHA-256 缺失或不同时降级为
       ``acceptance=unverified``（``image_identity`` 如实给出 ``unverified``/``conflict``）；
+      Ticket #3 起 ``identity`` 块给出可诊断原因与冲突的结构化错误；
     - ``purpose=mechanism_test``：允许给出几何结论用于验证判定逻辑本身，但
       ``acceptance=mechanism_test``——机制测试永远不冒充正式精度，也不做人工
       审核证据与同图门禁（它验证的是判定逻辑）。
@@ -1361,14 +1621,15 @@ def evaluate_against_golden(
             diff=diff,
             image_identity=IDENTITY_NOT_APPLICABLE,
         )
-    identity = _image_identity(metrics, golden)
-    if not mechanism and identity != IDENTITY_MATCHED:
+    identity = _image_identity(metrics, golden, source_image_path=source_image_path)
+    if not mechanism and identity.status != IDENTITY_MATCHED:
         return Verdict(
             verdict=VERDICT_NOT_EVALUATED,
             selection_basis=SELECTION_UNVERIFIED,
             acceptance=ACCEPTANCE_UNVERIFIED,
             golden_purpose=golden.purpose,
-            image_identity=identity,
+            image_identity=identity.status,
+            identity=identity,
             reason=_identity_reason(identity),
             count=metrics.count,
             golden_count=len(golden.shapes),
@@ -1383,7 +1644,8 @@ def evaluate_against_golden(
             selection_basis=basis,
             acceptance=acceptance,
             golden_purpose=golden.purpose,
-            image_identity=identity,
+            image_identity=identity.status,
+            identity=identity,
             reason=(
                 f"{prefix}{metrics.count} 个预测与 {len(golden.shapes)} 个 Golden 一一对应，"
                 f"IoU≥{iou_threshold}、中心距离≤{center_tolerance}"
@@ -1398,7 +1660,8 @@ def evaluate_against_golden(
         selection_basis=basis,
         acceptance=acceptance,
         golden_purpose=golden.purpose,
-        image_identity=identity,
+        image_identity=identity.status,
+        identity=identity,
         reason=prefix + _failure_reason(diff, metrics.count, len(golden.shapes)),
         count=metrics.count,
         golden_count=len(golden.shapes),
@@ -1406,28 +1669,61 @@ def evaluate_against_golden(
     )
 
 
-def _image_identity(metrics: RunMetrics, golden: Golden) -> str:
-    """比对运行原图与 Golden 来源原图的 SHA-256（ADR-0005 决策 1）。
+def _image_identity(
+    metrics: RunMetrics,
+    golden: Golden,
+    *,
+    source_image_path: str | Path | None = None,
+) -> ImageIdentity:
+    """把一次运行映射到 Golden 的来源原图（ADR-0005 决策 1、4）。
 
-    #2 的边界：**只保证「未知/冲突不升级为 precision」**。完整的身份映射、
-    多图输入与冲突错误回执在 #3 落地，因此这里不抛错，而是返回状态由评价层降级。
+    #2 的实现只看单个 ``image_sha256``：多图时无法判断是哪一张，只能一律降级。
+    #3 起改为按 ``inputs[]`` 明细 + 显式 ``source_image_path`` 映射；只有明细
+    缺失时才回落到 ``image_sha256`` 这个单图汇总视图，保持 #2 的调用方式可用。
     """
-    run_sha = (metrics.image_sha256 or "").strip().lower()
-    golden_sha = (golden.source_image_sha256 or "").strip().lower()
-    if not run_sha or not golden_sha:
-        return IDENTITY_UNVERIFIED
-    return IDENTITY_MATCHED if run_sha == golden_sha else IDENTITY_CONFLICT
+    inputs = metrics.input_images
+    if not inputs and (metrics.image_sha256 or "").strip():
+        inputs = (
+            {
+                "path": str(source_image_path or ""),
+                "exists": True,
+                "sha256": metrics.image_sha256,
+            },
+        )
+    return resolve_image_identity(
+        golden=golden,
+        input_images=inputs,
+        source_image_path=source_image_path,
+    )
 
 
-def _identity_reason(identity: str) -> str:
-    if identity == IDENTITY_CONFLICT:
+def _identity_reason(identity: ImageIdentity) -> str:
+    """把身份状态翻成可执行的中文理由（冲突/缺证据的补救办法不同）。"""
+    if identity.status == IDENTITY_CONFLICT:
         return (
-            "运行原图与 Golden 来源原图的 SHA-256 不一致：空间比较结果只作参考，"
-            "不能作为精度验收（复用旧 Golden 或选错图片时几何可能碰巧匹配）"
+            "运行原图与 Golden 来源原图的 SHA-256 不一致（声明 "
+            f"{identity.expected_sha256[:12]}…，实际 {identity.actual_sha256[:12]}…）："
+            "空间比较结果只作参考，不能作为精度验收（复用旧 Golden 或选错图片时"
+            "几何可能碰巧匹配）"
+        )
+    if identity.reason_kind == IDENTITY_REASON_AMBIGUOUS:
+        return (
+            f"本次运行读取了 {len(identity.candidates)} 张输入图，但未声明哪一张对应 "
+            "Golden 的来源原图：请显式指定 image_path 后重跑，否则结论为 UNVERIFIED"
+        )
+    if identity.reason_kind == IDENTITY_REASON_NOT_OBSERVED:
+        return (
+            "声明的来源原图没有出现在本次运行的输入记录里：可能是脚本读了别的图，"
+            "或输入来自变量/表达式而未被记录。结论为 UNVERIFIED，请核对输入来源"
+        )
+    if identity.reason_kind == IDENTITY_REASON_NO_EXPECTED:
+        return (
+            "缺少图像身份依据：Golden 未记录来源原图 SHA-256，无法核对是否同一张图，"
+            "结论为 UNVERIFIED，需补齐 source_image_sha256 后重跑才能作为精度验收"
         )
     return (
-        "缺少图像身份依据（运行原图或 Golden 来源原图的 SHA-256）：结论为 UNVERIFIED，"
-        "需补齐输入指纹后重跑才能作为精度验收"
+        "缺少图像身份依据：本次运行没有可用的输入图指纹，结论为 UNVERIFIED，"
+        "需显式声明 input_paths 或让脚本的 read_image 使用字面量路径后重跑"
     )
 
 
@@ -1499,6 +1795,8 @@ CSV_COLUMNS = (
     "mean_iou",
     "max_center_distance",
     "verdict",
+    "acceptance",
+    "image_identity",
     "image_sha256",
     "source_unchanged",
     "overlay_path",
@@ -1551,6 +1849,8 @@ def entries_to_csv(entries: Sequence[Mapping[str, Any]]) -> str:
             "mean_iou": geometry.get("mean_iou"),
             "max_center_distance": geometry.get("max_center_distance"),
             "verdict": entry.get("verdict"),
+            "acceptance": entry.get("acceptance"),
+            "image_identity": entry.get("image_identity"),
             "image_sha256": entry.get("image_sha256"),
             "source_unchanged": entry.get("source_unchanged"),
             "overlay_path": (entry.get("overlay") or {}).get("path"),

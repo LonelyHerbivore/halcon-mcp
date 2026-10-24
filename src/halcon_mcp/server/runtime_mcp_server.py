@@ -390,6 +390,10 @@ def create_server(
             "没有 golden/golden_path 时只返回探索结果，不声称最优。"
             "每次运行都落盘 run.json，网格表写 sweep.csv/sweep.json 与叠加图。"
             "预算由 max_runs / max_seconds 限制，超出的候选明确标 not_run。"
+            "image_path 显式声明哪张输入图是 Golden 的来源原图（Ticket #3）："
+            "多图未声明则身份 unverified（reason_kind=ambiguous_inputs）；两侧指纹"
+            "不同返回 identity.status=conflict + image_identity_conflict 结构化错误；"
+            "Golden 声明 source_image_path 时还会校验磁盘内容未被替换。"
         )
     )
     def sweep_parameters(
@@ -411,6 +415,7 @@ def create_server(
         evidence_dir: str | None = None,
         include_overlay: bool = True,
         input_paths: list[str] | None = None,
+        image_path: str | None = None,
     ) -> str:
         return runtime_tools.dumps_tool(
             runtime_tools.sweep_parameters(
@@ -433,6 +438,7 @@ def create_server(
                 evidence_dir=evidence_dir,
                 include_overlay=include_overlay,
                 input_paths=input_paths,
+                image_path=image_path,
             )
         )
 
@@ -444,6 +450,9 @@ def create_server(
             "verdict=geometry_failed 并列进 count_only_trap。"
             "几何优先读 run 目录里的 shapes.json（sweep_parameters 会落盘），"
             "否则在当前 Worker 会话里实时抽取；引用跨进程失效时明确说明，不假装比较过。"
+            "image_path 与 sweep_parameters 同义：显式声明哪张输入图是 Golden 的"
+            "来源原图；多图未声明时身份为 unverified（ambiguous_inputs），身份冲突"
+            "时给出 image_identity_conflict 结构化错误。"
         )
     )
     def compare_runs(
@@ -456,6 +465,7 @@ def create_server(
         center_tolerance: float = 3.0,
         evidence_dir: str | None = None,
         timeout_seconds: float | None = None,
+        image_path: str | None = None,
     ) -> str:
         return runtime_tools.dumps_tool(
             runtime_tools.compare_runs(
@@ -469,6 +479,7 @@ def create_server(
                 center_tolerance=center_tolerance,
                 evidence_dir=evidence_dir,
                 timeout_seconds=timeout_seconds,
+                image_path=image_path,
             )
         )
 
@@ -482,8 +493,9 @@ def create_server(
             "否则结构化拒绝 golden_review_incomplete 且不落盘。"
             "purpose 声明用途：candidate（候选）/ mechanism_test（只验证判定逻辑）"
             "/ formal_review（正式人工审核）。"
-            "output_path 给出时落盘 JSON（含 source_image_sha256），供 "
-            "sweep_parameters/compare_runs 的 golden_path 复用。"
+            "output_path 给出时落盘 JSON（含 source_image_path 与 "
+            "source_image_sha256），供 sweep_parameters/compare_runs 的 golden_path "
+            "复用；后续若原图被同名替换，加载时会以 golden_source_replaced 拒绝。"
         )
     )
     def build_golden(

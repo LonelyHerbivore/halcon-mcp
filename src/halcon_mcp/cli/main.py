@@ -453,6 +453,13 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="PATH",
         help="显式输入图（参与运行前后 SHA-256 核对；可重复）",
     )
+    runtime_sweep.add_argument(
+        "--image",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help="声明哪张输入图是 Golden 的来源原图（多图时必须显式指定）",
+    )
     runtime_sweep.add_argument("--runtime-python", type=Path, default=None)
     runtime_sweep.add_argument("--runs-dir", type=Path, default=None)
     runtime_sweep.add_argument("--json", action="store_true", help="以 JSON 输出到 stdout")
@@ -468,6 +475,13 @@ def build_parser() -> argparse.ArgumentParser:
     runtime_compare.add_argument("--center-tolerance", type=float, default=3.0)
     runtime_compare.add_argument("--evidence-dir", type=Path, default=None)
     runtime_compare.add_argument("--timeout", type=float, default=None)
+    runtime_compare.add_argument(
+        "--image",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help="声明哪张输入图是 Golden 的来源原图（与 sweep 同一套身份判定）",
+    )
     runtime_compare.add_argument("--runtime-python", type=Path, default=None)
     runtime_compare.add_argument("--runs-dir", type=Path, default=None)
     runtime_compare.add_argument("--json", action="store_true", help="以 JSON 输出到 stdout")
@@ -1597,6 +1611,7 @@ def _cmd_runtime_experiment(ctx: Any, args: argparse.Namespace) -> dict[str, Any
             evidence_dir=str(args.evidence_dir) if args.evidence_dir else None,
             include_overlay=not args.no_overlay,
             input_paths=[str(path) for path in (args.input or ())],
+            image_path=str(args.image) if args.image else None,
         )
     if args.runtime_action == "compare":
         return runtime_tools.compare_runs(
@@ -1609,6 +1624,7 @@ def _cmd_runtime_experiment(ctx: Any, args: argparse.Namespace) -> dict[str, Any
             center_tolerance=args.center_tolerance,
             evidence_dir=str(args.evidence_dir) if args.evidence_dir else None,
             timeout_seconds=args.timeout,
+            image_path=str(args.image) if args.image else None,
         )
     review: dict[str, Any] | None = None
     if getattr(args, "review_json", None):

@@ -467,14 +467,50 @@ Golden 的 schema 为 **v2**（v1 文件仍可读）。新增/强化的字段：
 
 | `image_identity` | 触发条件 | 后果 |
 |---|---|---|
-| `matched` | 运行 `image_sha256` 与 Golden `source_image_sha256` 相同（忽略大小写） | 可能给出 `precision` |
-| `unverified` | 任一侧缺 SHA-256（旧 Golden 未记录来源原图；或多图输入的归属无法判定） | 降级 `acceptance=unverified` |
-| `conflict` | 两侧都有 SHA-256 但不同 | 降级 `acceptance=unverified` |
+| `matched` | 映射出的运行原图与 Golden `source_image_sha256` 相同（忽略大小写） | 可能给出 `precision` |
+| `unverified` | 任一侧缺 SHA-256、多图未显式映射、或声明的原图没出现在本次运行输入里 | 降级 `acceptance=unverified` |
+| `conflict` | 两侧都有 SHA-256 但不同 | 降级 `acceptance=unverified`，并给出结构化 `identity_conflict` 错误块 |
 | `not_applicable` | 根本没做身份核验（无 Golden / Golden 未 verified / 无检测结果 / 候选用途） | 与原结论无关 |
 
-> 本票只守「缺身份或身份冲突不得升级为 `precision`」。ADR-0005 决策 4 里「身份
-> 冲突返回明确错误」的强语义、多图输入的映射方式属 #3，届时会替换这里的降级
-> 行为；当前先把冲突如实披露为 `image_identity=conflict` 并降级。
+**Ticket #3 的身份映射规则（显式优先，绝不猜）**：
+
+1. `sweep_parameters` / `compare_runs` 的 `image_path` 显式声明「哪一张输入图是
+   Golden 的来源原图」；调用方未传时，Golden 自带的 `source_image_path` 也按同一
+   语义生效（显式参数优先，便于纠正写错的路径）。
+2. 声明了路径 → 只在本次运行的 `inputs[]` 里找那一条；找不到即
+   `unverified` + `reason_kind=declared_input_not_observed`，**不会**拿别的图顶上。
+3. 未声明路径且运行只有一个输入 → 用它（单图脚本保持 #2 行为）。
+4. 未声明路径且输入多于一张 → `unverified` + `reason_kind=ambiguous_inputs`，
+   并把全部候选（path + sha256）列在 `identity.candidates`。
+
+`Verdict` / `entries[]` 在 `image_identity` 之外还给出可诊断的 `identity` 块：
+
+```json
+{
+  "status": "conflict",
+  "expected_sha256": "...", "actual_sha256": "...",
+  "expected_path": "...",   "actual_path": "...",
+  "error": {
+    "code": "image_identity_conflict", "kind": "image_identity_conflict",
+    "field": "source_image_sha256", "expected": "...", "actual": "...",
+    "expected_path": "...", "actual_path": "..."
+  }
+}
+```
+
+`unverified` 时用 `reason_kind` 区分四种补救办法：`no_expected_sha256`（Golden 未记录
+来源原图）/ `no_input_image`（本次运行没有输入指纹）/ `ambiguous_inputs`（多图未映射，
+`candidates` 给出候选）/ `declared_input_not_observed`（声明的图没被读过）。
+
+`sweep`/`compare` 顶层另有 `identity` 汇总块：`{status, checked_entries,
+conflict_entries, unverified_entries, errors[], unverified[]}`，按**最坏情况**汇总
+（冲突 > 未验证 > 匹配），不会比条目层更宽松。
+
+**同路径内容替换**：Golden 记录 `source_image_path` 时，`sweep_parameters` /
+`compare_runs` 在评价前核对磁盘当前内容的 SHA-256；与 `source_image_sha256` 不符
+直接结构化拒绝 `golden_source_replaced`（`field=source_image_sha256`，
+`expected`/`actual` 给出两侧指纹）且不创建证据目录。`build_golden` 写出的 Golden
+一律带 `source_image_path`，因此由它派生的 Golden 自动受这条门禁保护。
 
 `purpose=mechanism_test` 不做图像身份门禁（只验证判定逻辑），其 `image_identity`
 仍如实给出。`sweep`/`compare` 的整体结论同样受条目层降级约束：只要有一个条目
@@ -501,13 +537,16 @@ Golden 的 schema 为 **v2**（v1 文件仍可读）。新增/强化的字段：
 | `evidence_dir` | str | `tmp/m12-sweep` | 证据根目录（实际写入 `<dir>/<sweep_id>/`） |
 | `include_overlay` | bool | true | 是否生成叠加证据图 |
 | `input_paths` | list[str] | `[]` | **显式输入图**：参与运行前后 SHA-256 核对（T12-4） |
+| `image_path` | str | — | **Ticket #3**：显式声明哪张输入图是 Golden 的来源原图；多图运行时必填，否则身份为 `unverified`（`ambiguous_inputs`） |
 
 回执要点：
 
 - `entries[]`：每个候选一行（`candidate_index` / `parameters` / `run_id` /
   `status` / `exit_status` / `count` / `area_*` / `centers` / `image_sha256` /
   `verdict` / `verdict_reason` / `acceptance` / `golden_purpose` /
-  `image_identity` / `missing_review_fields` / `geometry` / `overlay` / `run_dir`）；
+  `image_identity` / `identity` / `input_images` / `missing_review_fields` /
+  `geometry` / `overlay` / `run_dir`）；`identity` 为可诊断块（见上），
+  `input_images` 是本次运行实际读入的输入清单（path + sha256 + bytes）；
 - `golden`：`{count, purpose, verified, verified_by, method, source_image_sha256,
   note, review, missing_review_fields}`——用途、审核证据与缺项一次说清；
 - `golden_source`：`{path, sha256}` 或 `null`——本次实际读取的 Golden 文件及其
@@ -526,8 +565,19 @@ Golden 的 schema 为 **v2**（v1 文件仍可读）。新增/强化的字段：
   `exploration`，但仍能看见「5 vs 16」这类数量差，不会被误读成「没比较」；
 - `source_integrity`：`{before, after, unchanged, note}`，脚本与显式输入图的
   SHA-256 对照；
-- `evidence`：`sweep.json` / `sweep.csv`（23 固定列，utf-8-sig）/ `images/` 路径与
-  文件指纹。
+- `golden_evidence`：`{golden_file, golden_file_sha256, annotation_sha256,
+  review_record, review_annotation_sha256, source_image_path, source_image_sha256}`——
+  **Ticket #3** 的证据定位：一次评价能回指「审的是哪一份标注、记录在哪、来源原图是哪张」。
+  `golden_source` 保持 `{path, sha256}` 形状不变（既有消费者不受影响）；
+- `artifacts`：`{originals[], display[], derived[]}`，把证据按角色分三类：
+  `originals` 是只读输入（脚本 / 显式输入 / 被认作来源原图的那张，带 `sha256` 与
+  `sha256_source=disk|run_inputs`）；`display` 是给人看的叠加图（**不是原图**，
+  不得当作原图指纹引用）；`derived` 是本次计算产物（`sweep.json` / `sweep.csv` /
+  `shapes.json`）；
+- `identity`：整批身份汇总（见上）；
+- `image_path`：本次显式声明的来源原图路径（未声明为 `null`）；
+- `evidence`：`sweep.json` / `sweep.csv`（25 固定列，utf-8-sig；Ticket #3 新增
+  `acceptance` 与 `image_identity` 两列）/ `images/` 路径与文件指纹。
 
 #### `compare_runs`
 
@@ -536,9 +586,24 @@ Golden 的 schema 为 **v2**（v1 文件仍可读）。新增/强化的字段：
 失效时返回 `geometry_unavailable` 并说明「请在同一会话重跑或改用
 `sweep_parameters`」，不假装比较过。
 
+| 输入 | 类型 | 默认 | 说明 |
+|---|---|---|---|
+| `run_ids` | list[str] | — | 至少两个 run_id |
+| `golden` / `golden_path` | object / str | — | 独立 Golden（内联或文件） |
+| `image_path` | str | — | **Ticket #3**：与 `sweep_parameters` 同义的来源原图映射 |
+| `object_name` / `image_name` | str | `SelectedRegions` / `Image` | 几何对象名 |
+| `iou_threshold` / `center_tolerance` | float | 0.5 / 3.0 | 匹配门槛 |
+| `evidence_dir` | str | — | 给出时把比较回执落盘为 JSON |
+| `timeout_seconds` | float | 30 | 实时抽取几何的超时 |
+
 - `golden`：与 `sweep_parameters` 同结构的证据块（用途 / 审核证据 / 缺项）；
-- `verdicts[]`：每个 run 的 `verdict` / `acceptance` / `count_matches` /
-  `count_delta` / `geometry`；`summary.acceptance` 给出整批的结论性质；
+- `golden_source` / `golden_evidence`：与 `sweep_parameters` 完全相同的两块；
+- `identity`：整批身份汇总（与 sweep 同一套规则、同一汇总口径）；
+- `runs[]`：每个 run 的 `run_id` / `status` / `count` / `geometry_source` /
+  `image_sha256` / `script_sha256`（保留运行标识与原图指纹）；
+- `verdicts[]`：每个 run 的 `verdict` / `acceptance` / `image_identity` /
+  `identity` / `count_matches` / `count_delta` / `geometry`；`summary.acceptance`
+  给出整批的结论性质；
 - `count_only_trap[]`：**数量与 Golden 相同但空间判定失败**的 run（含 `label`、
   `run_id`、`count`、`message`）；
 - `count_mismatches[]`：**数量与 Golden 不同**的 run（含 `count` / `golden_count` /
@@ -555,8 +620,12 @@ Golden 的 schema 为 **v2**（v1 文件仍可读）。新增/强化的字段：
 用**独立于被测脚本**的管线生成候选 Golden：
 `median_image(circle) → dyn_threshold('dark') → fill_up → connection →
 select_shape(area)`。参数 `background_mask` / `offset` / `min_area` / `max_area`
-可控；`output_path` 给出时落盘 JSON（含 `source_image_sha256`），供
-`golden_path` 复用。
+可控；`output_path` 给出时落盘 JSON（含 `source_image_path` 与
+`source_image_sha256`），供 `golden_path` 复用。
+
+**Ticket #3**：写出的 Golden 一律记录生成时的原图路径与指纹；后续把它交给
+`sweep_parameters` / `compare_runs` 时，若该路径的磁盘内容已被替换，评价会以
+`golden_source_replaced` 结构化拒绝，而不是拿着旧审核结论去评新图。
 
 **`mark_verified` 默认 false**：未标 `verified` 的 Golden 只让判定降级为
 `not_evaluated / exploration`，不产生「精度验收 PASS」。只有人工或独立验收方审核后
