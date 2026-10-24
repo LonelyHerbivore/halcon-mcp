@@ -26,11 +26,20 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from halcon_mcp.runtime.experiment_contract import (
+    ACCEPTANCE_EXPLORATION,
+    ACCEPTANCE_MECHANISM,
+    ACCEPTANCE_PRECISION,
+    ACCEPTANCE_UNVERIFIED,
     DEFAULT_CENTER_TOLERANCE,
     DEFAULT_MAX_RUNS,
     DEFAULT_MAX_SECONDS,
     DEFAULT_TIMEOUT_PER_RUN,
+    GOLDEN_PURPOSE_CANDIDATE,
+    GOLDEN_PURPOSE_FORMAL,
     GOLDEN_PURPOSE_MECHANISM,
+    SELECTION_EXPLORATION,
+    SELECTION_GOLDEN,
+    SELECTION_UNVERIFIED,
     SWEEP_SCHEMA_VERSION,
     ExperimentError,
     Golden,
@@ -427,6 +436,7 @@ def _run_candidate(
     entry["verdict_reason"] = verdict.reason
     entry["acceptance"] = verdict.acceptance
     entry["golden_purpose"] = verdict.golden_purpose
+    entry["image_identity"] = verdict.image_identity
     if verdict.missing_review_fields:
         entry["missing_review_fields"] = list(verdict.missing_review_fields)
     entry["geometry"] = verdict.as_dict(detail=True).get("geometry")
@@ -561,7 +571,9 @@ def _summarize(
     for entry in entries:
         status = str(entry.get("status") or "unknown")
         statuses[status] = statuses.get(status, 0) + 1
-    basis, acceptance, note = _selection_story(golden)
+    basis, acceptance, note = _selection_story(
+        golden, [str(entry.get("acceptance") or "") for entry in entries]
+    )
     return {
         "selection_basis": basis,
         "acceptance": acceptance,
@@ -597,44 +609,72 @@ def _summarize(
     }
 
 
-def _selection_story(golden: Golden | None) -> tuple[str, str, str]:
+def _selection_story(
+    golden: Golden | None, entry_acceptances: Sequence[str] = ()
+) -> tuple[str, str, str]:
     """按 Golden 的用途与审核证据给出「依据 / 结论性质 / 说明」三件套。
 
     Ticket #2 要求候选、机制测试、正式审核三种用途分别披露；旧的
     「verified 即 golden 依据」把机制测试与正式验收混成一件事。
+
+    分支顺序与 ``evaluate_against_golden`` 保持一致，避免回执在整体结论上
+    比逐条判定更宽松。``entry_acceptances`` 传入逐条判定结果，用于把**条目层
+    已发生的降级**（图像身份缺失/冲突）如实反映到整体结论：Golden 自己证据
+    齐全，不代表本次运行真的能在同一张原图上完成比较。
     """
     if golden is None:
         return (
-            "exploration",
-            "exploration",
+            SELECTION_EXPLORATION,
+            ACCEPTANCE_EXPLORATION,
             "未提供独立 Golden：只在预算内枚举候选并回放真实指标，"
             "不声称某个参数最优，也不构成精度验收。",
         )
     if not golden.verified:
         return (
-            "exploration",
-            "exploration",
+            SELECTION_EXPLORATION,
+            ACCEPTANCE_EXPLORATION,
             "Golden 未标记 verified：已给出空间比较，但只能作为探索依据；"
             "独立审核后重跑才能作为精度验收。",
         )
     if golden.purpose == GOLDEN_PURPOSE_MECHANISM:
         return (
-            "golden",
-            "mechanism_test",
+            SELECTION_GOLDEN,
+            ACCEPTANCE_MECHANISM,
             "机制测试用途的 Golden：结论只验证判定逻辑本身，不构成人工精度验收；"
             "排序按「通过空间判定 → matched 多 → 差异少 → min/mean IoU 高」。",
         )
-    if golden.missing_review_fields:
+    missing = golden.missing_review_fields
+    if missing:
         return (
-            "unverified",
-            "unverified",
+            SELECTION_UNVERIFIED,
+            ACCEPTANCE_UNVERIFIED,
             "Golden 标了 verified=true 但审核证据不完整（缺 "
-            + "、".join(f"review.{name}" for name in golden.missing_review_fields)
+            + "、".join(f"review.{name}" for name in missing)
             + "）：只披露空间比较，结论为 UNVERIFIED。",
         )
+    if golden.purpose == GOLDEN_PURPOSE_CANDIDATE:
+        return (
+            SELECTION_EXPLORATION,
+            ACCEPTANCE_EXPLORATION,
+            "Golden 的 purpose=candidate 表示只用于探索：即使带审核证据也不构成"
+            "精度验收；需要正式结论时把 purpose 声明为 formal_review 并补齐记录。",
+        )
+    if ACCEPTANCE_UNVERIFIED in entry_acceptances:
+        return (
+            SELECTION_UNVERIFIED,
+            ACCEPTANCE_UNVERIFIED,
+            "Golden 的审核证据齐全，但本次运行无法确认与 Golden 是同一张原图"
+            "（缺图像身份或来源冲突）：空间比较仍保留，结论为 UNVERIFIED。",
+        )
+    if golden.purpose == GOLDEN_PURPOSE_FORMAL and not entry_acceptances:
+        return (
+            SELECTION_EXPLORATION,
+            ACCEPTANCE_EXPLORATION,
+            "没有任何可比对的运行结果：只有 Golden 本身，不构成精度验收。",
+        )
     return (
-        "golden",
-        "precision",
+        SELECTION_GOLDEN,
+        ACCEPTANCE_PRECISION,
         "最优候选按「通过空间判定 → matched 多 → 差异少 → min/mean IoU 高」"
         "排序；数量相同但空间不符的候选不会胜出。",
     )
@@ -814,12 +854,15 @@ def compare_runs(
         for entry in verdicts
         if entry.get("count_delta") not in (None, 0)
     ]
-    golden_basis, golden_acceptance, _ = _selection_story(golden)
+    golden_basis, golden_acceptance, golden_note = _selection_story(
+        golden, [str(entry.get("acceptance") or "") for entry in verdicts]
+    )
     summary = {
         "runs": len(loaded),
         "missing_runs": len(missing),
         "acceptance": golden_acceptance,
         "selection_basis": golden_basis,
+        "selection_note": golden_note,
         "passing": sum(1 for entry in verdicts if entry.get("passed")),
         "geometry_failed": sum(
             1 for entry in verdicts if entry.get("verdict") == "geometry_failed"
@@ -828,8 +871,6 @@ def compare_runs(
             1 for entry in verdicts if entry.get("verdict") == "not_evaluated"
         ),
     }
-    if not loaded:
-        summary["selection_basis"] = "exploration"
     payload: dict[str, Any] = {
         "ok": True,
         "status": "ok",

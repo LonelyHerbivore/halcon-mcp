@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import csv
+import dataclasses
 import io
 import json
 from pathlib import Path
@@ -859,13 +860,18 @@ def test_verified_accepts_only_strict_booleans() -> None:
         assert error.expected == "boolean", bad
 
 
+# ``_coin_field()`` 的手工复算指纹（由测试外部的独立脚本按规范 JSON 口径算出），
+# 用作期望值而不是调用被测函数现算，避免「用实现验证实现」。
+COIN_FIELD_FINGERPRINT = "2da369091fb3d22e696fc296e59b798b84d523e7255e01de1097922db94cbd6d"
+
+
 def _review_block(**overrides: Any) -> dict[str, Any]:
     """一份完整、自洽的正式审核证据块（标注指纹与 shapes 实际一致）。"""
     block: dict[str, Any] = {
         "reviewer": "林爷",
         "reviewed_at": "2026-10-24T19:30:00-07:00",
         "method": "逐枚对照原图核对中心/区域/轮廓",
-        "annotation_sha256": ec.annotation_fingerprint(tuple(_coin_field())),
+        "annotation_sha256": COIN_FIELD_FINGERPRINT,
         "record": "tmp/local-loop/ticket-02/review.json",
     }
     block.update(overrides)
@@ -895,7 +901,7 @@ def test_golden_rejects_review_fingerprint_mismatch() -> None:
     error = excinfo.value
     assert error.kind == "golden_review_mismatch"
     assert error.field == "review.annotation_sha256"
-    assert error.expected == ec.annotation_fingerprint(tuple(_coin_field()))
+    assert error.expected == COIN_FIELD_FINGERPRINT
 
 
 def test_golden_rejects_review_time_without_timezone() -> None:
@@ -941,6 +947,7 @@ def test_formal_review_with_evidence_yields_precision() -> None:
         shapes,
         verified=True,
         purpose=ec.GOLDEN_PURPOSE_FORMAL,
+        source_image_sha256="c" * 64,
         review=ec.GoldenReview(
             reviewer="林爷",
             reviewed_at="2026-10-24T19:30:00-07:00",
@@ -949,12 +956,15 @@ def test_formal_review_with_evidence_yields_precision() -> None:
             record="tmp/local-loop/ticket-02/review.json",
         ),
     )
-    metrics = ec.RunMetrics(status="ok", count=16, shapes=tuple(shapes))
+    metrics = ec.RunMetrics(
+        status="ok", count=16, shapes=tuple(shapes), image_sha256="c" * 64
+    )
     verdict = ec.evaluate_against_golden(metrics, golden)
     assert verdict.verdict == ec.VERDICT_PASS
     assert verdict.acceptance == ec.ACCEPTANCE_PRECISION
     assert verdict.selection_basis == ec.SELECTION_GOLDEN
     assert verdict.missing_review_fields == ()
+    assert verdict.image_identity == ec.IDENTITY_MATCHED
 
 
 def test_mechanism_test_golden_reports_mechanism_acceptance() -> None:
@@ -969,10 +979,11 @@ def test_mechanism_test_golden_reports_mechanism_acceptance() -> None:
     assert "机制" in verdict.reason
 
 
-def _formal_golden(shapes: Any = None) -> ec.Golden:
+def _formal_golden(shapes: Any = None, source_sha: str = "c" * 64) -> ec.Golden:
     shapes = list(shapes if shapes is not None else _coin_field())
     return ec.Golden(
         shapes=tuple(shapes),
+        source_image_sha256=source_sha,
         verified=True,
         purpose=ec.GOLDEN_PURPOSE_FORMAL,
         review=ec.GoldenReview(
@@ -1046,7 +1057,9 @@ def test_compare_runs_discloses_acceptance_and_review(tmp_path: Path) -> None:
     _write_run(runs_dir, "run_b", shapes=shapes, count=16)
     result = sweep_mod.compare_runs(
         _FakeController({}),
-        sweep_mod.CompareRequest(run_ids=("run_a", "run_b"), golden=_formal_golden(shapes)),
+        sweep_mod.CompareRequest(
+            run_ids=("run_a", "run_b"), golden=_formal_golden(shapes, source_sha="e" * 64)
+        ),
         runs_dir=runs_dir,
     )
     assert result["golden"]["purpose"] == ec.GOLDEN_PURPOSE_FORMAL
@@ -1106,3 +1119,121 @@ def test_mechanism_test_does_not_require_formal_record() -> None:
     verdict = ec.evaluate_against_golden(metrics, golden)
     assert verdict.verdict == ec.VERDICT_PASS
     assert verdict.acceptance == ec.ACCEPTANCE_MECHANISM
+
+
+def test_precision_requires_same_source_image() -> None:
+    """ADR-0005 决策 1：正式精度必须核对运行原图与 Golden 来源原图是同一张。"""
+    shapes = _coin_field()
+    golden = _formal_golden(shapes)
+    object.__setattr__(golden, "source_image_sha256", "a" * 64)
+    metrics = ec.RunMetrics(
+        status="ok", count=16, shapes=tuple(shapes), image_sha256="a" * 64
+    )
+    matched = ec.evaluate_against_golden(metrics, golden)
+    assert matched.acceptance == ec.ACCEPTANCE_PRECISION
+    assert matched.image_identity == ec.IDENTITY_MATCHED
+
+
+def test_missing_image_identity_degrades_precision_to_unverified() -> None:
+    """只有布尔 true 与审查证据、但缺图像身份时不得给 precision。"""
+    shapes = _coin_field()
+    golden = _formal_golden(shapes, source_sha="")  # Golden 未记录来源原图
+    metrics = ec.RunMetrics(status="ok", count=16, shapes=tuple(shapes))
+    verdict = ec.evaluate_against_golden(metrics, golden)
+    assert verdict.acceptance == ec.ACCEPTANCE_UNVERIFIED
+    assert verdict.image_identity == ec.IDENTITY_UNVERIFIED
+    assert "图像身份" in verdict.reason
+
+
+def test_conflicting_image_identity_degrades_precision() -> None:
+    """同几何配不同来源原图：结论必须降级，不能因为几何巧合判精度。"""
+    shapes = _coin_field()
+    golden = _formal_golden(shapes)
+    object.__setattr__(golden, "source_image_sha256", "a" * 64)
+    metrics = ec.RunMetrics(
+        status="ok", count=16, shapes=tuple(shapes), image_sha256="b" * 64
+    )
+    verdict = ec.evaluate_against_golden(metrics, golden)
+    assert verdict.acceptance == ec.ACCEPTANCE_UNVERIFIED
+    assert verdict.image_identity == ec.IDENTITY_CONFLICT
+    assert verdict.verdict == ec.VERDICT_NOT_EVALUATED
+
+
+def test_sweep_with_candidate_purpose_stays_exploration(tmp_path: Path) -> None:
+    """sweep 的整体结论必须与逐条判定一致：candidate 带齐证据也只是探索。"""
+    shapes = _coin_field()
+    controller = _FakeController(_plan_from_shapes({5.0: shapes}))
+    candidate = _golden(
+        shapes,
+        verified=True,
+        purpose=ec.GOLDEN_PURPOSE_CANDIDATE,
+        source_image_sha256="c" * 64,
+        review=ec.GoldenReview(
+            reviewer="林爷",
+            reviewed_at="2026-10-24T19:30:00-07:00",
+            method="逐枚对照原图",
+            annotation_sha256=ec.annotation_fingerprint(tuple(shapes)),
+            record="tmp/local-loop/ticket-02/review.json",
+        ),
+    )
+    result = sweep_mod.run_sweep(
+        controller,
+        sweep_mod.SweepRequest(
+            script=Path("coin.hdev"),
+            grid={"DynOffset": {"values": [5]}},
+            golden=candidate,
+            evidence_dir=tmp_path,
+            include_overlay=False,
+        ),
+    )
+    assert result["entries"][0]["acceptance"] == ec.ACCEPTANCE_EXPLORATION
+    assert result["selection"]["acceptance"] == ec.ACCEPTANCE_EXPLORATION
+    assert result["selection"]["basis"] == ec.SELECTION_EXPLORATION
+
+
+def test_sweep_degrades_overall_acceptance_when_image_identity_missing(
+    tmp_path: Path,
+) -> None:
+    """Golden 证据齐全但缺来源原图时，整批结论不得高于 unverified。"""
+    shapes = _coin_field()
+    controller = _FakeController(_plan_from_shapes({5.0: shapes}))
+    result = sweep_mod.run_sweep(
+        controller,
+        sweep_mod.SweepRequest(
+            script=Path("coin.hdev"),
+            grid={"DynOffset": {"values": [5]}},
+            golden=_formal_golden(shapes, source_sha=""),
+            evidence_dir=tmp_path,
+            include_overlay=False,
+        ),
+    )
+    assert result["entries"][0]["image_identity"] == ec.IDENTITY_UNVERIFIED
+    assert result["entries"][0]["acceptance"] == ec.ACCEPTANCE_UNVERIFIED
+    assert result["selection"]["acceptance"] == ec.ACCEPTANCE_UNVERIFIED
+    assert result["selection"]["basis"] == ec.SELECTION_UNVERIFIED
+
+
+def test_annotation_fingerprint_matches_hand_written_canonical_form() -> None:
+    """指纹口径要能被第三方复算：测试里手写规范 JSON，不调用被测函数。"""
+    import hashlib
+
+    shapes = sorted(_coin_field(), key=lambda item: item.index)
+    canonical = [
+        {
+            "index": shape.index,
+            "area": shape.area,
+            "row": round(shape.row, 6),
+            "column": round(shape.column, 6),
+            "bbox": list(shape.bbox),
+            "runs": [list(run) for run in shape.runs] if shape.runs is not None else None,
+            "reduced": shape.reduced,
+        }
+        for shape in shapes
+    ]
+    text = json.dumps(canonical, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    expected = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    assert ec.annotation_fingerprint(tuple(shapes)) == expected
+    # 任何一枚几何变化都必须改变指纹（否则审核记录绑不住实际标注）
+    moved = list(shapes)
+    moved[0] = dataclasses.replace(moved[0], row=moved[0].row + 1.0)
+    assert ec.annotation_fingerprint(tuple(moved)) != expected

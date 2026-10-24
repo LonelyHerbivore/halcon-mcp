@@ -392,3 +392,19 @@ def test_usage_guide_stays_structured_on_broken_index(workdir: Path) -> None:
     assert payload["content"]
     assert payload["knowledge_index"]["available"] is False
     assert payload["knowledge_index"]["reason"]
+
+
+def test_runtime_golden_purpose_choices_follow_contract() -> None:
+    """Ticket #2：CLI 的用途枚举直接来自契约层，默认仍是候选。"""
+    from halcon_mcp.runtime.experiment_contract import GOLDEN_PURPOSES
+
+    args = build_parser().parse_args(["runtime", "golden", "img.png"])
+    assert args.purpose == "candidate"
+    assert set(GOLDEN_PURPOSES) == {"candidate", "mechanism_test", "formal_review"}
+    parsed = build_parser().parse_args(
+        ["runtime", "golden", "img.png", "--purpose", "mechanism_test"]
+    )
+    assert parsed.purpose == "mechanism_test"
+    with pytest.raises(SystemExit) as exc:
+        build_parser().parse_args(["runtime", "golden", "img.png", "--purpose", "looks-good"])
+    assert exc.value.code == 2

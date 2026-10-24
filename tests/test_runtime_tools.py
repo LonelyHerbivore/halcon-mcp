@@ -957,6 +957,9 @@ def test_mcp_sweep_discloses_purpose_and_acceptance(tmp_path: Path) -> None:
         "purpose": "formal_review",
         "verified": True,
         "shapes": shapes,
+        # ADR-0005 决策 1：正式精度要求运行原图与 Golden 来源原图一致；
+        # _ShapeController 的输入 SHA-256 固定为 "e" * 64。
+        "source_image_sha256": "e" * 64,
         "review": {
             "reviewer": "林爷",
             "reviewed_at": "2026-10-24T19:30:00-07:00",
@@ -1176,3 +1179,32 @@ def test_golden_path_errors_keep_field_level_diagnostics(tmp_path: Path) -> None
     assert error["field"] == "verified"
     assert error["expected"] == "boolean"
     assert error["actual"] == "false"
+
+
+def test_cli_golden_rejects_malformed_review_json(tmp_path: Path) -> None:
+    """CLI ``--review-json`` 不是 JSON 对象时结构化拒绝，不进入执行路径。"""
+    import argparse
+
+    from halcon_mcp.cli.main import _cmd_runtime_experiment
+
+    ctx = runtime_tools.RuntimeToolContext(controller=None, runs_dir=tmp_path / "runs")
+    args = argparse.Namespace(
+        runtime_action="golden",
+        image=tmp_path / "img.png",
+        output=None,
+        background_mask=41,
+        offset=4.0,
+        min_area=1300,
+        max_area=2100,
+        mark_verified=False,
+        verified_by=None,
+        purpose="candidate",
+        review_json="{not json",
+    )
+    payload = _cmd_runtime_experiment(ctx, args)
+    assert payload["ok"] is False
+    assert payload["error"]["kind"] == "invalid_argument"
+    args.review_json = "[]"
+    payload = _cmd_runtime_experiment(ctx, args)
+    assert payload["ok"] is False
+    assert "JSON 对象" in payload["error"]["message"]

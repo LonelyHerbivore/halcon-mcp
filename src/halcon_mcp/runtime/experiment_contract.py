@@ -101,6 +101,13 @@ ACCEPTANCE_MECHANISM = "mechanism_test"
 ACCEPTANCE_EXPLORATION = "exploration"
 ACCEPTANCE_UNVERIFIED = "unverified"
 
+# 图像身份状态（ADR-0005 决策 1/4）：正式精度要求运行原图与 Golden 来源原图
+# 是同一张图。#2 只负责「不把未知/冲突当成 precision」；完整的身份映射、
+# 多图输入与冲突错误留给 #3。
+IDENTITY_MATCHED = "matched"
+IDENTITY_UNVERIFIED = "unverified"
+IDENTITY_CONFLICT = "conflict"
+
 # 正式验收 Golden 必须留存的审核证据字段（ADR-0005 第 3 条）。
 REVIEW_FIELDS = ("reviewer", "reviewed_at", "method", "annotation_sha256")
 
@@ -1033,8 +1040,13 @@ def golden_from_dict(raw: Mapping[str, Any], *, source: str = "inline") -> Golde
     version = raw.get("schema_version", GOLDEN_SCHEMA_VERSION)
     if int(version) not in GOLDEN_SCHEMA_VERSIONS:
         raise ExperimentError(
-            f"Golden schema_version={version} 与当前实现 {GOLDEN_SCHEMA_VERSION} 不符",
+            f"Golden schema_version={version} 不受支持，当前实现接受 "
+            f"{'/'.join(str(item) for item in GOLDEN_SCHEMA_VERSIONS)}"
+            f"（写入版本 {GOLDEN_SCHEMA_VERSION}）",
             kind="golden_invalid",
+            field="schema_version",
+            expected="/".join(str(item) for item in GOLDEN_SCHEMA_VERSIONS),
+            actual=version,
         )
     items = raw.get("shapes")
     if not isinstance(items, list) or not items:
@@ -1165,6 +1177,7 @@ class Verdict:
     acceptance: str = ACCEPTANCE_EXPLORATION
     missing_review_fields: tuple[str, ...] = ()
     golden_purpose: str = GOLDEN_PURPOSE_CANDIDATE
+    image_identity: str = IDENTITY_UNVERIFIED
 
     @property
     def passed(self) -> bool:
@@ -1175,6 +1188,7 @@ class Verdict:
             "verdict": self.verdict,
             "passed": self.passed,
             "acceptance": self.acceptance,
+            "image_identity": self.image_identity,
             "selection_basis": self.selection_basis,
             "golden_purpose": self.golden_purpose,
             "reason": self.reason,
@@ -1300,6 +1314,19 @@ def evaluate_against_golden(
             golden_count=len(golden.shapes),
             diff=diff,
         )
+    identity = _image_identity(metrics, golden)
+    if not mechanism and identity != IDENTITY_MATCHED:
+        return Verdict(
+            verdict=VERDICT_NOT_EVALUATED,
+            selection_basis=SELECTION_UNVERIFIED,
+            acceptance=ACCEPTANCE_UNVERIFIED,
+            golden_purpose=golden.purpose,
+            image_identity=identity,
+            reason=_identity_reason(identity),
+            count=metrics.count,
+            golden_count=len(golden.shapes),
+            diff=diff,
+        )
     acceptance = ACCEPTANCE_MECHANISM if mechanism else ACCEPTANCE_PRECISION
     basis = SELECTION_GOLDEN
     prefix = "机制测试用途：" if mechanism else ""
@@ -1309,6 +1336,7 @@ def evaluate_against_golden(
             selection_basis=basis,
             acceptance=acceptance,
             golden_purpose=golden.purpose,
+            image_identity=identity,
             reason=(
                 f"{prefix}{metrics.count} 个预测与 {len(golden.shapes)} 个 Golden 一一对应，"
                 f"IoU≥{iou_threshold}、中心距离≤{center_tolerance}"
@@ -1323,10 +1351,36 @@ def evaluate_against_golden(
         selection_basis=basis,
         acceptance=acceptance,
         golden_purpose=golden.purpose,
+        image_identity=identity,
         reason=prefix + _failure_reason(diff, metrics.count, len(golden.shapes)),
         count=metrics.count,
         golden_count=len(golden.shapes),
         diff=diff,
+    )
+
+
+def _image_identity(metrics: RunMetrics, golden: Golden) -> str:
+    """比对运行原图与 Golden 来源原图的 SHA-256（ADR-0005 决策 1）。
+
+    #2 的边界：**只保证「未知/冲突不升级为 precision」**。完整的身份映射、
+    多图输入与冲突错误回执在 #3 落地，因此这里不抛错，而是返回状态由评价层降级。
+    """
+    run_sha = (metrics.image_sha256 or "").strip().lower()
+    golden_sha = (golden.source_image_sha256 or "").strip().lower()
+    if not run_sha or not golden_sha:
+        return IDENTITY_UNVERIFIED
+    return IDENTITY_MATCHED if run_sha == golden_sha else IDENTITY_CONFLICT
+
+
+def _identity_reason(identity: str) -> str:
+    if identity == IDENTITY_CONFLICT:
+        return (
+            "运行原图与 Golden 来源原图的 SHA-256 不一致：空间比较结果只作参考，"
+            "不能作为精度验收（复用旧 Golden 或选错图片时几何可能碰巧匹配）"
+        )
+    return (
+        "缺少图像身份依据（运行原图或 Golden 来源原图的 SHA-256）：结论为 UNVERIFIED，"
+        "需补齐输入指纹后重跑才能作为精度验收"
     )
 
 

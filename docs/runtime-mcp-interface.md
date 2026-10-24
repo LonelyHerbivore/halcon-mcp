@@ -458,10 +458,22 @@ Golden 的 schema 为 **v2**（v1 文件仍可读）。新增/强化的字段：
 
 | `acceptance` | 触发条件 | 含义 |
 |---|---|---|
-| `precision` | `verified=true` + `purpose=formal_review` + `review` 四字段齐全 + `record` | 可作精度验收依据 |
+| `precision` | `verified=true` + `purpose=formal_review` + `review` 四字段齐全 + `record` + **图像身份一致** | 可作精度验收依据 |
 | `mechanism_test` | `verified=true` + `purpose=mechanism_test` | 只验证判定逻辑，**不构成**人工精度验收 |
-| `unverified` | `verified=true` 但审核证据不全（缺项逐项列在 `missing_review_fields`） | 仍给空间比较，结论 UNVERIFIED |
+| `unverified` | `verified=true` 但审核证据不全（缺项逐项列在 `missing_review_fields`），或**无法确认同一张原图** | 仍给空间比较，结论 UNVERIFIED |
 | `exploration` | 无 Golden / `verified=false` / `purpose=candidate` | 仅探索；`candidate` 即使带齐证据也不升为精度 |
+
+`image_identity` 独立披露图像身份核验结果（ADR-0005 决策 1）：
+
+| `image_identity` | 触发条件 | 后果 |
+|---|---|---|
+| `matched` | 运行 `image_sha256` 与 Golden `source_image_sha256` 相同（忽略大小写） | 可能给出 `precision` |
+| `unverified` | 任一侧缺 SHA-256（旧 Golden 未记录来源原图） | 降级 `acceptance=unverified` |
+| `conflict` | 两侧都有 SHA-256 但不同 | 降级 `acceptance=unverified` |
+
+`purpose=mechanism_test` 不做图像身份门禁（只验证判定逻辑），其 `image_identity`
+仍如实给出。`sweep`/`compare` 的整体结论同样受条目层降级约束：只要有一个条目
+因图像身份降级，`selection.acceptance` / `summary.acceptance` 不会高于 `unverified`。
 
 兼容性：旧的「只有布尔 `verified=true`」文件**仍能读入**，但按上表降级为
 `unverified`，不会因为缺证据就拒绝加载；`build_golden(mark_verified=true)`
@@ -490,7 +502,7 @@ Golden 的 schema 为 **v2**（v1 文件仍可读）。新增/强化的字段：
 - `entries[]`：每个候选一行（`candidate_index` / `parameters` / `run_id` /
   `status` / `exit_status` / `count` / `area_*` / `centers` / `image_sha256` /
   `verdict` / `verdict_reason` / `acceptance` / `golden_purpose` /
-  `missing_review_fields` / `geometry` / `overlay` / `run_dir`）；
+  `image_identity` / `missing_review_fields` / `geometry` / `overlay` / `run_dir`）；
 - `golden`：`{count, purpose, verified, verified_by, method, source_image_sha256,
   note, review, missing_review_fields}`——用途、审核证据与缺项一次说清；
 - `selection`：`basis` 为 `golden`（有审核依据）、`unverified`（声明 true 但证据
@@ -718,7 +730,7 @@ halcon-mcp runtime compare <run_a> <run_b> --golden tmp/golden.json --json
 
 # Ticket #2：标记已审核必须带审核证据，否则结构化拒绝且不落盘
 halcon-mcp runtime golden "halcon test/test img.png" --purpose formal_review \
-    --mark-verified --output tmp/golden-reviewed.json \\
+    --mark-verified --output tmp/golden-reviewed.json \
     --review-json '{"reviewer":"林爷","reviewed_at":"2026-10-24T19:30:00-07:00",
                     "method":"逐枚对照原图","annotation_sha256":"<实际标注指纹>"}' --json
 ```

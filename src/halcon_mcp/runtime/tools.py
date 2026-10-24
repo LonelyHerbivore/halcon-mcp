@@ -54,6 +54,7 @@ from halcon_mcp.runtime.experiment_contract import (
     DEFAULT_MAX_RUNS,
     DEFAULT_MAX_SECONDS,
     DEFAULT_TIMEOUT_PER_RUN,
+    GOLDEN_PURPOSE_CANDIDATE,
     GOLDEN_SCHEMA_VERSION,
     MAX_SWEEP_RUNS,
     MAX_SWEEP_SECONDS,
@@ -149,10 +150,17 @@ def _error_from_exception(exc: Exception, *, fallback: str = "invalid_argument")
     """
     payload = _error(getattr(exc, "kind", fallback), str(exc))
     error = payload["error"]
-    for name in ("field", "expected", "actual"):
-        value = getattr(exc, name, None)
-        if value is not None:
-            error[name] = value
+    details = vars(exc)
+    field = details.get("field")
+    if field is not None:
+        error["field"] = field
+        expected = details.get("expected")
+        if expected is not None:
+            error["expected"] = expected
+        # ``actual`` 允许本身就是 null（例如 ``verified: null``）：既然能定位到
+        # 字段，就必须把实际值原样给出，否则调用方会把「显式 null」误认成缺字段。
+        if "actual" in details:
+            error["actual"] = details["actual"]
     return payload
 
 
@@ -771,7 +779,7 @@ def build_golden(
     max_area: int = 2100,
     mark_verified: bool = False,
     verified_by: str | None = None,
-    purpose: str = "candidate",
+    purpose: str = GOLDEN_PURPOSE_CANDIDATE,
     review: Mapping[str, Any] | None = None,
     evidence_dir: str | None = None,
 ) -> dict[str, Any]:

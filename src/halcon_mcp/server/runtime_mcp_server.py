@@ -26,6 +26,7 @@ from mcp.server.mcpserver import MCPServer
 from halcon_mcp import __version__
 from halcon_mcp.runtime import tools as runtime_tools
 from halcon_mcp.runtime.controller import RuntimeController, RuntimeWorkerConfig
+from halcon_mcp.runtime.experiment_contract import GOLDEN_PURPOSE_CANDIDATE
 
 SERVER_NAME = "halcon-runtime"
 
@@ -494,7 +495,7 @@ def create_server(
         max_area: int = 2100,
         mark_verified: bool = False,
         verified_by: str | None = None,
-        purpose: str = "candidate",
+        purpose: str = GOLDEN_PURPOSE_CANDIDATE,
         review: dict[str, Any] | None = None,
         evidence_dir: str | None = None,
     ) -> str:

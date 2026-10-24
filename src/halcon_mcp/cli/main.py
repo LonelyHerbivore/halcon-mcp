@@ -37,6 +37,18 @@ def _info(message: str) -> None:
     print(f"[halcon-mcp] {message}", file=sys.stderr)
 
 
+def _golden_purpose_default() -> str:
+    from halcon_mcp.runtime.experiment_contract import GOLDEN_PURPOSE_CANDIDATE
+
+    return GOLDEN_PURPOSE_CANDIDATE
+
+
+def _golden_purposes() -> tuple[str, ...]:
+    from halcon_mcp.runtime.experiment_contract import GOLDEN_PURPOSES
+
+    return GOLDEN_PURPOSES
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="halcon-mcp",
@@ -474,10 +486,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="标记 verified（必须同时给 --review-json，否则结构化拒绝且不落盘）",
     )
     runtime_golden.add_argument("--verified-by", default=None)
+    # 取值直接来自契约层，避免 CLI 与契约各存一份用途枚举而悄悄走偏。
     runtime_golden.add_argument(
         "--purpose",
-        default="candidate",
-        choices=["candidate", "mechanism_test", "formal_review"],
+        default=_golden_purpose_default(),
+        choices=list(_golden_purposes()),
         help="Golden 用途：候选 / 机制测试 / 正式人工审核",
     )
     runtime_golden.add_argument(
