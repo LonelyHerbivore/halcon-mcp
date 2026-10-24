@@ -235,6 +235,34 @@ def test_shifted_coin_is_not_a_match() -> None:
     assert diff.error_count >= 1
 
 
+def test_shifted_pair_is_not_counted_twice() -> None:
+    """一处位移只记一次：不能同时计入 shifted + false_positive + missed。
+
+    这是独立验收 §7.2-3 指出的重复计数问题：``shifted`` 的配对曾被退回池子后
+    又进了 fp/missed，一处缺陷记 3 项，把 ``error_count`` 与 CSV 计数夸大。
+    """
+    golden = _coin_field()
+    predicted = [
+        ec.shape_from_runs(index, shape.runs or ()) for index, shape in enumerate(golden, 1)
+    ]
+    source = golden[2]
+    # 平移 4 px：半径 10 的圆盘 IoU≈0.60（仍会被配对），但中心距离 4 > 容差 3
+    predicted[2] = ec.shape_from_runs(
+        3, [[row, begin + 4, end + 4] for row, begin, end in (source.runs or ())]
+    )
+    diff = ec.diff_shapes(predicted, golden, center_tolerance=3.0)
+    counts = diff.counts
+    assert counts[ec.DIFF_SHIFTED] == 1, counts
+    assert counts[ec.DIFF_FALSE_POSITIVE] == 0, counts
+    assert counts[ec.DIFF_MISSED] == 0, counts
+    assert counts[ec.DIFF_MATCHED] == 15, counts
+    # 一处缺陷 ⇒ 恰好 1 个 error（而不是 3 个）
+    assert diff.error_count == 1, counts
+    # 位移对象仍被点名，且能被定位到具体 golden
+    assert diff.shifted[0]["index"] == 3
+    assert diff.shifted[0]["golden_index"] == 3
+
+
 def test_false_positive_only_fails() -> None:
     golden = _coin_field()
     predicted = [
@@ -518,6 +546,59 @@ def test_sweep_keeps_failed_and_timeout_history(tmp_path: Path) -> None:
     # 证据表里同样保留这两行（历史不丢）
     csv_text = (Path(result["evidence"]["dir"]) / "sweep.csv").read_text(encoding="utf-8-sig")
     assert "timeout" in csv_text and "failed" in csv_text
+
+
+def test_unverified_golden_still_discloses_count_delta(tmp_path: Path) -> None:
+    """未审核 Golden 走 exploration，但「数量差」仍要披露（不能让人以为没比过）。
+
+    独立验收 §7.2-4：Golden 未 verified 时 ``count_only_trap`` 恒为空，导致连
+    「5 vs 16」这种明显数量差都不产生任何字段。这里只**披露**，不升级判定。
+    """
+    short = _coin_field()[:5]
+    plan = _plan_from_shapes({5.0: short})
+    plan[7.0] = {"status": "ok", "count": 5, "areas": [1500] * 5}
+    controller = _FakeController(plan)
+    request = sweep_mod.SweepRequest(
+        script=Path("coin.hdev"),
+        grid={"DynOffset": {"values": [5, 7]}},
+        golden=ec.Golden(shapes=tuple(_coin_field()), verified=False),
+        stop_on_pass=False,
+        evidence_dir=tmp_path,
+        include_overlay=False,
+    )
+    result = sweep_mod.run_sweep(controller, request)
+    # 判定仍降级为 exploration（未审核的 Golden 不是验收依据）
+    assert result["selection"]["basis"] == "exploration"
+    assert all(entry["verdict"] == "not_evaluated" for entry in result["entries"])
+    # 但数量差异被显式披露到条目与汇总两处
+    assert [entry["count_delta"] for entry in result["entries"]] == [-11, -11]
+    assert result["entries"][0]["golden_count"] == 16
+    mismatched = result["summary"]["count_mismatched_candidates"]
+    assert [item["candidate_index"] for item in mismatched] == [1, 2]
+    assert {item["count_delta"] for item in mismatched} == {-11}
+
+
+def test_compare_runs_discloses_count_mismatch_for_unverified_golden(tmp_path: Path) -> None:
+    """compare_runs 在未审核 Golden 下同样披露数量差（不产生 geometry_failed）。"""
+    golden = _coin_field()
+    runs_dir = tmp_path / "runs"
+    _write_run(runs_dir, "run_full", shapes=golden, count=16)
+    _write_run(runs_dir, "run_half", shapes=golden[:8], count=8)
+    result = sweep_mod.compare_runs(
+        _FakeController({}),
+        sweep_mod.CompareRequest(
+            run_ids=("run_full", "run_half"),
+            golden=ec.Golden(shapes=tuple(golden), verified=False),
+        ),
+        runs_dir=runs_dir,
+    )
+    assert result["ok"] is True
+    assert result["count_only_trap"] == []
+    mismatches = {item["label"]: item for item in result["count_mismatches"]}
+    assert set(mismatches) == {"run2"}
+    assert mismatches["run2"]["count"] == 8
+    assert mismatches["run2"]["golden_count"] == 16
+    assert mismatches["run2"]["count_delta"] == -8
 
 
 def test_sweep_without_golden_does_not_claim_best(tmp_path: Path) -> None:

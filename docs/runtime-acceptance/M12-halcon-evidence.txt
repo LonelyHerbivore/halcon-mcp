@@ -11,7 +11,9 @@ count=16  method=median_background_dyn_threshold
 pipeline=median_image(circle) → dyn_threshold('dark') → fill_up → connection → select_shape(area)
 image_sha256 与原始文件一致: True
 面积范围: 1623..1771 px²（均值 1688.8）
-Golden 落盘: D:\Halcon MCP\tmp\m12-evidence\golden.json sha256=a45450393105783b6ee09725dea05d510676c9de78a6474259bb986e3e46890d
+Golden 落盘: D:\Halcon MCP\tmp\m12-evidence\golden.json sha256=bd464a6d780b289681d4b6f6de2a64c5cd983df65f06065c20142c19a1fd0f8e
+  （golden_sha256 = Golden 文件本身的指纹；上行 image_sha256 是输入图指纹，二者不同）
+  （旧记录 a4545039… 在本机任何产物中都找不到，已作废；见 M12-development-r2.md §5）
 
 ## T12-1：DynOffset=12（5 枚）→ 预算内自动找到 3–7 且 16 枚
 基线 DynOffset=12: status=ok CoinCount=[5] source_unchanged=True

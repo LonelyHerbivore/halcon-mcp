@@ -1,0 +1,41 @@
+[PASS] T12-0 Runtime 解释器 — 已找到装了绑定的解释器: D:\Halcon MCP\.venv-runtime\Scripts\python.exe
+[PASS] T12-0b 独立管线生成候选 Golden（16 枚） — count=16 verified=False image_sha256=e18532cfa51c golden_sha256=bd464a6d780b golden_file=D:\Halcon MCP\tmp\m12-r2-e2e\golden.json
+[UNVERIFIED] T12-G Golden 独立审核 — build_golden 的产物只是候选真值；是否等同人工认可的真值需独立验收方确认（见 M12-development.md §7.1）
+[PASS] T12-1a 基线 DynOffset=12 检出 5 枚 — status=ok count=[5]
+[PASS] T12-1b sweep 真实执行并落盘证据 — runs=6/10 stop=候选 6 已通过独立 Golden 的空间判定；按 stop_on_pass 提前结束
+[PASS] T12-1c 起点候选（5 枚）判 geometry_failed 而非按数量放行 — params={'DynOffset': 12} count=5 verdict=geometry_failed
+[PASS] T12-1d 预算内找到 DynOffset∈[3,7]、16 枚、与 Golden 一一对应 — params={'DynOffset': 7} count=16 matched=16 min_iou=0.913298
+[PASS] T12-1e 每次候选都有真实 run 证据（run.json + shapes.json） — entries=6
+[PASS] T12-1f 无 Golden 时只给探索结论，不声称最优 — basis 必须为 exploration 且注明不构成精度验收
+[PASS] T12-2a 正常脚本（DynOffset=5）基线 16 枚且可作对照 — count=[16]
+[PASS] T12-2[split_plus_missed] 数量 16 但被判 geometry_failed 且列入 count_only_trap — verdict=geometry_failed count=16 counts={'matched': 14, 'merged': 0, 'split': 1, 'shifted': 0, 'false_positive': 0, 'missed': 1} trap=True
+[PASS] T12-2[split_plus_missed] 对照 run 仍判 pass（拒绝只针对错误结构） — good_verdict=pass
+[PASS] T12-2[merged_plus_false_positive] 数量 16 但被判 geometry_failed 且列入 count_only_trap — verdict=geometry_failed count=16 counts={'matched': 14, 'merged': 1, 'split': 0, 'shifted': 0, 'false_positive': 1, 'missed': 0} trap=True
+[PASS] T12-2[merged_plus_false_positive] 对照 run 仍判 pass（拒绝只针对错误结构） — good_verdict=pass
+[PASS] T12-2[shifted] 数量 16 但被判 geometry_failed 且列入 count_only_trap — verdict=geometry_failed count=16 counts={'matched': 15, 'merged': 0, 'split': 0, 'shifted': 1, 'false_positive': 0, 'missed': 0} trap=True
+[PASS] T12-2[shifted] 对照 run 仍判 pass（拒绝只针对错误结构） — good_verdict=pass
+[PASS] T12-2[missed_plus_false_positive] 数量 16 但被判 geometry_failed 且列入 count_only_trap — verdict=geometry_failed count=16 counts={'matched': 15, 'merged': 0, 'split': 0, 'shifted': 0, 'false_positive': 1, 'missed': 1} trap=True
+[PASS] T12-2[missed_plus_false_positive] 对照 run 仍判 pass（拒绝只针对错误结构） — good_verdict=pass
+[PASS] T12-3a 相同输入/参数两次运行的几何逐位一致 — count=16 diff_error=0
+[PASS] T12-3b 超时保留真实状态与 run.json（exit=124） — status=timeout exit=124
+[PASS] T12-3c 超时候选仍进表（status=timeout, verdict=not_evaluated） — status=timeout verdict=not_evaluated
+[PASS] T12-3d 失败候选保留结构化 failure 且不丢历史 — status=failed failure=unknown
+[PASS] T12-3e 取消后已完成候选保留、未跑候选标 not_run — run=1 not_run=2 reason=调用方取消：已完成的候选保留在证据里
+[PASS] T12-3f 超时/取消后新 Worker 自动恢复并能继续运行 — status=ok restarts=3
+[PASS] T12-4a 叠加图为独立 3 通道 PNG 且可被 HALCON 读回 — count=2 colors={'predicted': [0, 220, 0], 'golden': [255, 140, 0], 'false_positive': [255, 0, 0], 'missed': [0, 80, 255], 'shifted': [255, 0, 255]}
+[PASS] T12-4b 整轮 sweep 记录的 source_integrity.unchanged — before={'D:\\Halcon MCP\\halcon test\\detect_coins.hdev': '0176a170654156600113f84526c6b40a2e40ed85ca5259ff7ec0b0501cebfdca', 'D:\\Halcon MCP\\halcon test\\test img.png': 'e18532cfa51c8bcb96902dd037860df20e76c666390cdb35746b89e95dd54506'}
+[PASS] T12-4c 原脚本与原图哈希在整轮前后逐字节不变 — script=0176a1706541 image=e18532cfa51c
+[PASS] T12-4d 每次运行都记录了同一输入图 SHA-256（未换图） — sha_set=['e18532cfa51c8bcb96902dd037860df20e76c666390cdb35746b89e95dd54506']
+[PASS] T12-4e 判定可仅凭 shapes.json 的游程几何离线复算（不依赖渲染像素） — 复算 2 条，判定不一致 0 条
+[PASS] M12-CLIa runtime golden 生成候选 Golden — exit=0 stderr=
+[PASS] M12-CLIb CLI 生成的 Golden 默认 verified=false（不自我认证） — verified=False count=16
+[PASS] M12-CLIc runtime sweep（未审核 Golden → exploration） — exit=0 stdout={
+  "ok": true,
+  "schema_version": 1,
+  "sweep_id": "sweep_sweep_20261024T234958_b5937d",
+  "status": "ok",
+  "script": "D:\\Halcon MCP\\halcon test\\detect_co
+[PASS] M12-CLId runtime compare 对不存在的 run 明确拒绝而非假装比较 — exit=1
+[info] 证据已写入 docs\runtime-acceptance\M12-development-r2-e2e.json
+
+PASS 32 / FAIL 0 / SKIP 0 / UNVERIFIED 1

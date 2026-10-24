@@ -117,7 +117,13 @@ class Controller(Protocol):
 
 
 def _error(code: str, message: str, **extra: Any) -> dict[str, Any]:
-    payload: dict[str, Any] = {"ok": False, "error": {"code": code, "message": message}}
+    """结构化拒绝。
+
+    历史原因，工具层用 ``error.code``、实验/运行层用 ``error.kind``；调用方不得不
+    同时兼容两种字段。这里同时给出 ``code`` 与 ``kind``（同一个值），深层
+    ``sweep``/``compare`` 也照此对齐，保证一处失败只有一个错误标识。
+    """
+    payload: dict[str, Any] = {"ok": False, "error": {"code": code, "kind": code, "message": message}}
     payload.update(extra)
     return payload
 
@@ -727,7 +733,6 @@ def compare_runs(
 def build_golden(
     ctx: RuntimeToolContext,
     image_path: str,
-    name: str | None = None,
     output_path: str | None = None,
     background_mask: int = 41,
     offset: float = 4.0,
@@ -741,7 +746,10 @@ def build_golden(
 
     这是开发/验收工具，不是判定工具：``mark_verified`` 默认关闭，只有人工或
     独立验收方审核后才应置为 true。未标 verified 的 Golden 只会让
-    ``sweep_parameters``/``compare_runs`` 走探索模式。
+    ``sweep_parameters``/``compare_runs`` 走探索模式。``verified_by`` 应记录
+    审核人/日期/方法；``mark_verified=true`` 却不给 ``verified_by`` 时仍按
+    ``auto:mark_verified`` 落盘，但回执会带 ``warning``，避免出现「自称已审核
+    却无人可追溯」的 Golden 而不被察觉。
     """
     if not ctx.enabled:
         return ctx.disabled()
@@ -807,12 +815,23 @@ def build_golden(
         )
         if not golden.verified
         else "已标记 verified；请确认审核人/方式已记录在 verified_by",
+        # 明确区分「输入图 sha」与「Golden 文件 sha」：报告里曾把前者当作后者引用。
+        "golden_sha256": None,
+        "golden_file": None,
     }
+    if mark_verified and not verified_by:
+        result["warning"] = (
+            "mark_verified=true 但未给 verified_by：无法追溯到审核人/方法，"
+            "该 Golden 不应作为独立人工真值使用"
+        )
     if output_path:
         target = Path(output_path).expanduser()
         if not target.is_absolute() and evidence_dir:
             target = Path(evidence_dir).expanduser() / target
-        result["saved"] = save_golden(golden, target)
+        saved = save_golden(golden, target)
+        result["saved"] = saved
+        result["golden_sha256"] = saved.get("sha256")
+        result["golden_file"] = saved.get("path")
     return result
 
 

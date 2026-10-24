@@ -689,8 +689,13 @@ def main(argv: list[str] | None = None) -> int:
             "T12-0b 独立管线生成候选 Golden（16 枚）",
             built.get("ok") is True and built.get("count") == EXPECTED_COUNT,
             f"count={built.get('count')} verified={built.get('verified')} "
-            f"sha256={str(built.get('image_sha256'))[:12]}",
+            f"image_sha256={str(built.get('image_sha256'))[:12]} "
+            f"golden_sha256={str(built.get('golden_sha256'))[:12]} "
+            f"golden_file={built.get('golden_file')}",
             note=built.get("note"),
+            image_sha256=built.get("image_sha256"),
+            golden_sha256=built.get("golden_sha256"),
+            golden_file=built.get("golden_file"),
         ):
             _write(args.json, workdir)
             return 1

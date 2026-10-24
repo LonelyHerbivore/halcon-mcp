@@ -2,6 +2,41 @@
 
 本项目更新记录使用中文。版本遵循语义化版本号；以下测试状态均以仓库内验收报告为依据。
 
+## [Unreleased] — M12 返修 r2：证据与归因修正（2026-10-24）
+
+依据独立验收 `docs/runtime-acceptance/M12-acceptance.md` 的阻塞项与非阻塞建议返修，
+报告见 `docs/runtime-acceptance/M12-development-r2.md`。
+
+### 修复
+- **M11 回归证据脚本**：`scripts/e2e_m11_viewport.py` 的 T11-V8a 原断言
+  `len(names) == 8`，M12 后 Runtime 为 11 工具 → 必然 FAIL。改为「M11 八工具仍在」
+  的子集断言，不锁死总数；真实重跑 `PASS 38 / FAIL 0`。
+- **`shifted` 归因重复计数**：位移配对不再同时计入 `false_positive` / `missed`；
+  若被更具体的 `split`/`merged` 认领则以它们为准，并在
+  `geometry.attribution_note` 写明。一处结构错误现在只贡献 1 个 `error_count`。
+- **`build_golden` 的 `name` 死参数**已删除（工具函数与 MCP schema 同步）。
+- **错误字段统一**：工具层 `error.code` 与实验层 `error.kind` 现在总是同值，
+  调用方不必按调用深度切换字段名。
+- **Golden 指纹**：`build_golden` 回执新增 `golden_sha256` / `golden_file`
+  （原先只有 `image_sha256`，导致报告把输入图 sha 当成 Golden 的 sha 引用）；
+  `M12-halcon-evidence.{json,txt}` 的 `golden_sha256` 订正为 `bd464a6d…`，
+  旧值 `a4545039…` 标注为作废。
+- `mark_verified=true` 但缺 `verified_by` 时回执带 `warning`（可追溯性提示）。
+
+### 新增披露（只披露，不改变判定）
+- `Verdict.count_delta`；`sweep.summary.count_mismatched_candidates`；
+  `compare_runs.count_mismatches[]`。Golden 未审核时判定仍为 `exploration`，
+  但「5 vs 16」这类数量差不再无迹可寻。
+
+### 验证
+- `pytest tests`：623 passed / 6 skipped（无绑定）、675 passed（带 HALCON 绑定）；
+- `ruff`、`mypy`（40 源文件）、`scripts/check.sh` 全通过；
+- M12 E2E：PASS 32 / FAIL 0 / SKIP 0 / UNVERIFIED 1；M9/M10/M11/知识 MCP 回归全绿。
+
+### 仍未解决（阻塞）
+- **Golden 人工独立审核 = UNVERIFIED**：本环境无可授权的独立人工审核者，未伪造
+  任何审核人与签署；MVP-3 精度验收仍不可判 PASS，T12-1/G12 只算机制级。
+
 ## [Unreleased] — M12：真实指标驱动的自动参数迭代（2026-10-24）
 
 按 `docs/agent-runtime-development-plan-v0.2.md` §M12 实现，开发与自测报告见

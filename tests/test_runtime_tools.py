@@ -635,3 +635,121 @@ def test_sample_spec_defaults_are_documented() -> None:
     assert spec.limit == 16
     assert spec.offset == 0
     assert spec.mode == "summary"
+
+
+# ---------------------------------------------------------------------------
+# M12 返修：错误字段统一 / build_golden 回执
+# ---------------------------------------------------------------------------
+
+
+def test_tool_errors_carry_both_code_and_kind(
+    ctx: runtime_tools.RuntimeToolContext,
+) -> None:
+    """工具层与实验层的错误字段必须同值，调用方不必兼容两套命名。
+
+    M12 独立验收 §7.2-5：``compare_runs`` 参数不足返回 ``error.code``，深层
+    比较返回 ``error.kind``，同一层 API 出现两种字段。
+    """
+    payload = runtime_tools.compare_runs(ctx, ["only_one"])
+    assert payload["ok"] is False
+    assert payload["error"]["code"] == payload["error"]["kind"] == "invalid_argument"
+
+
+def test_build_golden_no_dead_name_parameter(
+    ctx: runtime_tools.RuntimeToolContext,
+) -> None:
+    """``build_golden`` 不再接受从未被使用的 ``name`` 参数（§7.2-7 死参数）。"""
+    from halcon_mcp.server import runtime_mcp_server
+
+    server = _runtime_server(ctx)
+    schemas = {tool.name: tool.input_schema for tool in asyncio.run(server.list_tools())}
+    assert "name" not in schemas["build_golden"]["properties"]
+    # 工具函数本身也不再声明该参数
+    import inspect
+
+    assert "name" not in inspect.signature(runtime_tools.build_golden).parameters
+    assert runtime_mcp_server is not None
+
+
+def test_build_golden_reports_golden_file_sha256(ctx: runtime_tools.RuntimeToolContext, tmp_path: Path) -> None:
+    """回执必须区分「输入图 sha」与「Golden 文件 sha」，且后者对应真实文件。
+
+    M12 独立验收 §7.2-6：证据里曾把输入图 sha 标成 Golden 的 ``golden_sha256``。
+    """
+    golden_shapes = [
+        {
+            "index": 1,
+            "area": 100,
+            "row": 10.0,
+            "column": 20.0,
+            "bbox": [5, 15, 15, 25],
+            "runs": [[r, 15, 25] for r in range(5, 16)],
+        }
+    ]
+
+    class _GoldenController(_FakeController):
+        def experiment(self, action, payload, *, run_id, timeout_seconds=30.0, cancel_event=None):
+            assert action == "golden"
+            return {
+                "ok": True,
+                "image_sha256": "f" * 64,
+                "method": "median_background_dyn_threshold",
+                "shapes": golden_shapes,
+                "image_width": 300,
+                "image_height": 300,
+            }
+
+    image = tmp_path / "img.png"
+    image.write_bytes(b"fake-image")
+    target = tmp_path / "golden.json"
+    golden_ctx = runtime_tools.RuntimeToolContext(
+        controller=_GoldenController(), runs_dir=tmp_path / "runs"
+    )
+    payload = runtime_tools.build_golden(golden_ctx, str(image), output_path=str(target))
+    assert payload["ok"] is True
+    assert payload["verified"] is False
+    assert payload["image_sha256"] == "f" * 64
+    # Golden 文件 sha 指向真实文件，且与输入图 sha 不同
+    assert payload["golden_sha256"] != payload["image_sha256"]
+    import hashlib
+
+    assert payload["golden_sha256"] == hashlib.sha256(target.read_bytes()).hexdigest()
+    assert payload["golden_file"] == str(target)
+
+
+def test_build_golden_warns_when_marked_verified_without_reviewer(
+    ctx: runtime_tools.RuntimeToolContext, tmp_path: Path
+) -> None:
+    """``mark_verified=true`` 却没给 ``verified_by`` 时必须给出可追溯性警告。"""
+    shapes = [
+        {
+            "index": 1,
+            "area": 100,
+            "row": 10.0,
+            "column": 20.0,
+            "bbox": [5, 15, 15, 25],
+            "runs": [[r, 15, 25] for r in range(5, 16)],
+        }
+    ]
+
+    class _GoldenController(_FakeController):
+        def experiment(self, action, payload, *, run_id, timeout_seconds=30.0, cancel_event=None):
+            return {"ok": True, "image_sha256": "f" * 64, "method": "m", "shapes": shapes}
+
+    image = tmp_path / "img.png"
+    image.write_bytes(b"fake-image")
+    golden_ctx = runtime_tools.RuntimeToolContext(
+        controller=_GoldenController(), runs_dir=tmp_path / "runs"
+    )
+    payload = runtime_tools.build_golden(golden_ctx, str(image), mark_verified=True)
+    assert payload["verified"] is True
+    assert payload["verified_by"] == "auto:mark_verified"
+    assert "warning" in payload and "verified_by" in payload["warning"]
+    # 明确记录人工审核信息时不产生该警告
+    reviewed = runtime_tools.build_golden(
+        golden_ctx,
+        str(image),
+        mark_verified=True,
+        verified_by="审核人：林爷 / 2026-10-24 / 逐枚对照原图",
+    )
+    assert "warning" not in reviewed

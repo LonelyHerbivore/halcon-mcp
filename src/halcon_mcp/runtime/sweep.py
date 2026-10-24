@@ -98,6 +98,11 @@ class SweepRequest:
     input_paths: tuple[Path, ...] = ()
 
 
+def _error_payload(kind: str, message: str) -> dict[str, Any]:
+    """实验层的结构化错误：``kind`` 与工具层 ``code`` 同值，调用方只需认一个字段。"""
+    return {"code": kind, "kind": kind, "message": message}
+
+
 def resolve_golden(request: SweepRequest) -> Golden | None:
     """按优先级取 Golden：内联对象 → 文件路径。都没有时返回 ``None``（探索模式）。"""
     if request.golden is not None:
@@ -402,7 +407,7 @@ def _run_candidate(
             "parameters": dict(parameters),
             "status": "rejected",
             "ok": False,
-            "error": {"kind": getattr(exc, "kind", "invalid_request"), "message": str(exc)},
+            "error": _error_payload(getattr(exc, "kind", "invalid_request"), str(exc)),
             "verdict": "not_evaluated",
         }
     result = controller.run(run_request, cancel_event=cancel_event)
@@ -430,6 +435,13 @@ def _run_candidate(
     entry["verdict"] = verdict.verdict
     entry["verdict_reason"] = verdict.reason
     entry["geometry"] = verdict.as_dict(detail=True).get("geometry")
+    entry["golden_count"] = verdict.golden_count
+    entry["count_delta"] = (
+        None
+        if verdict.count is None or verdict.golden_count is None
+        else verdict.count - verdict.golden_count
+    )
+    entry["selection_basis"] = verdict.selection_basis
     entry.pop("_areas", None)
 
     if images_dir is not None and shapes and entry.get("status") == "ok":
@@ -591,6 +603,18 @@ def _summarize(
             and golden is not None
             and entry.get("count") == len(golden.shapes)
         ],
+        # 探索模式下判定不会升级为 geometry_failed，但「数量差」仍要披露：
+        # 只披露事实，不提供最优声明（T12-1 的 5 → 16 过程可见）。
+        "count_mismatched_candidates": [
+            {
+                "candidate_index": entry.get("candidate_index"),
+                "count": entry.get("count"),
+                "golden_count": entry.get("golden_count"),
+                "count_delta": entry.get("count_delta"),
+            }
+            for entry in entries
+            if entry.get("count_delta") not in (None, 0)
+        ],
     }
 
 
@@ -702,14 +726,12 @@ def compare_runs(
         return {
             "ok": False,
             "status": "failed",
-            "error": {
-                "kind": "geometry_unavailable",
-                "message": (
-                    "所有 run 都没有可用的 Region 几何。引用只存在于创建它的 Worker "
-                    "进程内；跨会话比较请用 sweep_parameters（会把 shapes.json 落到 "
-                    "run 目录），或在同一 Worker 会话里重新 run_hdevelop 并捕获对象。"
-                ),
-            },
+            "error": _error_payload(
+                "geometry_unavailable",
+                "所有 run 都没有可用的 Region 几何。引用只存在于创建它的 Worker "
+                "进程内；跨会话比较请用 sweep_parameters（会把 shapes.json 落到 "
+                "run 目录），或在同一 Worker 会话里重新 run_hdevelop 并捕获对象。",
+            ),
             "runs": missing,
         }
     for index, item in enumerate(loaded, start=1):
@@ -754,6 +776,22 @@ def compare_runs(
         for entry in verdicts
         if entry.get("count_matches") and entry.get("verdict") == "geometry_failed"
     ]
+    # 未审核 Golden 时判定会降级为 exploration，「数量陷阱」自然不会命中——但那
+    # 不等于没比较过。这里把数量差异原样披露（只披露、不判定），避免调用方误以为
+    # 连「5 vs 16」这种明显差异都被跳过了。
+    count_mismatches = [
+        {
+            "label": entry["label"],
+            "run_id": entry["run_id"],
+            "count": entry.get("count"),
+            "golden_count": entry.get("golden_count"),
+            "count_delta": entry.get("count_delta"),
+            "verdict": entry.get("verdict"),
+            "note": "仅披露数量差异；Golden 未审核时判定不升级为 geometry_failed",
+        }
+        for entry in verdicts
+        if entry.get("count_delta") not in (None, 0)
+    ]
     summary = {
         "runs": len(loaded),
         "missing_runs": len(missing),
@@ -790,6 +828,7 @@ def compare_runs(
         "verdicts": verdicts,
         "comparisons": comparisons,
         "count_only_trap": count_only_trap,
+        "count_mismatches": count_mismatches,
         "summary": summary,
         "note": (
             "比较基于原始 Region 几何（游程），不是渲染图；"
@@ -825,10 +864,9 @@ def _load_run_geometry(
         return {
             "ok": False,
             "run_id": run_id,
-            "error": {
-                "kind": "run_not_found",
-                "message": f"未知的 run_id: {run_id}（{record_path} 不存在）",
-            },
+            "error": _error_payload(
+                "run_not_found", f"未知的 run_id: {run_id}（{record_path} 不存在）"
+            ),
         }
     try:
         record = json.loads(record_path.read_text(encoding="utf-8"))
@@ -836,7 +874,7 @@ def _load_run_geometry(
         return {
             "ok": False,
             "run_id": run_id,
-            "error": {"kind": "run_invalid", "message": f"运行记录损坏: {exc}"},
+            "error": _error_payload("run_invalid", f"运行记录损坏: {exc}"),
         }
     shapes_path = run_dir / "shapes.json"
     shapes: list[Shape] = []

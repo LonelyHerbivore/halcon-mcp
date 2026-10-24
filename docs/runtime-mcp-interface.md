@@ -468,6 +468,9 @@ native_roi 另带 `mapping{}`（real 等非 PNG 原生类型时）。
   候选序号」，同分可复现；
 - `summary.count_same_but_geometry_failed`：数量与 Golden 相同但判失败的候选序号，
   用来直接暴露「数量陷阱」；
+- `summary.count_mismatched_candidates`：数量与 Golden 不同的候选（`count` /
+  `golden_count` / `count_delta`）。**只披露不判定**：未审核 Golden 时判定降级为
+  `exploration`，但仍能看见「5 vs 16」这类数量差，不会被误读成「没比较」；
 - `source_integrity`：`{before, after, unchanged, note}`，脚本与显式输入图的
   SHA-256 对照；
 - `evidence`：`sweep.json` / `sweep.csv`（23 固定列，utf-8-sig）/ `images/` 路径与
@@ -480,10 +483,17 @@ native_roi 另带 `mapping{}`（real 等非 PNG 原生类型时）。
 失效时返回 `geometry_unavailable` 并说明「请在同一会话重跑或改用
 `sweep_parameters`」，不假装比较过。
 
-- `verdicts[]`：每个 run 的 `verdict` / `count_matches` / `geometry`；
+- `verdicts[]`：每个 run 的 `verdict` / `count_matches` / `count_delta` / `geometry`；
 - `count_only_trap[]`：**数量与 Golden 相同但空间判定失败**的 run（含 `label`、
   `run_id`、`count`、`message`）；
+- `count_mismatches[]`：**数量与 Golden 不同**的 run（含 `count` / `golden_count` /
+  `count_delta`）。Golden 未 `verified` 时判定只走 `exploration`，这条字段负责
+  披露「确实比较过、差了几个」，避免被误读成「没比」；
 - `comparisons[]`：两两 `diff_shapes`（`available=false` 表示缺几何，不是「一致」）。
+- **重复计数已消除**：一个预测与一个 Golden 配对后因中心超容差降级为
+  `shifted` 时，该对象不再同时计入 `false_positive` / `missed`；若它被更具体的
+  `split` / `merged` 认领，则以 `split` / `merged` 为准，`geometry.attribution_note`
+  会写明丢弃了几条位移项。一处结构错误因此只贡献 1 个 `error_count`。
 
 #### `build_golden`
 
@@ -497,6 +507,11 @@ select_shape(area)`。参数 `background_mask` / `offset` / `min_area` / `max_ar
 `not_evaluated / exploration`，不产生「精度验收 PASS」。只有人工或独立验收方审核后
 才应置 true。
 
+回执里 **`image_sha256` 是输入图指纹**、**`golden_sha256`/`golden_file` 是落盘
+Golden 文件的指纹与路径**（未给 `output_path` 时为 `null`）——两者不可混用，
+报告引用 Golden 时必须用后者。`mark_verified=true` 但没给 `verified_by` 时回执带
+`warning`，提示该 Golden 无法追溯到审核人/方法。
+
 #### `kind="experiment"` 作业与证据落盘
 
 三个工具都通过 `RuntimeController.experiment(action, payload, run_id=...)` 派发
@@ -508,6 +523,12 @@ Worker 重启/释放/逐出后返回 `object_expired`。作业目录：
 - 无 `run_id`（Golden）：`<work_dir>/scratch/<job_id>/`
 
 作业类型不执行 HDevEngine，只读已捕获对象或独立读图。
+
+#### 错误字段：`error.code` 与 `error.kind` 同值
+
+历史原因，工具层用 `error.code`、实验/运行层用 `error.kind`。**自 M12 返修起两者
+总是同值出现**（工具层 `_error`、实验层 `_error_payload` 都同时写两个字段），
+调用方按任一字段读取都能得到同一个错误标识；不需要再按调用深度切换字段名。
 
 ## 3. 状态与退出码（四种「非成功」必须可区分）
 

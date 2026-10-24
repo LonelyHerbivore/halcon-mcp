@@ -768,12 +768,23 @@ def check_t11_v8(workdir: Path) -> None:
         proc.stdin.flush()
         listing = call("tools/list", {}, record_trace=False)
         names = sorted(tool["name"] for tool in listing["result"]["tools"])
+        # M12 起 Runtime 为 11 工具；T11-V8a 断言的是「M11 三工具仍在且原五工具未丢」，
+        # 不锁死总数（与 e2e_m9_runtime.py 的 T9-4a 同一做法，避免后续阶段反复改证据脚本）。
         m11_tools = {"open_view", "update_view", "capture_view"}
+        m11_base_tools = {
+            "validate_hdevelop",
+            "run_hdevelop",
+            "get_run_variables",
+            "inspect_runtime",
+            "release_runtime_objects",
+        }
         record(
-            "T11-V8a Runtime MCP 暴露 8 工具（原五 + Viewport 三），知识 MCP 仍 7",
-            m11_tools <= set(names) and len(names) == 8,
+            "T11-V8a Runtime MCP 仍暴露 M11 八工具（原五 + Viewport 三；M12 起总数为 11）",
+            (m11_tools | m11_base_tools) <= set(names),
             f"tools={names}",
             tools=names,
+            m11_tools=sorted(m11_tools),
+            m11_base_tools=sorted(m11_base_tools),
         )
         run_reply = call(
             "tools/call",

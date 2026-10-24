@@ -518,6 +518,8 @@ class GeometryDiff:
     iou_threshold: float = DEFAULT_IOU_THRESHOLD
     center_tolerance: float = DEFAULT_CENTER_TOLERANCE
     approx_pairs: int = 0
+    # 归因去重说明（例如「位移配对已被 merged 认领，不再重复计入 fp/missed」）。
+    note: str = ""
 
     @property
     def counts(self) -> dict[str, int]:
@@ -567,6 +569,8 @@ class GeometryDiff:
             ),
             "approx_pairs": self.approx_pairs,
         }
+        if self.note:
+            payload["attribution_note"] = self.note
         if detail:
             payload["matches"] = [match.as_dict() for match in self.matches]
             for key, items in (
@@ -713,8 +717,36 @@ def diff_shapes(
                 shape.index for shape in covered
             }]
 
-    diff.false_positives = [_shape_brief(shape) for shape in leftover_predicted]
-    diff.missed = [_shape_brief(shape) for shape in leftover_golden]
+    # 一处结构错误只记一次：``shifted`` 的配对虽然被退回池子（这样它仍可能参与
+    # 拆分/合并的识别），但已经作为 shifted 明确点名的对象不能再重复计入
+    # false_positive / missed，否则同一处缺陷会被记 3 项、把 error_count 夸大。
+    # 反过来，若该对象已被更具体的 split/merged 认领，则以 split/merged 为准。
+    claimed_predicted = {item.get("index") for item in diff.merged}
+    claimed_predicted |= {
+        index for item in diff.split for index in item.get("predicted_indices") or ()
+    }
+    shifted_predicted = {item.get("index") for item in diff.shifted}
+    shifted_golden = {item.get("golden_index") for item in diff.shifted}
+
+    kept_shifted = [item for item in diff.shifted if item.get("index") not in claimed_predicted]
+    dropped = len(diff.shifted) - len(kept_shifted)
+    diff.shifted = kept_shifted
+
+    diff.false_positives = [
+        _shape_brief(shape)
+        for shape in leftover_predicted
+        if shape.index not in shifted_predicted
+    ]
+    diff.missed = [
+        _shape_brief(shape)
+        for shape in leftover_golden
+        if shape.index not in shifted_golden
+    ]
+    if dropped:
+        diff.note = (
+            f"{dropped} 个位移配对同时落入更具体的 merged/split 归因，"
+            "只按 merged/split 记一次（避免同一缺陷重复计数）"
+        )
     return diff
 
 
@@ -893,6 +925,13 @@ class Verdict:
                 None
                 if self.count is None or self.golden_count is None
                 else self.count == self.golden_count
+            ),
+            # 即使未审核 Golden 只走 exploration，也要把「数量差」披露出来：
+            # 否则调用方会误以为连「5 vs 16」这种明显差异都没比较过。
+            "count_delta": (
+                None
+                if self.count is None or self.golden_count is None
+                else self.count - self.golden_count
             ),
             "count_is_not_correctness": (
                 "数量相同不等于正确：误拆分 + 漏检同样可以得到相同数量，"

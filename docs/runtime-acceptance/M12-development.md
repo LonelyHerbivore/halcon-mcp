@@ -295,6 +295,9 @@ if entry.stat().st_mtime > cutoff:
 
 ### 7.1 Golden 的独立审核状态：**UNVERIFIED（待审核）**
 
+> 返修 r2 更新（2026-10-24）：本环境**无可授权的独立人工审核者**，该状态未解除；
+> 详见 `M12-development-r2.md` §1.1。本节其余内容仍然有效。
+
 - 本报告里的 Golden 由 `build_golden` 的独立管线自动生成（16 枚、面积
   1623–1771 px²、方法 `median_background_dyn_threshold`），并在测试/证据脚本中
   被标为 `verified=true` 以**验证判定机制本身**；`verified_by` 明确写着

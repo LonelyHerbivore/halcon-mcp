@@ -487,14 +487,12 @@ def create_server(
         max_area: int = 2100,
         mark_verified: bool = False,
         verified_by: str | None = None,
-        name: str | None = None,
         evidence_dir: str | None = None,
     ) -> str:
         return runtime_tools.dumps_tool(
             runtime_tools.build_golden(
                 context,
                 image_path,
-                name=name,
                 output_path=output_path,
                 background_mask=background_mask,
                 offset=offset,
