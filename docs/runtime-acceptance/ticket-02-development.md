@@ -3,9 +3,10 @@
 - 票号：GitHub Issue #2「Golden 审核状态与证据校验」（仓库 LonelyHerbivore/halcon-mcp）
 - 集成分支：`implement/local-loop-m12`
 - 源码基线（base_sha）：`d62f19eac1162682b3b5dd7471314d90d1f22697`
-- 本票提交：`72c04f1`（主体）、`88a5e0e`（Spec 审查返修）、`2e4b1d9`（Standards 返修）、`1a4afbb`（第二轮双轴返修）
+- 本票提交：`72c04f1`（主体）、`88a5e0e`（Spec 返修）、`2e4b1d9`（Standards 返修）、`1a4afbb`（第二轮双轴返修）、`b45d718` + 本次报告提交（仅文档）
+- 已验证的产品代码 HEAD：`b45d718`；之后的提交只改本报告，不改产品代码，因此 §8/§10.3 的门禁与回归证据对当前 HEAD 仍然成立
 - 开发者：本票唯一全新 Claude Code Worker（Orca dispatch `ctx_7af63da29234`）
-- 报告更新时间（带时区）：2026-10-25T06:00:00+08:00（Asia/Shanghai）
+- 报告更新时间（带时区）：2026-10-25T05:56:10+08:00（Asia/Shanghai）
 - 覆盖范围：R2、K1、ADR-0005、父规格 T05
 
 ---
@@ -190,12 +191,12 @@ BASELINE d62f19e (RED evidence, documented as needed by ticket #2)
 ```sh
 PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe \
     tmp/local-loop/ticket-02/mcp_stdio_acceptance.py \
-    --workdir tmp/local-loop/ticket-02/stdio-r3 \
-    --json tmp/local-loop/ticket-02/stdio-r3/stdio-acceptance.json
+    --workdir tmp/local-loop/ticket-02/stdio-final \
+    --json tmp/local-loop/ticket-02/stdio-final/stdio-acceptance.json
 ```
 
-- 退出码：`0`；`source_commit=2e4b1d9b01f01398e3e441d279a95f79cc19142b`
-- 起止：`2026-10-25T05:14:17+08:00` → `2026-10-25T05:14:21+08:00`
+- 退出码：`0`；`source_commit=b45d7182930414493b407f535a636af3f317a84c`
+- 起止：`2026-10-25T05:49:22+08:00` → `2026-10-25T05:49:26+08:00`
 - 服务端进程：`python -m halcon_mcp.cli.main --home <workdir>/home runtime serve --allow-root "D:/Halcon MCP" --runtime-python .venv-runtime/Scripts/python.exe --runs-dir <workdir>/runs`
 - HALCON：24.11；原图 SHA-256 `e18532cf…d54506`，脚本 SHA-256 `0176a170…bfdca`（与 §2 一致）
 
@@ -214,7 +215,7 @@ PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe \
 
 汇总：`PASS 11 / FAIL 0`。
 
-产物：`tmp/local-loop/ticket-02/stdio-r3/`（`candidate.json`、`formal.json`、
+产物：`tmp/local-loop/ticket-02/stdio-final/`（`candidate.json`、`formal.json`、
 `review.json`、`other_source.json`、`mcp-calls.json`（全部请求/响应）、
 `sweep/…/sweep.json`、`sweep-conflict/…/sweep.json`、`runs/…`）。
 
@@ -227,8 +228,8 @@ PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe \
 
 | 命令 | 退出码 | 结果 |
 |---|---|---|
-| `bash scripts/check.sh`（HEAD=`2e4b1d9`） | 0 | `ALL CHECKS PASSED`（deps / ruff / mypy / gate-self-test / pytest / mcp-sdk / cli） |
-| `.venv/Scripts/python.exe -m pytest -q` | 0 | `654 passed, 6 skipped`（6 skip 均为 HALCON 缺失时跳过） |
+| `bash scripts/check.sh`（最终 HEAD=`b45d718`） | 0 | `ALL CHECKS PASSED`（deps / ruff / mypy / gate-self-test / pytest / mcp-sdk / cli）；其中 pytest 段 `664 passed, 6 skipped`，另有 gate-self-test 单独跑 `test_check_gate.py` 的 8 项 |
+| `.venv/Scripts/python.exe -m pytest -q` | 0 | `672 passed, 6 skipped`（6 skip 均为 HALCON 缺失时跳过；672 = 664 + gate 的 8 项） |
 | `PYTHONPATH=.venv-runtime/Lib/site-packages pytest tests/test_runtime_experiment_halcon.py tests/test_runtime_halcon.py tests/test_runtime_viewport_halcon.py tests/test_runtime_worker.py tests/test_runtime_probes.py` | 0 | `95 passed` |
 | `.venv-runtime ... scripts/e2e_m12_experiment.py` | 0 | `PASS 32 / FAIL 0 / SKIP 0 / UNVERIFIED 1`（UNVERIFIED 即「Golden 独立审核」） |
 | `.venv-runtime ... scripts/e2e_m11_viewport.py` | 0 | `PASS 38 / FAIL 0 / UNVERIFIED 1`（与基线相同的 T11-V8 项） |
@@ -325,10 +326,10 @@ PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe \
 
 | 项 | 结果 |
 |---|---|
-| `bash scripts/check.sh`（HEAD=`1a4afbb`） | exit 0，`ALL CHECKS PASSED`（`tmp/local-loop/ticket-02/check-sh-r4.txt`） |
-| 全量 pytest | `672 passed, 6 skipped` |
-| HALCON pytest 子集 | `95 passed`（`pytest-halcon-r4.txt`） |
-| 真实 MCP stdio 验收 | `PASS 11 / FAIL 0`（`stdio-r4`） |
+| `bash scripts/check.sh`（HEAD=`b45d718`） | exit 0，`ALL CHECKS PASSED`（`tmp/local-loop/ticket-02/check-sh-final.txt`） |
+| 全量 pytest | `672 passed, 6 skipped`；check.sh 内为 `664 passed`（不含 gate 文件） |
+| HALCON pytest 子集 | `95 passed`（`pytest-halcon-final.txt`，HEAD=`b45d718`） |
+| 真实 MCP stdio 验收 | `PASS 11 / FAIL 0`（`stdio-final`，`source_commit=b45d718`） |
 | e2e M9/M10/M11/M12 | 20 / 51 / 38 / 32 PASS，0 FAIL |
 
 ---
@@ -351,11 +352,11 @@ PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe \
 |---|---|
 | 脏文件基线快照 | `tmp/local-loop/ticket-02/baseline-status.txt` |
 | RED 基线复现 | `tmp/local-loop/ticket-02/red-baseline/red-probe.txt` |
-| 真实 MCP stdio 验收（最终 HEAD=`1a4afbb`） | `tmp/local-loop/ticket-02/stdio-r4/`、`stdio-r4-log.txt`（历史：`stdio-r3/`） |
+| 真实 MCP stdio 验收（最终 HEAD=`b45d718`） | `tmp/local-loop/ticket-02/stdio-final/`、`stdio-final-log.txt`（历史：`stdio-r4/`、`stdio-r3/`） |
 | 真实 MCP stdio 验收（历史轮次） | `tmp/local-loop/ticket-02/stdio/`、`stdio-post-commit/`、`stdio-fix/` |
-| 全量门禁（最终） | `tmp/local-loop/ticket-02/check-sh-r4.txt`（历史：`check-sh-r3.txt` / `check-sh-r2.txt`） |
+| 全量门禁（最终） | `tmp/local-loop/ticket-02/check-sh-final.txt`（历史：`check-sh-r4.txt` / `check-sh-r3.txt`） |
 | 全量 pytest（最终） | 见 `check-sh-r4.txt` 的 pytest 段；历史 `pytest-full-r3.txt` / `pytest-full-r4.txt` |
-| HALCON pytest 子集（最终） | `tmp/local-loop/ticket-02/pytest-halcon-r4.txt`（历史：`pytest-halcon-r3.txt` 等） |
-| M9/M10/M11/M12 回归（最终） | `tmp/local-loop/ticket-02/regress-r4-m9_runtime.txt` / `regress-r4-m10_inspector.txt` / `regress-r4-m11_viewport.txt` / `e2e-m12-r4-log.txt` |
+| HALCON pytest 子集（最终） | `tmp/local-loop/ticket-02/pytest-halcon-final.txt`（历史：`pytest-halcon-r4.txt` 等） |
+| M9/M10/M11/M12 回归（最终） | `tmp/local-loop/ticket-02/regress-final-m9_runtime.txt` / `regress-final-m10_inspector.txt` / `regress-final-m11_viewport.txt` / `e2e-m12-final.txt` |
 | CLI 证据 | `tmp/local-loop/ticket-02/cli-candidate.json` / `cli-reject.json` / `cli-formal.json` |
 | 双轴审查原始报告（第二轮，`d62f19e...HEAD`） | `tmp/local-loop/ticket-02/review-standards-r2.md` / `review-spec-r2.md` |
