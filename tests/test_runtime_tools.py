@@ -34,10 +34,13 @@ pytest.importorskip("mcp")
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 RUNTIME_TOOLS = [
+    "capture_view",
     "get_run_variables",
     "inspect_runtime",
+    "open_view",
     "release_runtime_objects",
     "run_hdevelop",
+    "update_view",
     "validate_hdevelop",
 ]
 KNOWLEDGE_TOOLS = [
@@ -59,6 +62,34 @@ class _FakeController:
         self.ran: list[RunRequest] = []
         self.inspected: list[Any] = []
         self.released: list[str] = []
+        self.views: list[tuple[str, dict[str, Any], Path | None]] = []
+
+    def view(
+        self,
+        action: str,
+        payload: dict[str, Any],
+        *,
+        image_path: Path | None = None,
+        timeout_seconds: float = 60.0,
+        cancel_event: Any = None,
+    ) -> dict[str, Any]:
+        self.views.append((action, payload, image_path))
+        if action == "open":
+            return {
+                "ok": True,
+                "view_id": "view_abcdef123456",
+                "status": STATUS_OK,
+                "view": {"view_id": "view_abcdef123456"},
+                "source": {"width": 300, "height": 300},
+            }
+        if action == "capture":
+            return {
+                "ok": True,
+                "view_id": payload.get("view_id"),
+                "status": STATUS_OK,
+                "geometry": {"native_roi": {"row1": 0, "column1": 0, "row2": 9, "column2": 9}},
+            }
+        return {"ok": True, "status": STATUS_OK, "view_id": payload.get("view_id")}
 
     def inspect(self, request: Any, *, cancel_event: Any = None) -> dict[str, Any]:
         self.inspected.append(request)

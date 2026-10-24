@@ -1,12 +1,16 @@
-# Runtime MCP 接口契约（M10 实现版）
+# Runtime MCP 接口契约（M11 实现版）
 
 > 独立的**可选执行服务**。与只读知识 MCP（七工具）进程/权限分离：知识 MCP 永远
 > 不导入 `halcon`、永远不执行 `.hdev`；Runtime MCP 只在用户显式启动
 > `halcon-mcp runtime serve` 时存在。完整行为依据见
-> `docs/agent-runtime-development-plan-v0.2.md` §M9 / §M10 / §M10.1 与本文件。
+> `docs/agent-runtime-development-plan-v0.2.md` §M9 / §M10 / §M10.1 / §M11
+> 与本文件。
 >
 > 版本：M9 定义执行（三工具）；M10 增加统一对象检查与 Region×Image 灰度统计
-> （`inspect_runtime`、`release_runtime_objects`），当前共**五工具**。
+> （`inspect_runtime`、`release_runtime_objects`）；M11 增加 Agent Viewport
+> （`open_view`、`update_view`、`capture_view`）。当前 Runtime 共**八工具**。
+> **M11 只新增工具，原五工具的 schema 与行为一字未改**（兼容性证据见
+> `docs/runtime-acceptance/M11-development.md` §3）；知识 MCP 仍严格**七工具**。
 
 ## 1. 启动方式与前置条件
 
@@ -30,7 +34,7 @@
 | 执行未启用 | 全部工具统一返回 `ok=false` + `error.code="runtime_disabled"`，服务本身仍可启动 |
 | 退出清理 | `serve()` 用 `try/finally` 关闭 `RuntimeController`（M9 验收 D2） |
 
-## 2. 五个工具
+## 2. 八个工具
 
 ### 2.1 `validate_hdevelop`
 
@@ -260,6 +264,149 @@
 引用只存在于 Worker 进程内存，不落盘、不跨进程：`run.json` 只记录「有哪些引用 +
 属于哪个 epoch」，重启后必须重新运行脚本。
 
+### 2.7 Viewport：`open_view` / `update_view` / `capture_view`（M11）
+
+三者共享同一个 `view_id`，构成「打开 → 聚焦/放大/平移 → 取图」的闭环。视图状态
+保存在 **Worker 进程内存**里（与 M10 对象引用同一套生命周期），因此：
+
+- 同一个 `runtime serve` 会话内可以反复 `update_view` / `capture_view`；
+- Worker 重启后 `view_id` 失效 → `view_expired`（带 `reason`）；
+- 超过 `MAX_VIEWS=8` 按 LRU 淘汰，被淘汰的 id 列在 `evicted_views[]`；
+- **不修改原始图像对象与图像文件**：`capture_view` 返回
+  `source_objects_unchanged` / `source_file_unchanged`（后者用 SHA-256 复核）。
+
+#### `open_view`
+
+| 输入 | 类型 | 说明 |
+| --- | --- | --- |
+| `image_path` | str? | 图像文件；与 `image_ref` **二选一**（同时给或都不给 → `invalid_request`） |
+| `image_ref` | str? | `[RUN_ID:]NAME`，指向 M10 捕获的 Image 对象 |
+| `run_id` | str? | `image_ref` 省略 run 前缀时使用 |
+| `viewport_width` / `viewport_height` | int | 默认 800×600，允许 16..4096 |
+| `zoom` | float | 默认 1.0；允许 1/64..64 |
+| `center_row` / `center_column` | float? | 原图坐标，0 起；省略时取图像中心 `(h-1)/2, (w-1)/2` |
+| `layers` | object? | 图层开关，见下 |
+
+输出：`view_id`、`view{}`（源/中心/zoom/viewport/图层）、`geometry{}`（native_roi、
+display 尺寸、`display_to_source` / `source_to_display` 公式与整数采样规则）、
+`source{}`（原图 `width`/`height`/`dtype`/`channels`/`domain_area`，文件源还带
+`sha256`）、`evicted_views[]`、`views_open`、`worker_epoch`。
+
+> **`open_view` 不写任何 PNG**：只建立状态并读元数据。像素在 `capture_view` 时
+> 按当前视野生成——避免每次微调都落盘一堆中间文件。
+
+#### `update_view`
+
+| 输入 | 类型 | 说明 |
+| --- | --- | --- |
+| `view_id` | str（必填） | |
+| `center_row` / `center_column` | float? | 直接给绝对中心（两者必须成对） |
+| `pan_row` / `pan_column` | float? | **显示像素**增量，按当前 zoom 换算回原图坐标：`Δsource = Δdisplay / zoom` |
+| `zoom` | float? | 绝对倍率，与 `zoom_factor` 二选一 |
+| `zoom_factor` | float? | 相对倍率（`zoom *= factor`，结果夹到 1/64..64） |
+| `focus_object_ref` | str? | `[RUN_ID:]NAME`，Region/XLD 对象 |
+| `focus_index` | int? | 该对象组里的第几个（1 起）；省略时用整组的联合 bbox |
+| `focus_padding` | float | 默认 0.1，四周留白比例 |
+| `viewport_width` / `viewport_height` | int? | 改变视口尺寸（不改变 zoom 与中心） |
+| `layers` | object? | 局部更新：只覆盖给出的键，其余保持 |
+
+`center` 与 `pan` 互斥、`zoom` 与 `zoom_factor` 互斥、`focus` 与 `zoom` 互斥
+（focus 自己会算 zoom，同时给会自相矛盾）——冲突一律 `invalid_request`，不猜。
+
+**pan 单位是显示像素**，这与人手拖拽一致：同一个 `pan_row=5`，zoom=1 时移动 5 个
+原始像素，zoom=8 时移动 0.625 个。实测（T11-V2c）两次累计 pan 精确等于单次合计。
+
+**focus 的 padding 是比例**：`zoom = min(viewport_w / (bbox_w * (1+2p)),
+viewport_h / (bbox_h * (1+2p)))`，再夹到合法区间；中心取 bbox 中心（不是质心，
+质心在 result 里另给）。
+
+#### `capture_view`
+
+| 输入 | 类型 | 说明 |
+| --- | --- | --- |
+| `view_id` | str（必填） | |
+| `mode` | `display` / `native_roi` / `both` | 默认 `display` |
+| `roi` | int[4]? | `[row1,column1,row2,column2]`，**原图坐标、闭区间**；只对 `native_roi` 生效 |
+| `include_layers` | bool | 默认 true；false 时输出「纯图像」（用于验证图层无残留） |
+| `layers` | object? | 本次取图的图层覆盖（不改变视图状态） |
+| `max_pixels` | int | 默认 16,000,000；超出 → `capture_too_large`（不截断、不偷换尺寸） |
+
+输出（两个通道各自独立）：`path`、`bytes`、`sha256`、`width`、`height`、`dtype`、
+`channels`、`fidelity`、`roundtrip{}`；display 另带 `display_pixel_sampling.rule`，
+native_roi 另带 `mapping{}`（real 等非 PNG 原生类型时）。
+
+**保真度标签（`fidelity`）是硬承诺，不是形容词**：
+
+| 值 | 含义 | 何时出现 |
+| --- | --- | --- |
+| `exact_native_1to1` | 显示图与原图像素**逐点相同**（未叠加图层时） | zoom=1 且未裁剪重采样 |
+| `nearest_integer_upscale` | 整数倍最近邻放大，每个显示像素等于一个原始采样值 | zoom ∈ {2,4,8,...} |
+| `nearest_resampled_upscale` | 非整数倍最近邻放大（有采样点被跳过） | 如 zoom=3.5 |
+| `nearest_resampled_downscale` | 缩小（有原始像素被丢弃），**绝不称原始数据** | zoom < 1 |
+| `native_roi_linear_mapped` | 原始类型无法无损存 PNG，按声明的线性映射显示 | `real` / `int4` / `int2` / `direction` / 多通道非 1&3 |
+
+> `native_roi` 只对 **PNG 原生类型**（`byte`、`uint2`，1 或 3 通道）给无损 PNG；
+> 其它类型返回 `ok=true` 的显示图 + `mapping{kind:"linear_minmax_to_byte",
+> source_min, source_max}`，并在 `note` 里说明「这不是原始数值」。
+> **绝不**静默把 real 量化成 byte 再声称无损（实测 HALCON `write_image` 对
+> real/int4/int2/direction 报 `#9001`，2/4 通道报 `#9005`）。
+
+#### 坐标系与两个映射
+
+- 坐标一律 **row/column，0 起**，与原图一致；`native_roi` 的 `row1/column1/row2/column2`
+  是**闭区间**（与 `crop_rectangle1` 一致），`width = column2-column1+1`。
+- **连续映射**（互为精确逆变换，浮点误差 < 1e-9）：
+  `source = roi_origin + (display + 0.5) * roi_size / display_size - 0.5`
+- **整数采样映射**（严格等于 HALCON `zoom_image_size` 的 nearest 规则）：
+  `source = roi_origin + floor(display * roi_size / display_size)`
+  这条规则让 `display_to_source(display_row, display_column)` 给出的就是该显示像素
+  真实的原始采样坐标——T11-V3 用它逐像素核对，×1/×2/×4/×8 不一致像素数
+  **0**。
+- 几何计算保证 `native_roi ≈ viewport / zoom` 且 `display = round(roi * zoom)`，
+  因此显示网格能整除、zoom=1 时严格 1:1（不产生差一行/差一列的伪重采样）。
+- 视野中心非整数时**原样保留**（不隐式取整）；视野越出图像时 ROI 被裁到图像内，
+  并显式标 `clipped_to_image=true`。
+
+#### 图层
+
+`layers` 是**局部更新**的对象，键为 `image` / `regions` / `xld` / `indices` /
+`alpha`，未知键 → `invalid_request`（不静默忽略）。
+
+```json
+{"regions": {"enabled": true, "region_ref": "run_x:SelectedRegions",
+             "color": [0, 200, 0], "mode": "outline", "line_width": 2},
+ "xld":     {"enabled": true, "xld_ref": "run_x:CoinsXld", "color": [255, 160, 0]},
+ "indices": {"enabled": true, "region_ref": "run_x:SelectedRegions",
+             "color": [255, 255, 0]},
+ "alpha":   {"value": 0.45},
+ "image":   {"enabled": true}}
+```
+
+| 键 | 字段 | 说明 |
+| --- | --- | --- |
+| `image` | `enabled` | 关掉后以黑底渲染，便于只看几何 |
+| `regions` | `enabled` / `region_ref` / `color` / `alpha` / `mode` / `line_width` | `mode=outline|fill`，`line_width` 只对 outline 生效 |
+| `xld` | `enabled` / `xld_ref` / `color` / `alpha` / `line_width` | XLD 轮廓（含 subpixel 坐标） |
+| `indices` | `enabled` / `region_ref` / `color` / `alpha` / `font_size` / `offset` / `format` | 在每个对象质心写编号（只在 ROI 内、最多 64 个，超出时 `truncated` 显式标注）；`format` 支持 `#` 占位，如 `"#{index}"` |
+| `alpha` | `value` | 0..1，图层颜色与原图按像素混合 |
+
+> 图层是**渲染**，不改对象：T11-V4 用「面积 / XLD 浮点长度逐项签名前后比对」
+> 证明原始 Region 与 XLD 完全未变；隐藏图层后同一视野与「从未开启」逐点相同
+> （残留像素 0）。
+
+### 2.8 Viewport 的错误归因（M11）
+
+| kind | 触发 |
+| --- | --- |
+| `view_not_found` | `view_id` 在本 Worker 里从未存在（带 `known_views[]`） |
+| `view_expired` | 曾经存在但已失效（`reason`: `evicted` / `worker_restarted` / `not_in_worker`） |
+| `unsupported_dtype` | `native_roi` 要求无损但类型不是 PNG 原生类型 |
+| `layer_required` | 图层开启但缺少 `ref` |
+| `roi_out_of_range` | 显式 `roi` 越出图像边界或坐标顺序颠倒 |
+| `capture_too_large` | 输出像素数超 `max_pixels` |
+| `object_index_out_of_range` | `focus_index` 超出该对象的元素个数 |
+| `object_not_found` | `focus_object_ref` 在该 run 里不存在 |
+
 ## 3. 状态与退出码（四种「非成功」必须可区分）
 
 | status | exit_status | 含义 |
@@ -329,10 +476,16 @@
 
 - 知识 MCP 仍是七工具、只读、不执行 `.hdev`；新增 `runtime` 子命令不改动
   `serve` 的任何行为与 schema。
-- Runtime MCP 是**另一个 server**（`halcon-runtime`，M10 起五工具），需要单独启动与
-  单独配置；不启用时知识 MCP 的能力与 M8 完全一致。
+- Runtime MCP 是**另一个 server**（`halcon-runtime`，M10 起五工具、M11 起八工具），
+  需要单独启动与单独配置；不启用时知识 MCP 的能力与 M8 完全一致。
+- **M11 的兼容性边界**：新增 `open_view` / `update_view` / `capture_view` 三个工具，
+  原五工具（`validate_hdevelop` / `run_hdevelop` / `get_run_variables` /
+  `inspect_runtime` / `release_runtime_objects`）的名称、参数与返回结构**完全未改**；
+  只是 `RuntimeController` 协议多了一个 `view()`、`worker.py` 多了一个
+  `kind="view"` 作业类型。知识 MCP 工具数**仍为 7**，schema 未变。
 - 两个 server 的 stdout 都只承载 JSON-RPC；Worker/HALCON 日志写 stderr 与
-  `<runs_dir>/../work/worker-*.stderr.log`。
+  `<runs_dir>/../work/worker-*.stderr.log`。`capture_view` 返回的
+  `ImageContent` 是 MCP 协议内的图像块，**不是** stdout 里的额外文本。
 
 ## 7. CLI 等价入口
 
@@ -367,7 +520,23 @@ halcon-mcp runtime release <run_id> --json
 # Procedure 的图像输入（M9 验收 D1）：MCP 用 iconic_inputs，CLI 用 --iconic
 halcon-mcp runtime run lib.hdvp --iconic "Image=D:/data/a.png" --param Offset=5 \
     --output Count --json
+
+# M11：Viewport。open 拿到 view_id；capture 直接取图（可同时做 focus/zoom/pan）
+halcon-mcp runtime view open --image "halcon test/test img.png" \
+    --viewport-width 200 --viewport-height 150 --json
+halcon-mcp runtime view capture --view-id view_ab12cd34ef56 \
+    --mode both --roi 100,120,199,219 --json
+
+# CLI 每条命令都是新进程 = 新 Worker，view_id 不跨进程；所以不给 --view-id 时
+# 用 --image/--image-ref 在本次调用内自建视图（open+update+capture 一次完成）
+halcon-mcp runtime view capture --image "halcon test/test img.png" \
+    --viewport-width 200 --viewport-height 150 --zoom-factor 4 --pan-row 10 \
+    --region-overlay run_x:SelectedRegions --mode both --json
 ```
+
+> `runtime view` 的 `--image` 也受 `--allow-root` 约束（图像文件必须位于授权目录内）；
+> 相对路径按**调用方 CWD** 绝对化后再送进 Worker（Worker 的 CWD 是 `work/`，
+> 若按 Worker CWD 解析，同一路径会变成「文件不存在」）。
 
 `runtime run` / `runtime inspect` 成功返回 0、失败返回 1、参数错误返回 2；
 `--json` 结果与 MCP 工具完全一致（同一 `RuntimeController`）。诊断走 stderr。

@@ -652,6 +652,43 @@ def _validate(job: dict[str, Any], script: Path, script_text: str) -> dict[str, 
     return payload
 
 
+_VIEWS: Any = None
+
+
+def view_store() -> Any:
+    """本进程的视图表（惰性创建；与对象表同 epoch，一起随进程失效）。"""
+    global _VIEWS
+    if _VIEWS is None:
+        from halcon_mcp.runtime.viewport import ViewStore
+
+        _VIEWS = ViewStore(epoch=WORKER_EPOCH)
+    return _VIEWS
+
+
+def _view_job(job: dict[str, Any], result_path: Path | None) -> dict[str, Any]:
+    """M11：处理 ``kind=view`` 的 open/update/capture/close 作业。
+
+    PNG 落在作业目录的 ``images/`` 下——Worker 自己不决定对外路径，由父进程
+    的 job_dir 决定，这样重跑同一个 view 不会覆盖其它 run 的产物。
+    """
+    from halcon_mcp.runtime.viewport import handle_view_job
+
+    ha = _halcon()
+    store = object_store()
+    base = result_path.parent if result_path is not None else Path.cwd()
+    output_dir = base / "images"
+    payload = handle_view_job(
+        ha, store, view_store(), job, output_dir=output_dir
+    )
+    payload.setdefault("worker_epoch", WORKER_EPOCH)
+    # 作业协议要求顶层 status：成功=ok，业务拒绝=failed，但仍保留 ok=false 与
+    # 结构化 error（父进程据此区分「作业没跑完」与「跑完了但业务拒绝」）。
+    payload.setdefault(
+        "status", STATUS_OK if payload.get("ok") else STATUS_FAILED
+    )
+    return payload
+
+
 def _inspect_job(job: dict[str, Any]) -> dict[str, Any]:
     """M10：处理 ``inspect`` / ``release`` 作业（不执行脚本）。"""
     from halcon_mcp.runtime.inspector import (
@@ -683,8 +720,14 @@ def _inspect_job(job: dict[str, Any]) -> dict[str, Any]:
     return payload
 
 
-def execute_job(job: dict[str, Any]) -> dict[str, Any]:
-    """执行一个作业字典，返回结果字典（永不抛，所有异常都变成结构化失败）。"""
+def execute_job(
+    job: dict[str, Any], *, result_path: Path | None = None
+) -> dict[str, Any]:
+    """执行一个作业字典，返回结果字典（永不抛，所有异常都变成结构化失败）。
+
+    ``result_path`` 只用于把生成的 PNG 放进本次作业目录（``images/``）；不传时
+    退回当前工作目录，便于 ``--once`` 手工调试。
+    """
     started_at = time.time()
     payload: dict[str, Any] = {
         "job_id": job.get("job_id"),
@@ -694,7 +737,12 @@ def execute_job(job: dict[str, Any]) -> dict[str, Any]:
     }
     try:
         kind = str(job.get("kind") or "run")
-        if kind in ("inspect", "release"):
+        if kind == "view":
+            # M11：Viewport 作业同样不读脚本、不执行 HDevEngine，只在本进程里做
+            # 裁剪/缩放/叠加与 PNG 输出。
+            payload["halcon_version"] = _halcon_version()
+            result = _view_job(job, result_path)
+        elif kind in ("inspect", "release"):
             # M10：对象检查/统计不读脚本、不重新执行，只在本进程的引用表上工作。
             payload["halcon_version"] = _halcon_version()
             result = _inspect_job(job)
@@ -754,7 +802,7 @@ def serve(stdin: Any, stdout: Any) -> int:
         result_path = Path(str(request["result_path"]))
         try:
             job = json.loads(job_path.read_text(encoding="utf-8"))
-            payload = execute_job(job)
+            payload = execute_job(job, result_path=result_path)
             _write_result(result_path, payload)
         except Exception as exc:  # 作业文件读不到/写不进：也要让父进程拿到结论
             _write_result(
@@ -785,7 +833,7 @@ def main(argv: list[str] | None = None) -> int:
             print("usage: worker.py --once <job.json> <result.json>", file=sys.stderr)
             return 2
         job = json.loads(Path(args[1]).read_text(encoding="utf-8"))
-        _write_result(Path(args[2]), execute_job(job))
+        _write_result(Path(args[2]), execute_job(job, result_path=Path(args[2])))
         return 0
     for stream in (sys.stdout, sys.stderr):
         reconfigure = getattr(stream, "reconfigure", None)

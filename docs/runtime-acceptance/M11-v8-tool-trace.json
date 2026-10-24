@@ -1,0 +1,125 @@
+[
+  {
+    "id": 3,
+    "tool": "run_hdevelop",
+    "arguments": {
+      "path": "D:\\Halcon MCP\\tmp\\m11-e2e\\e2e_m11_regions.hdev",
+      "capture_iconic": [
+        "Image",
+        "SelectedRegions",
+        "CoinsXld"
+      ]
+    },
+    "content_types": [
+      "text"
+    ]
+  },
+  {
+    "id": 4,
+    "tool": "open_view",
+    "arguments": {
+      "image_ref": "run_20261024T101838898349_70fed5b6:Image",
+      "run_id": "run_20261024T101838898349_70fed5b6",
+      "viewport_width": 400,
+      "viewport_height": 400
+    },
+    "content_types": [
+      "text"
+    ]
+  },
+  {
+    "id": 5,
+    "tool": "update_view",
+    "arguments": {
+      "view_id": "view_873f5db9d86e",
+      "focus_object_ref": "run_20261024T101838898349_70fed5b6:SelectedRegions",
+      "focus_index": 1,
+      "focus_padding": 0.5,
+      "focus_run_id": "run_20261024T101838898349_70fed5b6"
+    },
+    "content_types": [
+      "text"
+    ]
+  },
+  {
+    "id": 6,
+    "tool": "update_view",
+    "arguments": {
+      "view_id": "view_873f5db9d86e",
+      "zoom_factor": 2.0
+    },
+    "content_types": [
+      "text"
+    ]
+  },
+  {
+    "id": 7,
+    "tool": "update_view",
+    "arguments": {
+      "view_id": "view_873f5db9d86e",
+      "pan_row": 12.0,
+      "pan_column": -8.0
+    },
+    "content_types": [
+      "text"
+    ]
+  },
+  {
+    "id": 8,
+    "tool": "capture_view",
+    "arguments": {
+      "view_id": "view_873f5db9d86e",
+      "mode": "native_roi"
+    },
+    "content_types": [
+      "text",
+      "image"
+    ]
+  },
+  {
+    "id": 9,
+    "tool": "inspect_runtime",
+    "arguments": {
+      "run_id": "run_20261024T101838898349_70fed5b6",
+      "object_ref": "Image",
+      "metrics": [
+        "pixels"
+      ],
+      "detail": "items",
+      "pixels": [
+        [
+          28,
+          68
+        ],
+        [
+          28,
+          91
+        ],
+        [
+          51,
+          68
+        ],
+        [
+          51,
+          91
+        ]
+      ]
+    },
+    "content_types": [
+      "text"
+    ]
+  },
+  {
+    "id": 10,
+    "tool": "capture_view",
+    "arguments": {
+      "view_id": "view_873f5db9d86e",
+      "mode": "both"
+    },
+    "content_types": [
+      "text",
+      "image",
+      "image"
+    ]
+  }
+]

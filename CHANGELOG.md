@@ -2,6 +2,69 @@
 
 本项目更新记录使用中文。版本遵循语义化版本号；以下测试状态均以仓库内验收报告为依据。
 
+## [Unreleased] — M11：Agent Viewport 持久窗口、原尺寸保真与滚轮式 Review（2026-10-24）
+
+### 新增
+- `halcon_mcp.runtime.viewport_contract`（新文件）：纯逻辑契约层（不导入 `halcon`）——
+  `ViewGeometry` / `compute_geometry`（视口+缩放+中心 → 整数 ROI、display 网格、
+  保真度）、连续与整数两套双向坐标映射、`apply_zoom` / `apply_pan` / `clamp_center` /
+  `fit_zoom_and_center`、图层合并与校验、`OpenViewRequest` / `UpdateViewRequest` /
+  `CaptureViewRequest`、`linear_display_mapping`。
+- `halcon_mcp.runtime.viewport`（新文件）：Worker 侧渲染——`ViewStore`（LRU 8 个视图、
+  带失效原因）、按原图坐标无损 `crop_rectangle1`、`zoom_image_size` 最近邻显示、
+  Region outline/fill、XLD、质心编号、alpha 混合、PNG 落盘与**解码后逐点**往返校验、
+  `real` 等非 PNG 原生类型的声明式线性映射。
+- Runtime MCP 新增三个工具：`open_view` / `update_view` / `capture_view`
+  （**Runtime 由 5 工具增至 8 工具；知识 MCP 仍严格 7 工具**）。`capture_view` 返回
+  JSON 元数据文本 + 真实 `ImageContent` 图像块（PNG），Agent 无需自己写绘图代码。
+- CLI 新增 `runtime view open|capture`（`--image/--image-ref/--view-id/--viewport-*/
+  --zoom/--zoom-factor/--center-*/--pan-*/--focus*/--mode/--roi/--*-overlay/--allow-root`）。
+  CLI 每条命令是新进程（新 Worker），因此不给 `--view-id` 时用 `--image/--image-ref`
+  在本次调用内自建视图再取图。
+- `tests/test_runtime_viewport.py`（新，41 项纯逻辑/MCP schema）、
+  `tests/test_runtime_viewport_halcon.py`（新，7 项 T11-V1..V7 真实 HALCON）、
+  `scripts/e2e_m11_viewport.py`（新，T11-V1..V8 端到端，写 JSON 证据）。
+- `docs/runtime-mcp-interface.md` 新增 §2.7（Viewport 三工具）、§2.8（错误归因），
+  并更新工具计数与兼容边界。
+
+### 关键语义（均有本机实测依据）
+- **`fidelity` 是硬承诺**：`exact_native_1to1`（逐点等于原图）/
+  `nearest_integer_upscale` / `nearest_resampled_upscale` /
+  `nearest_resampled_downscale` / `native_roi_linear_mapped`。缩小图永不称原始无损。
+- **整数采样映射**严格等于 HALCON `zoom_image_size` 的 nearest 规则
+  （`source = roi_origin + floor(display * roi_size / display_size)`），
+  ×1/×2/×4/×8 逐像素核对不一致数为 **0**。
+- **`native_roi` 只对 PNG 原生类型（`byte`/`uint2`，1 或 3 通道）给无损 PNG**；
+  实测 HALCON `write_image` 对 `real`/`int4`/`int2`/`direction` 报 `#9001`、
+  对 2/4 通道报 `#9005`，因此这些类型返回 `ok=true` 的显示图 + 声明的
+  `linear_minmax_to_byte` 映射，**绝不静默量化后声称无损**。
+- **视图不修改任何原始数据**：每次 `capture_view` 都对比源 Region 面积 / XLD 浮点
+  长度签名与源文件 SHA-256；隐藏图层后的渲染与「从未开启」逐点相同（残留 0）。
+- **pan 的单位是显示像素**（按 zoom 换算回原图坐标），与人手拖拽一致；
+  `center` / `pan` / `zoom` / `zoom_factor` / `focus` 的互斥冲突一律
+  `invalid_request`，不猜意图。
+- 视图状态与 M10 对象引用同一套生命周期：只在 Worker 进程内存、不跨进程；
+  Worker 重启后 `view_expired`，超过 8 个视图按 LRU 淘汰并在 `evicted_views[]` 列出。
+- **视觉模型内部是否再缩放不可验证**：本机只能证明 MCP 传输的是未缩放的 PNG，
+  因此不声称「视觉模型逐像素查看了全图」（T11-V8 该条为 UNVERIFIED）。
+
+### 修复（M11 开发期发现）
+- `_check_allowed` 用相对路径与绝对根做 `relative_to` 恒失败，导致 CLI 传相对
+  `--image` 时合法路径被判越界；现先 `abspath` 再比较。
+- Worker 的 CWD 是 `work/`，相对图像路径在 Worker 侧会变成「文件不存在」；
+  `RuntimeController.view()` 现在**先把图像路径绝对化**再授权检查与派发。
+- `runtime view capture` 之前只在给了 `--zoom-factor/--center-row/--focus` 时才
+  update，**只给 `--pan-row/--pan-column` 会静默失效**；现在任一视野参数都触发 update。
+- `runtime view capture` 不给 `--view-id` 时曾把 `None` 直接送进 `CaptureViewRequest`；
+  现改为用 `--image/--image-ref` 在本进程内自建视图。
+
+### 本机验证
+- HALCON 24.11.1.0（`F:\Halcon24\MVTec\HALCON-24.11-Progress-Steady`）：
+  `scripts/e2e_m11_viewport.py` → **PASS 38 / FAIL 0 / SKIP 0 / UNVERIFIED 1**。
+- 全量 `bash scripts/check.sh`：ALL CHECKS PASSED；pytest 582 passed / 5 skipped
+  （无绑定）、615 passed（带绑定，真实 HALCON 覆盖 T11-V1..V7）。
+- 报告：`docs/runtime-acceptance/M11-development.md`。
+
 ## [Unreleased] — M10 / M10.1：统一对象检查与 Region×Image 灰度统计（2026-10-24）
 
 ### 新增

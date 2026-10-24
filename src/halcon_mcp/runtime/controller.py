@@ -697,12 +697,78 @@ class RuntimeController:
         payload["ok"] = outcome["status"] == STATUS_OK and bool(payload.get("ok", True))
         return payload
 
+    # -- M11：Agent Viewport -------------------------------------------------
+
+    def view(
+        self,
+        action: str,
+        payload: Mapping[str, Any],
+        *,
+        image_path: Path | None = None,
+        timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
+        cancel_event: Any = None,
+    ) -> dict[str, Any]:
+        """``open_view`` / ``update_view`` / ``capture_view`` 的统一派发入口。
+
+        视图状态保存在 Worker 内存里（与对象引用同一个进程），因此三次调用必须
+        命中同一个 Worker——这正是 controller 串行执行的意义。图像文件同样受
+        ``allowed_roots`` 约束：Viewport 不能被当成任意路径读取器。
+        """
+        job_payload = dict(payload)
+        if image_path is not None:
+            # Worker 的 cwd 是 work 目录，相对路径必须以调用方的 cwd 为基准绝对化，
+            # 否则同一路径在 CLI 里合法、到 Worker 里就变成"文件不存在"。
+            resolved_image = Path(image_path).expanduser().resolve()
+            self._check_allowed(resolved_image, label="图像文件")
+            job_payload["image_path"] = str(resolved_image)
+        job_id = f"view_{action}_{uuid.uuid4().hex[:12]}"
+        job = {"job_id": job_id, "kind": "view", "action": action, **job_payload}
+        # 视图作业落盘（PNG 与作业记录）在 work/views 下，不占 runs/ 命名空间。
+        job_dir = self.config.resolved_work_dir() / "views" / job_id
+        job_dir.mkdir(parents=True, exist_ok=True)
+        outcome = self._dispatch(
+            job,
+            run_dir=job_dir,
+            timeout_seconds=timeout_seconds,
+            cancel_event=cancel_event,
+            result_name="view-result.json",
+        )
+        result = dict(outcome.get("result") or {})
+        status = outcome["status"]
+        result.setdefault("status", status)
+        if status != STATUS_OK:
+            failure = outcome.get("failure")
+            result["ok"] = False
+            result.setdefault(
+                "error",
+                {
+                    "kind": (failure.kind if failure else KIND_UNKNOWN),
+                    "message": (failure.message if failure else "Viewport 作业未完成"),
+                },
+            )
+        result["job_id"] = job_id
+        result["worker"] = {
+            "pid": (outcome.get("worker") or {}).get("pid"),
+            "restarts": (outcome.get("worker") or {}).get("restarts"),
+        }
+        _write_json(job_dir / "view.json", result)
+        return result
+
+    def close_views(self, *, timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS) -> dict[str, Any]:
+        """关闭全部视图（不释放 run 的对象引用）。"""
+        return self.view("close", {}, timeout_seconds=timeout_seconds)
+
     # -- 内部 --------------------------------------------------------------
 
-    def _check_allowed(self, script: Path) -> None:
-        """授权工作目录边界：Runtime MCP 不得变成任意路径执行器。"""
+    def _check_allowed(self, script: Path, *, label: str = "脚本") -> None:
+        """授权工作目录边界：Runtime MCP 不得变成任意路径执行器。
+
+        先绝对化再比较：调用方传相对路径（CLI 很常见）时，``relative_to`` 对
+        绝对根永远失败，会把合法路径误判成越界。
+        """
         if not self.config.allowed_roots:
             return
+        script = Path(os.path.abspath(script))
         for root in self.config.allowed_roots:
             try:
                 script.relative_to(root.resolve())
@@ -711,7 +777,7 @@ class RuntimeController:
                 continue
         allowed = ", ".join(str(root) for root in self.config.allowed_roots)
         raise ContractError(
-            f"脚本不在授权工作目录内: {script}；允许的根: {allowed}"
+            f"{label}不在授权工作目录内: {script}；允许的根: {allowed}"
         )
 
     def _prepare_run_dir(self, run_id: str) -> Path:
@@ -749,9 +815,10 @@ class RuntimeController:
         run_dir: Path,
         timeout_seconds: float,
         cancel_event: Any = None,
+        result_name: str = "worker-result.json",
     ) -> dict[str, Any]:
         job_path = run_dir / "job.json"
-        result_path = run_dir / "worker-result.json"
+        result_path = run_dir / result_name
         job_path.write_text(
             json.dumps(job, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n"
         )

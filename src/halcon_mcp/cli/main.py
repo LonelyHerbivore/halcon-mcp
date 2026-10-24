@@ -331,6 +331,56 @@ def build_parser() -> argparse.ArgumentParser:
     runtime_release.add_argument("--runtime-python", type=Path, default=None)
     runtime_release.add_argument("--runs-dir", type=Path, default=None)
     runtime_release.add_argument("--json", action="store_true", help="以 JSON 输出到 stdout")
+
+    # -- M11 Agent Viewport（CLI 等价入口，供人工复核与证据脚本使用） ---------
+    runtime_view = runtime_sub.add_parser(
+        "view",
+        help="M11 Viewport：打开视图/更新视野/输出原尺寸 ROI 与显示图",
+    )
+    runtime_view.add_argument(
+        "action",
+        choices=("open", "capture"),
+        help="open 建立视图并输出 view_id；capture 在给定 view 上直接取图",
+    )
+    runtime_view.add_argument("--image", type=Path, default=None, help="图像文件路径（与 --image-ref 二选一）")
+    runtime_view.add_argument(
+        "--image-ref", default=None, metavar="[RUN_ID:]NAME", help="已捕获的 Image 对象引用"
+    )
+    runtime_view.add_argument("--run-id", default=None, help="image_ref 所属 run")
+    runtime_view.add_argument("--view-id", default=None, help="capture 动作的目标视图")
+    runtime_view.add_argument("--viewport-width", type=int, default=800)
+    runtime_view.add_argument("--viewport-height", type=int, default=600)
+    runtime_view.add_argument("--zoom", type=float, default=None, help="绝对倍率（open 默认 1.0）")
+    runtime_view.add_argument("--zoom-factor", type=float, default=None, help="相对倍率（capture 前调整）")
+    runtime_view.add_argument("--center-row", type=float, default=None)
+    runtime_view.add_argument("--center-column", type=float, default=None)
+    runtime_view.add_argument("--pan-row", type=float, default=None)
+    runtime_view.add_argument("--pan-column", type=float, default=None)
+    runtime_view.add_argument(
+        "--focus", default=None, metavar="[RUN_ID:]NAME", help="focus 到某个 Region/XLD 对象"
+    )
+    runtime_view.add_argument("--focus-index", type=int, default=None)
+    runtime_view.add_argument("--focus-padding", type=float, default=0.1)
+    runtime_view.add_argument(
+        "--mode", choices=("display", "native_roi", "both"), default="display"
+    )
+    runtime_view.add_argument(
+        "--roi", default=None, metavar="R1,C1,R2,C2", help="按原图坐标直接取无损 ROI"
+    )
+    runtime_view.add_argument(
+        "--region-overlay", default=None, metavar="[RUN_ID:]NAME", help="打开 regions 图层"
+    )
+    runtime_view.add_argument(
+        "--xld-overlay", default=None, metavar="[RUN_ID:]NAME", help="打开 xld 图层"
+    )
+    runtime_view.add_argument(
+        "--indices-overlay", default=None, metavar="[RUN_ID:]NAME", help="打开编号图层"
+    )
+    runtime_view.add_argument("--allow-root", action="append", default=None, type=Path,
+                              help="授权工作目录（图像文件必须位于其内）")
+    runtime_view.add_argument("--runtime-python", type=Path, default=None)
+    runtime_view.add_argument("--runs-dir", type=Path, default=None)
+    runtime_view.add_argument("--json", action="store_true", help="以 JSON 输出到 stdout")
     return parser
 
 
@@ -1022,6 +1072,9 @@ def cmd_runtime(args: argparse.Namespace) -> int:
         python=getattr(args, "runtime_python", None),
         runs_dir=getattr(args, "runs_dir", None),
         home=config.home,
+        allowed_roots=tuple(
+            path.resolve() for path in (getattr(args, "allow_root", None) or ())
+        ),
     )
     runs_dir = worker_config.resolved_runs_dir()
 
@@ -1070,6 +1123,13 @@ def cmd_runtime(args: argparse.Namespace) -> int:
         elif args.runtime_action == "inspect":
             payload = _cmd_runtime_inspect(ctx, args)
             return _report_inspect(payload, args.json)
+        elif args.runtime_action == "view":
+            payload = _cmd_runtime_view(ctx, args)
+            if args.json:
+                print(json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False))
+            else:
+                _report_view(payload)
+            return 0 if payload.get("ok") else 1
         elif args.runtime_action == "release":
             payload = runtime_tools.release_runtime_objects(ctx, args.run_id)
             if args.json:
@@ -1217,6 +1277,142 @@ def _cmd_runtime_inspect(
         time_budget_ms=args.time_budget_ms,
         timeout_seconds=args.timeout,
     )
+
+
+def _parse_roi(text: str | None) -> list[int] | None:
+    if not text:
+        return None
+    parts = [part.strip() for part in text.split(",")]
+    try:
+        if len(parts) != 4:
+            raise ValueError
+        return [int(part) for part in parts]
+    except ValueError as exc:
+        raise ValueError(f"--roi 需要 R1,C1,R2,C2 四个整数: {text!r}") from exc
+
+
+def _layer_overlays(args: argparse.Namespace) -> dict[str, Any] | None:
+    """把 ``--region-overlay/--xld-overlay/--indices-overlay`` 转成 layers 更新。"""
+    layers: dict[str, Any] = {}
+    if args.region_overlay:
+        layers["regions"] = {"enabled": True, "region_ref": args.region_overlay}
+    if args.xld_overlay:
+        layers["xld"] = {"enabled": True, "xld_ref": args.xld_overlay}
+    if args.indices_overlay:
+        layers["indices"] = {"enabled": True, "region_ref": args.indices_overlay}
+    return layers or None
+
+
+def _cmd_runtime_view(ctx: Any, args: argparse.Namespace) -> dict[str, Any]:
+    """``runtime view open|capture``：CLI 侧把一串操作串起来后取图。
+
+    capture 动作会先按参数做一次 update（center/pan/zoom/focus/图层），再取图——
+    这样一条命令就能复现「聚焦→放大→取原尺寸 ROI」的完整人工复核路径。
+    """
+    from halcon_mcp.runtime import tools as runtime_tools
+
+    try:
+        roi = _parse_roi(args.roi)
+    except ValueError as exc:
+        return {"ok": False, "error": {"kind": "invalid_argument", "message": str(exc)}}
+    layers = _layer_overlays(args)
+    if args.action == "open":
+        return runtime_tools.open_view(
+            ctx,
+            image_path=str(args.image) if args.image else None,
+            image_ref=args.image_ref,
+            run_id=args.run_id,
+            viewport_width=args.viewport_width,
+            viewport_height=args.viewport_height,
+            zoom=args.zoom if args.zoom is not None else 1.0,
+            center_row=args.center_row,
+            center_column=args.center_column,
+            layers=layers,
+        )
+    view_id = args.view_id
+    if not view_id:
+        # CLI 每条命令都是一个新进程 = 新 Worker，view 状态不跨进程；因此没有
+        # --view-id 时，用 --image/--image-ref 在**本进程**先 open 再 capture。
+        if not (args.image or args.image_ref):
+            return {
+                "ok": False,
+                "error": {
+                    "kind": "invalid_argument",
+                    "message": (
+                        "capture 需要 --view-id；CLI 每条命令都是新 Worker，"
+                        "跨进程 view_id 会失效，请改用 --image/--image-ref 在本次调用内自建视图"
+                    ),
+                },
+            }
+        opened = runtime_tools.open_view(
+            ctx,
+            image_path=str(args.image) if args.image else None,
+            image_ref=args.image_ref,
+            run_id=args.run_id,
+            viewport_width=args.viewport_width,
+            viewport_height=args.viewport_height,
+            zoom=args.zoom if args.zoom is not None else 1.0,
+            layers=layers,
+        )
+        if not opened.get("ok"):
+            return opened
+        view_id = opened["view_id"]
+    # capture 的「先调整再取图」：任一视野参数出现就 update 一次。pan 必须单独
+    # 列入——只给 --pan-row/--pan-column 却不触发 update 会让参数静默失效。
+    wants_update = (
+        args.zoom_factor is not None
+        or args.zoom is not None
+        or args.center_row is not None
+        or args.center_column is not None
+        or args.pan_row is not None
+        or args.pan_column is not None
+        or args.focus is not None
+    )
+    if wants_update:
+        update = runtime_tools.update_view(
+            ctx,
+            view_id,
+            center_row=args.center_row,
+            center_column=args.center_column,
+            pan_row=args.pan_row,
+            pan_column=args.pan_column,
+            zoom=args.zoom,
+            zoom_factor=args.zoom_factor,
+            focus_object_ref=args.focus,
+            focus_index=args.focus_index,
+            focus_padding=args.focus_padding,
+            layers=layers,
+        )
+        if not update.get("ok"):
+            return update
+    return runtime_tools.capture_view(
+        ctx,
+        view_id,
+        mode=args.mode,
+        roi=roi,
+        layers=layers,
+    )
+
+
+def _report_view(payload: dict[str, Any]) -> None:
+    if payload.get("error"):
+        _err(f"{payload['error'].get('kind')}: {payload['error'].get('message')}")
+    _info(f"view_id: {payload.get('view_id')}  ok={payload.get('ok')}")
+    geometry = payload.get("geometry") or {}
+    roi = geometry.get("native_roi") or {}
+    if roi:
+        _info(
+            f"native_roi: ({roi.get('row1')},{roi.get('column1')}).."
+            f"({roi.get('row2')},{roi.get('column2')}) {roi.get('width')}x{roi.get('height')}"
+        )
+    for key in ("display", "native_roi"):
+        entry = payload.get(key)
+        if not isinstance(entry, dict):
+            continue
+        _info(
+            f"{key}: {entry.get('width')}x{entry.get('height')} "
+            f"fidelity={entry.get('fidelity')} path={entry.get('path')}"
+        )
 
 
 def _report_inspect(payload: dict[str, Any], as_json: bool) -> int:

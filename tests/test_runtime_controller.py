@@ -57,11 +57,19 @@ for line in sys.stdin:
     request = json.loads(line)
     job = json.loads(Path(request["job_path"]).read_text(encoding="utf-8"))
     result_path = Path(request["result_path"])
-    name = Path(job["script"]).name
     base = {"job_id": job["job_id"], "halcon_version": "24.11.1.0",
             "python_version": "fake", "pid": os.getpid(),
             "dev_calls": ["dev_open_window", "dev_close_window"],
             "dev_closed_windows": 1}
+    if job.get("kind") == "view":
+        # 视图作业没有 script：把 Worker 收到的 image_path 原样回传，供测试核对
+        # 「控制器在派发前已把相对路径绝对化」。
+        base.update(status="ok", ok=True, view_id="view_fake0001",
+                    received_image_path=job.get("image_path"))
+        write(result_path, base)
+        print(DONE + " " + str(job["job_id"]), flush=True)
+        continue
+    name = Path(job["script"]).name
     if name.startswith("slow"):
         # 先把子进程 PID 落盘，供测试核对 taskkill /T 是否连子进程一起收掉。
         child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(300)"])
@@ -417,6 +425,52 @@ def test_allowed_roots_boundary(fake_env: Path) -> None:
         pytest.raises(ContractError, match="授权工作目录"),
     ):
         ctl.run(RunRequest(script=script))
+
+
+def test_view_resolves_relative_image_path_before_dispatch(
+    fake_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """M11 回归：CLI 传相对路径时，控制器必须先绝对化再授权检查与派发。
+
+    曾经的现象：``relative_to`` 拿相对路径与绝对根比较恒失败 → 合法图像被判越界；
+    即便绕过检查，Worker 的 CWD 是 ``work/``，相对路径照样会变成「文件不存在」。
+    这里断言两件事：授权通过、Worker 收到的是绝对路径。
+    """
+    workdir = fake_env
+    (workdir / "img").mkdir(parents=True, exist_ok=True)
+    image = workdir / "img" / "a.png"
+    image.write_bytes(b"not a real png")
+    monkeypatch.chdir(workdir)
+    config = controller.RuntimeWorkerConfig(
+        home=workdir / "home",
+        work_dir=workdir / "work",
+        allowed_roots=(workdir,),
+    )
+    with controller.RuntimeController(config) as ctl:
+        result = ctl.view("open", {"viewport_width": 64, "viewport_height": 64},
+                          image_path=Path("img/a.png"))
+    assert result["ok"] is True
+    assert result["received_image_path"] == str(image.resolve())
+
+
+def test_view_rejects_image_outside_allowed_roots(fake_env: Path) -> None:
+    workdir = fake_env
+    allowed = workdir / "allowed"
+    allowed.mkdir(parents=True, exist_ok=True)
+    outside = workdir / "outside"
+    outside.mkdir(parents=True, exist_ok=True)
+    image = outside / "a.png"
+    image.write_bytes(b"x")
+    config = controller.RuntimeWorkerConfig(
+        home=workdir / "home",
+        work_dir=workdir / "work",
+        allowed_roots=(allowed,),
+    )
+    with (
+        controller.RuntimeController(config) as ctl,
+        pytest.raises(ContractError, match="授权工作目录"),
+    ):
+        ctl.view("open", {}, image_path=image)
 
 
 def test_validate_returns_procedures(fake_env: Path) -> None:

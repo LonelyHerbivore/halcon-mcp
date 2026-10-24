@@ -48,6 +48,16 @@ from halcon_mcp.runtime.contract import (
     dumps,
     normalize_metrics,
 )
+from halcon_mcp.runtime.viewport_contract import (
+    DEFAULT_VIEWPORT_HEIGHT,
+    DEFAULT_VIEWPORT_WIDTH,
+    DEFAULT_ZOOM,
+    MAX_CAPTURE_PIXELS,
+    MODE_DISPLAY,
+    CaptureViewRequest,
+    OpenViewRequest,
+    UpdateViewRequest,
+)
 
 
 class Controller(Protocol):
@@ -63,6 +73,17 @@ class Controller(Protocol):
         ...
 
     def release_objects(self, run_id: str, *, cancel_event: Any = None) -> dict[str, Any]:
+        ...
+
+    def view(
+        self,
+        action: str,
+        payload: Mapping[str, Any],
+        *,
+        image_path: Path | None = None,
+        timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
+        cancel_event: Any = None,
+    ) -> dict[str, Any]:
         ...
 
 
@@ -341,6 +362,203 @@ def inspect_runtime(
             return _error(exc.kind, str(exc))
 
 
+def open_view(
+    ctx: RuntimeToolContext,
+    image_path: str | None = None,
+    image_ref: str | None = None,
+    run_id: str | None = None,
+    viewport_width: int = DEFAULT_VIEWPORT_WIDTH,
+    viewport_height: int = DEFAULT_VIEWPORT_HEIGHT,
+    zoom: float = DEFAULT_ZOOM,
+    center_row: float | None = None,
+    center_column: float | None = None,
+    layers: Mapping[str, Any] | None = None,
+    timeout_seconds: float | None = None,
+) -> dict[str, Any]:
+    """M11：打开一个持久视图（``view_id``），绑定图像文件或已捕获的 Image 对象。
+
+    只建立状态并读取图像元数据/引用，**不写任何 PNG**；像素在 ``capture_view``
+    时按当前视野生成。原始图像对象与文件都不被修改。
+    """
+    if not ctx.enabled:
+        return ctx.disabled()
+    try:
+        request = OpenViewRequest(
+            image_path=image_path,
+            image_ref=image_ref,
+            run_id=run_id,
+            viewport_width=viewport_width,
+            viewport_height=viewport_height,
+            zoom=zoom,
+            center_row=center_row,
+            center_column=center_column,
+            layers=layers,
+            timeout_seconds=float(timeout_seconds or DEFAULT_TIMEOUT_SECONDS),
+        )
+    except (ContractError, ValueError, TypeError) as exc:
+        return _error(getattr(exc, "kind", "invalid_argument"), str(exc))
+    payload: dict[str, Any] = {
+        "image_path": request.image_path,
+        "image_ref": request.image_ref,
+        "run_id": request.run_id,
+        "viewport_width": request.viewport_width,
+        "viewport_height": request.viewport_height,
+        "zoom": request.zoom,
+        "center_row": request.center_row,
+        "center_column": request.center_column,
+        "layers": dict(request.layers) if request.layers else None,
+    }
+    return _view_call(
+        ctx,
+        "open",
+        payload,
+        image_path=Path(request.image_path).expanduser() if request.image_path else None,
+        timeout_seconds=request.timeout_seconds,
+    )
+
+
+def update_view(
+    ctx: RuntimeToolContext,
+    view_id: str,
+    center_row: float | None = None,
+    center_column: float | None = None,
+    pan_row: float | None = None,
+    pan_column: float | None = None,
+    zoom: float | None = None,
+    zoom_factor: float | None = None,
+    focus_object_ref: str | None = None,
+    focus_index: int | None = None,
+    focus_padding: float = 0.1,
+    focus_run_id: str | None = None,
+    viewport_width: int | None = None,
+    viewport_height: int | None = None,
+    layers: Mapping[str, Any] | None = None,
+    timeout_seconds: float | None = None,
+) -> dict[str, Any]:
+    """M11：调整已有视图（center / pan / zoom / zoom_factor / focus / 图层）。
+
+    ``pan`` 与 ``focus_padding`` 的单位都是**显示像素/比例**：pan 按当前 zoom
+    换算回原图坐标，focus 让目标 bbox（含 padding）铺满视野。
+    """
+    if not ctx.enabled:
+        return ctx.disabled()
+    try:
+        request = UpdateViewRequest(
+            view_id=view_id,
+            center_row=center_row,
+            center_column=center_column,
+            pan_row=pan_row,
+            pan_column=pan_column,
+            zoom=zoom,
+            zoom_factor=zoom_factor,
+            focus_object_ref=focus_object_ref,
+            focus_index=focus_index,
+            focus_padding=focus_padding,
+            viewport_width=viewport_width,
+            viewport_height=viewport_height,
+            layers=layers,
+            timeout_seconds=float(timeout_seconds or DEFAULT_TIMEOUT_SECONDS),
+        )
+    except (ContractError, ValueError, TypeError) as exc:
+        return _error(getattr(exc, "kind", "invalid_argument"), str(exc))
+    payload: dict[str, Any] = {
+        "view_id": request.view_id,
+        "center_row": request.center_row,
+        "center_column": request.center_column,
+        "pan_row": request.pan_row,
+        "pan_column": request.pan_column,
+        "zoom": request.zoom,
+        "zoom_factor": request.zoom_factor,
+        "focus_object_ref": request.focus_object_ref,
+        "focus_index": request.focus_index,
+        "focus_padding": request.focus_padding,
+        "focus_run_id": focus_run_id,
+        "viewport_width": request.viewport_width,
+        "viewport_height": request.viewport_height,
+        "layers": dict(request.layers) if request.layers else None,
+    }
+    return _view_call(ctx, "update", payload, timeout_seconds=request.timeout_seconds)
+
+
+def capture_view(
+    ctx: RuntimeToolContext,
+    view_id: str,
+    mode: str = MODE_DISPLAY,
+    roi: list[int] | None = None,
+    include_layers: bool = True,
+    layers: Mapping[str, Any] | None = None,
+    max_pixels: int = MAX_CAPTURE_PIXELS,
+    timeout_seconds: float | None = None,
+) -> dict[str, Any]:
+    """M11：输出当前视野（display）与/或原尺寸 ROI（native_roi）。
+
+    ``mode=native_roi`` 给原采样网格的无损裁剪（可给 ``roi=[r1,c1,r2,c2]``
+    直接按原图坐标取块）；``mode=display`` 给当前 zoom/pan 的呈现图，附
+    ``fidelity`` 与双向坐标映射。
+    """
+    if not ctx.enabled:
+        return ctx.disabled()
+    try:
+        request = CaptureViewRequest(
+            view_id=view_id,
+            mode=mode,
+            roi=roi,
+            include_layers=include_layers,
+            layers=layers,
+            max_pixels=max_pixels,
+            timeout_seconds=float(timeout_seconds or DEFAULT_TIMEOUT_SECONDS),
+        )
+    except (ContractError, ValueError, TypeError) as exc:
+        return _error(getattr(exc, "kind", "invalid_argument"), str(exc))
+    payload: dict[str, Any] = {
+        "view_id": request.view_id,
+        "mode": request.mode,
+        "roi": list(request.roi) if request.roi else None,
+        "include_layers": request.include_layers,
+        "layers": dict(request.layers) if request.layers else None,
+        "max_pixels": request.max_pixels,
+    }
+    return _view_call(ctx, "capture", payload, timeout_seconds=request.timeout_seconds)
+
+
+def close_views(ctx: RuntimeToolContext, view_id: str | None = None) -> dict[str, Any]:
+    """关闭视图（``view_id`` 省略时关闭全部）；不释放 run 的对象引用。"""
+    if not ctx.enabled:
+        return ctx.disabled()
+    payload: dict[str, Any] = {"view_id": view_id} if view_id else {}
+    return _view_call(ctx, "close", payload, timeout_seconds=DEFAULT_TIMEOUT_SECONDS)
+
+
+def _view_call(
+    ctx: RuntimeToolContext,
+    action: str,
+    payload: dict[str, Any],
+    *,
+    image_path: Path | None = None,
+    timeout_seconds: float,
+) -> dict[str, Any]:
+    if not ctx.enabled:
+        return ctx.disabled()
+    assert ctx.controller is not None
+    with ctx.lock:
+        try:
+            view = getattr(ctx.controller, "view", None)
+            if not callable(view):
+                return _error(
+                    "runtime_unavailable",
+                    "当前控制器不支持 Viewport（缺少 view 方法）",
+                )
+            result: dict[str, Any] = view(
+                action,
+                payload,
+                image_path=image_path,
+                timeout_seconds=timeout_seconds,
+            )
+            return result
+        except ContractError as exc:
+            return _error(exc.kind, str(exc))
+
+
 def release_runtime_objects(
     ctx: RuntimeToolContext,
     run_id: str | None = None,
@@ -364,10 +582,14 @@ def dumps_tool(payload: Mapping[str, Any]) -> str:
 __all__ = [
     "Controller",
     "RuntimeToolContext",
+    "capture_view",
+    "close_views",
     "dumps_tool",
     "get_run_variables",
     "inspect_runtime",
+    "open_view",
     "release_runtime_objects",
     "run_hdevelop",
+    "update_view",
     "validate_hdevelop",
 ]

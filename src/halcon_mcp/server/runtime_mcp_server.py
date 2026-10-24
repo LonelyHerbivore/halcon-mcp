@@ -19,6 +19,7 @@ from __future__ import annotations
 import dataclasses
 import sys
 from pathlib import Path
+from typing import Any
 
 from mcp.server.mcpserver import MCPServer
 
@@ -32,7 +33,8 @@ INSTRUCTIONS = (
     "本服务在本机真实执行 HALCON 24.11 HDevelop 脚本（HDevEngine），并返回控制变量、"
     "错误位置与耗时。它是**可选**的执行服务，与只读知识 MCP 分开启动。\n"
     "使用顺序：validate_hdevelop 先确认脚本能被 HALCON 加载 → run_hdevelop 真实执行 → "
-    "get_run_variables 按需取变量（不重新执行）。\n"
+    "get_run_variables 按需取变量（不重新执行）→ inspect_runtime 看对象属性 → "
+    "open_view/update_view/capture_view 在原始坐标上聚焦、放大、取原尺寸 ROI。\n"
     "运行成功不等于算法正确：结果里只报告 HALCON 真实返回的数值、对象个数和错误原因，"
     "不做图像推理，也不声称检测结果正确。\n"
     "脚本必须位于授权工作目录内；执行有超时上限，超时/取消会强制结束 Worker 进程树。"
@@ -246,7 +248,156 @@ def create_server(
             runtime_tools.release_runtime_objects(context, run_id)
         )
 
+    # -- M11 Agent Viewport -------------------------------------------------
+
+    @server.tool(
+        description=(
+            "M11 打开一个持久视图（view_id），绑定图像文件（image_path）或已捕获的 "
+            "Image 对象（image_ref，需 run_hdevelop 的 capture_iconic）。"
+            "返回原图 width/height/dtype/channels、当前 center/zoom、visible_roi 与 "
+            "viewport 尺寸。视图状态保存在 Worker 进程内，可多轮 update_view；"
+            "打开视图不改动原图文件与原始对象。"
+            "layers 控制显示层（image/regions/xld/indices/alpha），默认只显示原图。"
+        )
+    )
+    def open_view(
+        image_path: str | None = None,
+        image_ref: str | None = None,
+        run_id: str | None = None,
+        viewport_width: int = 800,
+        viewport_height: int = 600,
+        zoom: float = 1.0,
+        center_row: float | None = None,
+        center_column: float | None = None,
+        layers: dict[str, Any] | None = None,
+        timeout_seconds: float | None = None,
+    ) -> str:
+        return runtime_tools.dumps_tool(
+            runtime_tools.open_view(
+                context,
+                image_path=image_path,
+                image_ref=image_ref,
+                run_id=run_id,
+                viewport_width=viewport_width,
+                viewport_height=viewport_height,
+                zoom=zoom,
+                center_row=center_row,
+                center_column=center_column,
+                layers=layers,
+                timeout_seconds=timeout_seconds,
+            )
+        )
+
+    @server.tool(
+        description=(
+            "M11 调整已有视图：center(row,column)、pan(row,column，单位=显示像素)、"
+            "zoom（绝对倍率）或 zoom_factor（相对倍率）、"
+            "focus_object_ref（+focus_index/focus_padding，把某个 Region/XLD 铺满视野）、"
+            "viewport 尺寸与 layers。返回更新后的 center/zoom/visible_roi/native_roi "
+            "与双向坐标映射。只改视图状态，不产生 PNG、不改原始数据。"
+        )
+    )
+    def update_view(
+        view_id: str,
+        center_row: float | None = None,
+        center_column: float | None = None,
+        pan_row: float | None = None,
+        pan_column: float | None = None,
+        zoom: float | None = None,
+        zoom_factor: float | None = None,
+        focus_object_ref: str | None = None,
+        focus_index: int | None = None,
+        focus_padding: float = 0.1,
+        focus_run_id: str | None = None,
+        viewport_width: int | None = None,
+        viewport_height: int | None = None,
+        layers: dict[str, Any] | None = None,
+        timeout_seconds: float | None = None,
+    ) -> str:
+        return runtime_tools.dumps_tool(
+            runtime_tools.update_view(
+                context,
+                view_id,
+                center_row=center_row,
+                center_column=center_column,
+                pan_row=pan_row,
+                pan_column=pan_column,
+                zoom=zoom,
+                zoom_factor=zoom_factor,
+                focus_object_ref=focus_object_ref,
+                focus_index=focus_index,
+                focus_padding=focus_padding,
+                focus_run_id=focus_run_id,
+                viewport_width=viewport_width,
+                viewport_height=viewport_height,
+                layers=layers,
+                timeout_seconds=timeout_seconds,
+            )
+        )
+
+    @server.tool(
+        description=(
+            "M11 输出当前视图的图像：mode=display 给当前 zoom/pan 的呈现图，"
+            "mode=native_roi 给原采样网格的无损裁剪（可给 roi=[row1,column1,row2,column2] "
+            "按原图坐标直接取块），mode=both 两者都给。返回 JSON 元数据 + PNG 图像内容。"
+            "display 的 fidelity 明确说明是否重采样：exact_native_1to1 才与原图逐像素一致；"
+            "缩小与非整数放大都是 nearest 重采样。native_roi 与原图坐标一一对应。"
+            "非 PNG 原生类型（real/int4 等）返回带 display_mapping 的显示图，"
+            "原始像素请用 inspect_runtime 读取。"
+        )
+    )
+    def capture_view(
+        view_id: str,
+        mode: str = "display",
+        roi: list[int] | None = None,
+        include_layers: bool = True,
+        layers: dict[str, Any] | None = None,
+        max_pixels: int = 16000000,
+        timeout_seconds: float | None = None,
+    ) -> Any:
+        payload = runtime_tools.capture_view(
+            context,
+            view_id,
+            mode=mode,
+            roi=roi,
+            include_layers=include_layers,
+            layers=layers,
+            max_pixels=max_pixels,
+            timeout_seconds=timeout_seconds,
+        )
+        return _capture_content(payload)
+
     return server
+
+
+def _capture_content(payload: dict[str, Any]) -> Any:
+    """capture_view 的返回：JSON 元数据文本 + 实际 PNG 图像内容。
+
+    只返回文本会让 Agent 看不到图（T11-V8 要求「真正通过 MCP 打开→聚焦→放大→
+    检查像素」）；只返回图像又会丢掉 fidelity/坐标映射。因此两者都给，且文本在前。
+    """
+
+    text = runtime_tools.dumps_tool(payload)
+    if not payload.get("ok"):
+        return text
+    images: list[Any] = []
+    try:
+        from mcp.server.mcpserver import Image as MCPImage
+    except Exception:  # pragma: no cover - SDK 版本差异时退化为纯文本
+        return text
+    for key in ("display", "native_roi"):
+        entry = payload.get(key)
+        if not isinstance(entry, dict):
+            continue
+        path = entry.get("path")
+        if not path:
+            continue
+        images.append(MCPImage(path=str(path)))
+    if not images:
+        return text
+    from mcp.types import TextContent
+
+    return [TextContent(type="text", text=text), *images]
 
 
 def serve(
