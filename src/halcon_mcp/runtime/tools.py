@@ -253,6 +253,7 @@ def inspect_runtime(
     detail: str = DETAIL_SUMMARY,
     limit: int = DEFAULT_INSPECT_LIMIT,
     offset: int = 0,
+    point_offset: int = 0,
     pixels: list[list[int]] | None = None,
     percentiles: list[float] | None = None,
     max_bytes: int = DEFAULT_INSPECT_BYTES,
@@ -313,9 +314,16 @@ def inspect_runtime(
             detail=detail,
             limit=_clamp(limit, DEFAULT_INSPECT_LIMIT, MAX_INSPECT_LIMIT),
             offset=max(0, int(offset or 0)),
+            point_offset=max(0, int(point_offset or 0)),
             pixels=tuple((int(pair[0]), int(pair[1])) for pair in (pixels or ())),
             percentiles=tuple(float(value) for value in (percentiles or (50.0,))),
-            max_bytes=_clamp(max_bytes, DEFAULT_INSPECT_BYTES, MAX_INSPECT_BYTES),
+            # 只夹上限：下界必须由 InspectRequest 显式拒绝（见 MIN_INSPECT_BYTES），
+            # 否则「把 1 B 悄悄抬成 17 B」会让调用方以为预算被满足了。
+            max_bytes=(
+                DEFAULT_INSPECT_BYTES
+                if max_bytes is None
+                else min(int(max_bytes), MAX_INSPECT_BYTES)
+            ),
             time_budget_ms=min(float(time_budget_ms or DEFAULT_TIME_BUDGET_MS), MAX_TIME_BUDGET_MS),
             timeout_seconds=float(timeout_seconds or DEFAULT_TIMEOUT_SECONDS),
         )

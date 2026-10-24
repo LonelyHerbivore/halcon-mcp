@@ -117,9 +117,10 @@
 | `metrics` | str[]? | 省略时用该类型的默认摘要指标 |
 | `object_indices` | int[]? | Region/XLD 的对象索引（1 起） |
 | `detail` | `summary|items` | 默认 `summary` |
-| `limit` / `offset` | int / int | 分页（1..2000），仅对对象/点集生效 |
+| `limit` / `offset` | int / int | 分页（1..2000）：对象分页（Region/XLD 对象窗口），或 Tuple/Image 点集的偏移 |
+| `point_offset` | int | **M10 r3**：`points` / `contours` 的**点偏移**，与对象分页 `offset` 解耦；按容器返回的 `next_offset` 续页时传它 |
 | `pixels` | `[[row,column],...]`? | Image 逐点取原始像素值 |
-| `max_bytes` | int | 结果 JSON 字节上限（默认 131072） |
+| `max_bytes` | int | 结果 JSON 字节上限（默认 131072，**最小值 128**；更小直接拒绝） |
 | `time_budget_ms` | float | 昂贵指标的时间预算（默认 5000） |
 
 按对象类型的 `allowed_metrics`：
@@ -183,17 +184,54 @@
 | `returned` | 本页实际返回的条目数（与 `len(items)` / `len(objects)` 一致） |
 | `truncated` | 本页是否还有未返回的数据 |
 | `next_offset` | 续页起点；按它连续请求必须覆盖全部对象，不静默丢对象 |
+| `resume`（仅 `points` / `contours` 容器） | **续页参数名**：`point_offset`（按对象分页的请求）或 `offset`（显式 `object_indices` 的请求）；`unsupported` 表示本页连一个点都没留住，没有可续位置 |
+| `resume_note`（仅 `points` / `contours` 容器） | 上面这条的文字说明，指出该把 `next_offset` 传给哪个参数 |
 | `object_indices`（统计模式）/ 条目 `index`（对象模式） | **只列本页实际返回的索引** |
 | `budget.oversized` | 连固定协议外壳都放不下、已退化为分页骨架；响应仍不超预算 |
+| `offset_note` | 顶层 `offset` 超出对象总数时的显式说明（防止把点集的点偏移误当对象偏移） |
 
 显式传了 `object_indices` 的请求不是按 `offset` 翻页，被裁剪时 `next_offset=null`
 且 `truncated=true`，由 `budget.trimmed_pages` 说明少了多少——调用方必须知道
 **不能**拿它当续页游标。
 
+#### C1. 点集（`points` / `contours`）的两个 offset（M10 r3 修复）
+
+点集有两个互不相干的偏移量，混用会静默丢点：
+
+| 参数 / 字段 | 含义 | 何时是续页游标 |
+| --- | --- | --- |
+| 顶层 `offset` | **对象分页偏移**（Region/XLD 对象窗口，1 起对象索引） | 仅当**未**给 `object_indices`（对象翻页）时 |
+| `point_offset` | **点偏移**（跨对象累计的点序号） | 按对象分页时用它续点集 |
+| 容器内 `offset` / `next_offset` | **始终是点偏移** | 总是；按 `resume` 指明的参数回传 |
+| 顶层 `next_offset` | 对象偏移 | 对象翻页时用它 |
+
+- **按对象分页**（不传 `object_indices`）：`points.offset` = `point_offset`，
+  `points.resume = "point_offset"`，续页把 `points.next_offset` 传给 `point_offset`
+  并保持 `offset` 不变——这样点集可续页，对象窗口也不会被点偏移污染。
+- **显式 `object_indices`**：`offset` 本来就是点偏移（向后兼容），
+  `points.resume = "offset"`，续页把 `points.next_offset` 传给 `offset`。
+- **旧客户端的误用有显式回执**：若把点偏移传给了顶层 `offset` 且超出对象总数，
+  响应会带 `offset_note` 说明「本页没有对象/点集，点集续页请用 `point_offset`」，
+  不再静默返回空。
+
+#### C2. `max_bytes` 下界
+
+`max_bytes < 128` 一律返回 `ok=false` + `error.code="invalid_request"`
+（`MIN_INSPECT_BYTES`）。理由：低于该值连「结论 + `oversized` 标记」都放不下，
+不存在满足「输出不超预算」的可行解；返回越界的伪成功比明确拒绝更有害。
+
+> `max_bytes` 约束的是**结果**。上述拒绝响应本身**不受**该预算约束（它必须能被
+> 读出来才有意义）：实测格式化后约 245 B，含 `error.code` / `error.message`
+> 与可重试的 `MIN_INSPECT_BYTES` 提示。调用方看到 `invalid_request` 应视为
+> 参数错误并提高 `max_bytes`，而不是把它当作越界缺陷。
+
 > 固定协议外壳（`request` / `precision` / `lifetime` / `allowed_metrics` 等）本身
 > 约 1–2 KB；`max_bytes` 小于该外壳时响应会退化为骨架并标 `oversized`。
-> 实测建议 `max_bytes >= 8192`；低于约 100 字节时连骨架都放不下，只会返回
-> `{}` 或 `{"ok": ...}`——这类取值不可用于任何实际检查，调用方应视为参数错误。
+> 骨架上仍保留「本页没有数据」的语义，形如
+> `{"ok": true, "truncated": true, "returned": 0, "next_offset": null, "budget": {"oversized": true}}`
+> （约 118 B，即 `min_bytes=128` 时的实测响应）；再小才退到
+> `{"ok": ..., "budget": {"oversized": true}}`（约 57 B）——**不会**退到裸
+> `{"ok": ...}`，因为那会被读成「成功且没有数据」。实测建议 `max_bytes >= 8192`。
 
 ### 2.5 `release_runtime_objects`
 

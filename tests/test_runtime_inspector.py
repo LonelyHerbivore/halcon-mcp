@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import json
+from typing import Any
 
 import pytest
 
@@ -496,10 +497,73 @@ def test_fit_budget_trims_nested_pixels_page_instead_of_dropping() -> None:
     assert "pixels" not in (result.get("dropped_for_budget") or [])
 
 
+def _points_page(total: int = 40000, *, count: int = 1, point_offset: int = 0, offset: int = 0,
+                 limit: int = 2000, explicit: list[int] | None = None) -> dict[str, Any]:
+    """构造与 inspector._region_points 同构的点集页（顶层是对象，嵌套是点）。"""
+    items = [
+        {"object_index": 1 + index % count, "row": index, "column": index % 7}
+        for index in range(min(limit, total))
+    ]
+    return {
+        "ok": True,
+        "mode": "objects",
+        "object_type": "region",
+        "count": count,
+        "offset": offset,
+        "limit": limit,
+        "returned": len(items),
+        "truncated": point_offset + len(items) < total,
+        "next_offset": None,
+        "request": {"object_indices": list(explicit or [])},
+        "points": {
+            "offset": point_offset,
+            "limit": limit,
+            "returned": len(items),
+            "truncated": point_offset + len(items) < total,
+            "next_offset": None,
+            "items": items,
+            "note": "点按 HALCON 的 Region 像素顺序返回",
+        },
+    }
+
+
+def test_fit_budget_point_set_resume_param_matches_request_mode() -> None:
+    """点集续页参数必须与请求模式一致：显式 indices → offset；对象分页 → point_offset。"""
+    object_mode = fit_budget(_points_page(count=100), 8192)
+    points = object_mode["points"]
+    assert points["truncated"] is True
+    assert points["resume"] == contract.RESUME_POINT_OFFSET
+    assert points["next_offset"] == points["returned"] > 0
+    assert "point_offset" in points["resume_note"]
+
+    explicit_mode = fit_budget(_points_page(count=1, explicit=[1]), 8192)
+    points = explicit_mode["points"]
+    assert points["resume"] == contract.RESUME_OFFSET
+    assert points["next_offset"] == points["returned"] > 0
+
+
+def test_fit_budget_point_set_without_kept_points_has_no_cursor() -> None:
+    """一个点都放不进预算时不能给游标（否则调用方原地打转）。"""
+    result = fit_budget(_points_page(count=100), 128)
+    container = result.get("points")
+    if isinstance(container, dict):
+        assert container.get("next_offset") is None
+        assert container.get("resume") == contract.RESUME_UNSUPPORTED
+
+
 def test_fit_budget_marks_impossible_budget_explicitly() -> None:
     """预算小于固定协议外壳时，结果仍不超预算（「不超预算」是硬约束）。"""
-    for max_bytes in (60, 200, 512):
+    for max_bytes in (128, 200, 512):
         result = fit_budget(_stats_page(50), max_bytes)
         assert payload_bytes(result) <= max_bytes, max_bytes
         budget = result.get("budget")
         assert budget is None or budget.get("oversized") is True
+
+
+def test_fit_budget_rejects_budget_below_floor() -> None:
+    """低于下界的预算无解：必须显式拒绝，不能返回越界或静默成功的响应。"""
+    for max_bytes in (1, 8, 16, 17, 64, 127):
+        with pytest.raises(ContractError) as excinfo:
+            fit_budget(_stats_page(50), max_bytes)
+        assert excinfo.value.kind == contract.KIND_INVALID_REQUEST
+        assert str(contract.MIN_INSPECT_BYTES) in str(excinfo.value)

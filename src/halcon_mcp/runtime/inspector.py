@@ -62,8 +62,13 @@ from halcon_mcp.runtime.contract import (
     OBJECT_TYPE_REGION,
     OBJECT_TYPE_TUPLE,
     OBJECT_TYPE_XLD,
+    POINT_SET_RESUME_NOTE,
+    POINT_SET_TRUNCATED_NOTE,
     REGION_METRICS,
     REGION_STAT_METRICS,
+    RESUME_OFFSET,
+    RESUME_POINT_OFFSET,
+    RESUME_UNSUPPORTED,
     STAT_ENTROPY,
     STAT_HISTOGRAM,
     STAT_MAX,
@@ -583,6 +588,8 @@ def _inspect_region(
     indices: Sequence[int],
     limit: int,
     offset: int,
+    point_offset: int,
+    points_pageable: bool,
     deadline: _Deadline,
 ) -> dict[str, Any]:
     total = item.count
@@ -624,10 +631,34 @@ def _inspect_region(
     payload["objects"] = objects
     payload["returned"] = len(objects)
     if METRIC_POINTS in metrics:
-        payload["points"] = _region_points(
-            ha, selected, indices=indices, limit=limit, offset=offset, deadline=deadline
+        container = _region_points(
+            ha, selected, indices=indices, limit=limit, offset=point_offset, deadline=deadline
         )
+        _mark_point_resume(container, pageable=points_pageable)
+        payload["points"] = container
     return payload
+
+
+def _mark_point_resume(container: dict[str, Any], *, pageable: bool) -> None:
+    """给点集容器补上续页标记，并说明下次该把 ``next_offset`` 传给哪个参数。
+
+    点集的 ``offset`` 永远是点偏移：显式 ``object_indices`` 时它就是请求的
+    ``offset``（向后兼容），按对象分页时来自独立的 ``point_offset``。
+    两种模式下 ``next_offset = offset + returned`` 都可达，区别只在参数名。
+    """
+    if not container.get("truncated"):
+        return
+    offset = int(container.get("offset") or 0)
+    returned = int(container.get("returned") or 0)
+    if not returned:
+        container["resume"] = RESUME_UNSUPPORTED
+        container["next_offset"] = None
+        container["resume_note"] = POINT_SET_TRUNCATED_NOTE
+        return
+    param = RESUME_OFFSET if pageable else RESUME_POINT_OFFSET
+    container["resume"] = param
+    container["next_offset"] = offset + returned
+    container["resume_note"] = POINT_SET_RESUME_NOTE.format(param=param)
 
 
 def _region_points(
@@ -639,7 +670,12 @@ def _region_points(
     offset: int,
     deadline: _Deadline,
 ) -> dict[str, Any]:
-    """按 Region 逐点取原始坐标（整数像素）；受点数总量与时间预算约束。"""
+    """按 Region 逐点取原始坐标（整数像素）；受点数总量与时间预算约束。
+
+    ``offset`` 是**点偏移**（跨对象累计），与「对象分页偏移」是两回事：
+    调用方在按对象分页的请求里传 0，只在显式 ``object_indices`` 时才复用请求的
+    ``offset``（那时它确实是点偏移）。两者混用会让续页游标指向错误位置。
+    """
     points: list[dict[str, Any]] = []
     truncated = False
     after_offset = offset
@@ -680,6 +716,8 @@ def _inspect_xld(
     indices: Sequence[int],
     limit: int,
     offset: int,
+    point_offset: int,
+    points_pageable: bool,
     deadline: _Deadline,
 ) -> dict[str, Any]:
     total = item.count
@@ -719,9 +757,11 @@ def _inspect_xld(
     payload["objects"] = objects
     payload["returned"] = len(objects)
     if METRIC_CONTOURS in metrics:
-        payload["contours"] = _xld_points(
-            ha, selected, indices=indices, limit=limit, offset=offset, deadline=deadline
+        container = _xld_points(
+            ha, selected, indices=indices, limit=limit, offset=point_offset, deadline=deadline
         )
+        _mark_point_resume(container, pageable=points_pageable)
+        payload["contours"] = container
     return payload
 
 
@@ -1142,6 +1182,11 @@ def inspect_objects(
         assert tuple_item is not None
         total = tuple_item.original_length
     explicit = [int(index) for index in (job.get("object_indices") or [])]
+    # 点偏移与对象分页 offset 解耦：显式 object_indices 时请求的 offset 本来就是
+    # 点偏移（保持向后兼容）；按对象分页时点集只看 point_offset，默认 0。
+    points_pageable = bool(explicit)
+    raw_point_offset = job.get("point_offset")
+    point_offset = offset if points_pageable else int(raw_point_offset or 0)
     if explicit:
         bad = [index for index in explicit if index < 1 or index > max(1, total)]
         if bad:
@@ -1177,6 +1222,20 @@ def inspect_objects(
         },
         "precision": {"coordinate_system": "row/column，0 起"},
     }
+    if (
+        item is not None
+        and object_type in (OBJECT_TYPE_REGION, OBJECT_TYPE_XLD)
+        and not indices
+        and (METRIC_POINTS in usable or METRIC_CONTOURS in usable)
+        and offset > 0
+    ):
+        # 最常见的误用：把点集的 next_offset（点数）当成顶层 offset（对象偏移）续页。
+        # 此时对象窗口直接落到范围外、点集根本不计算——必须显式说明，不能静默返回空。
+        payload["offset_note"] = (
+            f"offset={offset} 是**对象分页偏移**，已超出对象总数 {total}，因此本页没有对象/点集。"
+            "点集的 next_offset 是**点偏移**，续页时请传给 point_offset（或先用 "
+            "object_indices 固定对象集合，再把它传给 offset）。"
+        )
     if item is None:
         assert tuple_item is not None
         payload["count"] = total
@@ -1212,6 +1271,8 @@ def inspect_objects(
                 indices=indices,
                 limit=limit,
                 offset=offset,
+                point_offset=point_offset,
+                points_pageable=points_pageable,
                 deadline=deadline,
             )
         )
@@ -1230,6 +1291,8 @@ def inspect_objects(
                 indices=indices,
                 limit=limit,
                 offset=offset,
+                point_offset=point_offset,
+                points_pageable=points_pageable,
                 deadline=deadline,
             )
         )

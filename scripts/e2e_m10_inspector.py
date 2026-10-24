@@ -21,7 +21,9 @@
 - T10-7 Image / 通道切换、缺失 image_ref、非法通道；
 - T10-8 Domain 交集、region_only、空结果；
 - T10-9 位深、量化直方图、entropy 类型限制；
-- T10-10 1000+ Region 批量统计的分页/字节/时间预算。
+- T10-10 1000+ Region 批量统计的分页/字节/时间预算；
+- T10-11（r3）`points` / `contours` 的续页游标可达性（`point_offset` vs `offset`）；
+- T10-12（r3）`max_bytes` 极小值必须显式拒绝，且边界值仍不超预算。
 """
 
 from __future__ import annotations
@@ -792,6 +794,150 @@ def check_t10_6(ctx: runtime_tools.RuntimeToolContext, run: dict) -> None:
     )
 
 
+def _wire(payload: dict[str, Any]) -> int:
+    return len(runtime_tools.dumps_tool(payload).encode("utf-8"))
+
+
+def check_t10_11(ctx: runtime_tools.RuntimeToolContext, workdir: Path) -> None:
+    """M10 r3：点集续页游标可达 + max_bytes 极小值边界。"""
+    script = _script(
+        workdir,
+        "e2e_m10_points_cursor.hdev",
+        (
+            "gen_rectangle1 (BigPoints, 0, 0, 199, 199)",
+            "gen_contour_polygon_xld (Curve, [0:399] * 0.5, [0:399] * 0.5)",
+            "gen_rectangle1 (ManySmall, [0:99] / 10 * 30, [0:99] % 10 * 30, "
+            "[0:99] / 10 * 30 + 10, [0:99] % 10 * 30 + 10)",
+        ),
+    )
+    run = runtime_tools.run_hdevelop(
+        ctx, str(script), capture_iconic=["BigPoints", "Curve", "ManySmall"]
+    )
+    run_id = run["run_id"]
+
+    # --- points：按对象分页，点集用 point_offset 续页 ---
+    seen: list[tuple[int, int]] = []
+    cursor = 0
+    pages = 0
+    resumable = True
+    for _ in range(2000):
+        page = runtime_tools.inspect_runtime(
+            ctx, run_id, object_ref="BigPoints", metrics=["points"], detail="items",
+            limit=contract.MAX_INSPECT_LIMIT, point_offset=cursor, max_bytes=8192,
+        )
+        container = page.get("points") or {}
+        items = container.get("items") or []
+        seen.extend((entry["row"], entry["column"]) for entry in items)
+        pages += 1
+        assert _wire(page) <= 8192
+        assert container.get("returned") == len(items)
+        if not container.get("truncated"):
+            break
+        next_cursor = container.get("next_offset")
+        assert next_cursor is not None and next_cursor > cursor, (next_cursor, cursor)
+        resumable = resumable and container.get("resume") == contract.RESUME_POINT_OFFSET
+        cursor = next_cursor
+    record(
+        "T10-11 points 按 point_offset 续页覆盖单对象 40000 点，无重复无丢失",
+        len(seen) == 40000 and len(set(seen)) == 40000 and resumable,
+        f"pages={pages} collected={len(seen)} unique={len(set(seen))} "
+        f"每页 resume=point_offset={resumable}",
+    )
+
+    # --- points：多对象场景不得整批跳过对象 ---
+    by_object: dict[int, int] = {}
+    cursor = 0
+    multi_pages = 0
+    for _ in range(4000):
+        page = runtime_tools.inspect_runtime(
+            ctx, run_id, object_ref="ManySmall", metrics=["points"], detail="items",
+            limit=contract.MAX_INSPECT_LIMIT, point_offset=cursor, max_bytes=8192,
+        )
+        container = page.get("points") or {}
+        for item in container.get("items") or []:
+            by_object[item["object_index"]] = by_object.get(item["object_index"], 0) + 1
+        multi_pages += 1
+        if not container.get("truncated"):
+            break
+        next_cursor = container.get("next_offset")
+        assert next_cursor is not None and next_cursor > cursor
+        cursor = next_cursor
+    record(
+        "T10-11 points 多对象续页覆盖 100/100 个对象（不静默跳过整批）",
+        sorted(by_object) == list(range(1, 101))
+        and all(count == 121 for count in by_object.values()),
+        f"pages={multi_pages} objects={len(by_object)} "
+        f"counts={sorted(set(by_object.values()))}",
+    )
+
+    # --- contours：同一机制覆盖 XLD 点集 ---
+    collected: dict[int, list[tuple[float, float]]] = {}
+    cursor = 0
+    contour_pages = 0
+    for _ in range(200):
+        page = runtime_tools.inspect_runtime(
+            ctx, run_id, object_ref="Curve", metrics=["contours"], detail="items",
+            limit=contract.MAX_INSPECT_LIMIT, point_offset=cursor, max_bytes=8192,
+        )
+        container = page.get("contours") or {}
+        for item in container.get("items") or []:
+            collected.setdefault(item["object_index"], []).append(
+                (item["row"], item["column"])
+            )
+        contour_pages += 1
+        assert _wire(page) <= 8192
+        if not container.get("truncated"):
+            break
+        next_cursor = container.get("next_offset")
+        assert next_cursor is not None and next_cursor > cursor
+        cursor = next_cursor
+    expected = ((page.get("objects") or [{}])[0].get("point_count"),)
+    record(
+        "T10-11 contours 按 point_offset 续页覆盖全部 400 点",
+        [len(rest) for rest in collected.values()] == [400],
+        f"pages={contour_pages} per_object={[len(v) for v in collected.values()]} "
+        f"point_count={expected[0]}",
+    )
+
+    # --- 误把点偏移传给顶层 offset：必须给出显式说明，而不是静默空页 ---
+    misuse = runtime_tools.inspect_runtime(
+        ctx, run_id, object_ref="BigPoints", metrics=["points"], detail="items",
+        limit=contract.MAX_INSPECT_LIMIT, offset=100, max_bytes=8192,
+    )
+    record(
+        "T10-11 把点偏移误传给顶层 offset 时给出 offset_note（不静默返回空）",
+        misuse.get("ok") is True
+        and "offset_note" in misuse
+        and (misuse.get("points") or {}).get("items") in (None, []),
+        f"offset_note={str(misuse.get('offset_note'))[:80]}",
+    )
+
+    # --- max_bytes 极小值：拒绝而不是返回越界伪成功 ---
+    rejected = runtime_tools.inspect_runtime(
+        ctx, run_id, object_ref="BigPoints", metrics=["points"], detail="items",
+        limit=10, max_bytes=1,
+    )
+    boundary = runtime_tools.inspect_runtime(
+        ctx, run_id, object_ref="BigPoints", metrics=["points"], detail="items",
+        limit=10, max_bytes=contract.MIN_INSPECT_BYTES,
+    )
+    record(
+        "T10-12 max_bytes 低于下界时显式拒绝（invalid_request），不发越界响应",
+        rejected.get("ok") is False
+        and rejected.get("error", {}).get("code") == "invalid_request"
+        and _wire(rejected) <= 512,
+        f"wire={_wire(rejected)} code={rejected.get('error', {}).get('code')} "
+        f"min={contract.MIN_INSPECT_BYTES}",
+    )
+    record(
+        "T10-12 max_bytes 等于下界时线上字节仍不超预算",
+        boundary.get("ok") is True and _wire(boundary) <= contract.MIN_INSPECT_BYTES,
+        f"wire={_wire(boundary)} budget={contract.MIN_INSPECT_BYTES} "
+        f"oversized={(boundary.get('budget') or {}).get('oversized')}",
+    )
+    runtime_tools.release_runtime_objects(ctx, run_id)
+
+
 def check_t10_7(ctx: runtime_tools.RuntimeToolContext, workdir: Path) -> None:
     script = _script(
         workdir,
@@ -1124,6 +1270,7 @@ def main(argv: list[str] | None = None) -> int:
         check_t10_8(ctx, workdir)
         check_t10_9(ctx, workdir)
         check_t10_10(ctx, workdir)
+        check_t10_11(ctx, workdir)
     finally:
         ctl.close()
 

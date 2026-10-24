@@ -300,6 +300,18 @@ def test_inspect_clamps_pagination_and_budget(ctx: runtime_tools.RuntimeToolCont
     assert request.max_bytes == MAX_INSPECT_BYTES
 
 
+def test_inspect_rejects_budget_below_floor(ctx: runtime_tools.RuntimeToolContext) -> None:
+    """极小 max_bytes 必须在启动 Worker 前被拒绝，而不是返回越界的伪成功。"""
+    from halcon_mcp.runtime.contract import MIN_INSPECT_BYTES
+
+    for bad in (1, 8, 16, MIN_INSPECT_BYTES - 1):
+        payload = runtime_tools.inspect_runtime(ctx, "run_x", object_ref="Boxes", max_bytes=bad)
+        assert payload["ok"] is False
+        assert payload["error"]["code"] == "invalid_request"
+        assert str(MIN_INSPECT_BYTES) in payload["error"]["message"]
+    assert _fake(ctx).inspected == []
+
+
 def test_release_calls_controller(ctx: runtime_tools.RuntimeToolContext) -> None:
     payload = runtime_tools.release_runtime_objects(ctx, "run_x")
     assert payload["ok"] is True
@@ -391,6 +403,8 @@ def test_runtime_server_schemas_expose_pagination(ctx: runtime_tools.RuntimeTool
         "detail",
         "limit",
         "offset",
+        "point_offset",
+        "max_bytes",
     } <= set(inspect_props)
     assert schemas["validate_hdevelop"]["required"] == ["path"]
     assert schemas["inspect_runtime"]["required"] == ["run_id"]

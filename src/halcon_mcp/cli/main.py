@@ -306,6 +306,10 @@ def build_parser() -> argparse.ArgumentParser:
     runtime_inspect.add_argument("--limit", type=int, default=16)
     runtime_inspect.add_argument("--offset", type=int, default=0)
     runtime_inspect.add_argument(
+        "--point-offset", type=int, default=0,
+        help="点集（points/contours）的点偏移；与对象分页 offset 解耦，续页用容器返回的 next_offset",
+    )
+    runtime_inspect.add_argument(
         "--pixel", action="append", default=None, metavar="ROW,COLUMN",
         help="按原始坐标逐点取像素（可重复）",
     )
@@ -1206,6 +1210,7 @@ def _cmd_runtime_inspect(
         detail=args.detail,
         limit=args.limit,
         offset=args.offset,
+        point_offset=args.point_offset,
         pixels=pixels or None,
         percentiles=list(args.percentile or []) or None,
         max_bytes=args.max_bytes,

@@ -68,6 +68,35 @@
 - 全量 `bash scripts/check.sh`：ALL CHECKS PASSED；pytest 522 passed / 4 skipped
   （无绑定）、556 passed（带绑定）；M9 E2E PASS 20 / FAIL 0。
 
+### 修复（M10 r2 独立复验 P2，2026-10-24 r3）
+- **P2 `points` / `contours` 游标不可达（静默丢点）**：r2 为嵌套容器回写的
+  `next_offset` 以**点数**计，但请求的 `offset` 在按对象分页时被当成**对象偏移**，
+  于是按 `next_offset` 续页会返回空页（单对象）或整批跳过对象（多对象）。r3 把两个
+  偏移解耦：
+  - 新增请求参数 `point_offset`（工具层 / MCP schema / CLI `--point-offset` /
+    `InspectRequest` / Worker 作业字段全链路打通），点集在按对象分页时只看它；
+  - 点集容器内 `offset` / `next_offset` 现在**始终是点偏移**，并新增
+    `resume`（下次传给 `point_offset` 还是 `offset`）与 `resume_note`；
+  - 显式 `object_indices` 的老用法保持向后兼容（`offset` 仍是点偏移）；
+  - 若把点偏移误传给顶层 `offset` 且超出对象总数，响应带 `offset_note` 显式说明，
+    不再静默返回空页；
+  - 一个点都放不进预算时 `next_offset=null` + `resume="unsupported"`，不给循环游标。
+  真实 HALCON 实测：单对象 40000 点按 `point_offset` 续页 604 页覆盖 40000/40000
+  且无重复；100 对象 × 121 点覆盖 100/100 个对象；XLD 400 点 7 页取全且与一次性
+  取全逐点一致。
+- **P3 `max_bytes` 极小值越界**：新增 `MIN_INSPECT_BYTES = 128`。低于该值
+  （含 1 / 8 / 16 / 17 / 64 / 127）在 `InspectRequest` 与 `fit_budget()` 两处
+  按 `invalid_request` 拒绝，而不是返回 `{"ok": ...}` 这类必然越界或被误读为
+  「成功但无数据」的响应。`fit_budget` 的最深兜底档改为
+  `{"ok": ..., "truncated": true, "returned": 0, "next_offset": null, "budget":
+  {"oversized": true}}`（约 118 B），不再退到裸 `{"ok": ...}`；若下界被绕过
+  则抛 `ContractError` 而不是发越界响应。真实 MCP stdio 实测 128 B → 118 B，
+  512/4096/8192/32768/131072 各档均 ≤ 预算。
+- 文档 `docs/runtime-mcp-interface.md` 新增 §2.4-C1（点集两个 offset 的语义与续页
+  参数）与 §2.4-C2（`max_bytes` 下界），并更新字段表。
+- `scripts/e2e_m10_inspector.py` 新增 T10-11（点集续页可达性）与 T10-12
+  （极小预算拒绝 + 边界值不越界）：**PASS 51 / FAIL 0 / SKIP 0**。
+
 ## [Unreleased] — M9：真实脚本执行和结果采集（2026-10-24）
 
 ### 新增

@@ -999,6 +999,13 @@ DEFAULT_INSPECT_LIMIT = 16
 MAX_INSPECT_LIMIT = 2000
 DEFAULT_INSPECT_BYTES = 128 * 1024
 MAX_INSPECT_BYTES = 1024 * 1024
+# 字节预算的**下界**。取 128 B 而不是「一个 JSON 对象能放下」的最小值（16 B），
+# 是因为介于 16 与 ~78 B 之间的预算虽然能塞进 ``{"ok": true}``，却塞不下任何
+# **说明性**字段（``truncated`` / ``budget.oversized``）——那会变成「静默的成功」：
+# 调用方以为拿到了结果，其实数据全被裁掉了。128 B 保证退化为骨架时仍带裁剪标记，
+# 也可容纳最短的结构化错误（``{"ok": false, "error": {...}}`` ≈ 100 B）。
+# 低于该值统一按参数错误拒绝（``invalid_request``），不返回必然误导或越界的响应。
+MIN_INSPECT_BYTES = 128
 DEFAULT_TIME_BUDGET_MS = 5000.0
 MAX_TIME_BUDGET_MS = 60000.0
 
@@ -1099,6 +1106,7 @@ class InspectRequest:
     detail: str = DETAIL_SUMMARY
     limit: int = DEFAULT_INSPECT_LIMIT
     offset: int = 0
+    point_offset: int = 0
     pixels: tuple[tuple[int, int], ...] = ()
     percentiles: tuple[float, ...] = (50.0,)
     max_bytes: int = DEFAULT_INSPECT_BYTES
@@ -1134,8 +1142,16 @@ class InspectRequest:
             raise ContractError(f"limit 必须在 1..{MAX_INSPECT_LIMIT}")
         if self.offset < 0:
             raise ContractError("offset 必须 >= 0")
-        if not 1 <= self.max_bytes <= MAX_INSPECT_BYTES:
-            raise ContractError(f"max_bytes 必须在 1..{MAX_INSPECT_BYTES}")
+        if self.point_offset < 0:
+            raise ContractError("point_offset 必须 >= 0")
+        if not MIN_INSPECT_BYTES <= self.max_bytes <= MAX_INSPECT_BYTES:
+            raise ContractError(
+                f"max_bytes 必须在 {MIN_INSPECT_BYTES}..{MAX_INSPECT_BYTES}；"
+                f"低于 {MIN_INSPECT_BYTES} 时连最小的合法响应 "
+                f'({{"ok": ...}} = {MIN_INSPECT_BYTES} B) 都装不下，'
+                "无法保证「输出不超预算」的硬约束",
+                kind=KIND_INVALID_REQUEST,
+            )
         if not 0 < self.time_budget_ms <= MAX_TIME_BUDGET_MS:
             raise ContractError(f"time_budget_ms 必须在 0..{MAX_TIME_BUDGET_MS}")
         _check_timeout(self.timeout_seconds)
@@ -1175,6 +1191,7 @@ class InspectRequest:
             "detail": self.detail,
             "limit": self.limit,
             "offset": self.offset,
+            "point_offset": self.point_offset,
             "pixels": [list(pair) for pair in self.pixels],
             "percentiles": list(self.percentiles),
             "max_bytes": self.max_bytes,
@@ -1200,6 +1217,25 @@ def payload_bytes(payload: Mapping[str, Any]) -> int:
 # 分页容器：``items``（Tuple/统计）与 ``objects`` 是顶层 list，
 # ``pixels`` / ``points`` / ``contours`` 是带自己分页元数据的嵌套 dict。
 _BUDGET_PAGE_KEYS = (METRIC_ITEMS, "objects", METRIC_PIXELS, METRIC_CONTOURS, METRIC_POINTS)
+
+# 点集类容器（``points`` / ``contours``）：它们的点偏移与「对象分页 offset」
+# 是两个不同的量。M10 r3 起点集有独立的续页参数：
+#   - 按对象分页的请求（未显式给 ``object_indices``）用 ``point_offset``；
+#   - 显式 ``object_indices`` 的请求继续沿用 ``offset``（向后兼容，语义本来就是点偏移）。
+# 无论哪种模式，容器里的 ``offset`` 都只记录点偏移，``next_offset`` 因此可达。
+_POINT_SET_KEYS = (METRIC_POINTS, METRIC_CONTOURS)
+
+# 容器内 ``resume`` 字段：告诉调用方「下次该把 next_offset 传给哪个参数」。
+RESUME_POINT_OFFSET = "point_offset"
+RESUME_OFFSET = "offset"
+RESUME_UNSUPPORTED = "unsupported"
+POINT_SET_RESUME_NOTE = (
+    "点集的 offset 是点偏移，顶层的 offset 是对象分页偏移，两者不可混用："
+    "续页时请把本容器的 next_offset 传给 {param}（并保持 offset/object_indices 不变）。"
+)
+POINT_SET_TRUNCATED_NOTE = (
+    "本页连一个点都放不进 max_bytes：没有可续页的位置，请提高 max_bytes 后重试。"
+)
 
 
 _BUDGET_STRING_PREVIEW = 160
@@ -1237,8 +1273,16 @@ def _page_total(container: Mapping[str, Any], key: str) -> int | None:
     return _int_or(container.get("length"), None)
 
 
-def _rewrite_nested_page(container: dict[str, Any], key: str, kept: int) -> None:
-    """回写嵌套分页容器（tuple.items / image.pixels / points / contours）的元数据。"""
+def _rewrite_nested_page(
+    data: Mapping[str, Any], container: dict[str, Any], key: str, kept: int
+) -> None:
+    """回写嵌套分页容器（tuple.items / image.pixels / points / contours）的元数据。
+
+    M10 r3 起 ``points`` / ``contours`` 的 ``offset`` **始终是点偏移**：按对象分页
+    的请求用独立参数 ``point_offset``，显式 ``object_indices`` 的请求沿用 ``offset``
+    （语义本来就是点偏移）。因此 ``next_offset = offset + kept`` 对两者都可达；
+    ``resume`` 字段只负责说明「下次把它传给哪个参数」。
+    """
     offset = _int_or(container.get("offset"), 0) or 0
     total = _page_total(container, key)
     container["returned"] = kept
@@ -1247,13 +1291,18 @@ def _rewrite_nested_page(container: dict[str, Any], key: str, kept: int) -> None
         # 不要把它原有的 next_offset 提示改成不存在的续页位置。
         container["truncated"] = True
         return
-    if total is None:
-        # 点集没有可用的总数：被裁剪即视为还有后续，由 next_offset 续页。
-        container["truncated"] = True
-        container["next_offset"] = offset + kept if kept else None
-        return
-    container["truncated"] = (offset + kept) < total
-    container["next_offset"] = offset + kept if container["truncated"] else None
+    truncated = True if total is None else (offset + kept) < total
+    container["truncated"] = truncated
+    container["next_offset"] = offset + kept if truncated and kept else None
+    if key in _POINT_SET_KEYS:
+        if not kept:
+            # 一个点都没留住：next_offset 无处可指（指回 offset 会让调用方原地打转）。
+            container["resume"] = RESUME_UNSUPPORTED
+            container["resume_note"] = POINT_SET_TRUNCATED_NOTE
+            return
+        param = RESUME_OFFSET if _explicit_indices(data) is not None else RESUME_POINT_OFFSET
+        container["resume"] = param
+        container["resume_note"] = POINT_SET_RESUME_NOTE.format(param=param)
 
 
 def _explicit_indices(data: Mapping[str, Any]) -> list[Any] | None:
@@ -1316,7 +1365,7 @@ def _apply_page_trim(
     if isinstance(value, Mapping):
         container = dict(value)
         container["items"] = list(items)
-        _rewrite_nested_page(container, key, len(items))
+        _rewrite_nested_page(data, container, key, len(items))
         data[key] = container
 
 
@@ -1383,6 +1432,15 @@ def fit_budget(payload: Mapping[str, Any], max_bytes: int) -> dict[str, Any]:
     绝不静默截断：任何一步生效都会在 ``budget.trimmed`` / ``trimmed_pages`` /
     ``dropped_for_budget`` 里留痕。
     """
+    if max_bytes < MIN_INSPECT_BYTES:
+        # 前置条件：低于该值连 ``{"ok": false}``（17 B）都放不下，
+        # 「输出不超预算」无解。调用方（``InspectRequest``）已在请求校验阶段拒绝，
+        # 这里再守一道，避免内部调用绕过校验后发出越界响应。
+        raise ContractError(
+            f"max_bytes 必须 >= {MIN_INSPECT_BYTES}（当前 {max_bytes}）："
+            "更小的预算连最小的合法响应都放不下",
+            kind=KIND_INVALID_REQUEST,
+        )
     data = dict(payload)
     # 与 Inspector 自己的时间预算合并：同一个 budget 字段同时说明字节与耗时约束。
     existing = data.get("budget")
@@ -1463,20 +1521,28 @@ def fit_budget(payload: Mapping[str, Any], max_bytes: int) -> dict[str, Any]:
                 if note is not None:
                     candidate["note"] = note
                 candidates.append(candidate)
-        # 兜底：只留结论与最小预算标记；仍放不下时退到空对象（不超预算是硬约束）。
-        candidates.append(
-            {"ok": bool(data.get("ok", True)),
-             "budget": {"max_bytes": max_bytes, "oversized": True, "budget_impossible": True}}
-        )
-        candidates.append({"ok": bool(data.get("ok", True))})
-        candidates.append({})
+        # 更小的兜底档：优先保住「本页没有任何数据」这个语义（truncated=true 且
+        # next_offset=null），再退到只留结论。裸 ``{"ok": ...}`` 会让人把「什么都
+        # 没返回」读成「成功且没有数据」，所以不再提供这一档。
+        verdict = bool(data.get("ok", True))
+        for minimal in (
+            {"truncated": True, "returned": 0, "next_offset": None},
+            {"truncated": True, "returned": 0},
+        ):
+            candidates.append({"ok": verdict, **minimal, "budget": {"oversized": True}})
+        candidates.append({"ok": verdict, "budget": {"oversized": True}})
         for candidate in candidates:
             if payload_bytes(candidate) <= max_bytes:
                 data = candidate
                 break
         else:
-            # 连 "{}" 都放不下（max_bytes=1）：只能返回空对象。
-            data = {}
+            # 只有在 max_bytes < MIN_INSPECT_BYTES 时才会走到这里，而该区间已在
+            # 函数入口被拒绝。真到了这一步说明下界被绕过——宁可报错也不发越界响应。
+            raise ContractError(
+                f"max_bytes={max_bytes} 连最小骨架都放不下（需要 >= "
+                f"{payload_bytes({'ok': False, 'budget': {'oversized': True}})} B）",
+                kind=KIND_INVALID_REQUEST,
+            )
     return data
 
 
@@ -1555,12 +1621,18 @@ __all__ = [
     "MAX_CAPTURE_NAMES",
     "MAX_INSPECT_BYTES",
     "MAX_INSPECT_LIMIT",
+    "MIN_INSPECT_BYTES",
     "MAX_SAMPLE_LIMIT",
     "MAX_TIMEOUT_SECONDS",
     "MODES",
     "MODE_ITEMS",
     "MODE_SUMMARY",
     "OBJECT_TYPES",
+    "POINT_SET_RESUME_NOTE",
+    "POINT_SET_TRUNCATED_NOTE",
+    "RESUME_OFFSET",
+    "RESUME_POINT_OFFSET",
+    "RESUME_UNSUPPORTED",
     "OBJECT_TYPE_IMAGE",
     "OBJECT_TYPE_OTHER",
     "OBJECT_TYPE_REGION",

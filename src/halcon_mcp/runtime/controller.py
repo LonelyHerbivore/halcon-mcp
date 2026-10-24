@@ -666,6 +666,7 @@ class RuntimeController:
             "detail": request.detail,
             "limit": request.limit,
             "offset": request.offset,
+            "point_offset": request.point_offset,
         }
         result["worker"] = {
             "pid": (outcome.get("worker") or {}).get("pid"),
