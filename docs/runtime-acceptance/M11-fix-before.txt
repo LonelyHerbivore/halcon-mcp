@@ -1,0 +1,143 @@
+FFFF                                                                     [100%]
+================================== FAILURES ===================================
+_____________ test_fix1_two_and_four_channel_capture_is_not_9005 ______________
+
+runtime = <halcon_mcp.runtime.controller.RuntimeController object at 0x000001EDCEFECA70>
+workdir = WindowsPath('D:/Halcon MCP/.cache/pytest-basetemp/run-12696-64d4e8ad/test_fix1_two_and_four_channel0')
+
+    def test_fix1_two_and_four_channel_capture_is_not_9005(
+        runtime: controller.RuntimeController, workdir: Path
+    ) -> None:
+        """§5.1：2/4 通道此前在 capture 时抛 #9005，整条请求失败。
+    
+        修复后：捕获成功，降通道有显式声明，被保留的通道像素仍与源一致。
+        """
+        import halcon as ha  # noqa: PLC0415
+    
+        for channels, used in ((2, [1]), (4, [1, 2, 3])):
+            path = workdir / f"m11_ch{channels}.tiff"
+            _make_channels(ha, path, channels)
+            source = ha.read_image(str(path))
+            assert int(ha.count_channels(source)[0]) == channels
+    
+            opened = runtime.view(
+                "open",
+                {"image_path": str(path), "viewport_width": 96, "viewport_height": 72},
+                image_path=path,
+            )
+            assert opened["ok"] is True, opened.get("error")
+            assert opened["source"]["channels"] == channels
+    
+            for mode in ("display", "native_roi", "both"):
+                captured = runtime.view("capture", {"view_id": opened["view_id"], "mode": mode})
+>               assert captured["ok"] is True, (channels, mode, captured.get("error"))
+E               AssertionError: (2, 'display', {'kind': 'unknown', 'message': 'HALCON error #9005: Wrong number of image components for image output'})
+E               assert False is True
+
+tests\test_runtime_viewport_halcon.py:701: AssertionError
+__________________ test_fix2_error_kinds_are_passed_through ___________________
+
+runtime = <halcon_mcp.runtime.controller.RuntimeController object at 0x000001EDCEFECA70>
+workdir = WindowsPath('D:/Halcon MCP/.cache/pytest-basetemp/run-12696-64d4e8ad/test_fix2_error_kinds_are_pass0')
+
+    def test_fix2_error_kinds_are_passed_through(
+        runtime: controller.RuntimeController, workdir: Path
+    ) -> None:
+        """§5.2：契约错误必须保留 kind，而不是退化成 unknown。
+    
+        ``layer_required`` 此前不报错（只回 skipped），现在必须显式失败。
+        """
+        import halcon as ha  # noqa: PLC0415
+    
+        path = workdir / "m11_err.png"
+        _make_byte_ramp(ha, path, width=64, height=48)
+        opened = runtime.view(
+            "open",
+            {"image_path": str(path), "viewport_width": 64, "viewport_height": 48},
+            image_path=path,
+        )
+        view_id = opened["view_id"]
+    
+        out_of_range = runtime.view(
+            "capture", {"view_id": view_id, "mode": "native_roi", "roi": [0, 0, 999, 63]}
+        )
+        assert out_of_range["ok"] is False
+>       assert out_of_range["error"]["kind"] == "roi_out_of_range", out_of_range["error"]
+E       AssertionError: {'kind': 'unknown', 'message': 'roi 超出图像范围或顺序错误: [0, 0, 999, 63]；要求 0 <= row1 <= row2 <= 47, 0 <= column1 <= column2 <= 63'}
+E       assert 'unknown' == 'roi_out_of_range'
+E         
+E         - roi_out_of_range
+E         + unknown
+
+tests\test_runtime_viewport_halcon.py:756: AssertionError
+_________ test_fix3_lifecycle_reports_restart_separately_from_unknown _________
+
+runtime = <halcon_mcp.runtime.controller.RuntimeController object at 0x000001EDCEFECA70>
+workdir = WindowsPath('D:/Halcon MCP/.cache/pytest-basetemp/run-12696-64d4e8ad/test_fix3_lifecycle_reports_re0')
+
+    def test_fix3_lifecycle_reports_restart_separately_from_unknown(
+        runtime: controller.RuntimeController, workdir: Path
+    ) -> None:
+        """§5.3：Worker 重启后必须是 worker_restarted；没见过的 id 是 view_not_found。"""
+        import halcon as ha  # noqa: PLC0415
+    
+        path = workdir / "m11_life.png"
+        _make_byte_ramp(ha, path, width=64, height=48)
+        opened = runtime.view(
+            "open",
+            {"image_path": str(path), "viewport_width": 64, "viewport_height": 48},
+            image_path=path,
+        )
+        view_id = opened["view_id"]
+        assert runtime.view("capture", {"view_id": view_id, "mode": "display"})["ok"] is True
+    
+        unknown = runtime.view("capture", {"view_id": "view_ffffffffffff", "mode": "display"})
+        assert unknown["ok"] is False
+>       assert unknown["error"]["kind"] == "view_not_found", unknown["error"]
+E       AssertionError: {'kind': 'view_expired', 'message': 'view view_ffffffffffff 在本 Worker 中已失效（reason=not_in_worker）'}
+E       assert 'view_expired' == 'view_not_found'
+E         
+E         - view_not_found
+E         + view_expired
+
+tests\test_runtime_viewport_halcon.py:798: AssertionError
+____________________ test_fix4_global_alpha_changes_pixels ____________________
+
+runtime = <halcon_mcp.runtime.controller.RuntimeController object at 0x000001EDCEFECA70>
+workdir = WindowsPath('D:/Halcon MCP/.cache/pytest-basetemp/run-12696-64d4e8ad/test_fix4_global_alpha_changes0')
+
+    def test_fix4_global_alpha_changes_pixels(
+        runtime: controller.RuntimeController, workdir: Path
+    ) -> None:
+        """§5.4：全局 alpha.value 必须真的改变渲染，且 1.0 与不设时完全一致。"""
+        import halcon as ha  # noqa: PLC0415
+    
+        run = _view_fixture_run(runtime, workdir)
+        run_id = run["run_id"]
+        region_ref = f"{run_id}:SelectedRegions"
+    
+        view = runtime.view(
+            "open",
+            {
+                "image_ref": f"{run_id}:Image",
+                "run_id": run_id,
+                "viewport_width": 300,
+                "viewport_height": 300,
+            },
+        )
+        view_id = view["view_id"]
+        layers = {"regions": {"enabled": True, "region_ref": region_ref, "color": [0, 255, 0]}}
+    
+        opaque = runtime.view("capture", {"view_id": view_id, "mode": "display", "layers": layers})
+        assert opaque["ok"] is True, opaque.get("error")
+>       alpha_entry = next(item for item in opaque["display"]["layers"] if item["layer"] == "alpha")
+                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       StopIteration
+
+tests\test_runtime_viewport_halcon.py:835: StopIteration
+=========================== short test summary info ===========================
+FAILED tests/test_runtime_viewport_halcon.py::test_fix1_two_and_four_channel_capture_is_not_9005
+FAILED tests/test_runtime_viewport_halcon.py::test_fix2_error_kinds_are_passed_through
+FAILED tests/test_runtime_viewport_halcon.py::test_fix3_lifecycle_reports_restart_separately_from_unknown
+FAILED tests/test_runtime_viewport_halcon.py::test_fix4_global_alpha_changes_pixels
+4 failed, 7 deselected in 2.42s

@@ -295,6 +295,9 @@ class RuntimeController:
         self._restarts = 0
         self._on_event = on_event
         self._closed = False
+        # M11：view_id → 创建它的 Worker epoch。Worker 重启后 epoch 变化，
+        # 凭这个映射才能把失效原因说成 worker_restarted，而不是含糊的 not_in_worker。
+        self._view_epochs: dict[str, str] = {}
 
     # -- 生命周期 ----------------------------------------------------------
 
@@ -723,6 +726,13 @@ class RuntimeController:
             job_payload["image_path"] = str(resolved_image)
         job_id = f"view_{action}_{uuid.uuid4().hex[:12]}"
         job = {"job_id": job_id, "kind": "view", "action": action, **job_payload}
+        # 非 open 动作带上该 view 的创建 epoch：Worker 比对后能区分「重启」与
+        # 「从未存在」（与 M10 的 expected_epoch 同一套语义）。
+        view_id = str(job.get("view_id") or "")
+        if action != "open" and view_id:
+            expected = self._view_epochs.get(view_id)
+            if expected:
+                job["expected_epoch"] = expected
         # 视图作业落盘（PNG 与作业记录）在 work/views 下，不占 runs/ 命名空间。
         job_dir = self.config.resolved_work_dir() / "views" / job_id
         job_dir.mkdir(parents=True, exist_ok=True)
@@ -751,6 +761,22 @@ class RuntimeController:
             "pid": (outcome.get("worker") or {}).get("pid"),
             "restarts": (outcome.get("worker") or {}).get("restarts"),
         }
+        # 记住每个 view 属于哪个 Worker epoch：Worker 重启后 epoch 变了，
+        # 下一次调用才能明确回答 worker_restarted，而不是 not_in_worker。
+        opened_id = str(result.get("view_id") or "")
+        opened_epoch = str(result.get("worker_epoch") or "")
+        if action == "open" and result.get("ok") and opened_id and opened_epoch:
+            self._view_epochs[opened_id] = opened_epoch
+            # 上限只做防御：正常会话远达不到；避免长期 MCP 会话无限增长。
+            while len(self._view_epochs) > 64:
+                self._view_epochs.pop(next(iter(self._view_epochs)), None)
+        # 失效的 view 不再需要跟踪（重建时会重新登记）。
+        if (
+            action in ("update", "capture")
+            and view_id in self._view_epochs
+            and str(result.get("status")) in ("expired", "not_found")
+        ):
+            self._view_epochs.pop(view_id, None)
         _write_json(job_dir / "view.json", result)
         return result
 

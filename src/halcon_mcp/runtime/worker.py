@@ -757,19 +757,29 @@ def execute_job(
             else:
                 result = _run_program_call(job, script, script_text)
     except Exception as exc:
-        kind_name = KIND_UNKNOWN
-        try:
-            from halcon_mcp.runtime.contract import classify_runtime_error
+        from halcon_mcp.runtime.contract import ContractError
 
-            kind_name = classify_runtime_error(exc)[0]
-        except Exception:
-            pass
+        # 契约错误自带类别（roi_out_of_range / layer_required / view_expired …），
+        # 必须原样上抛。交给 classify_runtime_error 只会退化成 unknown，让调用方
+        # 按文档写的纠错分支全部落空。
+        if isinstance(exc, ContractError):
+            kind_name = exc.kind
+            detail = "请求在契约层被拒绝（未进入 HALCON 渲染）"
+        else:
+            kind_name = KIND_UNKNOWN
+            detail = "Worker 内部异常（作业本身尚未进入 HALCON 执行阶段）"
+            try:
+                from halcon_mcp.runtime.contract import classify_runtime_error
+
+                kind_name = classify_runtime_error(exc)[0]
+            except Exception:
+                pass
         result = {
             "status": STATUS_FAILED,
             "failure": {
                 "kind": kind_name,
                 "message": str(exc),
-                "detail": "Worker 内部异常（作业本身尚未进入 HALCON 执行阶段）",
+                "detail": detail,
                 "error_type": type(exc).__name__,
                 "error_code": getattr(exc, "error_code", None),
                 "traceback": traceback.format_exc()[-2000:],

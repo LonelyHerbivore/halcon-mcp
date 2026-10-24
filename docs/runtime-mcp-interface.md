@@ -270,8 +270,13 @@
 保存在 **Worker 进程内存**里（与 M10 对象引用同一套生命周期），因此：
 
 - 同一个 `runtime serve` 会话内可以反复 `update_view` / `capture_view`；
-- Worker 重启后 `view_id` 失效 → `view_expired`（带 `reason`）；
-- 超过 `MAX_VIEWS=8` 按 LRU 淘汰，被淘汰的 id 列在 `evicted_views[]`；
+- Worker 重启后 `view_id` 失效 → `view_expired`，`reason="worker_restarted"`；
+- 从未创建过的 `view_id` → `view_not_found`，`reason="not_in_worker"`（带 `known_views[]`）；
+- 超过 `MAX_VIEWS=8` 按 LRU 淘汰，被淘汰的 id 列在 `evicted_views[]`，`reason="evicted"`；
+- **区分重启与未知 id**：`RuntimeController` 在 `open_view` 成功后记住该 view 的
+  Worker epoch，后续调用把它作为 `expected_epoch` 送回 Worker（与 M10 的
+  `inspect_runtime` 同一套语义）。epoch 不匹配 = `worker_restarted`；没有 epoch
+  记录且本进程也没有该 id = `view_not_found`。
 - **不修改原始图像对象与图像文件**：`capture_view` 返回
   `source_objects_unchanged` / `source_file_unchanged`（后者用 SHA-256 复核）。
 
@@ -343,13 +348,22 @@ native_roi 另带 `mapping{}`（real 等非 PNG 原生类型时）。
 | `nearest_integer_upscale` | 整数倍最近邻放大，每个显示像素等于一个原始采样值 | zoom ∈ {2,4,8,...} |
 | `nearest_resampled_upscale` | 非整数倍最近邻放大（有采样点被跳过） | 如 zoom=3.5 |
 | `nearest_resampled_downscale` | 缩小（有原始像素被丢弃），**绝不称原始数据** | zoom < 1 |
-| `native_roi_linear_mapped` | 原始类型无法无损存 PNG，按声明的线性映射显示 | `real` / `int4` / `int2` / `direction` / 多通道非 1&3 |
+| `native_roi_linear_mapped` | 原始类型/通道数无法无损存 PNG，按声明的映射显示 | `real` / `int4` / `int2` / `direction` / 2 通道 / 4+ 通道 |
 
-> `native_roi` 只对 **PNG 原生类型**（`byte`、`uint2`，1 或 3 通道）给无损 PNG；
-> 其它类型返回 `ok=true` 的显示图 + `mapping{kind:"linear_minmax_to_byte",
-> source_min, source_max}`，并在 `note` 里说明「这不是原始数值」。
+> `native_roi` 只对 **PNG 原生类型**（`byte`、`uint2`，且通道 ∈ {1, 3}）给无损 PNG。
+> 其它情况**一律仍能出图**（`ok=true`），但改成两张显式声明的显示图之一：
+>
+> | 情况 | `display_mapping.kind` | 说明 |
+> | --- | --- | --- |
+> | `real` / `int4` / `int2` / `direction` | `linear_minmax_to_byte` | 按 domain 的 min/max 线性映射，**不是原始数值** |
+> | 2 通道（任意原生 dtype） | `channel_reduced_to_png` | 保留第 1 通道（`used_channels:[1]`），`channel_truncated=true` |
+> | 4+ 通道（任意原生 dtype） | `channel_reduced_to_png` | 保留前 3 通道（`used_channels:[1,2,3]`），`channel_truncated=true` |
+>
+> 两种映射都带 `lossless:false` 与 `source_object_note`；被保留通道的像素本身
+> 仍是原值（2/4 通道降维不做重采样，有逐点回归）。
 > **绝不**静默把 real 量化成 byte 再声称无损（实测 HALCON `write_image` 对
-> real/int4/int2/direction 报 `#9001`，2/4 通道报 `#9005`）。
+> real/int4/int2/direction 报 `#9001`，2/4 通道报 `#9005`——后者此前会让整条
+> capture 失败，现在改为降通道 + 声明）。
 
 #### 坐标系与两个映射
 
@@ -388,7 +402,11 @@ native_roi 另带 `mapping{}`（real 等非 PNG 原生类型时）。
 | `regions` | `enabled` / `region_ref` / `color` / `alpha` / `mode` / `line_width` | `mode=outline|fill`，`line_width` 只对 outline 生效 |
 | `xld` | `enabled` / `xld_ref` / `color` / `alpha` / `line_width` | XLD 轮廓（含 subpixel 坐标） |
 | `indices` | `enabled` / `region_ref` / `color` / `alpha` / `font_size` / `offset` / `format` | 在每个对象质心写编号（只在 ROI 内、最多 64 个，超出时 `truncated` 显式标注）；`format` 支持 `#` 占位，如 `"#{index}"` |
-| `alpha` | `value` | 0..1，图层颜色与原图按像素混合 |
+| `alpha` | `enabled` / `value` | 0..1，**全局乘子**：`regions`/`xld`/`indices` 的实际 alpha = 各自 `alpha × value`。改它一定改变像素（有哈希回归）；`enabled=false` 时按 1.0 处理 |
+
+> `regions` / `xld` / `indices` 开启但缺 `*_ref` 时**不再静默跳过**，而是返回
+> `error.kind="layer_required"`——「开了图层却什么都没画」是最容易误导 Agent 的形态。
+> 回执里每个图层都带 `alpha_breakdown{layer, global, effective}`，可核对乘子确实生效。
 
 > 图层是**渲染**，不改对象：T11-V4 用「面积 / XLD 浮点长度逐项签名前后比对」
 > 证明原始 Region 与 XLD 完全未变；隐藏图层后同一视野与「从未开启」逐点相同
@@ -396,16 +414,24 @@ native_roi 另带 `mapping{}`（real 等非 PNG 原生类型时）。
 
 ### 2.8 Viewport 的错误归因（M11）
 
-| kind | 触发 |
-| --- | --- |
-| `view_not_found` | `view_id` 在本 Worker 里从未存在（带 `known_views[]`） |
-| `view_expired` | 曾经存在但已失效（`reason`: `evicted` / `worker_restarted` / `not_in_worker`） |
-| `unsupported_dtype` | `native_roi` 要求无损但类型不是 PNG 原生类型 |
-| `layer_required` | 图层开启但缺少 `ref` |
-| `roi_out_of_range` | 显式 `roi` 越出图像边界或坐标顺序颠倒 |
-| `capture_too_large` | 输出像素数超 `max_pixels` |
-| `object_index_out_of_range` | `focus_index` 超出该对象的元素个数 |
-| `object_not_found` | `focus_object_ref` 在该 run 里不存在 |
+**所有 `kind` 都由 `ContractError.kind` 原样透传**（`worker.execute_job` 先判断
+`isinstance(exc, ContractError)`，不再交给 `classify_runtime_error` 退化成
+`unknown`）。回执同时给顶层 `status` 与 `error.kind`，两者组合可机读。
+
+| kind | 触发 | `reason` |
+| --- | --- | --- |
+| `view_not_found` | `view_id` 在本 Worker 里从未存在（带 `known_views[]`） | `not_in_worker` |
+| `view_expired` | 曾经存在但已失效 | `evicted` / `released` / `worker_restarted` |
+| `unsupported_dtype` | 图像类型无法写 PNG 且无法映射（如含 NaN/Inf） | — |
+| `layer_required` | `regions`/`xld`/`indices` 开启但缺少对应 `*_ref` | — |
+| `roi_out_of_range` | 显式 `roi` 越出图像边界或坐标顺序颠倒（`row1 > row2`） | — |
+| `invalid_request` | 未知图层键、参数冲突、`view_id` 形态错误等 | — |
+| `capture_too_large` | 输出像素数超 `max_pixels` 或 PNG 体积超上限 | — |
+| `object_index_out_of_range` | `focus_index` 超出该对象的元素个数 | — |
+| `object_not_found` | `focus_object_ref` 在该 run 里不存在，或对象为空 | — |
+
+三种状态互斥：`ok=true` / `status="expired"`（失效）/ `status="not_found"`（未知 id）
+/ `status="failed"`（其它拒绝）。
 
 ## 3. 状态与退出码（四种「非成功」必须可区分）
 

@@ -391,6 +391,30 @@ def test_linear_mapping_handles_constant_image() -> None:
     assert mapping["formula"].startswith("display = clip")
 
 
+def test_png_native_channels_exclude_two_and_four() -> None:
+    """§5.1 回归：PNG 原生通道判据必须是 1/3，不能是 ``<= 4``。
+
+    HALCON ``write_image(...,'png')`` 对 2/4 通道报 ``#9005``；判据放宽会让整条
+    capture 失败，而不是「降通道 + 声明」。
+    """
+    assert vc.PNG_NATIVE_CHANNELS == (1, 3)
+    assert vc.PNG_NATIVE_DTYPES == ("byte", "uint2")
+
+
+def test_channel_display_mapping_declares_the_reduction() -> None:
+    two = vc.channel_display_mapping(source_channels=2, used_channels=[1])
+    assert two["kind"] == "channel_reduced_to_png"
+    assert two["preview_channels"] == 1
+    assert two["used_channels"] == [1]
+    assert two["channel_truncated"] is True
+    assert two["lossless"] is False
+
+    four = vc.channel_display_mapping(source_channels=4, used_channels=[1, 2, 3])
+    assert four["preview_channels"] == 3
+    assert four["used_channels"] == [1, 2, 3]
+    assert four["channel_truncated"] is True
+
+
 # ---------------------------------------------------------------------------
 # 工具层：参数校验与透传（不启动 Worker）
 # ---------------------------------------------------------------------------

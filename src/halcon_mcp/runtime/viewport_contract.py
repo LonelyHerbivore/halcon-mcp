@@ -72,11 +72,14 @@ FIDELITY_EXACT_1TO1 = "exact_native_1to1"
 FIDELITY_NEAREST_INTEGER_UPSCALE = "nearest_integer_upscale"
 FIDELITY_NEAREST_FRACTIONAL_UPSCALE = "nearest_resampled_upscale"
 FIDELITY_NEAREST_DOWNSCALE = "nearest_resampled_downscale"
+# native_roi 在原始类型无法由 PNG 原样表达时给出的标签（显示映射，不是原始数值）。
+FIDELITY_NATIVE_ROI_LINEAR_MAPPED = "native_roi_linear_mapped"
 FIDELITIES = (
     FIDELITY_EXACT_1TO1,
     FIDELITY_NEAREST_INTEGER_UPSCALE,
     FIDELITY_NEAREST_FRACTIONAL_UPSCALE,
     FIDELITY_NEAREST_DOWNSCALE,
+    FIDELITY_NATIVE_ROI_LINEAR_MAPPED,
 )
 
 DISPLAY_MAPPING_NONE = "none"
@@ -87,6 +90,10 @@ DISPLAY_MAPPING_LINEAR_MINMAX = "linear_minmax_to_byte"
 # - uint2 1ch/3ch：16-bit 灰度/RGB，读取链往返位深不变；
 # - real/int4/int2/direction/complex：write_image 报 #9001，必须走声明映射的显示图。
 PNG_NATIVE_DTYPES = ("byte", "uint2")
+# HALCON write_image(..., 'png') 只接受 1 或 3 通道（M11 验收实测：2ch/4ch 报 #9005）。
+# 这不是「PNG 规范」的限制，而是 HALCON 写出端的限制，因此判据必须按通道数收紧，
+# 否则 2/4 通道会在落盘时抛错，整条 capture 失败。
+PNG_NATIVE_CHANNELS = (1, 3)
 
 KIND_VIEW_NOT_FOUND = "view_not_found"
 KIND_VIEW_EXPIRED = "view_expired"
@@ -932,13 +939,20 @@ def _check_view_id(value: Any) -> str:
 # ---------------------------------------------------------------------------
 
 
-def linear_display_mapping(*, source_min: float, source_max: float, dtype: str) -> dict[str, Any]:
-    """real/int4 等无法直接写 PNG 时的显示映射声明（绝不静默归一）。"""
+def linear_display_mapping(
+    *, source_min: float, source_max: float, dtype: str, channels: int = 1
+) -> dict[str, Any]:
+    """real/int4 等无法直接写 PNG 时的显示映射声明（绝不静默归一）。
+
+    ``channels`` 只用于在声明里写清「这是几通道的显示图」，不改变映射公式：
+    每个通道各自按同一 min/max 线性映射到 byte。
+    """
     span = float(source_max) - float(source_min)
     scale = 255.0 / span if span > 0 else 1.0
     return {
         "kind": DISPLAY_MAPPING_LINEAR_MINMAX,
         "source_dtype": dtype,
+        "source_channels": int(channels),
         "source_min": source_min,
         "source_max": source_max,
         "scale": scale,
@@ -949,6 +963,32 @@ def linear_display_mapping(*, source_min: float, source_max: float, dtype: str) 
         "note": (
             "原图类型无法由 PNG 原样表达（本机实测 write_image 报 #9001）；"
             "这里给出的是带映射元数据的视觉显示图，原始数值请用 object_ref + inspect_runtime"
+        ),
+    }
+
+
+def channel_display_mapping(*, source_channels: int, used_channels: Sequence[int]) -> dict[str, Any]:
+    """多通道（2/4）无法直接写 PNG 时的通道映射声明。
+
+    HALCON ``write_image(..., 'png')`` 只接受 1 或 3 通道（2/4 通道实测 ``#9005``），
+    因此必须降通道。取舍是明确的、不猜语义：
+
+    - 2 通道：取**第 1 通道**灰度显示，并声明丢弃第 2 通道；
+    - 4 通道：取**前 3 通道**按 RGB 显示（与 ``_normalized_display`` 一致），
+      声明丢弃第 4 通道。
+
+    两种都显式写 ``channel_truncated=true`` 与 ``used_channels``，绝不假装原样。
+    """
+    return {
+        "kind": "channel_reduced_to_png",
+        "source_channels": int(source_channels),
+        "preview_channels": 3 if int(source_channels) >= 3 else 1,
+        "used_channels": [int(index) for index in used_channels],
+        "channel_truncated": True,
+        "lossless": False,
+        "note": (
+            "HALCON write_image(...,'png') 只接受 1 或 3 通道（本机实测 2/4 通道报 #9005）；"
+            "这里按声明保留部分通道生成显示图，未保留的通道请用 object_ref + inspect_runtime 读取"
         ),
     }
 
@@ -1012,6 +1052,7 @@ __all__ = [
     "MODE_DISPLAY",
     "MODE_NATIVE_ROI",
     "OpenViewRequest",
+    "PNG_NATIVE_CHANNELS",
     "PNG_NATIVE_DTYPES",
     "REGION_MODES",
     "REGION_MODE_FILL",
@@ -1024,6 +1065,7 @@ __all__ = [
     "apply_pan",
     "apply_zoom",
     "clamp_center",
+    "channel_display_mapping",
     "classify_fidelity",
     "compute_geometry",
     "default_layers",

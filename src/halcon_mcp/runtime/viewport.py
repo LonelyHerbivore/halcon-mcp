@@ -41,8 +41,11 @@ from halcon_mcp.runtime.contract import (
 )
 from halcon_mcp.runtime.viewport_contract import (
     KIND_CAPTURE_TOO_LARGE,
+    KIND_LAYER_REQUIRED,
     KIND_UNSUPPORTED_DTYPE,
     KIND_VIEW_EXPIRED,
+    KIND_VIEW_NOT_FOUND,
+    LAYER_ALPHA,
     LAYER_IMAGE,
     LAYER_INDICES,
     LAYER_REGIONS,
@@ -51,6 +54,7 @@ from halcon_mcp.runtime.viewport_contract import (
     MAX_VIEWS,
     MODE_BOTH,
     MODE_NATIVE_ROI,
+    PNG_NATIVE_CHANNELS,
     PNG_NATIVE_DTYPES,
     REGION_MODE_FILL,
     REGION_MODE_OUTLINE,
@@ -58,6 +62,7 @@ from halcon_mcp.runtime.viewport_contract import (
     ViewState,
     apply_pan,
     apply_zoom,
+    channel_display_mapping,
     clamp_center,
     compute_geometry,
     enabled_layers,
@@ -134,6 +139,13 @@ class ViewStore:
 
     def size(self) -> int:
         return len(self._views)
+
+    def remove(self, view_id: str) -> None:
+        """移除单个视图并记为 released（关闭后同 id 查询应得 view_expired）。"""
+        self._views.pop(view_id, None)
+        if view_id in self._order:
+            self._order.remove(view_id)
+        self._remember(view_id, "released")
 
     def clear(self) -> list[str]:
         released = list(self._order)
@@ -487,6 +499,15 @@ def _draw_layers(
     enabled = enabled_layers(layers)
     dw, dh = geometry.display_width, geometry.display_height
     roi_h, roi_w = geometry.roi_height, geometry.roi_width
+    # 全局 alpha 是**乘子**，不是独立图层：它按比例淡化所有叠加层（含编号），
+    # 默认 1.0 时完全等价于旧行为。只回显不生效的开关会让 Agent 误判，因此这里
+    # 必须真正参与每次 mix。
+    alpha_settings = layers.get(LAYER_ALPHA) or {}
+    global_alpha = float(alpha_settings.get("value", 1.0)) if alpha_settings.get("enabled", True) else 1.0
+    global_alpha = min(1.0, max(0.0, global_alpha))
+
+    def _layer_alpha(settings: Mapping[str, Any]) -> float:
+        return float(settings.get("alpha", 1.0)) * global_alpha
 
     def _scaled_mask(mask_local: Any) -> Any:
         return _resize_mask(ha, _mask_image(ha, mask_local, roi_h, roi_w), dw, dh)
@@ -494,138 +515,156 @@ def _draw_layers(
     if enabled.get(LAYER_REGIONS):
         settings = layers[LAYER_REGIONS]
         ref = settings.get("region_ref")
-        if ref:
-            _, name, obj, _, count = _resolve_layer_object(ha, store, str(ref), expected="region")
-            mask_local = _region_mask_local(ha, obj, row1=row1, column1=column1, height=roi_h, width=roi_w)
-            mask_display = _scaled_mask(mask_local)
-            alpha = float(settings.get("alpha", 1.0))
-            if str(settings.get("mode") or REGION_MODE_OUTLINE) == REGION_MODE_FILL:
-                image = _paint_mask(ha, image, ha.threshold(mask_display, 1, 255), settings["color"], alpha)
-                drawn = "fill"
-            else:
-                # 轮廓：先按 display 网格求边界，避免放大前的 1 px 边界变成 8 px 粗带。
-                rim = _outline_mask(
-                    ha, ha.threshold(mask_display, 1, 255),
-                    int(settings.get("line_width", 2)),
-                )
-                image = _paint_mask(ha, image, rim, settings["color"], alpha)
-                drawn = "outline"
-            applied.append(
-                {
-                    "layer": LAYER_REGIONS,
-                    "enabled": True,
-                    "ref": f"{name}",
-                    "objects": count,
-                    "mode": drawn,
-                    "color": list(settings["color"]),
-                    "alpha": alpha,
-                    "geometry_source": "object_ref（渲染只是显示层，真实几何见对象引用）",
-                }
+        if not ref:
+            raise ContractError(
+                "regions 图层已开启但没有 region_ref：无法确定画哪个 Region。"
+                "请给 layers.regions.region_ref，或把 enabled 置为 false",
+                kind=KIND_LAYER_REQUIRED,
             )
+        _, name, obj, _, count = _resolve_layer_object(ha, store, str(ref), expected="region")
+        mask_local = _region_mask_local(ha, obj, row1=row1, column1=column1, height=roi_h, width=roi_w)
+        mask_display = _scaled_mask(mask_local)
+        alpha = _layer_alpha(settings)
+        if str(settings.get("mode") or REGION_MODE_OUTLINE) == REGION_MODE_FILL:
+            image = _paint_mask(ha, image, ha.threshold(mask_display, 1, 255), settings["color"], alpha)
+            drawn = "fill"
         else:
-            applied.append(
-                {
-                    "layer": LAYER_REGIONS,
-                    "enabled": True,
-                    "skipped": "region_ref 未指定",
-                }
+            # 轮廓：先按 display 网格求边界，避免放大前的 1 px 边界变成 8 px 粗带。
+            rim = _outline_mask(
+                ha, ha.threshold(mask_display, 1, 255),
+                int(settings.get("line_width", 2)),
             )
+            image = _paint_mask(ha, image, rim, settings["color"], alpha)
+            drawn = "outline"
+        applied.append(
+            {
+                "layer": LAYER_REGIONS,
+                "enabled": True,
+                "ref": f"{name}",
+                "objects": count,
+                "mode": drawn,
+                "color": list(settings["color"]),
+                "alpha": alpha,
+                "alpha_breakdown": {
+                    "layer": float(settings.get("alpha", 1.0)),
+                    "global": global_alpha,
+                    "effective": alpha,
+                },
+                "geometry_source": "object_ref（渲染只是显示层，真实几何见对象引用）",
+            }
+        )
     if enabled.get(LAYER_XLD):
         settings = layers[LAYER_XLD]
         ref = settings.get("xld_ref")
-        if ref:
-            _, name, obj, _, count = _resolve_layer_object(ha, store, str(ref), expected="xld")
-            mask_local = _xld_mask_local(ha, obj, row1=row1, column1=column1, height=roi_h, width=roi_w)
-            mask_display = _scaled_mask(mask_local)
-            image = _paint_mask(
-                ha,
-                image,
-                ha.threshold(mask_display, 1, 255),
-                settings["color"],
-                float(settings.get("alpha", 1.0)),
+        if not ref:
+            raise ContractError(
+                "xld 图层已开启但没有 xld_ref：无法确定画哪条轮廓。"
+                "请给 layers.xld.xld_ref，或把 enabled 置为 false",
+                kind=KIND_LAYER_REQUIRED,
             )
-            applied.append(
-                {
-                    "layer": LAYER_XLD,
-                    "enabled": True,
-                    "ref": f"{name}",
-                    "objects": count,
-                    "color": list(settings["color"]),
-                    "precision_note": (
-                        "XLD 叠加先把亚像素轮廓按 Bresenham 取整为像素边缘再绘制；"
-                        "亚像素坐标本身由 object_ref 持有，可用 inspect_runtime(contours) 取得"
-                    ),
-                }
-            )
-        else:
-            applied.append(
-                {"layer": LAYER_XLD, "enabled": True, "skipped": "xld_ref 未指定"}
-            )
+        _, name, obj, _, count = _resolve_layer_object(ha, store, str(ref), expected="xld")
+        mask_local = _xld_mask_local(ha, obj, row1=row1, column1=column1, height=roi_h, width=roi_w)
+        mask_display = _scaled_mask(mask_local)
+        alpha = _layer_alpha(settings)
+        image = _paint_mask(
+            ha,
+            image,
+            ha.threshold(mask_display, 1, 255),
+            settings["color"],
+            alpha,
+        )
+        applied.append(
+            {
+                "layer": LAYER_XLD,
+                "enabled": True,
+                "ref": f"{name}",
+                "objects": count,
+                "color": list(settings["color"]),
+                "alpha": alpha,
+                "alpha_breakdown": {
+                    "layer": float(settings.get("alpha", 1.0)),
+                    "global": global_alpha,
+                    "effective": alpha,
+                },
+                "precision_note": (
+                    "XLD 叠加先把亚像素轮廓按 Bresenham 取整为像素边缘再绘制；"
+                    "亚像素坐标本身由 object_ref 持有，可用 inspect_runtime(contours) 取得"
+                ),
+            }
+        )
     if enabled.get(LAYER_INDICES):
         settings = layers[LAYER_INDICES]
         ref = settings.get("region_ref")
-        if ref:
-            _, name, obj, _, count = _resolve_layer_object(ha, store, str(ref), expected="region")
-            boxes = ha.smallest_rectangle1(obj)
-            rows = [int(value) for value in boxes[0]]
-            columns = [int(value) for value in boxes[1]]
-            rows2 = [int(value) for value in boxes[2]]
-            columns2 = [int(value) for value in boxes[3]]
-            centers = ha.area_center(obj)
-            center_rows = [float(value) for value in centers[1]]
-            center_columns = [float(value) for value in centers[2]]
-            labels = 0
-            skipped = 0
-            offset = settings.get("offset") or [0, 0]
-            for index in range(1, count + 1):
-                # 只给落在当前 ROI 内的对象编号；否则标签会贴到视野外。
-                if not (
-                    rows2[index - 1] >= row1
-                    and rows[index - 1] < row1 + roi_h
-                    and columns2[index - 1] >= column1
-                    and columns[index - 1] < column1 + roi_w
-                ):
-                    continue
-                if labels >= MAX_INDEX_LABELS:
-                    skipped = count - labels
-                    break
-                local_row = (center_rows[index - 1] - row1) * scale_row
-                local_column = (center_columns[index - 1] - column1) * scale_column
-                text = str(settings.get("format") or "#{index}").format(index=index)
-                stamp, stamp_w, stamp_h = _render_text_mask(
-                    ha,
-                    text,
-                    font_size=int(settings.get("font_size", 16)),
-                    dtype=str(ha.get_image_type(image)[0]),
-                )
-                top = int(round(local_row - stamp_h / 2.0)) + int(offset[0])
-                left = int(round(local_column - stamp_w / 2.0)) + int(offset[1])
-                image = _stamp_mask(
-                    ha,
-                    image,
-                    stamp,
-                    row=top,
-                    column=left,
-                    color=settings["color"],
-                    alpha=float(settings.get("alpha", 1.0)),
-                )
-                labels += 1
-            applied.append(
-                {
-                    "layer": LAYER_INDICES,
-                    "enabled": True,
-                    "ref": f"{name}",
-                    "objects": count,
-                    "labels": labels,
-                    "skipped_outside_roi_or_limit": skipped,
-                    "offset": list(offset),
-                    "note": "编号按对象质心放置；超出 ROI 的对象不编号",
-                }
+        if not ref:
+            raise ContractError(
+                "indices 图层已开启但没有 region_ref：无法确定给哪些对象编号。"
+                "请给 layers.indices.region_ref，或把 enabled 置为 false",
+                kind=KIND_LAYER_REQUIRED,
             )
-        else:
-            applied.append(
-                {"layer": LAYER_INDICES, "enabled": True, "skipped": "region_ref 未指定"}
+        _, name, obj, _, count = _resolve_layer_object(ha, store, str(ref), expected="region")
+        boxes = ha.smallest_rectangle1(obj)
+        rows = [int(value) for value in boxes[0]]
+        columns = [int(value) for value in boxes[1]]
+        rows2 = [int(value) for value in boxes[2]]
+        columns2 = [int(value) for value in boxes[3]]
+        centers = ha.area_center(obj)
+        center_rows = [float(value) for value in centers[1]]
+        center_columns = [float(value) for value in centers[2]]
+        labels = 0
+        skipped = 0
+        offset = settings.get("offset") or [0, 0]
+        label_alpha = _layer_alpha(settings)
+        for index in range(1, count + 1):
+            # 只给落在当前 ROI 内的对象编号；否则标签会贴到视野外。
+            if not (
+                rows2[index - 1] >= row1
+                and rows[index - 1] < row1 + roi_h
+                and columns2[index - 1] >= column1
+                and columns[index - 1] < column1 + roi_w
+            ):
+                continue
+            if labels >= MAX_INDEX_LABELS:
+                skipped = count - labels
+                break
+            local_row = (center_rows[index - 1] - row1) * scale_row
+            local_column = (center_columns[index - 1] - column1) * scale_column
+            text = str(settings.get("format") or "#{index}").format(index=index)
+            stamp, stamp_w, stamp_h = _render_text_mask(
+                ha,
+                text,
+                font_size=int(settings.get("font_size", 16)),
+                dtype=str(ha.get_image_type(image)[0]),
             )
+            top = int(round(local_row - stamp_h / 2.0)) + int(offset[0])
+            left = int(round(local_column - stamp_w / 2.0)) + int(offset[1])
+            image = _stamp_mask(
+                ha,
+                image,
+                stamp,
+                row=top,
+                column=left,
+                color=settings["color"],
+                alpha=label_alpha,
+            )
+            labels += 1
+        applied.append(
+            {
+                "layer": LAYER_INDICES,
+                "enabled": True,
+                "ref": f"{name}",
+                "objects": count,
+                "labels": labels,
+                "skipped_outside_roi_or_limit": skipped,
+                "offset": list(offset),
+                "alpha": label_alpha,
+                "alpha_breakdown": {
+                    "layer": float(settings.get("alpha", 1.0)),
+                    "global": global_alpha,
+                    "effective": label_alpha,
+                },
+                "note": "编号按对象质心放置；超出 ROI 的对象不编号",
+            }
+        )
     if not enabled.get(LAYER_IMAGE):
         # 原图层关闭：给出等尺寸黑底，其余图层仍可见（用于只看 overlay）。
         dtype = str(ha.get_image_type(image)[0])
@@ -633,6 +672,16 @@ def _draw_layers(
         blank = _const_image(ha, dtype, dw, dh, 0.0)
         image = _compose(ha, [blank]) if channels == 1 else _compose(ha, [blank] * channels)
         applied.append({"layer": LAYER_IMAGE, "enabled": False, "note": "原图图层关闭，显示黑底"})
+    if applied:
+        applied.append(
+            {
+                "layer": LAYER_ALPHA,
+                "enabled": bool(alpha_settings.get("enabled", True)),
+                "value": global_alpha,
+                "applied_as": "乘子（叠层与编号的 alpha 都乘这个系数）",
+                "effective": True,
+            }
+        )
     return image, applied
 
 
@@ -650,11 +699,21 @@ def _outline_mask(ha: Any, mask_display: Any, line_width: int) -> Any:
 # ---------------------------------------------------------------------------
 
 
+def _needs_display_mapping(dtype: str, channels: int) -> bool:
+    """该图像能否直接写 PNG：类型必须是 byte/uint2，通道必须是 1 或 3。
+
+    通道数不能放宽到 ``<= 4``：HALCON ``write_image(..., 'png')`` 实测 2ch/4ch
+    报 ``#9005``（Wrong number of image components for image output），放宽会把
+    整条 capture 变成失败，而不是「降通道 + 声明」。
+    """
+    return dtype not in PNG_NATIVE_DTYPES or int(channels) not in PNG_NATIVE_CHANNELS
+
+
 def _write_png(ha: Any, image: Any, path: Path) -> dict[str, Any]:
     path.parent.mkdir(parents=True, exist_ok=True)
     dtype = str(ha.get_image_type(image)[0])
     channels = int(ha.count_channels(image)[0])
-    if dtype not in PNG_NATIVE_DTYPES or channels > 4:
+    if _needs_display_mapping(dtype, channels):
         raise ContractError(
             f"图像类型 {dtype}/{channels}ch 不能无损写入 PNG；"
             "请使用显示映射图（display_mapping）或 object_ref + inspect_runtime 取原始值",
@@ -716,20 +775,26 @@ def _verify_roundtrip(ha: Any, image: Any, path: Path) -> dict[str, Any]:
     }
 
 
-def _normalized_display(
-    ha: Any, image: Any
-) -> tuple[Any, dict[str, Any]]:
-    """把非 PNG 原生类型转成可视 byte 图，并给出映射元数据（绝不静默）。"""
-    dtype = str(ha.get_image_type(image)[0])
+def _reduce_channels(ha: Any, image: Any) -> tuple[Any, dict[str, Any] | None]:
+    """把 2/4+ 通道降到 PNG 可写的 1/3 通道，并给出显式声明。
+
+    ``write_image(..., 'png')`` 实测只接受 1 或 3 通道（2ch/4ch 报 ``#9005``）。
+    降通道是**取舍**，不猜语义：2ch 取第 1 通道，4+ch 取前 3 通道；dtype 不变，
+    因此被保留的通道仍是无损的，只是「完整通道集」不完整。
+    """
     channels = int(ha.count_channels(image)[0])
-    if channels > 3:
-        # 4 通道 PNG 不被 PIL/多数视觉模型可靠解释：取前 3 通道并声明。
-        channels_list = [ha.access_channel(image, index) for index in range(1, 4)]
-        image = _compose(ha, channels_list)
-        channels = 3
-        truncated = True
-    else:
-        truncated = False
+    if channels in PNG_NATIVE_CHANNELS:
+        return image, None
+    used = [1] if channels == 2 else [1, 2, 3]
+    parts = [ha.access_channel(image, index) for index in used]
+    return _compose(ha, parts), channel_display_mapping(
+        source_channels=channels, used_channels=used
+    )
+
+
+def _linear_to_byte(ha: Any, image: Any, *, source_channels: int) -> tuple[Any, dict[str, Any]]:
+    """按 domain 的 min/max 把每个通道线性映射到 byte（非原生 dtype 的显示图）。"""
+    dtype = str(ha.get_image_type(image)[0])
     domain = ha.get_domain(image)
     low, high, _ = ha.min_max_gray(domain, image, 0)
     source_min = float(low[0])
@@ -740,7 +805,9 @@ def _normalized_display(
             "无法生成线性显示映射；请先用 valid 区域或改用 object_ref + inspect_runtime",
             kind=KIND_UNSUPPORTED_DTYPE,
         )
-    mapping = linear_display_mapping(source_min=source_min, source_max=source_max, dtype=dtype)
+    mapping = linear_display_mapping(
+        source_min=source_min, source_max=source_max, dtype=dtype, channels=source_channels
+    )
     total_channels = int(ha.count_channels(image)[0])
     converted: list[Any] = []
     for index in range(1, total_channels + 1):
@@ -750,14 +817,45 @@ def _normalized_display(
         # 因此这里直接转换即可；中间再转 int4 反而会把越界值留在范围内再被截断成错值。
         converted.append(ha.convert_image_type(scaled, "byte"))
     display = converted[0] if len(converted) == 1 else _compose(ha, converted)
-    mapping["channel_truncated"] = truncated
-    mapping["source_channels"] = total_channels
+    return display, mapping
+
+
+def _display_ready(ha: Any, image: Any) -> tuple[Any, dict[str, Any] | None]:
+    """把任意图像转成「能写 PNG」的显示图，并给出**显式**映射元数据。
+
+    三种情况，全部声明、不静默：
+
+    1. 已是原生（byte/uint2 且 1/3 通道）：原样返回，映射为 ``None``（无需映射）；
+    2. 原生 dtype 但 2/4+ 通道：降通道后仍是原生 dtype，被保留的通道**无损**；
+    3. 非原生 dtype：先降通道（如需），再按 min/max 线性映射到 byte。
+    """
+    dtype = str(ha.get_image_type(image)[0])
+    source_channels = int(ha.count_channels(image)[0])
+    reduced, channel_map = _reduce_channels(ha, image)
+    if dtype in PNG_NATIVE_DTYPES:
+        if channel_map is None:
+            return reduced, None
+        channel_map["source_dtype"] = dtype
+        channel_map["lossless_for_retained_channels"] = True
+        return reduced, channel_map
+    display, mapping = _linear_to_byte(ha, reduced, source_channels=source_channels)
+    if channel_map is not None:
+        mapping["channel_reduction"] = channel_map
+        mapping["channel_truncated"] = True
     return display, mapping
 
 
 # ---------------------------------------------------------------------------
 # 作业入口
 # ---------------------------------------------------------------------------
+
+
+class ViewLookupError(ContractError):
+    """视图查找失败，带可机读的 ``reason``（供调用方区分重启与未知 id）。"""
+
+    def __init__(self, message: str, *, kind: str, reason: str) -> None:
+        super().__init__(message, kind=kind)
+        self.reason = reason
 
 
 def _expired(kind: str, message: str, **extra: Any) -> dict[str, Any]:
@@ -770,15 +868,52 @@ def _expired(kind: str, message: str, **extra: Any) -> dict[str, Any]:
     return payload
 
 
-def _require_view(store: ViewStore, view_id: str) -> ViewEntry:
+def _require_view(store: ViewStore, job: Mapping[str, Any]) -> ViewEntry:
+    """取出 view；失败时区分「Worker 重启」「已失效」「从未存在」。
+
+    M10 的对象引用用 ``expected_epoch`` 区分重启与未知引用，这里沿用同一套语义：
+    controller 在 open 成功后记住该 view 的 epoch，后续调用把它带回来；epoch 不匹配
+    就是 ``worker_restarted``，而不是含糊的 ``not_in_worker``。没有 epoch 信息
+    （例如新会话里的旧 id）才归为 ``view_not_found``——本 Worker 确实没见过它。
+    """
+    view_id = str(job.get("view_id") or "")
     entry = store.get(view_id)
     if entry is not None:
         return entry
-    reason = store.expired_reason(view_id) or "not_in_worker"
-    raise ContractError(
-        f"view {view_id} 在本 Worker 中已失效（reason={reason}）",
-        kind=KIND_VIEW_EXPIRED,
+    expected = str(job.get("expected_epoch") or "")
+    current = store.epoch
+    if expected and current and expected != current:
+        raise ViewLookupError(
+            f"view {view_id} 属于另一个 Worker（epoch={expected[:8]}…，当前 {current[:8]}…），"
+            "Worker 重启后视图状态不保留；请重新 open_view",
+            kind=KIND_VIEW_EXPIRED,
+            reason="worker_restarted",
+        )
+    known = store.expired_reason(view_id)
+    if known:
+        raise ViewLookupError(
+            f"view {view_id} 在本 Worker 中已失效（reason={known}）",
+            kind=KIND_VIEW_EXPIRED,
+            reason=known,
+        )
+    raise ViewLookupError(
+        f"view {view_id} 不存在于本 Worker（从未创建或被重启清空）；"
+        f"当前可用视图: {store.view_ids()}",
+        kind=KIND_VIEW_NOT_FOUND,
+        reason="not_in_worker",
     )
+
+
+def _lookup_failure(exc: ContractError, *, view_id: str, known_views: list[str]) -> dict[str, Any]:
+    """把 ViewLookupError 变成稳定的回执：kind + reason 都可机读。"""
+    extra: dict[str, Any] = {"view_id": view_id, "known_views": known_views}
+    reason = getattr(exc, "reason", None)
+    if reason:
+        extra["reason"] = reason
+    payload = _expired(exc.kind, str(exc), **extra)
+    if exc.kind == KIND_VIEW_NOT_FOUND:
+        payload["status"] = "not_found"
+    return payload
 
 
 def open_view(ha: Any, store: Any, views: ViewStore, job: Mapping[str, Any]) -> dict[str, Any]:
@@ -849,9 +984,9 @@ def update_view(ha: Any, store: Any, views: ViewStore, job: Mapping[str, Any]) -
     """更新视野：center / pan / zoom / zoom_factor / focus / viewport / layers。"""
     view_id = str(job.get("view_id") or "")
     try:
-        entry = _require_view(views, view_id)
+        entry = _require_view(views, job)
     except ContractError as exc:
-        return _expired(exc.kind, str(exc), view_id=view_id, known_views=views.view_ids())
+        return _lookup_failure(exc, view_id=view_id, known_views=views.view_ids())
     state = entry.state
     actions: list[str] = []
     if job.get("center_row") is not None and job.get("center_column") is not None:
@@ -1022,9 +1157,9 @@ def capture_view(
     """生成 display 与/或 native_roi，落盘 PNG 并返回保真度与坐标映射。"""
     view_id = str(job.get("view_id") or "")
     try:
-        entry = _require_view(views, view_id)
+        entry = _require_view(views, job)
     except ContractError as exc:
-        return _expired(exc.kind, str(exc), view_id=view_id, known_views=views.view_ids())
+        return _lookup_failure(exc, view_id=view_id, known_views=views.view_ids())
     state = entry.state
     if job.get("layers"):
         state.layers = merge_layers(base=state.layers, update=job["layers"])
@@ -1175,7 +1310,8 @@ def _capture_native_roi(
     domain_area = int(ha.area_center(ha.get_domain(roi_image))[0][0])
     info["domain_area"] = domain_area
     info["is_full_domain"] = domain_area == geometry.pixel_count
-    if state.dtype in PNG_NATIVE_DTYPES and state.channels <= 4:
+    lossless = state.dtype in PNG_NATIVE_DTYPES and state.channels in PNG_NATIVE_CHANNELS
+    if lossless:
         path = output_dir / "native_roi.png"
         written = _write_png(ha, roi_image, path)
         info.update(written)
@@ -1185,20 +1321,30 @@ def _capture_native_roi(
         info["display_mapping"] = None
         info["roundtrip"] = _verify_roundtrip(ha, roi_image, path)
     else:
-        # 非原生类型：不写「无损 PNG」，改为声明映射的显示图 + 原始引用。
-        normalized, mapping = _normalized_display(ha, roi_image)
+        # 非原生（类型或通道）：不写「无损 PNG」，改为声明映射的显示图 + 原始引用。
+        normalized, mapping = _display_ready(ha, roi_image)
+        # 走进本支就一定需要映射声明（类型非原生，或通道不在 1/3）。
+        assert mapping is not None, "非原生路径必须给出映射声明"
         path = output_dir / "native_roi_display.png"
         written = _write_png(ha, normalized, path)
         info.update(written)
-        info["preview_dtype"] = "byte"
+        info["preview_dtype"] = str(ha.get_image_type(normalized)[0])
         info["preview_channels"] = int(ha.count_channels(normalized)[0])
         info["lossless"] = False
         info["fidelity"] = "native_roi_linear_mapped"
         info["display_mapping"] = mapping
-        info["source_object_note"] = (
-            f"原图类型 {state.dtype} 不能由 PNG 原样表达（本机实测 write_image 报 #9001）；"
-            "本文件是带映射的显示图，原始像素请用 inspect_runtime(pixels) 或 object_ref 读取"
-        )
+        if state.dtype not in PNG_NATIVE_DTYPES:
+            info["source_object_note"] = (
+                f"原图类型 {state.dtype} 不能由 PNG 原样表达（本机实测 write_image 报 #9001）；"
+                "本文件是带映射的显示图，原始像素请用 inspect_runtime(pixels) 或 object_ref 读取"
+            )
+        else:
+            info["source_object_note"] = (
+                f"原图 {state.dtype}/{state.channels}ch 不能由 HALCON PNG 原样表达"
+                "（本机实测 2/4 通道 write_image 报 #9005）；"
+                f"本文件保留了通道 {mapping.get('used_channels')}，"
+                "未保留的通道请用 inspect_runtime(pixels) 或 object_ref 读取"
+            )
     return info
 
 
@@ -1215,13 +1361,9 @@ def _capture_display(
 ) -> dict[str, Any]:
     """当前视野呈现图：nearest 缩放 + 可选图层，标注保真度与映射。"""
     source_dtype = state.dtype
-    mapping: dict[str, Any] | None = None
-    if source_dtype not in PNG_NATIVE_DTYPES or state.channels > 4:
-        base_image, mapping = _normalized_display(ha, roi_image)
-        scaled = base_image
-    else:
-        base_image = roi_image
-        scaled = base_image
+    # 任意 dtype/通道都要能出图：非原生（real/int4/2ch/4ch…）走声明映射，
+    # 绝不把 #9001/#9005 抛给 Agent。
+    scaled, mapping = _display_ready(ha, roi_image)
     if geometry.display_width == geometry.roi_width and geometry.display_height == geometry.roi_height:
         display = scaled
         interpolation = "none（显示尺寸等于 ROI，未缩放）"
@@ -1259,6 +1401,7 @@ def _capture_display(
         "lossless_vs_source": (
             geometry.fidelity == "exact_native_1to1"
             and source_dtype in PNG_NATIVE_DTYPES
+            and state.channels in PNG_NATIVE_CHANNELS
             and not layers_applied
         ),
         "display_mapping": mapping,
@@ -1306,18 +1449,12 @@ def handle_view_job(
         view_id = str(job.get("view_id") or "")
         released = views.clear() if not view_id else []
         if view_id:
-            entry = views.get(view_id)
-            if entry is None:
-                return _expired(
-                    KIND_VIEW_EXPIRED,
-                    f"view {view_id} 已失效或不存在",
-                    view_id=view_id,
-                    known_views=views.view_ids(),
-                )
+            try:
+                entry = _require_view(views, job)
+            except ContractError as exc:
+                return _lookup_failure(exc, view_id=view_id, known_views=views.view_ids())
             # 单视图关闭：从内部表移除（LRU 顺序同步）。
-            views._views.pop(view_id, None)  # noqa: SLF001
-            views._order.remove(view_id)  # noqa: SLF001
-            views._remember(view_id, "released")  # noqa: SLF001
+            views.remove(entry.state.view_id)
             return {"ok": True, "view_id": view_id, "closed": True, "views_open": views.size()}
         return {"ok": True, "closed": released, "views_open": views.size()}
     return {

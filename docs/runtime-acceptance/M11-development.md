@@ -26,8 +26,9 @@
 | T11-V1..V7 | **真实 HALCON 24.11.1.0 全部 PASS**（`tests/test_runtime_viewport_halcon.py` 7 项 + e2e 25 步） |
 | T11-V8 | **PASS**（真实 MCP stdio 子进程，8 步 + 2 步基线/只读复核）；1 项 **UNVERIFIED**（视觉模型内部缩放） |
 | 端到端 | `scripts/e2e_m11_viewport.py` → **PASS 38 / FAIL 0 / SKIP 0 / UNVERIFIED 1** |
-| 单测（无绑定） | **582 passed, 5 skipped**（skip 仅因 `.venv` 未装 `halcon`） |
-| 单测（带绑定） | **615 passed, 0 skipped** |
+| 修复回合（§8 四项必修） | **全部修复**；4 项新回归「失败前 4 failed → 成功后 4 passed」（见 §10） |
+| 单测（无绑定） | **584 passed, 5 skipped**（skip 仅因 `.venv` 未装 `halcon`） |
+| 单测（带绑定） | **621 passed, 0 skipped**（含修复回合新增 4 项 HALCON 回归） |
 | 静态检查 | `ruff` 全通过；`mypy` 37 个源文件无问题 |
 | 门禁 | `bash scripts/check.sh` → **ALL CHECKS PASSED** |
 
@@ -440,3 +441,75 @@ CHANGELOG.md
    图层，不存像素），重启后按需重建——但必须显式声明重建的是「视野」而非「像素」。
 3. `real` 图的显示映射目前是 min/max 线性。若后续需要按物理量（如深度 mm）解释，
    应新增可选 `display_range` 参数，而不是改默认行为。
+
+---
+
+## 10. 修复回合（独立验收 §8 四项必修）
+
+- 依据：`docs/runtime-acceptance/M11-acceptance.md` §5.1–§5.4 与 §8（**该报告只读，
+  本回合未作任何修改**）
+- 范围：仅修四项必修缺陷；M11 既有功能与 M9/M10 行为不变
+- 证据目录：`tmp/m11-fix/`（可入库副本为 `docs/runtime-acceptance/M11-fix-*.txt`）
+
+### 10.1 逐项修复
+
+| # | 缺陷（验收原文） | 根因 | 修复 | 失败前 → 成功后 |
+|---|---|---|---|---|
+| 1 | 2/4 通道 capture 直接 `#9005`（§5.1，必须） | 判据写成 `channels <= 4`；HALCON `write_image(png)` 只接受 1/3 通道 | 新增 `PNG_NATIVE_CHANNELS=(1,3)` 与 `_display_ready()`：2ch 保留第 1 通道、4+ch 保留前 3 通道，返回 `display_mapping.kind="channel_reduced_to_png"`（`used_channels` / `channel_truncated` / `lossless=false`） | `test_fix1_...` FAIL → PASS |
+| 2 | 错误 kind 不可达（§5.2，必须） | `execute_job` 把 `ContractError` 交给 `classify_runtime_error` 变成 `unknown`；`KIND_LAYER_REQUIRED` 只定义未抛出 | `execute_job` 先判 `isinstance(exc, ContractError)` 原样透传 `exc.kind`；`_draw_layers` 缺 `*_ref` 时抛 `layer_required` | `test_fix2_...` FAIL → PASS |
+| 3 | 重启归因错成 `not_in_worker`（§5.3，必须） | Viewport 未传 epoch，纯内存表无法区分「重启」与「未知 id」 | controller 记录 `view_id → epoch` 并在后续调用注入 `expected_epoch`；Worker 比对后给 `view_expired(reason=worker_restarted)`；未知 id 给 `view_not_found(status=not_found, reason=not_in_worker)` | `test_fix3_...` FAIL → PASS |
+| 4 | 全局 `alpha.value` 是 no-op（§5.4，必须） | `_draw_layers` 从未读取 `LAYER_ALPHA` | 把 `value` 当乘子：`effective = layer_alpha × global_alpha`，每个图层回执带 `alpha_breakdown`；无叠加层时不追加该条 | `test_fix4_...` FAIL → PASS |
+
+第 5 项（空对象 focus 归因）与第 6/7 项（文档表述、`publish.py` mtime flake）属
+**建议**级，本回合**未改动**，符合「仅修四项必修」的范围约束。
+
+### 10.2 失败前 / 成功后证据
+
+```sh
+# 失败前：把产品源码暂存回退到提交 d95d1c6，只保留新测试
+git stash push -- src/halcon_mcp/runtime/{viewport,viewport_contract,worker,controller}.py
+PYTHONPATH="$(pwd)/.venv-runtime/Lib/site-packages" \
+  .venv/Scripts/python.exe -m pytest tests/test_runtime_viewport_halcon.py -q \
+  -k "fix1 or fix2 or fix3 or fix4"      # -> 4 failed, 7 deselected
+git stash pop
+
+# 成功后
+PYTHONPATH="$(pwd)/.venv-runtime/Lib/site-packages" \
+  .venv/Scripts/python.exe -m pytest tests/test_runtime_viewport_halcon.py -q
+#   -> 11 passed（7 项 T11-V1..V7 + 4 项本次回归）
+```
+
+证据文件：`docs/runtime-acceptance/M11-fix-before.txt`（4 failed）、
+`docs/runtime-acceptance/M11-fix-after.txt`（4 passed, 7 deselected）。
+
+### 10.3 复跑统计（本机 HALCON 24.11.1.0）
+
+| 命令 | 结果 |
+|---|---|
+| `.venv/Scripts/python.exe -m pytest tests -q` | **584 passed / 5 skipped**（skip 仅因 `.venv` 无 `halcon`） |
+| `PYTHONPATH=".venv-runtime/Lib/site-packages" .venv/Scripts/python.exe -m pytest tests -q` | **621 passed / 0 skipped** |
+| `ruff check src tests scripts` | All checks passed（exit=0） |
+| `mypy src` | Success: no issues found in 37 source files（exit=0） |
+| `bash scripts/check.sh` | **ALL CHECKS PASSED**（exit=0，9 项全 PASS） |
+| `scripts/e2e_m11_viewport.py` | **PASS 38 / FAIL 0 / SKIP 0 / UNVERIFIED 1**（唯一 UNVERIFIED 仍是「视觉模型内部是否再次缩放」） |
+
+> 关于门禁耗时：`check.sh` 单次约 3–4 分钟（含 deps / ruff / mypy / 门禁自测
+> 57 s / 全量 pytest / MCP SDK / CLI）。中途一次 `check.sh` 因新测试里的
+> `SIM108`（ruff 要求三元式）而 `[FAIL] ruff`，格式化后复跑为 `ALL CHECKS PASSED`。
+> 另有一次全量（带绑定）出现 `test_index_publish.py::test_cleanup_keeps_live_temp...`
+> 失败——这是验收报告 §5.7 已记录的**预存在 flake**，单独复跑即通过，两次
+> 全量复跑均为 621 passed。
+
+### 10.4 文档同步
+
+- `docs/runtime-mcp-interface.md`：§2.7 增补 `view_not_found` / `reason` 语义、
+  图层 `*_ref` 缺失即 `layer_required`、`alpha` 为全局乘子与 `alpha_breakdown`；
+  §2.8 错误表增加「`kind` 一律透传」说明与 `reason` 列；`native_roi` 的非原生
+  分支补 `channel_reduced_to_png` 表。
+- `CHANGELOG.md`：新增「M11 修复回合」章节，逐条对应 §5.1–§5.4。
+
+### 10.5 本轮仍不声称的事项
+
+- **视觉模型内部是否再缩放**：仍为 UNVERIFIED（本机不可观测）。
+- **多 Worker 并发 / SID / ACL / Setup / 安装目录**：按约束未触碰。
+- **跨进程视图复用**：仍不支持，属既定设计（Worker 内存态）。

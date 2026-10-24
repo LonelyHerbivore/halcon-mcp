@@ -2,6 +2,48 @@
 
 本项目更新记录使用中文。版本遵循语义化版本号；以下测试状态均以仓库内验收报告为依据。
 
+## [Unreleased] — M11 修复回合：独立验收 §8 的四项必修（2026-10-24）
+
+独立验收 `docs/runtime-acceptance/M11-acceptance.md` §8 列出四项「必须」缺陷，本轮全部修复；
+验收报告本身**未被修改**（只读）。
+
+### 修复
+- **§5.1 2/4 通道 capture 直接失败**：`write_image(...,'png')` 实测只接受 1 或 3 通道
+  （2ch/4ch 报 `#9005`），此前判据是 `channels <= 4`，导致整条 capture 抛错。
+  新增 `PNG_NATIVE_CHANNELS = (1, 3)` 与 `_display_ready()`：2 通道保留第 1 通道、
+  4+ 通道保留前 3 通道，返回 `ok=true` 的显示图 + `display_mapping.kind=
+  "channel_reduced_to_png"`（含 `source_channels` / `used_channels` /
+  `channel_truncated=true`）。被保留通道的像素逐点仍等于源图。
+- **§5.2 错误 kind 不可达**：`worker.execute_job()` 现在先判 `isinstance(exc, ContractError)`
+  并把 `exc.kind` 原样写进 `failure.kind`，不再交给 `classify_runtime_error`
+  退化成 `unknown`。`roi_out_of_range` / `invalid_request` / `view_not_found` 等
+  按文档可达；`_draw_layers` 在图层开启但缺 `*_ref` 时改为抛
+  `ContractError(kind="layer_required")`，不再静默 `skipped`。
+- **§5.3 生命周期归因**：新增 `KIND_VIEW_NOT_FOUND` 与 `_lookup_failure()`；
+  `RuntimeController` 在 `open_view` 成功后记住 `view_id → Worker epoch`，
+  后续调用注入 `expected_epoch`（与 M10 `inspect_runtime` 同一套语义）：
+  epoch 不匹配 → `view_expired(reason="worker_restarted")`；本进程从未见过的 id →
+  `view_not_found(status="not_found", reason="not_in_worker")`；
+  LRU/关闭 → `evicted` / `released`。
+- **§5.4 全局 `alpha.value` 是 no-op**：`_draw_layers` 现在把它当**乘子**
+  参与每次 mix（`effective = layer_alpha × global_alpha`），每个图层回执带
+  `alpha_breakdown{layer, global, effective}`。实测 alpha 0.3 与 1.0 的 PNG
+  SHA-256 不同，且被覆盖像素更接近原图。
+
+### 测试
+- `tests/test_runtime_viewport_halcon.py` 新增 4 项针对上述缺陷的回归
+  （2ch/4ch 出图、错误 kind、重启 vs 未知 id、全局 alpha 像素级）：
+  修复前 **4 failed**，修复后 **4 passed**（证据 `tmp/m11-fix/before-fix.txt`
+  与 `after-fix.txt`）。
+- 全量：`pytest tests -q` → **582 passed / 5 skipped**（`.venv` 无绑定）；
+  `PYTHONPATH=".venv-runtime/Lib/site-packages" pytest tests -q` → **619 passed**；
+  `bash scripts/check.sh` → **ALL CHECKS PASSED**（exit=0）；
+  `scripts/e2e_m11_viewport.py` → **PASS 38 / FAIL 0 / SKIP 0 / UNVERIFIED 1**。
+
+### 文档
+- `docs/runtime-mcp-interface.md` §2.7（生命周期/图层/alpha 乘子）与
+  §2.8（错误归因表，含 `reason` 列与「kind 一律透传」说明）按实现更新。
+
 ## [Unreleased] — M11：Agent Viewport 持久窗口、原尺寸保真与滚轮式 Review（2026-10-24）
 
 ### 新增

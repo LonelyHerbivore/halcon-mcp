@@ -79,6 +79,19 @@ def _make_real(ha: object, path: Path, width: int = 160, height: int = 120) -> N
     ha.write_image(real, "tiff", 0, str(path))  # type: ignore[attr-defined]
 
 
+def _make_channels(
+    ha: object, path: Path, channels: int, width: int = 96, height: int = 72
+) -> None:
+    """2/4 通道 byte 图：PNG 写不出来（实测 #9005），只能用 TIFF 作为素材。"""
+    gray = ha.gen_image_gray_ramp(0.8, 0.6, 30.0, 0, 0, width, height)  # type: ignore[attr-defined]
+    image = (
+        ha.compose2(gray, gray)  # type: ignore[attr-defined]
+        if channels == 2
+        else ha.compose4(gray, gray, gray, gray)  # type: ignore[attr-defined]
+    )
+    ha.write_image(image, "tiff", 0, str(path))  # type: ignore[attr-defined]
+
+
 def _view_fixture_run(runtime: controller.RuntimeController, workdir: Path) -> dict:
     """执行一次硬币脚本，留下 Image / SelectedRegions / CoinsXld 的引用。"""
     script = workdir / "m11_regions.hdev"
@@ -254,9 +267,7 @@ def test_t11_v3_display_pixels_map_to_source_samples(
             for column in range(0, display["width"], 13)
         ]
         values = list(
-            ha.get_grayval(
-                display_image, [pair[0] for pair in grid], [pair[1] for pair in grid]
-            )
+            ha.get_grayval(display_image, [pair[0] for pair in grid], [pair[1] for pair in grid])
         )
         expected: list[object] = []
         for display_row, display_column in grid:
@@ -298,14 +309,10 @@ def test_t11_v4_layers_are_display_only_and_geometry_is_untouched(
     region_ref = f"{run_id}:SelectedRegions"
     xld_ref = f"{run_id}:CoinsXld"
     areas_before = runtime.inspect(
-        InspectRequest(
-            run_id=run_id, object_ref="SelectedRegions", metrics=("area",), limit=64
-        )
+        InspectRequest(run_id=run_id, object_ref="SelectedRegions", metrics=("area",), limit=64)
     )
     lengths_before = runtime.inspect(
-        InspectRequest(
-            run_id=run_id, object_ref="CoinsXld", metrics=("length",), limit=64
-        )
+        InspectRequest(run_id=run_id, object_ref="CoinsXld", metrics=("length",), limit=64)
     )
     assert areas_before["ok"] is True and lengths_before["ok"] is True
 
@@ -361,9 +368,7 @@ def test_t11_v4_layers_are_display_only_and_geometry_is_untouched(
     layered_image = ha.read_image(str(with_layers["display"]["path"]))
     width = plain["display"]["width"]
     height = plain["display"]["height"]
-    grid = [
-        (row, column) for row in range(0, height, 7) for column in range(0, width, 7)
-    ]
+    grid = [(row, column) for row in range(0, height, 7) for column in range(0, width, 7)]
     rows = [pair[0] for pair in grid]
     columns = [pair[1] for pair in grid]
     plain_values = list(ha.get_grayval(plain_image, rows, columns))
@@ -393,14 +398,10 @@ def test_t11_v4_layers_are_display_only_and_geometry_is_untouched(
     assert hidden_values == plain_values, "隐藏图层后仍残留画线"
 
     areas_after = runtime.inspect(
-        InspectRequest(
-            run_id=run_id, object_ref="SelectedRegions", metrics=("area",), limit=64
-        )
+        InspectRequest(run_id=run_id, object_ref="SelectedRegions", metrics=("area",), limit=64)
     )
     lengths_after = runtime.inspect(
-        InspectRequest(
-            run_id=run_id, object_ref="CoinsXld", metrics=("length",), limit=64
-        )
+        InspectRequest(run_id=run_id, object_ref="CoinsXld", metrics=("length",), limit=64)
     )
     assert areas_after["objects"] == areas_before["objects"]
     assert lengths_after["objects"] == lengths_before["objects"]
@@ -629,21 +630,15 @@ def test_t11_v7_two_runs_share_viewport_and_roi_does_not_touch_data(
     ]
     rows = [pair[0] for pair in grid]
     columns = [pair[1] for pair in grid]
-    assert list(ha.get_grayval(left, rows, columns)) == list(
-        ha.get_grayval(right, rows, columns)
-    )
+    assert list(ha.get_grayval(left, rows, columns)) == list(ha.get_grayval(right, rows, columns))
 
     for run in (first, second):
         run_id = run["run_id"]
         first_read = runtime.inspect(
-            InspectRequest(
-                run_id=run_id, object_ref="SelectedRegions", metrics=("area",), limit=64
-            )
+            InspectRequest(run_id=run_id, object_ref="SelectedRegions", metrics=("area",), limit=64)
         )
         second_read = runtime.inspect(
-            InspectRequest(
-                run_id=run_id, object_ref="SelectedRegions", metrics=("area",), limit=64
-            )
+            InspectRequest(run_id=run_id, object_ref="SelectedRegions", metrics=("area",), limit=64)
         )
         assert first_read["objects"] == second_read["objects"]
         xld = runtime.inspect(
@@ -656,3 +651,217 @@ def test_t11_v7_two_runs_share_viewport_and_roi_does_not_touch_data(
         )
         assert xld["ok"] is True
         assert all(entry["length"] > 0 for entry in xld["objects"])
+
+
+# ---------------------------------------------------------------------------
+# M11 修复回合：独立验收 §5.1 / §5.2 / §5.3 / §5.4 的回归
+# ---------------------------------------------------------------------------
+
+
+def test_fix1_two_and_four_channel_capture_is_not_9005(
+    runtime: controller.RuntimeController, workdir: Path
+) -> None:
+    """§5.1：2/4 通道此前在 capture 时抛 #9005，整条请求失败。
+
+    修复后：捕获成功，降通道有显式声明，被保留的通道像素仍与源一致。
+    """
+    import halcon as ha  # noqa: PLC0415
+
+    for channels, used in ((2, [1]), (4, [1, 2, 3])):
+        path = workdir / f"m11_ch{channels}.tiff"
+        _make_channels(ha, path, channels)
+        source = ha.read_image(str(path))
+        assert int(ha.count_channels(source)[0]) == channels
+
+        opened = runtime.view(
+            "open",
+            {"image_path": str(path), "viewport_width": 96, "viewport_height": 72},
+            image_path=path,
+        )
+        assert opened["ok"] is True, opened.get("error")
+        assert opened["source"]["channels"] == channels
+
+        for mode in ("display", "native_roi", "both"):
+            captured = runtime.view("capture", {"view_id": opened["view_id"], "mode": mode})
+            assert captured["ok"] is True, (channels, mode, captured.get("error"))
+            assert captured.get("error") is None
+
+        captured = runtime.view("capture", {"view_id": opened["view_id"], "mode": "both"})
+        roi = captured["native_roi"]
+        assert roi["lossless"] is False, "降通道不是无损，不能声称 lossless"
+        assert roi["fidelity"] == "native_roi_linear_mapped"
+        mapping = roi["display_mapping"]
+        assert mapping["kind"] == "channel_reduced_to_png"
+        assert mapping["source_channels"] == channels
+        assert mapping["used_channels"] == used
+        assert mapping["channel_truncated"] is True
+        # 降通道后的图必须是 PNG 可写的 1/3 通道。
+        decoded = ha.read_image(str(roi["path"]))
+        assert int(ha.count_channels(decoded)[0]) in (1, 3)
+
+        display = captured["display"]
+        assert display["preview_channels"] in (1, 3)
+        assert display["display_mapping"]["kind"] == "channel_reduced_to_png"
+        assert display["lossless_vs_source"] is False
+
+        # 保留通道的像素确实来自源图（不是全黑/全白占位）。
+        first = ha.access_channel(source, used[0])
+        kept = ha.read_image(str(roi["path"]))
+        kept_channel = kept if int(ha.count_channels(kept)[0]) == 1 else ha.access_channel(kept, 1)
+        grid = [(row, column) for row in range(0, 72, 11) for column in range(0, 96, 13)]
+        rows = [pair[0] for pair in grid]
+        columns = [pair[1] for pair in grid]
+        assert list(ha.get_grayval(kept_channel, rows, columns)) == list(
+            ha.get_grayval(first, rows, columns)
+        )
+
+
+def test_fix2_error_kinds_are_passed_through(
+    runtime: controller.RuntimeController, workdir: Path
+) -> None:
+    """§5.2：契约错误必须保留 kind，而不是退化成 unknown。
+
+    ``layer_required`` 此前不报错（只回 skipped），现在必须显式失败。
+    """
+    import halcon as ha  # noqa: PLC0415
+
+    path = workdir / "m11_err.png"
+    _make_byte_ramp(ha, path, width=64, height=48)
+    opened = runtime.view(
+        "open",
+        {"image_path": str(path), "viewport_width": 64, "viewport_height": 48},
+        image_path=path,
+    )
+    view_id = opened["view_id"]
+
+    out_of_range = runtime.view(
+        "capture", {"view_id": view_id, "mode": "native_roi", "roi": [0, 0, 999, 63]}
+    )
+    assert out_of_range["ok"] is False
+    assert out_of_range["error"]["kind"] == "roi_out_of_range", out_of_range["error"]
+
+    reversed_roi = runtime.view(
+        "capture", {"view_id": view_id, "mode": "native_roi", "roi": [10, 10, 0, 0]}
+    )
+    assert reversed_roi["ok"] is False
+    assert reversed_roi["error"]["kind"] == "roi_out_of_range"
+
+    unknown_layer = runtime.view(
+        "capture",
+        {"view_id": view_id, "mode": "display", "layers": {"bogus": {"enabled": True}}},
+    )
+    assert unknown_layer["ok"] is False
+    assert unknown_layer["error"]["kind"] == "invalid_request", unknown_layer["error"]
+
+    missing_ref = runtime.view(
+        "capture",
+        {"view_id": view_id, "mode": "display", "layers": {"regions": {"enabled": True}}},
+    )
+    assert missing_ref["ok"] is False
+    assert missing_ref["error"]["kind"] == "layer_required", missing_ref["error"]
+    assert "region_ref" in missing_ref["error"]["message"]
+
+
+def test_fix3_lifecycle_reports_restart_separately_from_unknown(
+    runtime: controller.RuntimeController, workdir: Path
+) -> None:
+    """§5.3：Worker 重启后必须是 worker_restarted；没见过的 id 是 view_not_found。"""
+    import halcon as ha  # noqa: PLC0415
+
+    path = workdir / "m11_life.png"
+    _make_byte_ramp(ha, path, width=64, height=48)
+    opened = runtime.view(
+        "open",
+        {"image_path": str(path), "viewport_width": 64, "viewport_height": 48},
+        image_path=path,
+    )
+    view_id = opened["view_id"]
+    assert runtime.view("capture", {"view_id": view_id, "mode": "display"})["ok"] is True
+
+    unknown = runtime.view("capture", {"view_id": "view_ffffffffffff", "mode": "display"})
+    assert unknown["ok"] is False
+    assert unknown["error"]["kind"] == "view_not_found", unknown["error"]
+    assert unknown["status"] == "not_found"
+    assert unknown["reason"] == "not_in_worker"
+
+    # 杀掉 Worker：同一 view_id 现在必须归因为「重启」，而不是「从未存在」。
+    runtime._kill()  # noqa: SLF001 - 与 M10 T10-4 的重启用例同一手法
+    restarted = runtime.view("capture", {"view_id": view_id, "mode": "display"})
+    assert restarted["ok"] is False
+    assert restarted["error"]["kind"] == "view_expired", restarted["error"]
+    assert restarted["status"] == "expired"
+    assert restarted["reason"] == "worker_restarted", restarted
+
+
+def test_fix4_global_alpha_changes_pixels(
+    runtime: controller.RuntimeController, workdir: Path
+) -> None:
+    """§5.4：全局 alpha.value 必须真的改变渲染，且 1.0 与不设时完全一致。"""
+    import halcon as ha  # noqa: PLC0415
+
+    run = _view_fixture_run(runtime, workdir)
+    run_id = run["run_id"]
+    region_ref = f"{run_id}:SelectedRegions"
+
+    view = runtime.view(
+        "open",
+        {
+            "image_ref": f"{run_id}:Image",
+            "run_id": run_id,
+            "viewport_width": 300,
+            "viewport_height": 300,
+        },
+    )
+    view_id = view["view_id"]
+    layers = {"regions": {"enabled": True, "region_ref": region_ref, "color": [0, 255, 0]}}
+
+    opaque = runtime.view("capture", {"view_id": view_id, "mode": "display", "layers": layers})
+    assert opaque["ok"] is True, opaque.get("error")
+    alpha_entry = next(item for item in opaque["display"]["layers"] if item["layer"] == "alpha")
+    assert alpha_entry["effective"] is True
+    assert alpha_entry["value"] == 1.0
+
+    transparent = runtime.view(
+        "capture",
+        {
+            "view_id": view_id,
+            "mode": "display",
+            "layers": {**layers, "alpha": {"value": 0.3}},
+        },
+    )
+    assert transparent["ok"] is True
+    assert transparent["display"]["sha256"] != opaque["display"]["sha256"], (
+        "全局 alpha 改变后像素必须变化；哈希相同说明只是回显没生效"
+    )
+    breakdown = next(
+        item for item in transparent["display"]["layers"] if item["layer"] == "regions"
+    )["alpha_breakdown"]
+    assert breakdown["global"] == 0.3
+    assert abs(breakdown["effective"] - 0.3) < 1e-9
+
+    # 像素级复核：被 Region 覆盖的像素在 alpha 更小时应更接近原图。
+    opaque_px = ha.read_image(str(opaque["display"]["path"]))
+    soft_px = ha.read_image(str(transparent["display"]["path"]))
+    plain = runtime.view(
+        "capture", {"view_id": view_id, "mode": "display", "include_layers": False}
+    )
+    plain_px = ha.read_image(str(plain["display"]["path"]))
+    changed_idx = None
+    for row in range(0, 300, 7):
+        for column in range(0, 300, 7):
+            if int(ha.get_grayval(opaque_px, [row], [column])[0]) != int(
+                ha.get_grayval(plain_px, [row], [column])[0]
+            ):
+                changed_idx = (row, column)
+                break
+        if changed_idx:
+            break
+    assert changed_idx is not None, "Region 图层没有改变任何像素，无法验证 alpha"
+    row, column = changed_idx
+    hard = int(ha.get_grayval(opaque_px, [row], [column])[0])
+    soft = int(ha.get_grayval(soft_px, [row], [column])[0])
+    base = int(ha.get_grayval(plain_px, [row], [column])[0])
+    assert soft != hard
+    assert abs(soft - base) <= abs(hard - base), (
+        f"alpha 0.3 应比 alpha 1.0 更接近原图: base={base} hard={hard} soft={soft}"
+    )
