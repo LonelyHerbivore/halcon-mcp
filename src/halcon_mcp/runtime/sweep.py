@@ -35,7 +35,6 @@ from halcon_mcp.runtime.experiment_contract import (
     DEFAULT_MAX_SECONDS,
     DEFAULT_TIMEOUT_PER_RUN,
     GOLDEN_PURPOSE_CANDIDATE,
-    GOLDEN_PURPOSE_FORMAL,
     GOLDEN_PURPOSE_MECHANISM,
     SELECTION_EXPLORATION,
     SELECTION_GOLDEN,
@@ -122,6 +121,34 @@ def resolve_golden(request: SweepRequest) -> Golden | None:
     return None
 
 
+def golden_provenance(golden_path: Path | None) -> dict[str, Any] | None:
+    """Golden 的来源文件与指纹（父规格「保存实际使用的 Golden」）。
+
+    ``evidence_block()`` 只描述 Golden 的**内容**；复查时还需要知道本次到底读了
+    哪个文件、字节是否变过，因此把路径与 SHA-256 一起落盘。内联 Golden 没有
+    文件可指，返回 ``None``（``golden_source=null`` 表示「不是从文件读的」）。
+    """
+    if golden_path is None:
+        return None
+    path = Path(golden_path).expanduser().resolve()
+    return {"path": str(path), "sha256": _file_sha(path)}
+
+
+def _single_input_sha(inputs: Sequence[Mapping[str, Any]]) -> str:
+    """取出本次运行的**唯一**输入图 SHA-256（Ticket #2 的图像身份依据）。
+
+    多图脚本无法从 ``inputs[]`` 判断哪一张对应 Golden 的来源原图（多图映射属
+    #3）。这里返回空串，让身份核验落到 ``unverified``，而不是拿第一张图的哈希
+    冒充「同一张原图」。
+    """
+    hashes = [
+        str(item.get("sha256"))
+        for item in inputs
+        if item.get("exists") and item.get("sha256")
+    ]
+    return hashes[0] if len(hashes) == 1 else ""
+
+
 def _entry_from_run(
     result: Mapping[str, Any],
     *,
@@ -139,10 +166,7 @@ def _entry_from_run(
     if count is None and areas:
         count = len(areas)
     inputs = result.get("inputs") or []
-    image_sha = next(
-        (str(item.get("sha256")) for item in inputs if item.get("exists") and item.get("sha256")),
-        "",
-    )
+    image_sha = _single_input_sha(inputs)
     entry: dict[str, Any] = {
         "candidate_index": candidate_index,
         "parameters": dict(parameters),
@@ -344,6 +368,8 @@ def run_sweep(
         },
         "summary": summary,
         "golden": None if golden is None else golden.evidence_block(),
+        # 父规格要求「保存实际使用的 Golden」：内容摘要之外再记来源文件与指纹。
+        "golden_source": golden_provenance(request.golden_path),
         "entries": entries,
         "evidence": {
             "dir": str(evidence_dir),
@@ -659,6 +685,12 @@ def _selection_story(
             "Golden 的 purpose=candidate 表示只用于探索：即使带审核证据也不构成"
             "精度验收；需要正式结论时把 purpose 声明为 formal_review 并补齐记录。",
         )
+    if not entry_acceptances:
+        return (
+            SELECTION_EXPLORATION,
+            ACCEPTANCE_EXPLORATION,
+            "没有任何可比对的运行结果：只有 Golden 本身，不构成精度验收。",
+        )
     if ACCEPTANCE_UNVERIFIED in entry_acceptances:
         return (
             SELECTION_UNVERIFIED,
@@ -666,17 +698,18 @@ def _selection_story(
             "Golden 的审核证据齐全，但本次运行无法确认与 Golden 是同一张原图"
             "（缺图像身份或来源冲突）：空间比较仍保留，结论为 UNVERIFIED。",
         )
-    if golden.purpose == GOLDEN_PURPOSE_FORMAL and not entry_acceptances:
+    if ACCEPTANCE_PRECISION in entry_acceptances:
         return (
-            SELECTION_EXPLORATION,
-            ACCEPTANCE_EXPLORATION,
-            "没有任何可比对的运行结果：只有 Golden 本身，不构成精度验收。",
+            SELECTION_GOLDEN,
+            ACCEPTANCE_PRECISION,
+            "最优候选按「通过空间判定 → matched 多 → 差异少 → min/mean IoU 高」"
+            "排序；数量相同但空间不符的候选不会胜出。",
         )
     return (
-        SELECTION_GOLDEN,
-        ACCEPTANCE_PRECISION,
-        "最优候选按「通过空间判定 → matched 多 → 差异少 → min/mean IoU 高」"
-        "排序；数量相同但空间不符的候选不会胜出。",
+        SELECTION_EXPLORATION,
+        ACCEPTANCE_EXPLORATION,
+        "Golden 的审核证据齐全，但没有候选取得可比较的几何结果"
+        "（失败/超时/无 Region）：整批只作探索，不构成精度验收。",
     )
 
 
@@ -893,6 +926,7 @@ def compare_runs(
         ],
         "unavailable_runs": missing,
         "golden": None if golden is None else golden.evidence_block(),
+        "golden_source": golden_provenance(request.golden_path),
         "verdicts": verdicts,
         "comparisons": comparisons,
         "count_only_trap": count_only_trap,
@@ -973,10 +1007,7 @@ def _load_run_geometry(
     if count is None and areas:
         count = len(areas)
     inputs = record.get("inputs") or []
-    image_sha = next(
-        (str(item.get("sha256")) for item in inputs if item.get("exists") and item.get("sha256")),
-        "",
-    )
+    image_sha = _single_input_sha(inputs)
     return {
         "ok": True,
         "run_id": run_id,

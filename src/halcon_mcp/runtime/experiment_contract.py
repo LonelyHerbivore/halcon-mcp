@@ -107,6 +107,9 @@ ACCEPTANCE_UNVERIFIED = "unverified"
 IDENTITY_MATCHED = "matched"
 IDENTITY_UNVERIFIED = "unverified"
 IDENTITY_CONFLICT = "conflict"
+# 压根没做身份核验（无 Golden / 无几何 / 未产生结论）：与「核验了但不一致」
+# 必须区分，否则回执会把「不适用」读成「身份核验失败」。
+IDENTITY_NOT_APPLICABLE = "not_applicable"
 
 # 正式验收 Golden 必须留存的审核证据字段（ADR-0005 第 3 条）。
 REVIEW_FIELDS = ("reviewer", "reviewed_at", "method", "annotation_sha256")
@@ -884,7 +887,13 @@ class Golden:
 
         ``formal_review`` 额外要求 ``record``：正式精度必须能回指一份可追溯的
         审核记录（ADR-0005 第 3、6 条），只写指纹不够。
+
+        ``mechanism_test`` 返回空：机制测试只验证判定逻辑（ADR-0005 第 5 条），
+        人工审核证据不是它的前置条件。否则公开回执会一边给
+        ``acceptance=mechanism_test``、一边列四项「缺审核证据」，自相矛盾。
         """
+        if self.purpose == GOLDEN_PURPOSE_MECHANISM:
+            return ()
         if self.purpose == GOLDEN_PURPOSE_FORMAL:
             return (*REVIEW_FIELDS, "record")
         return REVIEW_FIELDS
@@ -1038,7 +1047,18 @@ def golden_from_dict(raw: Mapping[str, Any], *, source: str = "inline") -> Golde
     if not isinstance(raw, Mapping):
         raise ExperimentError(f"Golden 必须是对象: {source}", kind="golden_invalid")
     version = raw.get("schema_version", GOLDEN_SCHEMA_VERSION)
-    if int(version) not in GOLDEN_SCHEMA_VERSIONS:
+    # 严格布尔是 R2 的教训：这里同样不能把 ``True`` /字符串 ``"2"`` 交给 int()
+    # 猜意图——JSON 里 ``true`` 会被 int() 变成 1，等于放行一份版本不明的文件。
+    if not isinstance(version, int) or isinstance(version, bool):
+        raise ExperimentError(
+            f"Golden schema_version 必须是整数，实际是 {type(version).__name__}: "
+            f"{version!r}（{source}）",
+            kind="golden_invalid",
+            field="schema_version",
+            expected="integer",
+            actual=version,
+        )
+    if version not in GOLDEN_SCHEMA_VERSIONS:
         raise ExperimentError(
             f"Golden schema_version={version} 不受支持，当前实现接受 "
             f"{'/'.join(str(item) for item in GOLDEN_SCHEMA_VERSIONS)}"
@@ -1071,15 +1091,28 @@ def golden_from_dict(raw: Mapping[str, Any], *, source: str = "inline") -> Golde
             expected=" / ".join(GOLDEN_PURPOSES),
             actual=purpose,
         )
+    verified_by = str(raw["verified_by"]).strip() if raw.get("verified_by") else None
+    review = review_from_dict(raw.get("review"), shapes=shapes, source=source)
+    if review is not None and verified_by and review.reviewer and verified_by != review.reviewer:
+        # ADR-0005 第 3 条：审核人与审核记录必须能对上。写入侧已拒绝这种冲突，
+        # 但手工编辑过的文件同样会走到读取路径，不能只在写入时守。
+        raise ExperimentError(
+            f"Golden 的 verified_by={verified_by!r} 与 review.reviewer="
+            f"{review.reviewer!r} 不一致：同一份 Golden 只能有一个审核人（{source}）",
+            kind="golden_invalid",
+            field="verified_by",
+            expected=review.reviewer,
+            actual=verified_by,
+        )
     return Golden(
         shapes=tuple(shapes),
         source_image_sha256=str(raw.get("source_image_sha256") or ""),
         method=str(raw.get("method") or ""),
         note=str(raw.get("note") or ""),
         verified=_strict_bool(raw, "verified", source=source),
-        verified_by=(str(raw["verified_by"]) if raw.get("verified_by") else None),
+        verified_by=verified_by,
         purpose=purpose,
-        review=review_from_dict(raw.get("review"), shapes=shapes, source=source),
+        review=review,
     )
 
 
@@ -1235,8 +1268,16 @@ def evaluate_against_golden(
       逐项列出缺哪些字段——布尔 true 单独出现时不足以给出精度结论（Ticket #2）；
     - ``verified=true`` 且审核证据齐全：所有对象一一对应才 ``pass``，否则
       ``geometry_failed``；``acceptance=precision``；
+    - ``purpose=candidate``：即使证据齐全也只给 ``exploration``——用途由调用方显式
+      声明，候选真值不会因为被标了 true 就变成验收依据；
+    - 正式精度要求同图：运行原图与 Golden 来源原图的 SHA-256 缺失或不同时降级为
+      ``acceptance=unverified``（``image_identity`` 如实给出 ``unverified``/``conflict``）；
     - ``purpose=mechanism_test``：允许给出几何结论用于验证判定逻辑本身，但
-      ``acceptance=mechanism_test``——机制测试永远不冒充正式精度。
+      ``acceptance=mechanism_test``——机制测试永远不冒充正式精度，也不做人工
+      审核证据与同图门禁（它验证的是判定逻辑）。
+
+    分支顺序即优先级：计数 → 无 Golden → 无几何 → 未审核 → 证据不全 → 候选用途
+    → 图像身份 → 几何结论。
     """
     if metrics.count is None:
         return Verdict(
@@ -1245,6 +1286,8 @@ def evaluate_against_golden(
             reason=f"本次运行状态为 {metrics.status}，没有可用的检测结果，未做空间比较",
             count=None,
             golden_count=len(golden.shapes) if golden else None,
+            golden_purpose=golden.purpose if golden else GOLDEN_PURPOSE_CANDIDATE,
+            image_identity=IDENTITY_NOT_APPLICABLE,
         )
     if golden is None:
         return Verdict(
@@ -1253,6 +1296,7 @@ def evaluate_against_golden(
             reason=EXPLORATION_NOTE,
             count=metrics.count,
             golden_count=None,
+            image_identity=IDENTITY_NOT_APPLICABLE,
         )
     if not metrics.shapes:
         return Verdict(
@@ -1261,6 +1305,7 @@ def evaluate_against_golden(
             reason="本次运行没有抽取到 Region 几何，无法做空间比较（不代表检测正确）",
             count=metrics.count,
             golden_count=len(golden.shapes),
+            image_identity=IDENTITY_NOT_APPLICABLE,
         )
     diff = diff_shapes(
         metrics.shapes,
@@ -1281,6 +1326,7 @@ def evaluate_against_golden(
             count=metrics.count,
             golden_count=len(golden.shapes),
             diff=diff,
+            image_identity=IDENTITY_NOT_APPLICABLE,
         )
     mechanism = golden.purpose == GOLDEN_PURPOSE_MECHANISM
     missing = () if mechanism else golden.missing_review_fields
@@ -1313,6 +1359,7 @@ def evaluate_against_golden(
             count=metrics.count,
             golden_count=len(golden.shapes),
             diff=diff,
+            image_identity=IDENTITY_NOT_APPLICABLE,
         )
     identity = _image_identity(metrics, golden)
     if not mechanism and identity != IDENTITY_MATCHED:

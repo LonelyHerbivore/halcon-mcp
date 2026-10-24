@@ -1208,3 +1208,31 @@ def test_cli_golden_rejects_malformed_review_json(tmp_path: Path) -> None:
     payload = _cmd_runtime_experiment(ctx, args)
     assert payload["ok"] is False
     assert "JSON 对象" in payload["error"]["message"]
+
+
+def test_mcp_sweep_keeps_null_verified_diagnostic(tmp_path: Path) -> None:
+    """``verified: null`` 是类型错误而非缺字段：回执必须带 actual=null。"""
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    shapes = _grid_shapes()
+    ctx = runtime_tools.RuntimeToolContext(
+        controller=_ShapeController(shapes), runs_dir=tmp_path / "runs"
+    )
+    server = create_server(ctx)
+    payload = _mcp_call(
+        server,
+        "sweep_parameters",
+        {
+            "script": str(tmp_path / "coin.hdev"),
+            "grid": {"DynOffset": {"values": [5]}},
+            "golden": {"verified": None, "shapes": shapes},
+            "evidence_dir": str(tmp_path / "sweep"),
+            "include_overlay": False,
+        },
+    )
+    assert payload["ok"] is False
+    error = payload["error"]
+    assert error["code"] == "golden_invalid"
+    assert error["field"] == "verified"
+    assert error["expected"] == "boolean"
+    assert "actual" in error and error["actual"] is None

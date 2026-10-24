@@ -18,7 +18,7 @@ import threading
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from halcon_mcp.runtime.contract import (
     CHANNEL_ALL,
@@ -78,6 +78,9 @@ from halcon_mcp.runtime.viewport_contract import (
     OpenViewRequest,
     UpdateViewRequest,
 )
+
+if TYPE_CHECKING:  # 仅类型检查期导入：运行期避免与契约层的导入顺序耦合
+    from halcon_mcp.runtime.experiment_contract import Golden
 
 
 class Controller(Protocol):
@@ -954,7 +957,7 @@ def _verify_review_completeness(
     return None
 
 
-def _verification_note(golden: Any) -> str:
+def _verification_note(golden: Golden) -> str:
     """按用途与审核证据给出准确的结论性质说明。"""
     from halcon_mcp.runtime.experiment_contract import (
         GOLDEN_PURPOSE_FORMAL,

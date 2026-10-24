@@ -1237,3 +1237,217 @@ def test_annotation_fingerprint_matches_hand_written_canonical_form() -> None:
     moved = list(shapes)
     moved[0] = dataclasses.replace(moved[0], row=moved[0].row + 1.0)
     assert ec.annotation_fingerprint(tuple(moved)) != expected
+
+
+def test_golden_rejects_unsupported_schema_version_with_actual() -> None:
+    """不支持的 schema 版本要说明「能接受什么」并给出实际值，而不是只报当前版本。"""
+    with pytest.raises(ec.ExperimentError) as excinfo:
+        ec.golden_from_dict(_golden_raw(schema_version=3))
+    error = excinfo.value
+    assert error.kind == "golden_invalid"
+    assert error.field == "schema_version"
+    assert error.expected == "/".join(str(item) for item in ec.GOLDEN_SCHEMA_VERSIONS)
+    assert error.actual == 3
+    assert "1/2" in str(error)
+
+
+def test_mechanism_golden_reports_no_missing_review_fields() -> None:
+    """机制测试用途不要求人工审核：证据块不该同时给 mechanism_test 与四项缺证据。"""
+    shapes = _coin_field()
+    golden = _golden(shapes, verified=True, purpose=ec.GOLDEN_PURPOSE_MECHANISM)
+    assert golden.missing_review_fields == ()
+    block = golden.evidence_block()
+    assert block["missing_review_fields"] == []
+    metrics = ec.RunMetrics(status="ok", count=16, shapes=tuple(shapes))
+    verdict = ec.evaluate_against_golden(metrics, golden)
+    assert verdict.acceptance == ec.ACCEPTANCE_MECHANISM
+    assert verdict.missing_review_fields == ()
+
+
+def test_golden_read_rejects_conflicting_verified_by() -> None:
+    """读取路径也要核对 verified_by 与 review.reviewer：手工改过的文件同样算数。"""
+    raw = _golden_raw(
+        verified=True,
+        verified_by="别人",
+        purpose="formal_review",
+        review=_review_block(),
+    )
+    with pytest.raises(ec.ExperimentError) as excinfo:
+        ec.golden_from_dict(raw)
+    error = excinfo.value
+    assert error.kind == "golden_invalid"
+    assert error.field == "verified_by"
+    assert error.expected == "林爷"
+    assert error.actual == "别人"
+
+
+@pytest.mark.parametrize("bad", ["2", 2.0, None, True, [], {"v": 2}])
+def test_golden_rejects_non_integer_schema_version(bad: Any) -> None:
+    """schema_version 不能被 int() 猜：字符串/浮点/null/true/容器都结构化拒绝。"""
+    with pytest.raises(ec.ExperimentError) as excinfo:
+        ec.golden_from_dict(_golden_raw(schema_version=bad))
+    error = excinfo.value
+    assert error.kind == "golden_invalid"
+    assert error.field == "schema_version"
+    assert error.expected in ("integer", "/".join(str(item) for item in ec.GOLDEN_SCHEMA_VERSIONS))
+    assert error.actual == bad
+
+
+def test_verdicts_without_golden_geometry_mark_identity_not_applicable() -> None:
+    """未做身份核验的判定不能报 unverified，否则会被读成「核验失败」。"""
+    shapes = _coin_field()
+    metrics = ec.RunMetrics(status="ok", count=16, shapes=tuple(shapes))
+    no_golden = ec.evaluate_against_golden(metrics, None)
+    assert no_golden.image_identity == ec.IDENTITY_NOT_APPLICABLE
+    no_count = ec.evaluate_against_golden(ec.RunMetrics(status="failed", count=None), None)
+    assert no_count.image_identity == ec.IDENTITY_NOT_APPLICABLE
+    unverified = ec.evaluate_against_golden(
+        metrics, _golden(shapes, verified=False), 
+    )
+    assert unverified.image_identity == ec.IDENTITY_NOT_APPLICABLE
+
+
+def test_sweep_with_all_runs_failed_does_not_claim_precision(tmp_path: Path) -> None:
+    """正式审核 Golden + 全部候选超时：整批不得声称 precision，也不得报 golden 依据。"""
+    controller = _FakeController({5.0: {"status": "timeout"}, 6.0: {"status": "failed"}})
+    result = sweep_mod.run_sweep(
+        controller,
+        sweep_mod.SweepRequest(
+            script=Path("coin.hdev"),
+            grid={"DynOffset": {"values": [5, 6]}},
+            golden=_formal_golden(),
+            evidence_dir=tmp_path,
+            include_overlay=False,
+        ),
+    )
+    assert {entry["acceptance"] for entry in result["entries"]} == {
+        ec.ACCEPTANCE_EXPLORATION
+    }
+    assert result["selection"]["acceptance"] == ec.ACCEPTANCE_EXPLORATION
+    assert result["selection"]["basis"] == ec.SELECTION_EXPLORATION
+    assert "不构成精度验收" in result["selection"]["note"]
+
+
+def test_sweep_records_golden_source_path_and_sha(tmp_path: Path) -> None:
+    """父规格：保存实际使用的 Golden —— 回执与落盘都要能定位到那份文件。"""
+    import hashlib
+
+    shapes = _coin_field()
+    golden_path = tmp_path / "golden.json"
+    payload = _formal_golden(shapes).as_dict(include_runs=True)
+    golden_path.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+    expected_sha = hashlib.sha256(golden_path.read_bytes()).hexdigest()
+    result = sweep_mod.run_sweep(
+        _FakeController(_plan_from_shapes({5.0: shapes})),
+        sweep_mod.SweepRequest(
+            script=Path("coin.hdev"),
+            grid={"DynOffset": {"values": [5]}},
+            golden_path=golden_path,
+            evidence_dir=tmp_path / "sweep",
+            include_overlay=False,
+        ),
+    )
+    source = result["golden_source"]
+    assert source == {"path": str(golden_path.resolve()), "sha256": expected_sha}
+    stored = json.loads((Path(result["evidence"]["dir"]) / "sweep.json").read_text("utf-8"))
+    assert stored["golden_source"]["sha256"] == expected_sha
+
+
+def test_inline_golden_reports_null_source(tmp_path: Path) -> None:
+    """内联 Golden 没有文件来源，必须如实给 null，不能编一个路径。"""
+    shapes = _coin_field()
+    result = sweep_mod.run_sweep(
+        _FakeController(_plan_from_shapes({5.0: shapes})),
+        sweep_mod.SweepRequest(
+            script=Path("coin.hdev"),
+            grid={"DynOffset": {"values": [5]}},
+            golden=_formal_golden(shapes),
+            evidence_dir=tmp_path,
+            include_overlay=False,
+        ),
+    )
+    assert result["golden_source"] is None
+
+
+def test_failed_run_reports_golden_purpose_not_default_candidate() -> None:
+    """运行失败时回执仍要给出 Golden 的真实用途，不能回落默认 candidate。"""
+    golden = _formal_golden()
+    verdict = ec.evaluate_against_golden(ec.RunMetrics(status="timeout", count=None), golden)
+    assert verdict.verdict == ec.VERDICT_NOT_EVALUATED
+    assert verdict.golden_purpose == ec.GOLDEN_PURPOSE_FORMAL
+    assert verdict.image_identity == ec.IDENTITY_NOT_APPLICABLE
+
+
+def test_multiple_input_images_leave_identity_unverified() -> None:
+    """多图运行无法判定哪张对应 Golden：身份必须 unverified，不拿第一张冒充。"""
+    shapes = _coin_field()
+    metrics = ec.RunMetrics(
+        status="ok", count=16, shapes=tuple(shapes), image_sha256=""
+    )
+    verdict = ec.evaluate_against_golden(metrics, _formal_golden(shapes))
+    assert verdict.image_identity == ec.IDENTITY_UNVERIFIED
+    assert verdict.acceptance == ec.ACCEPTANCE_UNVERIFIED
+
+
+def test_sweep_ignores_ambiguous_multi_image_hash(tmp_path: Path) -> None:
+    """两次输入哈希时 ``_single_input_sha`` 返回空串，条目身份随之降级。"""
+    shapes = _coin_field()
+
+    class _TwoInputController(_FakeController):
+        def run(self, request: Any, *, cancel_event: Any = None) -> dict[str, Any]:
+            result = super().run(request, cancel_event=cancel_event)
+            result["inputs"] = [
+                {"path": "a.png", "exists": True, "sha256": "a" * 64},
+                {"path": "b.png", "exists": True, "sha256": "b" * 64},
+            ]
+            return result
+
+    controller = _TwoInputController(_plan_from_shapes({5.0: shapes}))
+    result = sweep_mod.run_sweep(
+        controller,
+        sweep_mod.SweepRequest(
+            script=Path("coin.hdev"),
+            grid={"DynOffset": {"values": [5]}},
+            golden=_formal_golden(shapes),
+            evidence_dir=tmp_path,
+            include_overlay=False,
+        ),
+    )
+    entry = result["entries"][0]
+    assert entry["image_sha256"] == ""
+    assert entry["image_identity"] == ec.IDENTITY_UNVERIFIED
+    assert entry["acceptance"] == ec.ACCEPTANCE_UNVERIFIED
+
+
+def test_sweep_mixed_identity_degrades_whole_batch(tmp_path: Path) -> None:
+    """同批里只要有一个候选身份不明，整批结论不得高于 unverified。"""
+    shapes = _coin_field()
+
+    class _MixedController(_FakeController):
+        def run(self, request: Any, *, cancel_event: Any = None) -> dict[str, Any]:
+            result = super().run(request, cancel_event=cancel_event)
+            # 第二个候选缺输入哈希（例如脚本未声明 input_paths）
+            if request.constants.get("DynOffset") == 6:
+                result["inputs"] = []
+            return result
+
+    controller = _MixedController(_plan_from_shapes({5.0: shapes, 6.0: shapes}))
+    result = sweep_mod.run_sweep(
+        controller,
+        sweep_mod.SweepRequest(
+            script=Path("coin.hdev"),
+            grid={"DynOffset": {"values": [5, 6]}},
+            golden=_formal_golden(shapes),
+            stop_on_pass=False,
+            evidence_dir=tmp_path,
+            include_overlay=False,
+        ),
+    )
+    assert [entry["acceptance"] for entry in result["entries"]] == [
+        ec.ACCEPTANCE_PRECISION,
+        ec.ACCEPTANCE_UNVERIFIED,
+    ]
+    assert result["selection"]["acceptance"] == ec.ACCEPTANCE_UNVERIFIED
+    assert result["selection"]["basis"] == ec.SELECTION_UNVERIFIED

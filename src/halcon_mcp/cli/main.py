@@ -37,16 +37,17 @@ def _info(message: str) -> None:
     print(f"[halcon-mcp] {message}", file=sys.stderr)
 
 
-def _golden_purpose_default() -> str:
-    from halcon_mcp.runtime.experiment_contract import GOLDEN_PURPOSE_CANDIDATE
+def _golden_purpose_choices() -> tuple[str, tuple[str, ...]]:
+    """``--purpose`` 的默认值与可选值，直接取自契约层，避免两处枚举走偏。
 
-    return GOLDEN_PURPOSE_CANDIDATE
+    延迟导入是刻意的：知识 MCP 的 CLI 不必在启动时加载 Runtime 契约模块。
+    """
+    from halcon_mcp.runtime.experiment_contract import (
+        GOLDEN_PURPOSE_CANDIDATE,
+        GOLDEN_PURPOSES,
+    )
 
-
-def _golden_purposes() -> tuple[str, ...]:
-    from halcon_mcp.runtime.experiment_contract import GOLDEN_PURPOSES
-
-    return GOLDEN_PURPOSES
+    return GOLDEN_PURPOSE_CANDIDATE, GOLDEN_PURPOSES
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -486,11 +487,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="标记 verified（必须同时给 --review-json，否则结构化拒绝且不落盘）",
     )
     runtime_golden.add_argument("--verified-by", default=None)
-    # 取值直接来自契约层，避免 CLI 与契约各存一份用途枚举而悄悄走偏。
+    purpose_default, purpose_choices = _golden_purpose_choices()
     runtime_golden.add_argument(
         "--purpose",
-        default=_golden_purpose_default(),
-        choices=list(_golden_purposes()),
+        default=purpose_default,
+        choices=list(purpose_choices),
         help="Golden 用途：候选 / 机制测试 / 正式人工审核",
     )
     runtime_golden.add_argument(

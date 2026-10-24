@@ -468,8 +468,13 @@ Golden 的 schema 为 **v2**（v1 文件仍可读）。新增/强化的字段：
 | `image_identity` | 触发条件 | 后果 |
 |---|---|---|
 | `matched` | 运行 `image_sha256` 与 Golden `source_image_sha256` 相同（忽略大小写） | 可能给出 `precision` |
-| `unverified` | 任一侧缺 SHA-256（旧 Golden 未记录来源原图） | 降级 `acceptance=unverified` |
+| `unverified` | 任一侧缺 SHA-256（旧 Golden 未记录来源原图；或多图输入的归属无法判定） | 降级 `acceptance=unverified` |
 | `conflict` | 两侧都有 SHA-256 但不同 | 降级 `acceptance=unverified` |
+| `not_applicable` | 根本没做身份核验（无 Golden / Golden 未 verified / 无检测结果 / 候选用途） | 与原结论无关 |
+
+> 本票只守「缺身份或身份冲突不得升级为 `precision`」。ADR-0005 决策 4 里「身份
+> 冲突返回明确错误」的强语义、多图输入的映射方式属 #3，届时会替换这里的降级
+> 行为；当前先把冲突如实披露为 `image_identity=conflict` 并降级。
 
 `purpose=mechanism_test` 不做图像身份门禁（只验证判定逻辑），其 `image_identity`
 仍如实给出。`sweep`/`compare` 的整体结论同样受条目层降级约束：只要有一个条目
@@ -505,8 +510,13 @@ Golden 的 schema 为 **v2**（v1 文件仍可读）。新增/强化的字段：
   `image_identity` / `missing_review_fields` / `geometry` / `overlay` / `run_dir`）；
 - `golden`：`{count, purpose, verified, verified_by, method, source_image_sha256,
   note, review, missing_review_fields}`——用途、审核证据与缺项一次说清；
+- `golden_source`：`{path, sha256}` 或 `null`——本次实际读取的 Golden 文件及其
+  字节指纹（内联 Golden 为 `null`），便于复查时定位到确切版本；
 - `selection`：`basis` 为 `golden`（有审核依据）、`unverified`（声明 true 但证据
-  不全）或 `exploration`；`acceptance` 与 `basis` 同值域见上表；
+  不全）或 `exploration`；`acceptance` 取上表的四种值，与 `basis` **不是**一一对应
+  （`basis=golden` 时可能是 `precision`，也可能是 `mechanism_test`）。整批结论
+  不高于逐条判定：任一条目降级为 `unverified`，整批即为 `unverified`；没有条目
+  取得可比较的几何结果时整批回落到 `exploration`；
   `best` 的排序键是「成功 → matched 多 → error 少 → min IoU 高 → mean IoU 高 →
   候选序号」，同分可复现；
 - `summary.count_same_but_geometry_failed`：数量与 Golden 相同但判失败的候选序号，
@@ -728,11 +738,13 @@ halcon-mcp runtime sweep "halcon test/detect_coins.hdev" \
     --max-runs 8 --evidence-dir tmp/m12-sweep --json
 halcon-mcp runtime compare <run_a> <run_b> --golden tmp/golden.json --json
 
-# Ticket #2：标记已审核必须带审核证据，否则结构化拒绝且不落盘
+# Ticket #2：标记已审核必须带审核证据，否则结构化拒绝且不落盘。
+# formal_review 还要求 record（可追溯的审核记录位置），缺它同样被拒绝。
 halcon-mcp runtime golden "halcon test/test img.png" --purpose formal_review \
     --mark-verified --output tmp/golden-reviewed.json \
     --review-json '{"reviewer":"林爷","reviewed_at":"2026-10-24T19:30:00-07:00",
-                    "method":"逐枚对照原图","annotation_sha256":"<实际标注指纹>"}' --json
+                    "method":"逐枚对照原图","annotation_sha256":"<实际标注指纹>",
+                    "record":"docs/review/coin-golden-review.md"}' --json
 ```
 
 > Golden 默认 `verified=false`；`sweep`/`compare` 会把它当探索依据，`basis` 显示为
