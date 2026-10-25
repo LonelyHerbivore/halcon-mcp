@@ -632,6 +632,11 @@ def test_sweep_tool_rejects_on_shortfall_via_environment_threshold(
     assert payload["ok"] is False
     assert payload["error"]["code"] == "disk_space_insufficient"
     assert not (workdir / "evidence").exists()
+    # 恢复建议必须点出**这个入口**实际能用的调整方式：MCP 侧没有阈值参数，
+    # 只能改环境变量；把 CLI 的 --min-free-bytes 说成通用做法会误导调用方。
+    recovery = payload["error"]["recovery"]
+    assert "HALCON_MCP_MIN_FREE_BYTES" in recovery
+    assert "只作用于 runtime evidence status" in recovery
 
     # 公开 MCP 契约没有新增阈值参数：只能通过环境变量调整。
     schemas = {
@@ -688,10 +693,17 @@ def test_sweep_tool_survives_disk_write_error(
     assert payload["entries"], "写入失败不应丢弃已取得的候选结果"
 
 
+def _shapes_plan() -> dict[float, dict[str, object]]:
+    """带真实 Region 几何的候选计划：让叠加图这条派生材料真正走生成路径。"""
+    from tests.test_runtime_experiment import _coin_field, _plan_from_shapes
+
+    return _plan_from_shapes({5.0: _coin_field()})
+
+
 def test_derived_artifact_failure_is_summarized_at_top_level(
     workdir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """派生材料（shapes.json / 叠加图）写不进证据目录：顶层要能看出缺了什么。"""
+    """叠加图写不进证据目录：顶层汇总要能看出缺了什么，判定结果不受影响。"""
     from halcon_mcp.runtime import sweep as sweep_mod
     from halcon_mcp.runtime import tools as runtime_tools
     from tests.test_runtime_experiment import _FakeController
@@ -700,12 +712,36 @@ def test_derived_artifact_failure_is_summarized_at_top_level(
     script.write_text("* fake source\n", encoding="utf-8")
     monkeypatch.setenv("HALCON_MCP_MIN_FREE_BYTES", "0")
 
+    # FakeController 的 run_dir 不在磁盘上，几何落盘本就会失败；
+    # 基线取得的是「同一夹具、未注入拷贝失败」的那一份，用于对比判定与测量。
+    baseline = runtime_tools.sweep_parameters(
+        runtime_tools.RuntimeToolContext(
+            controller=_FakeController(_shapes_plan()), runs_dir=workdir / "runs_base"
+        ),
+        str(script),
+        {"DynOffset": {"values": [5]}},
+        evidence_dir=str(workdir / "evidence_base"),
+        include_overlay=True,
+    )
+
+    # 让 Controller 的 overlay 产物指向一个**真实存在**的文件：只有源文件
+    # 存在，真实的 shutil.copyfile 才会被调用，随后注入了 ENOSPC。
+    rendered = workdir / "rendered" / "overlay.png"
+    rendered.parent.mkdir(parents=True, exist_ok=True)
+    rendered.write_bytes(b"png")
+
+    class _RenderedOverlayController(_FakeController):
+        def experiment(self, action: str, payload: dict[str, object], **kw: object) -> dict[str, object]:
+            if action == "overlay":
+                return {"ok": True, "path": str(rendered), "bytes": 3}
+            return super().experiment(action, payload, **kw)  # type: ignore[arg-type]
+
     def _no_copy(src: object, dst: object) -> None:
         raise OSError(28, "No space left on device")
 
     monkeypatch.setattr(sweep_mod.shutil, "copyfile", _no_copy)
     ctx = runtime_tools.RuntimeToolContext(
-        controller=_FakeController(_coin_plan()), runs_dir=workdir / "runs"
+        controller=_RenderedOverlayController(_shapes_plan()), runs_dir=workdir / "runs"
     )
     payload = runtime_tools.sweep_parameters(
         ctx,
@@ -715,18 +751,25 @@ def test_derived_artifact_failure_is_summarized_at_top_level(
         include_overlay=True,
     )
 
-    # 几何判定照常产生（本用例没有 Golden，判成 not_evaluated 即可）：
-    # 派生材料缺失不改变候选结论，也不该把整批拖垮。
-    assert payload["entries"][0]["verdict"]
+    # 判定语义固定为「无 Golden → not_evaluated / exploration」，不是任意非空。
+    entry = payload["entries"][0]
+    assert entry["verdict"] == "not_evaluated"
+    assert entry["selection_basis"] == "exploration"
     assert payload["status"] == "ok"
+    # 与基线对比：写失败只影响派生材料，不改变测量值与判定。
+    for field in ("count", "area_mean", "area_min", "area_max", "verdict", "selection_basis"):
+        assert entry[field] == baseline["entries"][0][field], f"{field} 不应受写盘失败影响"
+
     status = payload["evidence"]["artifacts_status"]
     assert status["complete"] is False
-    truncated = [item for item in status["truncated"] if item["artifact"] == "shapes.json"]
-    assert truncated, "shapes.json 没落盘要在顶层汇总里出现"
-    assert "shapes.json 未能写出" in str(truncated[0]["error"])
+    missing = [item for item in status["missing"] if item["artifact"] == "overlay.png"]
+    assert missing, "顶层应汇总缺失的叠加图"
+    assert "No space left on device" in str(missing[0]["error"])
+    assert missing[0]["missing"].endswith(str(Path("images") / "candidate_01.png"))
+    assert str(workdir / "evidence") in missing[0]["missing"]
     assert status["recovery"]
     # 逐候选的原错误仍在，汇总是补充而不是替换。
-    assert payload["entries"][0]["shapes_save_error"]
+    assert payload["entries"][0]["overlay"]["error"]
 
 
 def test_artifacts_status_counts_written_and_truncated() -> None:
@@ -876,6 +919,20 @@ def test_cli_evidence_status_reports_disk_state(workdir: Path) -> None:
     assert payload["min_free_bytes"] > 0
     assert payload["free_bytes"] >= 0
     assert isinstance(payload["sufficient"], bool)
+
+
+def test_cli_evidence_status_error_block_has_no_duplicate_ok(workdir: Path) -> None:
+    """不足时 ``error`` 与其余回执同形：code/kind/…，``ok`` 只在外层出现。"""
+    code, out, _ = _cli(
+        "runtime", "evidence", "status", "--dir", str(workdir),
+        "--min-free-bytes", str(10**15), "--json",
+    )
+
+    assert code == 1
+    payload = json.loads(out)
+    assert payload["ok"] is False
+    assert payload["error"]["kind"] == "disk_space_insufficient"
+    assert "ok" not in payload["error"]
 
 
 # ---------------------------------------------------------------------------

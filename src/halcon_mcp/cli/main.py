@@ -1498,7 +1498,8 @@ def _evidence_status(args: argparse.Namespace, config: AppConfig) -> int:
         payload["note"] = f"{payload.get('note') or ''} 无法读取余量: {exc}".strip()
     payload["sufficient"] = shortage is None
     if shortage is not None:
-        payload["error"] = shortage
+        # ``error`` 里只放 code/kind/…，与其余回执一致；``ok`` 是外层字段。
+        payload["error"] = {key: value for key, value in shortage.items() if key != "ok"}
     if args.json:
         _emit(payload, True)
     else:
