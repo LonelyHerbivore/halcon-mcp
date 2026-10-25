@@ -6,7 +6,7 @@
 - **产品代码最后改动提交：`752c888d7174c6ce5dfd3cfcc6f6ac3be2a0bc55`**（第三轮返修：compare 载入的 run 几何补对象数上限；前一提交 `4a094ca` 取消归因明细 32 项截断）。
 - **审查冻结 HEAD：第二轮 `a6f4eb8da6aa01664002087784037fbeefbf8b91`、第三轮 `4a094cabb15374e891b4948d884cece880da02b2`**。
 - **报告自身提交 SHA 不写进报告正文**（避免为收录报告自身而递归提交），最终报告提交以 `worker_done` 载荷说明。
-- 报告时间：2026-10-25T18:05:00+08:00（时区 +0800）。
+- 报告时间：2026-10-25T18:40:00+08:00（时区 +0800，本机 `date +%z` 实测 +0800）。
 - **测试总数：764 passed / 6 skipped**（无 HALCON 绑定环境全量，`r3/pytest-full-r3b.log`）。
 - 编排：Orca Run `run_8f655a3db38b`，Task `task_122c25188d77`，Dispatch `ctx_a3ef46be127d`，Worker 终端 `term_d5fa173e-d28d-46ae-a512-312d5e791b35`。
 - **正式人工 Golden 仍为 UNVERIFIED**：本票未做、也不得替代独立人工审核。
