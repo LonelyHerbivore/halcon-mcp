@@ -399,6 +399,8 @@ def create_server(
             "rows:'BlobRow', columns:'BlobColumn'}；省略时沿用硬币案例配置 "
             "CoinCount/Area/Row/Column。回执与落盘证据都会披露本次实际映射；缺变量、"
             "非法映射、类型不符、维度不一致与空结果分别给出结构化诊断。"
+            "sample_limit 可调逐对象采样上限（默认 128）：裁剪写进 budget，"
+            "判定降级为 unverified，不会把取回的那部分当完整结果。"
         )
     )
     def sweep_parameters(
@@ -414,6 +416,7 @@ def create_server(
         max_runs: int | None = None,
         max_seconds: float | None = None,
         timeout_seconds: float | None = None,
+        sample_limit: int | None = None,
         stop_on_pass: bool = True,
         iou_threshold: float = 0.5,
         center_tolerance: float = 3.0,
@@ -438,6 +441,7 @@ def create_server(
                 max_runs=max_runs,
                 max_seconds=max_seconds,
                 timeout_seconds=timeout_seconds,
+                sample_limit=sample_limit,
                 stop_on_pass=stop_on_pass,
                 iou_threshold=iou_threshold,
                 center_tolerance=center_tolerance,

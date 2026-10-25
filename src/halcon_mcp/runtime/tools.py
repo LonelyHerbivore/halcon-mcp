@@ -57,7 +57,9 @@ from halcon_mcp.runtime.experiment_contract import (
     GOLDEN_PURPOSE_CANDIDATE,
     GOLDEN_SCHEMA_VERSION,
     MAX_SWEEP_RUNS,
+    MAX_SWEEP_SAMPLE_LIMIT,
     MAX_SWEEP_SECONDS,
+    SWEEP_SAMPLE_LIMIT,
     ExperimentError,
     parse_output_mapping,
 )
@@ -675,6 +677,7 @@ def sweep_parameters(
     max_runs: int | None = None,
     max_seconds: float | None = None,
     timeout_seconds: float | None = None,
+    sample_limit: int | None = None,
     stop_on_pass: bool = True,
     iou_threshold: float = DEFAULT_IOU_THRESHOLD,
     center_tolerance: float = DEFAULT_CENTER_TOLERANCE,
@@ -696,7 +699,14 @@ def sweep_parameters(
     不会被悄悄当成「第一张图」。
 
     ``output_mapping``（Ticket #5）显式声明评价所需的四个角色各对应程序里的哪个
-    变量名；省略时沿用硬币案例配置，旧请求行为不变。
+    变量名；省略时沿用硬币案例配置，**省略映射的旧请求**行为不变（隐式映射走
+    软缺失）。显式声明即启用严格校验：四个角色缺一即 ``output_variable_missing``，
+    这是 #5 的兼容性变更，见开发报告风险表。
+
+    ``sample_limit`` 是逐对象数组的采样上限（默认 128，范围 1..
+    ``MAX_SWEEP_SAMPLE_LIMIT``）：对象多于它时数组被裁剪，``budget.sample_limit`` /
+    ``budget.trimmed_outputs`` 与条目的 ``output_truncated`` 会如实披露，判定随之
+    降级为 ``unverified``。越界直接拒绝，不静默夹值。
     """
     if not ctx.enabled:
         return ctx.disabled()
@@ -706,9 +716,29 @@ def sweep_parameters(
         return _error("invalid_argument", "iou_threshold 必须在 (0, 1]")
     if center_tolerance < 0:
         return _error("invalid_argument", "center_tolerance 必须 >= 0")
+    if sample_limit is not None:
+        # bool 是 int 的子类：``sample_limit=true`` 必须拒绝，不能被读成 1。
+        if isinstance(sample_limit, bool) or not isinstance(sample_limit, int):
+            return _error(
+                "invalid_argument",
+                f"sample_limit 必须是整数，收到 {sample_limit!r}",
+                field="sample_limit",
+                expected=f"1..{MAX_SWEEP_SAMPLE_LIMIT}",
+                actual=sample_limit,
+            )
+        if not 1 <= sample_limit <= MAX_SWEEP_SAMPLE_LIMIT:
+            return _error(
+                "invalid_argument",
+                f"sample_limit 必须在 1..{MAX_SWEEP_SAMPLE_LIMIT}，收到 {sample_limit}",
+                field="sample_limit",
+                expected=f"1..{MAX_SWEEP_SAMPLE_LIMIT}",
+                actual=sample_limit,
+            )
     try:
         mapping_value = parse_output_mapping(output_mapping)
-    except Exception as exc:
+    except ExperimentError as exc:
+        # 只收窄到 ``parse_output_mapping`` 真正会抛的那一种：它内部的编程错误
+        # （AttributeError/TypeError 等）必须冒泡成缺陷，而不是伪装成用户请求非法。
         return _error_from_exception(exc, fallback="output_mapping_invalid")
     try:
         golden_value = parse_inline_golden(golden)
@@ -723,7 +753,11 @@ def sweep_parameters(
         grid=dict(grid or {}),
         base_constants=dict(base_constants or {}),
         output_mapping=mapping_value,
+        # 是否显式声明映射决定缺 count 时的语义：没声明走旧路径（推导），
+        # 声明了必须被真实执行验证。见 ``read_output_values(strict=...)``。
+        mapping_declared=output_mapping is not None,
         outputs=tuple(outputs or ()),
+        sample_limit=SWEEP_SAMPLE_LIMIT if sample_limit is None else sample_limit,
         object_name=object_name,
         image_name=image_name,
         # 不管调用方怎么配，几何比较的两个对象都必须捕获，否则无法判定。

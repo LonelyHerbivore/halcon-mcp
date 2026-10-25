@@ -38,6 +38,7 @@ from halcon_mcp.runtime.experiment_contract import (
     DEFAULT_MAX_RUNS,
     DEFAULT_MAX_SECONDS,
     DEFAULT_TIMEOUT_PER_RUN,
+    ERROR_OUTPUT_TRUNCATED,
     GOLDEN_PURPOSE_CANDIDATE,
     GOLDEN_PURPOSE_MECHANISM,
     IDENTITY_CONFLICT,
@@ -48,12 +49,14 @@ from halcon_mcp.runtime.experiment_contract import (
     SELECTION_EXPLORATION,
     SELECTION_GOLDEN,
     SELECTION_UNVERIFIED,
+    SWEEP_SAMPLE_LIMIT,
     SWEEP_SCHEMA_VERSION,
     VERDICT_GEOMETRY_FAILED,
     VERDICT_NOT_EVALUATED,
     ExperimentError,
     Golden,
     ImageIdentity,
+    OutputDiagnostic,
     OutputMapping,
     RunMetrics,
     Shape,
@@ -65,12 +68,14 @@ from halcon_mcp.runtime.experiment_contract import (
     evaluate_against_golden,
     expand_grid,
     golden_from_dict,
+    is_mapping_declared,
     load_golden,
     observed_inputs,
     output_mapping_from_dict,
     parse_grid,
     read_output_values,
     resolve_image_identity,
+    sample_truncation_report,
     select_best,
     shapes_from_payload,
     verify_golden_source_image,
@@ -110,7 +115,14 @@ class SweepRequest:
     # Ticket #5：评价所需的四个角色 → 程序里的真实变量名。``outputs`` 由映射
     # 派生（调用方仍可显式追加额外要采集的变量），引擎不再硬编码硬币命名。
     output_mapping: OutputMapping = field(default_factory=default_output_mapping)
+    # 调用方是否**显式**声明了映射。没声明 = 走 #5 之前的旧路径：count 变量缺失
+    # 时由逐对象数组长度推导（基线行为），逐对象数组缺失降级为软缺失。声明了就
+    # 必须被真实执行验证，缺 count 报结构化诊断，不拿数组长度顶替。
+    mapping_declared: bool = False
     outputs: tuple[str, ...] = ()
+    # 逐对象数组的采样上限。对象多于它时数组被裁剪并在 ``budget`` 里如实披露
+    # （AGENTS.md M10）；调用方可显式调高，上限见 ``MAX_SWEEP_SAMPLE_LIMIT``。
+    sample_limit: int = SWEEP_SAMPLE_LIMIT
     object_name: str = "SelectedRegions"
     image_name: str = "Image"
     capture_iconic: tuple[str, ...] = ()
@@ -275,11 +287,16 @@ def _entry_from_run(
     变量名由调用方声明；硬币命名只是默认的案例配置。
     """
     variables = result.get("variables") or {}
+    # ``strict`` 由「调用方是否显式声明映射」决定，而不是「实时 vs 历史」：
+    # 未声明的旧请求保留基线语义（count 缺失由面积长度推导）；声明了就必须被
+    # 真实执行验证，缺 count 报结构化诊断。见 ``SweepRequest.mapping_declared``。
     values = read_output_values(
         variables,
         request.output_mapping,
         variable_errors=result.get("variable_errors"),
+        strict=request.mapping_declared,
     )
+    diagnostic = values.diagnostic()
     count = values.count
     areas = list(values.areas)
     centers = list(values.centers)
@@ -298,7 +315,11 @@ def _entry_from_run(
         "run_id": result.get("run_id"),
         "status": result.get("status"),
         "exit_status": result.get("exit_status"),
-        "ok": bool(result.get("ok")),
+        # R3：硬失败（缺变量/类型不符/维度不一致/空结果/裁剪）说明输出不可用于
+        # 评价——HALCON 退出 0 也不能让条目显得「整体成功」。
+        "ok": bool(result.get("ok")) and values.error is None,
+        "stdout": result.get("stdout"),
+        "stderr": result.get("stderr"),
         "duration_ms": result.get("duration_ms"),
         "halcon_version": result.get("halcon_version"),
         "script": result.get("script"),
@@ -307,6 +328,10 @@ def _entry_from_run(
         "constants_applied": result.get("constants_applied"),
         "constants_skipped": result.get("constants_skipped"),
         "count": count,
+        # AC1/协调者-1：count 是推导来的还是 HALCON 报的，必须能被调用方分辨。
+        "count_derived": values.derived_count,
+        # 协调者-3 / M10：本条目被采样裁剪的角色与长度，汇总进顶层 ``budget``。
+        "output_truncation": sample_truncation_report(variables, request.output_mapping),
         "area_min": min(areas) if areas else None,
         "area_max": max(areas) if areas else None,
         "area_mean": round(sum(areas) / len(areas), 3) if areas else None,
@@ -323,7 +348,7 @@ def _entry_from_run(
         "output_mapping": request.output_mapping.as_dict(),
         # AC3：缺变量/类型不符/维度不一致/空结果分别结构化披露，不并入「失败」。
         # 字段恒存在（无诊断时为 null），调用方不必区分「没这个键」与「没问题」。
-        "output_diagnostic": values.diagnostic_dict(),
+        "output_diagnostic": None if diagnostic is None else diagnostic.as_dict(),
     }
     if result.get("failure"):
         entry["failure_message"] = (result["failure"] or {}).get("message")
@@ -333,6 +358,54 @@ def _entry_from_run(
             "请确认 capture_iconic 生效（脚本必须成功执行）"
         )
     return entry
+
+
+def _sample_budget(entries: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """把各条目的采样裁剪事实汇总成 ``budget`` 块（AGENTS.md M10）。
+
+    多个候选各自的裁剪量可能不同（对象数随参数变化），因此按角色取**最坏情况**
+    ——``returned`` 最小、``available`` 最大——调用方看到的是「这一轮里最少看全了
+    多少、最多本该有多少」。``truncated`` 恒存在：没裁剪时为 ``False``，调用方不必
+    区分「没这个键」与「没裁剪」。
+    """
+    trimmed: dict[str, dict[str, int]] = {}
+    for entry in entries:
+        for role, fact in (entry.get("output_truncation") or {}).items():
+            current = trimmed.get(role)
+            if current is None:
+                trimmed[role] = dict(fact)
+                continue
+            trimmed[role] = {
+                "limit": min(current["limit"], fact["limit"]),
+                "returned": min(current["returned"], fact["returned"]),
+                "available": max(current["available"], fact["available"]),
+            }
+    # ``trimmed`` 是与 AGENTS.md M10 同名的键（列出被裁剪的种类）；``trimmed_outputs``
+    # 保留为逐角色明细，旧调用方不受影响。这里只登记**采样上限**这一种裁剪，
+    # 不臆造不存在的字节/时间裁剪。
+    return {
+        "truncated": bool(trimmed),
+        "trimmed": sorted(trimmed),
+        "trimmed_outputs": trimmed,
+    }
+
+
+def _hard_diagnostic(raw: Any) -> OutputDiagnostic | None:
+    """从已披露的诊断块还原「输出不可用」硬失败；裁剪与软缺失另有分支。"""
+    if not isinstance(raw, Mapping):
+        return None
+    kind = raw.get("kind")
+    # 裁剪（output_truncated）不在这里处理：它由 ``truncated_roles`` 表达，
+    # 两者都会让判定降级，但理由不同，不能混成一句。
+    if not isinstance(kind, str) or kind == ERROR_OUTPUT_TRUNCATED:
+        return None
+    return OutputDiagnostic(
+        kind=kind,
+        message=str(raw.get("message") or ""),
+        field=raw.get("field"),
+        expected=raw.get("expected"),
+        actual=raw.get("actual"),
+    )
 
 
 def _metrics_from_entry(entry: Mapping[str, Any], shapes: Sequence[Shape]) -> RunMetrics:
@@ -349,6 +422,10 @@ def _metrics_from_entry(entry: Mapping[str, Any], shapes: Sequence[Shape]) -> Ru
         shapes_reduced=any(shape.reduced for shape in shapes),
         image_sha256=str(entry.get("image_sha256") or ""),
         input_images=tuple(entry.get("input_images") or ()),
+        # R3：裁剪/硬失败事实进判定，与条目披露的 ``output_truncation`` /
+        # ``output_diagnostic`` 同一份。
+        truncated_roles=tuple(entry.get("output_truncation") or ()),
+        output_error=_hard_diagnostic(entry.get("output_diagnostic")),
     )
 
 
@@ -503,6 +580,10 @@ def run_sweep(
             "runs_completed": len(entries),
             # Ticket #10：本次使用的空间阈值，便于事后判断为何中途停止调度。
             "min_free_bytes": policy.min_free_bytes,
+            # 协调者-3 / AGENTS.md M10：采样裁剪同样是一种预算裁剪，必须写进
+            # ``budget``，不得只留一条诊断让调用方自己去猜上限与丢失量。
+            "sample_limit": request.sample_limit,
+            **_sample_budget(entries),
         },
         "space": {
             "policy": policy.as_dict(),
@@ -710,7 +791,10 @@ def _run_candidate(
             constants=constants,
             outputs=request.collected_outputs,
             output_mapping=request.output_mapping.as_dict(),
-            sample=SampleSpec(limit=128, mode="items"),
+            # 省略映射的 sweep 也落盘完整映射（compare 要读），但身份要保持「未声明」，
+            # 否则历史 compare 会把旧请求当成显式声明、丢掉缺 count 的推导语义。
+            mapping_declared=request.mapping_declared,
+            sample=SampleSpec(limit=request.sample_limit, mode="items"),
             timeout_seconds=request.timeout_seconds,
             capture_iconic=capture,
             # Ticket #5：M10 捕获的 count 变量同样来自映射，不再写死 CoinCount。
@@ -728,6 +812,8 @@ def _run_candidate(
             "ok": False,
             "error": _error_payload(getattr(exc, "kind", "invalid_request"), str(exc)),
             "verdict": "not_evaluated",
+            "count_derived": False,
+            "output_truncation": {},
             "output_mapping": request.output_mapping.as_dict(),
             "output_diagnostic": None,
         }
@@ -739,9 +825,13 @@ def _run_candidate(
         request=request,
         golden=golden,
     )
+    # 与 ``_entry_from_run`` 同一份参数：R3 之前这里漏传 ``variable_errors``，
+    # 同一批变量在条目诊断里有 Worker 原文、在几何比较里却没有。
     entry["_areas"] = list(
         read_output_values(
-            result.get("variables") or {}, request.output_mapping
+            result.get("variables") or {},
+            request.output_mapping,
+            variable_errors=result.get("variable_errors"),
         ).areas
     )
 
@@ -776,6 +866,9 @@ def _run_candidate(
         entry["identity"] = verdict.identity.as_dict()
     if verdict.missing_review_fields:
         entry["missing_review_fields"] = list(verdict.missing_review_fields)
+    # R3：裁剪角色在条目上同样恒存在（无裁剪时为 []），与 ``output_truncation``
+    # （含上限/实际/应有长度）分开——前者是判定结论，后者是预算事实。
+    entry["truncated_roles"] = list(verdict.truncated_roles)
     entry["geometry"] = verdict.as_dict(detail=True).get("geometry")
     entry["golden_count"] = verdict.golden_count
     entry["count_delta"] = (
@@ -1636,6 +1729,8 @@ def compare_runs(
             shapes_reduced=any(shape.reduced for shape in item.get("shapes") or ()),
             image_sha256=str(item.get("image_sha256") or ""),
             input_images=tuple(item.get("input_images") or ()),
+            truncated_roles=tuple(item.get("output_truncation") or ()),
+            output_error=_hard_diagnostic(item.get("output_diagnostic")),
         )
         verdict = evaluate_against_golden(
             metrics,
@@ -1724,9 +1819,18 @@ def compare_runs(
                 # （旧记录没有映射时这里是生效的默认案例配置）。
                 "output_mapping": item.get("output_mapping"),
                 "output_diagnostic": item.get("output_diagnostic"),
+                # 协调者-1/3：count 来源与采样裁剪在 runs[] 上也必须可见。
+                "count_derived": item.get("count_derived", False),
+                "output_truncation": item.get("output_truncation") or {},
+                # R4 审查：该 run 落盘时的实际采样上限（旧记录没有 sample 时为 null）。
+                "recorded_sample_limit": item.get("recorded_sample_limit"),
             }
             for item in loaded
         ],
+        # 协调者-3 / M10：compare 的采样裁剪同样汇总进 budget（与 sweep 同形）。
+        # R4 审查：``sample_limit`` 不能写死常量——历史 run 各自的采样上限可以不同，
+        # 回执必须披露**实际被读取时**的上限（``_recorded_sample_limit``）。
+        "budget": {"sample_limit": _recorded_sample_limit(loaded), **_sample_budget(loaded)},
         "unavailable_runs": missing,
         "golden": None if golden is None else golden.evidence_block(),
         "golden_source": golden_provenance(request.golden_path),
@@ -1786,7 +1890,12 @@ def _load_run_geometry(
     record_path = run_dir / "run.json"
     # Ticket #5：不可用的 run 同样给出映射字段（此处确实不知道它用过什么映射，
     # 因此是 null，而不是省略键——调用方按统一形状读 runs[]，不必写分支）。
-    unavailable: dict[str, Any] = {"output_mapping": None, "output_diagnostic": None}
+    unavailable: dict[str, Any] = {
+        "output_mapping": None,
+        "output_diagnostic": None,
+        "count_derived": False,
+        "output_truncation": {},
+    }
     if not record_path.is_file():
         return {
             "ok": False,
@@ -1841,13 +1950,14 @@ def _load_run_geometry(
             ),
         }
     variables = record.get("variables") or {}
+    variable_errors = record.get("variable_errors") or {}
     # Ticket #5：比较与 sweep 用**同一套**映射契约。旧 run.json 没有
     # ``request.output_mapping`` 时按硬币案例配置读取，历史仍然可比；落盘的映射
     # 非法时如实报错，不静默换成硬币配置去冒充「实际生效的映射」。
+    stored_request = record.get("request") or {}
+    stored_mapping = stored_request.get("output_mapping")
     try:
-        mapping = output_mapping_from_dict(
-            (record.get("request") or {}).get("output_mapping")
-        )
+        mapping = output_mapping_from_dict(stored_mapping)
     except ExperimentError as exc:
         return {
             "ok": False,
@@ -1860,8 +1970,16 @@ def _load_run_geometry(
                 "actual": getattr(exc, "actual", None),
             },
         }
-    # 历史记录用非严格模式：旧 run 可能只采集了 count，仍要能披露数量差。
-    values = read_output_values(variables, mapping, strict=False)
+    # ``strict`` 与 sweep 同一条规则：**该 run 是否显式声明过映射**。
+    # 没声明（旧记录）用非严格模式——旧 run 可能只采集了 count，仍要能披露数量差，
+    # count 缺失也照旧由数组长度推导；声明过就必须被验证，缺 count 不推导。
+    # 严格语义看**显式声明身份**，不看映射内容是否非空：旧请求省略映射时 sweep
+    # 也落盘了完整映射，若用「dict 非空」判断，会把隐式旧 sweep 历史误当显式声明，
+    # 缺 count 时不推导、直接报 missing（与 sweep 当时的行为不一致）。
+    declared = is_mapping_declared(stored_mapping, stored_request.get("mapping_declared"))
+    values = read_output_values(
+        variables, mapping, variable_errors=variable_errors, strict=declared
+    )
     count = values.count
     areas = list(values.areas)
     centers = list(values.centers)
@@ -1889,7 +2007,28 @@ def _load_run_geometry(
         # Ticket #5 AC2：compare 同样披露本次实际使用的映射（sweep/compare 一致契约）。
         "output_mapping": mapping.as_dict(),
         "output_diagnostic": values.diagnostic_dict(),
+        # 协调者-1：历史记录里的 count 是否由数组长度推导而来。
+        "count_derived": values.derived_count,
+        # R4 审查：该 run 落盘时实际用的采样上限（旧记录没有 sample 时为 None）。
+        "recorded_sample_limit": (record.get("sample") or {}).get("limit"),
+        # 协调者-3 / M10：历史记录的采样裁剪事实（persisted 路径同样披露）。
+        "output_truncation": sample_truncation_report(variables, mapping),
     }
+
+
+def _recorded_sample_limit(loaded: Sequence[Mapping[str, Any]]) -> int | None:
+    """compare 回执里的 ``budget.sample_limit``：按**实际记录**披露，不写死常量。
+
+    一次 compare 可以读采样上限各不相同的历史 run。取本批记录里的**最小值**，
+    语义与逐角色裁剪的「最坏情况」一致：调用方看到的是「这批里最紧的那档上限」。
+    旧记录没有 ``sample``/``limit`` 时返回 ``None``——不拿常量冒充实际值。
+    """
+    limits = [
+        int(limit)
+        for item in loaded
+        if isinstance(limit := item.get("recorded_sample_limit"), int)
+    ]
+    return min(limits) if limits else None
 
 
 def _compare_pair(

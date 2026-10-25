@@ -721,6 +721,11 @@ class RunRequest:
     # Ticket #5：输出映射的角色→变量名。``outputs`` 是要采集的变量，映射说明
     # 「哪个变量扮演哪个评价角色」；两者分开，额外采集的变量不影响评价语义。
     output_mapping: Mapping[str, str] = field(default_factory=dict)
+    # 调用方是否**显式声明**了映射。与 ``output_mapping`` 的内容分开存：省略映射
+    # 和「声明了一个空映射」在内容上都是空，但语义相反（前者沿用旧推导，后者非法）。
+    # 只应由从 ``*_run`` 工具入口构造请求的代码置 True；内部合成（如 sweep）按
+    # 实际生效的映射落盘，不在此列。
+    mapping_declared: bool = False
     sample: SampleSpec = field(default_factory=SampleSpec)
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS
     extra_inputs: tuple[Path, ...] = ()
@@ -759,28 +764,15 @@ class RunRequest:
         for name in self.outputs:
             if not _IDENTIFIER.fullmatch(name):
                 raise ContractError(f"输出变量名不是合法标识符: {name!r}")
-        # 输出映射：本层只做**自包含**校验（名字合法、角色已知、互不重复）。
-        # 角色是否齐全由 experiment_contract.parse_output_mapping 负责——那里才
-        # 定义「评价需要哪四个角色」，本模块不重复那份领域知识。
-        if self.output_mapping:
-            unknown = set(self.output_mapping) - {"count", "areas", "rows", "columns"}
-            if unknown:
-                raise ContractError(f"output_mapping 有未知角色: {sorted(unknown)}")
-            for role, name in self.output_mapping.items():
-                if not isinstance(name, str) or not _IDENTIFIER.fullmatch(name):
-                    raise ContractError(
-                        f"output_mapping[{role}] 不是合法的 HALCON 变量名: {name!r}"
-                    )
-            duplicated = sorted(
-                {
-                    name
-                    for name in self.output_mapping.values()
-                    if list(self.output_mapping.values()).count(name) > 1
-                }
-            )
-            if duplicated:
+        # 输出映射：本层只守「值必须是合法 HALCON 变量名」——这是本层的职责
+        # （名字要能直接交给 Worker 采集）。角色集合、四角色齐全、名字互不重复
+        # 属于评价契约，由 ``experiment_contract.parse_output_mapping`` 单点定义；
+        # 本模块**不再重复**那套规则（依赖方向是 experiment_contract → contract，
+        # 反向导入会成环）。
+        for role, name in self.output_mapping.items():
+            if not isinstance(name, str) or not _IDENTIFIER.fullmatch(name):
                 raise ContractError(
-                    f"output_mapping 的变量名必须互不相同，重复: {duplicated}"
+                    f"output_mapping[{role}] 不是合法的 HALCON 变量名: {name!r}"
                 )
         if self.procedure is not None and not _IDENTIFIER.fullmatch(self.procedure):
             raise ContractError(f"procedure 名不是合法标识符: {self.procedure!r}")

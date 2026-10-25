@@ -517,8 +517,19 @@ class RuntimeController:
                 "constants": dict(request.constants),
                 "outputs": list(request.outputs),
                 # Ticket #5：映射随 run.json 落盘，compare_runs 才能用同一套契约
-                # 读取历史运行（而不是回头猜硬币命名）。
-                "output_mapping": dict(request.output_mapping),
+                # 读取历史运行（而不是回头猜硬币命名）。**只在真的声明过时**写这个
+                # 字段：``RunRequest.output_mapping`` 的缺省值是空 dict，原样落盘会
+                # 让「没声明」在历史记录里长得像「声明了一个空映射」（非法），
+                # 于是 compare_runs 把这类 run 全部判成无法读取。字段缺失才是
+                # 「没声明」，由 ``output_mapping_from_dict`` 按旧语义处理。
+                **(
+                    {"output_mapping": dict(request.output_mapping)}
+                    if request.output_mapping
+                    else {}
+                ),
+                # 「是否显式声明」单独落盘：历史 ``{}`` 与字段缺失都要按未声明处理，
+                # 而这个身份无法从映射内容倒推（见 ``is_mapping_declared``）。
+                "mapping_declared": bool(request.mapping_declared),
                 "capture_iconic": list(request.capture_iconic),
                 "capture_control": list(request.capture_control),
                 "timeout_seconds": request.timeout_seconds,

@@ -660,9 +660,23 @@ def _bound_input(sha: str, path: str = "img.png") -> dict[str, Any]:
     }
 
 
-def _write_run(runs_dir: Path, run_id: str, *, shapes: list[ec.Shape], count: int) -> None:
+def _write_run(
+    runs_dir: Path,
+    run_id: str,
+    *,
+    shapes: list[ec.Shape],
+    count: int | None,
+    request: dict[str, Any] | None = None,
+) -> None:
     run_dir = runs_dir / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
+    variables: dict[str, Any] = {
+        "Area": {"items": [shape.area for shape in shapes], "length": len(shapes)},
+        "Row": {"items": [shape.row for shape in shapes], "length": len(shapes)},
+        "Column": {"items": [shape.column for shape in shapes], "length": len(shapes)},
+    }
+    if count is not None:
+        variables["CoinCount"] = {"items": [count], "length": 1}
     (run_dir / "run.json").write_text(
         json.dumps(
             {
@@ -672,14 +686,8 @@ def _write_run(runs_dir: Path, run_id: str, *, shapes: list[ec.Shape], count: in
                 "script_sha256": "d" * 64,
                 "source_unchanged": True,
                 "inputs": [_bound_input("e" * 64)],
-                "variables": {
-                    "CoinCount": {"items": [count], "length": 1},
-                    "Area": {"items": [shape.area for shape in shapes],
-                             "length": len(shapes)},
-                    "Row": {"items": [shape.row for shape in shapes], "length": len(shapes)},
-                    "Column": {"items": [shape.column for shape in shapes],
-                               "length": len(shapes)},
-                },
+                **({"request": request} if request is not None else {}),
+                "variables": variables,
             },
             ensure_ascii=False,
         ),
@@ -738,6 +746,89 @@ def test_compare_runs_flags_same_count_geometry_failure(tmp_path: Path) -> None:
     comparison = result["comparisons"][0]
     assert comparison["available"] is True
     assert comparison["identical"] is False
+
+
+def test_compare_runs_accepts_historical_empty_mapping(tmp_path: Path) -> None:
+    """历史 run.json 里 ``output_mapping={}`` 等价于「没声明」，照旧可 compare。
+
+    Ticket #5 之前每次单次 run 都落盘 ``{}``（``RunRequest`` 的缺省值）。把它判成
+    损坏会让既有历史全部失去可比性，这是必须守住的兼容面。
+    """
+    golden = _coin_field()
+    runs_dir = tmp_path / "runs"
+    _write_run(runs_dir, "run_a", shapes=golden, count=16,
+               request={"output_mapping": {}})
+    _write_run(runs_dir, "run_b", shapes=golden, count=16,
+               request={"output_mapping": {}})
+
+    result = sweep_mod.compare_runs(
+        _FakeController({}), sweep_mod.CompareRequest(run_ids=("run_a", "run_b")),
+        runs_dir=runs_dir,
+    )
+    assert result["ok"] is True
+    assert result["summary"]["missing_runs"] == 0
+    assert result["comparisons"][0]["identical"] is True
+
+
+def test_compare_runs_rejects_historical_nonempty_bad_mapping(tmp_path: Path) -> None:
+    """非空但非法的历史映射仍要结构化报错，不能被当成硬币配置蒙混过去。"""
+    golden = _coin_field()
+    runs_dir = tmp_path / "runs"
+    _write_run(runs_dir, "run_good", shapes=golden, count=16)
+    _write_run(runs_dir, "run_bad", shapes=golden, count=16,
+               request={"output_mapping": {"count": "CoinCount"}})  # 缺其余三个角色
+
+    result = sweep_mod.compare_runs(
+        _FakeController({}), sweep_mod.CompareRequest(run_ids=("run_good", "run_bad")),
+        runs_dir=runs_dir,
+    )
+    assert result["ok"] is True
+    assert result["summary"]["missing_runs"] == 1
+    error = result["unavailable_runs"][0]["error"]
+    assert error["kind"] == "output_mapping_invalid"
+    assert error["field"] == "output_mapping"
+
+
+def test_compare_runs_reads_declared_identity_not_mapping_content(tmp_path: Path) -> None:
+    """声明身份与映射内容分开判断：落盘了完整映射也可以是「没声明」。
+
+    sweep 省略映射时同样落盘完整映射（compare 要读），若靠「dict 非空」判断，
+    会把旧请求误当显式声明，缺 count 时就不推导、直接报 missing。
+    """
+    golden = _coin_field()
+    full_mapping = ec.default_output_mapping().as_dict()
+    runs_dir = tmp_path / "runs"
+    # 未声明：sweep 落盘了完整映射，但缺 count 仍按数组长度推导。
+    _write_run(runs_dir, "run_implicit", shapes=golden, count=None,
+               request={"output_mapping": dict(full_mapping),
+                        "mapping_declared": False})
+    # 显式声明：同一份映射，缺 count 必须报 output_variable_missing。
+    _write_run(runs_dir, "run_explicit", shapes=golden, count=None,
+               request={"output_mapping": dict(full_mapping),
+                        "mapping_declared": True})
+
+    implicit = sweep_mod.compare_runs(
+        _FakeController({}),
+        sweep_mod.CompareRequest(run_ids=("run_implicit", "run_implicit")),
+        runs_dir=runs_dir,
+    )
+    assert implicit["summary"]["missing_runs"] == 0
+    implicit_run = implicit["runs"][0]
+    assert implicit_run["count"] == len(golden)
+    assert implicit_run["count_derived"] is True
+    assert implicit_run["output_diagnostic"] is None
+
+    explicit = sweep_mod.compare_runs(
+        _FakeController({}),
+        sweep_mod.CompareRequest(run_ids=("run_explicit", "run_explicit")),
+        runs_dir=runs_dir,
+    )
+    explicit_run = explicit["runs"][0]
+    assert explicit_run["count"] is None
+    assert explicit_run["count_derived"] is False
+    diagnostic = explicit_run["output_diagnostic"]
+    assert diagnostic["kind"] == "output_variable_missing"
+    assert diagnostic["field"] == "output_mapping.count"
 
 
 def test_compare_runs_reports_unavailable_runs(tmp_path: Path) -> None:
