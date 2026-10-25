@@ -68,6 +68,7 @@ from halcon_mcp.runtime.sweep import (
     SweepRequest,
     parse_inline_golden,
     run_sweep,
+    validate_procedure_inputs,
 )
 from halcon_mcp.runtime.sweep import (
     compare_runs as _compare_runs,
@@ -789,6 +790,12 @@ def sweep_parameters(
             "golden_missing",
             f"golden_path 指向的文件不存在: {request.golden_path}",
         )
+    # Ticket #6：Procedure 输入组合错误必须在**任何副作用之前**拒绝（不建证据目录、
+    # 不写所有权标记、不启动候选），因此和 golden_missing 一样放在锁外的前置校验里。
+    try:
+        validate_procedure_inputs(request)
+    except (ContractError, ExperimentError) as exc:
+        return _error_from_exception(exc)
     with ctx.lock:
         try:
             return run_sweep(sweep_controller, request)

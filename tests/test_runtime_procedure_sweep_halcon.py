@@ -242,9 +242,9 @@ def test_procedure_sweep_public_diagnostics_for_missing_image(
     )
 
     assert result["ok"] is False
-    # 沿用各入口既有值（code==kind）：本票只新增 field，不改错误形状。
-    assert result["error"]["code"] == "invalid_argument"
-    assert result["error"]["kind"] == "invalid_argument"
+    # 执行前由请求校验拒绝：code 与 kind 同值，并带字段定位（跑前不产生候选）。
+    assert result["error"]["code"] == "input_missing"
+    assert result["error"]["kind"] == "input_missing"
     assert result["error"]["field"] == "iconic_inputs.Image"
     assert str(absent) in result["error"]["message"]
     assert not (tmp_path / "evidence").exists()
@@ -294,7 +294,8 @@ def test_procedure_sweep_public_diagnostics_for_bad_types_and_dimension(
         ctx, library, tmp_path, grid={"Offset": {"values": [[1, 2]]}}
     )
     assert wrong_dim["ok"] is False
-    assert wrong_dim["error"]["code"] == "invalid_argument"
+    # 执行前由实验请求校验拒绝（实测 code=invalid_request），消息定位到具体字段。
+    assert wrong_dim["error"]["code"] == "invalid_request"
     assert "grid[Offset]" in wrong_dim["error"]["message"]
     assert "entries" not in wrong_dim
 

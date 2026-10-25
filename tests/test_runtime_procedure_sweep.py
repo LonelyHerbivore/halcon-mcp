@@ -218,7 +218,10 @@ def test_sweep_rejects_missing_input_image(tmp_path: Path, lib: Path) -> None:
     )
 
     assert result["ok"] is False
+    # 缺图走请求校验：code 与 kind 同为 input_missing，字段指向具体图标输入名。
     assert result["error"]["code"] == "input_missing"
+    assert result["error"]["kind"] == "input_missing"
+    assert result["error"]["field"] == "iconic_inputs.Image"
     assert "absent.png" in result["error"]["message"]
     assert controller.ran == []
 
@@ -378,3 +381,24 @@ def test_compare_runs_does_not_guess_procedure_for_legacy_record(tmp_path: Path)
 
     assert result["runs"][0]["procedure"] is None
     assert result["runs"][0]["mode"] == "procedure"
+
+
+def test_sweep_rejects_missing_image_before_evidence_dir(tmp_path: Path, lib: Path) -> None:
+    """Procedure 输入组合错误在任何落盘副作用之前拒绝（证据目录与所有权标记都不留下）。"""
+    controller = _RecordingController()
+    evidence = tmp_path / "evidence"
+    result = _sweep(
+        _ctx(tmp_path, controller),
+        script=lib,
+        procedure="detect",
+        iconic_inputs={"Image": str(tmp_path / "absent.png")},
+        evidence_dir=str(evidence),
+    )
+
+    assert result["ok"] is False
+    assert result["error"]["kind"] == "input_missing"
+    assert result["error"]["field"] == "iconic_inputs.Image"
+    assert result["error"]["code"] == result["error"]["kind"]
+    assert "absent.png" in result["error"]["message"]
+    assert not evidence.exists()
+    assert controller.ran == []

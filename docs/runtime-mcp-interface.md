@@ -668,7 +668,7 @@ HALCON 可能正常跑完，只是评价输入不成立：
 | `input_paths` | list[str] | `[]` | **显式输入图**：参与运行前后 SHA-256 核对（T12-4） |
 | `image_path` | str | — | **Ticket #3**：显式声明哪张输入图是 Golden 的来源原图；多图运行时必填，否则身份为 `unverified`（`ambiguous_inputs`） |
 | `procedure` | str? | 文件 stem | **Ticket #6**：显式指定被调过程（与 `run_hdevelop` 同名同义）；`main` 即程序模式 |
-| `parameters` | object? | `{}` | **Ticket #6**：**固定**控制输入，每个候选都送进 Procedure；`grid` 里的同名键会覆盖它，二者同名即 `parameter_conflict` |
+| `parameters` | object? | `{}` | **Ticket #6**：**固定**控制输入，每个候选都送进 Procedure；与 `grid` 搜索名重名时直接拒绝（`parameter_conflict`，`field=grid.<名字>`），其余 `grid` 维度与固定值并存 |
 | `iconic_inputs` | object? | `{}` | **Ticket #6**：**固定**图标输入 `{名称: 本机图像路径}`，直接送进 Procedure |
 
 **Procedure 模式（Ticket #6）**：是否走 Procedure 执行路径由与 `run_hdevelop` 相同的
@@ -682,6 +682,7 @@ HALCON 可能正常跑完，只是评价输入不成立：
 | `parameters_require_procedure` | main 模式传了 `parameters` | `parameters` |
 | `iconic_inputs_require_procedure` | main 模式传了 `iconic_inputs` | `iconic_inputs` |
 | `input_missing` | `iconic_inputs` 指向的文件不存在 | `iconic_inputs.<名字>` |
+| `invalid_request` | grid 维度不是数字（如 `{"Offset": {"values": [[1, 2]]}}`） | 消息里定位 `grid[<名字>].values` |
 
 > **`run_hdevelop` 侧的差异（如实披露）**：它在构造 `RunRequest` 时同样会拒绝缺图，但
 > M9 起的既有出口把这类 `ContractError` 一律报成 `error.code = error.kind =
