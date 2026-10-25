@@ -426,7 +426,18 @@ def build_parser() -> argparse.ArgumentParser:
     runtime_sweep.add_argument("--image-object", default="Image", help="原图对象名")
     runtime_sweep.add_argument(
         "--output", action="append", default=None, metavar="NAME",
-        help="要采集的控制变量名（默认 CoinCount/Area/Row/Column）",
+        help="额外要采集的控制变量名（映射之外的变量；可重复）",
+    )
+    runtime_sweep.add_argument(
+        "--output-map",
+        action="append",
+        default=None,
+        metavar="ROLE=NAME",
+        help=(
+            "输出映射（可重复）：count/areas/rows/columns 各对应程序里的变量名，"
+            "例如 --output-map count=BlobCount --output-map areas=BlobArea。"
+            "省略时沿用硬币案例配置 CoinCount/Area/Row/Column"
+        ),
     )
     runtime_sweep.add_argument("--max-runs", type=int, default=None, help="试验次数预算")
     runtime_sweep.add_argument("--max-seconds", type=float, default=None, help="时间预算")
@@ -1167,6 +1178,25 @@ def _parse_assignments(items: list[str] | None, flag: str) -> dict[str, Any]:
     return result
 
 
+def _parse_name_assignments(items: list[str] | None, flag: str) -> dict[str, str]:
+    """解析 ``ROLE=NAME``，值**始终**按字符串处理。
+
+    ``_parse_assignments`` 会把 ``5`` 转成整数、``true`` 转成布尔——那对常量正确，
+    对变量名却是错的（变量名是标识符，不是字面量）。映射专用这一份。
+    """
+    result: dict[str, str] = {}
+    for item in items or []:
+        if "=" not in item:
+            raise ValueError(f"{flag} 需要 ROLE=NAME 形式: {item!r}")
+        role, _, name = item.partition("=")
+        role = role.strip()
+        name = name.strip()
+        if not role or not name:
+            raise ValueError(f"{flag} 缺少角色或变量名: {item!r}")
+        result[role] = name
+    return result
+
+
 def _parse_scalar(raw: str) -> Any:
     text = raw.strip()
     lowered = text.lower()
@@ -1590,6 +1620,7 @@ def _cmd_runtime_experiment(ctx: Any, args: argparse.Namespace) -> dict[str, Any
         try:
             grid = _parse_grid_specs(args.grid)
             constants = _parse_assignments(args.constant, "--constant")
+            output_mapping = _parse_name_assignments(args.output_map, "--output-map")
         except ValueError as exc:
             return {"ok": False, "error": {"kind": "invalid_argument", "message": str(exc)}}
         return runtime_tools.sweep_parameters(
@@ -1598,6 +1629,7 @@ def _cmd_runtime_experiment(ctx: Any, args: argparse.Namespace) -> dict[str, Any
             grid,
             base_constants=constants,
             outputs=args.output,
+            output_mapping=output_mapping or None,
             object_name=args.object,
             image_name=args.image_object,
             golden_path=str(args.golden) if args.golden else None,

@@ -2161,3 +2161,443 @@ def test_mcp_compare_reports_iou_and_center_distance_values(tmp_path: Path) -> N
     assert shifted["iou"] >= 0.5
     assert shifted["center_distance"] > 3.0
     assert geometry["max_center_distance"] is not None
+
+
+# ---------------------------------------------------------------------------
+# Ticket #5：自定义输出映射（R3 / K11 / 父规格 T02）
+# ---------------------------------------------------------------------------
+
+
+class _MappedController(_FakeController):
+    """按角色→变量名映射返回真实命名的控制变量。
+
+    用于验证「任意合法变量名」能经公开请求进入执行、采集与评价，而不是只有
+    硬币案例的 ``CoinCount/Area/Row/Column`` 能被识别。
+    """
+
+    def __init__(self, shapes: list[dict[str, Any]], mapping: dict[str, str]) -> None:
+        super().__init__()
+        self.shapes = shapes
+        self.mapping = dict(mapping)
+
+    def run(self, request: RunRequest, *, cancel_event: Any = None) -> dict[str, Any]:
+        self.ran.append(request)
+        count = len(self.shapes)
+        per_role: dict[str, list[Any]] = {
+            "count": [count],
+            "areas": [item["area"] for item in self.shapes],
+            "rows": [item["row"] for item in self.shapes],
+            "columns": [item["column"] for item in self.shapes],
+        }
+        variables: dict[str, dict[str, Any]] = {}
+        for role, name in self.mapping.items():
+            items = per_role[role]
+            variables[name] = {"items": list(items), "length": len(items)}
+        return {
+            "ok": True,
+            "run_id": f"run_mapped_{len(self.ran):03d}",
+            "status": STATUS_OK,
+            "exit_status": 0,
+            "script_sha256": "a" * 64,
+            "source_unchanged": True,
+            "inputs": _bound_inputs("e" * 64),
+            "object_refs": {"iconic": list(request.capture_iconic)},
+            "run_dir": str(Path("tmp") / "runs"),
+            "variables": variables,
+        }
+
+    def experiment(self, action, payload, *, run_id, timeout_seconds=30.0, cancel_event=None):
+        if action == "shapes":
+            return {"ok": True, "count": len(self.shapes), "shapes": self.shapes}
+        return {"ok": False, "error": {"kind": "unavailable", "message": "测试不绘图"}}
+
+
+def test_mcp_sweep_custom_output_mapping_reaches_execution_and_receipt(tmp_path: Path) -> None:
+    """公开入口：任意合法变量名经显式映射进入执行、采集、评价与回执。
+
+    父规格 T02 / 票据 AC1-AC2：实验引擎不得再绑定硬币专属命名；调用方声明
+    ``output_mapping`` 后，Worker 必须按映射名采集，回执必须披露实际映射。
+    """
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    shapes = _grid_shapes()
+    mapping = {
+        "count": "BlobCount",
+        "areas": "BlobArea",
+        "rows": "BlobRow",
+        "columns": "BlobColumn",
+    }
+    controller = _MappedController(shapes, mapping)
+    ctx = runtime_tools.RuntimeToolContext(controller=controller, runs_dir=tmp_path / "runs")
+    payload = _mcp_call(
+        create_server(ctx),
+        "sweep_parameters",
+        {
+            "script": str(tmp_path / "blobs.hdev"),
+            "grid": {"DynOffset": {"values": [5]}},
+            "output_mapping": mapping,
+            "evidence_dir": str(tmp_path / "sweep"),
+            "include_overlay": False,
+        },
+    )
+    assert payload["ok"] is True, payload
+    # 1) 执行层：Worker 按映射名采集，且 count 变量进入 M10 捕获清单。
+    request = controller.ran[0]
+    assert set(mapping.values()) <= set(request.outputs)
+    assert mapping["count"] in request.capture_control
+    assert request.output_mapping == mapping
+    # 2) 采集层：条目用的是映射变量的真实值。
+    entry = payload["entries"][0]
+    assert entry["count"] == len(shapes)
+    assert entry["area_mean"] is not None
+    assert len(entry["centers"]) == len(shapes)
+    # 3) 回执披露实际映射（不是让调用方去猜）。
+    assert payload["output_mapping"] == mapping
+    assert entry["output_mapping"] == mapping
+    # 4) 落盘证据同样披露。
+    stored = json.loads(
+        (Path(payload["evidence"]["dir"]) / "sweep.json").read_text(encoding="utf-8")
+    )
+    assert stored["output_mapping"] == mapping
+    assert stored["entries"][0]["output_mapping"] == mapping
+
+
+@pytest.mark.parametrize(
+    ("mapping", "expected_field", "expected_kind"),
+    [
+        # 角色缺失：四个角色必须显式给全。
+        ({"count": "BlobCount"}, "output_mapping", "output_mapping_invalid"),
+        # 非法变量名：不是合法标识符。
+        (
+            {"count": "1Blob", "areas": "A", "rows": "R", "columns": "C"},
+            "output_mapping.count",
+            "output_mapping_invalid",
+        ),
+        # 变量名重复：同一变量不能兼任两个角色。
+        (
+            {"count": "Same", "areas": "Same", "rows": "R", "columns": "C"},
+            "output_mapping",
+            "output_mapping_invalid",
+        ),
+        # 未知角色：拼错的角色名必须被指出，而不是静默忽略。
+        (
+            {"count": "N", "areas": "A", "rows": "R", "columns": "C", "centre": "X"},
+            "output_mapping",
+            "output_mapping_invalid",
+        ),
+    ],
+)
+def test_mcp_sweep_rejects_invalid_output_mapping(
+    tmp_path: Path, mapping: dict[str, Any], expected_field: str, expected_kind: str
+) -> None:
+    """票据 AC3：非法映射在启动 Worker 之前就被结构化拒绝。"""
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    controller = _MappedController(_grid_shapes(), {})
+    ctx = runtime_tools.RuntimeToolContext(controller=controller, runs_dir=tmp_path / "runs")
+    payload = _mcp_call(
+        create_server(ctx),
+        "sweep_parameters",
+        {
+            "script": str(tmp_path / "blobs.hdev"),
+            "grid": {"DynOffset": {"values": [5]}},
+            "output_mapping": mapping,
+            "evidence_dir": str(tmp_path / "sweep"),
+            "include_overlay": False,
+        },
+    )
+    assert payload["ok"] is False
+    error = payload["error"]
+    assert error["code"] == error["kind"] == expected_kind
+    assert error["field"] == expected_field
+    # 请求被拒绝时不启动 Worker、不产生证据目录。
+    assert controller.ran == []
+    assert not (tmp_path / "sweep").exists()
+
+
+class _VariableController(_FakeController):
+    """返回调用方指定的 ``variables`` 与 ``variable_errors``，用于失败路径。"""
+
+    def __init__(
+        self,
+        variables: dict[str, Any],
+        variable_errors: dict[str, str] | None = None,
+    ) -> None:
+        super().__init__()
+        self.variables = variables
+        self.variable_errors = variable_errors or {}
+
+    def run(self, request: RunRequest, *, cancel_event: Any = None) -> dict[str, Any]:
+        self.ran.append(request)
+        result: dict[str, Any] = {
+            "ok": True,
+            "run_id": f"run_var_{len(self.ran):03d}",
+            "status": STATUS_OK,
+            "exit_status": 0,
+            "script_sha256": "a" * 64,
+            "source_unchanged": True,
+            "inputs": _bound_inputs("e" * 64),
+            "object_refs": {"iconic": list(request.capture_iconic)},
+            "run_dir": str(Path("tmp") / "runs"),
+            "variables": self.variables,
+        }
+        if self.variable_errors:
+            result["variable_errors"] = self.variable_errors
+        return result
+
+    def experiment(self, action, payload, *, run_id, timeout_seconds=30.0, cancel_event=None):
+        if action == "shapes":
+            return {"ok": False, "error": {"kind": "unavailable", "message": "测试不抽几何"}}
+        return {"ok": False, "error": {"kind": "unavailable", "message": "测试不绘图"}}
+
+
+def _var_payload(name: str, items: list[Any]) -> dict[str, Any]:
+    return {"items": list(items), "length": len(items)}
+
+
+@pytest.mark.parametrize(
+    ("variables", "variable_errors", "expected_kind", "expected_field"),
+    [
+        # 缺变量：映射名根本没出现在采集结果里。
+        (
+            {
+                "BlobArea": _var_payload("BlobArea", [121]),
+                "BlobRow": _var_payload("BlobRow", [60.0]),
+                "BlobColumn": _var_payload("BlobColumn", [60.0]),
+            },
+            {"BlobCount": "RuntimeError: unknown variable"},
+            "output_variable_missing",
+            "output_mapping.count",
+        ),
+        # 类型不符：count 不是整数标量。
+        (
+            {
+                "BlobCount": _var_payload("BlobCount", ["sixteen"]),
+                "BlobArea": _var_payload("BlobArea", [121]),
+                "BlobRow": _var_payload("BlobRow", [60.0]),
+                "BlobColumn": _var_payload("BlobColumn", [60.0]),
+            },
+            {},
+            "output_variable_type_mismatch",
+            "output_mapping.BlobCount",
+        ),
+        # 维度不一致：三个数组长度不同。
+        (
+            {
+                "BlobCount": _var_payload("BlobCount", [2]),
+                "BlobArea": _var_payload("BlobArea", [121, 122]),
+                "BlobRow": _var_payload("BlobRow", [60.0]),
+                "BlobColumn": _var_payload("BlobColumn", [60.0, 61.0]),
+            },
+            {},
+            "output_variable_length_mismatch",
+            "output_mapping",
+        ),
+        # 维度不一致：数组长度与 count 不同。
+        (
+            {
+                "BlobCount": _var_payload("BlobCount", [5]),
+                "BlobArea": _var_payload("BlobArea", [121, 122]),
+                "BlobRow": _var_payload("BlobRow", [60.0, 61.0]),
+                "BlobColumn": _var_payload("BlobColumn", [60.0, 61.0]),
+            },
+            {},
+            "output_variable_length_mismatch",
+            "output_mapping.BlobCount",
+        ),
+        # 空结果：count=0 且三个数组全空。
+        (
+            {
+                "BlobCount": _var_payload("BlobCount", [0]),
+                "BlobArea": _var_payload("BlobArea", []),
+                "BlobRow": _var_payload("BlobRow", []),
+                "BlobColumn": _var_payload("BlobColumn", []),
+            },
+            {},
+            "output_empty",
+            "output_mapping",
+        ),
+    ],
+)
+def test_mcp_sweep_diagnoses_output_mapping_failures(
+    tmp_path: Path,
+    variables: dict[str, Any],
+    variable_errors: dict[str, str],
+    expected_kind: str,
+    expected_field: str,
+) -> None:
+    """票据 AC3：缺变量/类型不符/维度不一致/空结果各有准确结构化诊断。
+
+    这些都不是「运行失败」：HALCON 可能正常跑完，只是评价输入不成立。因此诊断
+    落在条目上，运行状态与历史仍然保留。
+    """
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    mapping = {
+        "count": "BlobCount",
+        "areas": "BlobArea",
+        "rows": "BlobRow",
+        "columns": "BlobColumn",
+    }
+    controller = _VariableController(variables, variable_errors)
+    ctx = runtime_tools.RuntimeToolContext(controller=controller, runs_dir=tmp_path / "runs")
+    payload = _mcp_call(
+        create_server(ctx),
+        "sweep_parameters",
+        {
+            "script": str(tmp_path / "blobs.hdev"),
+            "grid": {"DynOffset": {"values": [5]}},
+            "output_mapping": mapping,
+            "evidence_dir": str(tmp_path / "sweep"),
+            "include_overlay": False,
+        },
+    )
+    assert payload["ok"] is True, payload
+    entry = payload["entries"][0]
+    # 运行本身没失败：历史保留，状态仍是 ok。
+    assert entry["status"] == "ok"
+    diagnostic = entry["output_diagnostic"]
+    assert diagnostic["kind"] == expected_kind
+    assert diagnostic["code"] == expected_kind
+    assert diagnostic["field"] == expected_field
+    # 诊断必须可操作：给出期望与实际，而不是只留一句「失败」。
+    assert "expected" in diagnostic
+    assert "message" in diagnostic and diagnostic["message"]
+    # 落盘证据同样带诊断。
+    stored = json.loads(
+        (Path(payload["evidence"]["dir"]) / "sweep.json").read_text(encoding="utf-8")
+    )
+    assert stored["entries"][0]["output_diagnostic"]["kind"] == expected_kind
+
+
+def _write_mapped_run(
+    runs_dir: Path,
+    run_id: str,
+    shapes: list[dict[str, Any]],
+    mapping: dict[str, str] | None,
+) -> None:
+    """按给定映射写 run.json + shapes.json；``mapping=None`` 模拟**旧记录**。"""
+    run_dir = runs_dir / run_id
+    run_dir.mkdir(parents=True, exist_ok=True)
+    names = mapping or {
+        "count": "CoinCount",
+        "areas": "Area",
+        "rows": "Row",
+        "columns": "Column",
+    }
+    record: dict[str, Any] = {
+        "run_id": run_id,
+        "status": "ok",
+        "exit_status": 0,
+        "script_sha256": "a" * 64,
+        "source_unchanged": True,
+        "inputs": _bound_inputs("e" * 64),
+        "variables": {
+            names["count"]: _var_payload(names["count"], [len(shapes)]),
+            names["areas"]: _var_payload(names["areas"], [s["area"] for s in shapes]),
+            names["rows"]: _var_payload(names["rows"], [s["row"] for s in shapes]),
+            names["columns"]: _var_payload(names["columns"], [s["column"] for s in shapes]),
+        },
+    }
+    if mapping is not None:
+        record["request"] = {"output_mapping": dict(mapping)}
+    (run_dir / "run.json").write_text(
+        json.dumps(record, ensure_ascii=False), encoding="utf-8"
+    )
+    (run_dir / "shapes.json").write_text(
+        json.dumps({"run_id": run_id, "count": len(shapes), "shapes": shapes}),
+        encoding="utf-8",
+    )
+
+
+def test_mcp_compare_reads_custom_output_mapping_from_history(tmp_path: Path) -> None:
+    """票据 AC2：compare 读历史时用与 sweep **同一套**映射契约。
+
+    run.json 里记了 ``request.output_mapping``，比较就必须按映射名取 count/面积，
+    而不是回头猜硬币命名。
+    """
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    shapes = _grid_shapes()
+    mapping = {
+        "count": "BlobCount",
+        "areas": "BlobArea",
+        "rows": "BlobRow",
+        "columns": "BlobColumn",
+    }
+    runs_dir = tmp_path / "mapped" / "runs"
+    _write_mapped_run(runs_dir, "run_a", shapes, mapping)
+    _write_mapped_run(runs_dir, "run_b", shapes, mapping)
+    ctx = runtime_tools.RuntimeToolContext(
+        controller=_ShapeController(shapes), runs_dir=runs_dir
+    )
+    payload = _mcp_call(
+        create_server(ctx),
+        "compare_runs",
+        {
+            "run_ids": ["run_a", "run_b"],
+            "golden": {"verified": True, "purpose": "mechanism_test", "shapes": shapes},
+            "include_overlay": False,
+        },
+    )
+    assert payload["ok"] is True, payload
+    for run in payload["runs"]:
+        assert run["count"] == len(shapes)
+        assert run["output_mapping"] == mapping
+    # 两个 run 完全一致 → 空间判定通过。
+    assert payload["verdicts"][0]["verdict"] == "pass"
+
+
+def test_mcp_compare_legacy_run_without_mapping_still_reads(tmp_path: Path) -> None:
+    """票据 AC1：旧请求/旧记录兼容——没有 output_mapping 时按硬币案例配置读。
+
+    这是「硬币命名降级为案例配置」的可观察证据：默认行为一字未变。
+    """
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    shapes = _grid_shapes()
+    runs_dir = tmp_path / "legacy" / "runs"
+    _write_mapped_run(runs_dir, "run_a", shapes, None)
+    _write_mapped_run(runs_dir, "run_b", shapes, None)
+    ctx = runtime_tools.RuntimeToolContext(
+        controller=_ShapeController(shapes), runs_dir=runs_dir
+    )
+    payload = _mcp_call(
+        create_server(ctx),
+        "compare_runs",
+        {
+            "run_ids": ["run_a", "run_b"],
+            "golden": {"verified": True, "purpose": "mechanism_test", "shapes": shapes},
+            "include_overlay": False,
+        },
+    )
+    assert payload["ok"] is True, payload
+    assert payload["runs"][0]["count"] == len(shapes)
+    # 旧记录没有映射可披露时，回执给出的是生效的默认映射（不是 null）。
+    assert payload["runs"][0]["output_mapping"]["count"] == "CoinCount"
+    assert payload["verdicts"][0]["verdict"] == "pass"
+
+
+def test_cli_output_map_keeps_variable_names_as_strings(tmp_path: Path) -> None:
+    """CLI ``--output-map`` 的值必须保持字符串。
+
+    ``--constant`` 的解析会把 ``5`` 转成整数、``true`` 转成布尔；变量名是标识符，
+    若复用同一份解析，``count=16`` 这类名字会被转成整数而直接判非法。
+    """
+    from halcon_mcp.cli.main import _parse_name_assignments
+
+    parsed = _parse_name_assignments(
+        ["count=BlobCount", "areas=BlobArea", "rows=BlobRow", "columns=BlobColumn"],
+        "--output-map",
+    )
+    assert parsed == {
+        "count": "BlobCount",
+        "areas": "BlobArea",
+        "rows": "BlobRow",
+        "columns": "BlobColumn",
+    }
+    # 纯数字形式的名字同样是字符串（不会被当成整数）。
+    numeric = _parse_name_assignments(["count=16"], "--output-map")
+    assert numeric["count"] == "16"
+    with pytest.raises(ValueError):
+        _parse_name_assignments(["noequals"], "--output-map")

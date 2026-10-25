@@ -24,6 +24,7 @@
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -152,6 +153,438 @@ EXPLORATION_NOTE = (
     "未提供独立 Golden：本次只返回探索结果（数量/面积/中心），"
     "不构成精度验收，也不声称某个参数最优。"
 )
+
+# ---------------------------------------------------------------------------
+# 输出映射（Ticket #5 / ADR-0004 决策 1、父规格 T02、R3/K11）
+# ---------------------------------------------------------------------------
+
+# 评价所需的四个**角色**。角色是引擎的固定契约，变量名才是调用方可变的部分：
+# 「任意合法变量名」指的是名字，不是把引擎改成认识任意语义。
+OUTPUT_ROLE_COUNT = "count"
+OUTPUT_ROLE_AREAS = "areas"
+OUTPUT_ROLE_ROWS = "rows"
+OUTPUT_ROLE_COLUMNS = "columns"
+OUTPUT_ROLES = (
+    OUTPUT_ROLE_COUNT,
+    OUTPUT_ROLE_AREAS,
+    OUTPUT_ROLE_ROWS,
+    OUTPUT_ROLE_COLUMNS,
+)
+
+# 硬币案例配置：既保持旧请求的默认行为，也把「硬币命名」显式降级成一份案例配置
+# （ADR-0004 决策 1、3）。引擎本身不再硬编码这四个名字。
+COIN_OUTPUT_MAPPING: dict[str, str] = {
+    OUTPUT_ROLE_COUNT: "CoinCount",
+    OUTPUT_ROLE_AREAS: "Area",
+    OUTPUT_ROLE_ROWS: "Row",
+    OUTPUT_ROLE_COLUMNS: "Column",
+}
+
+# 输出映射的结构化诊断 kind（Ticket #5 AC3）。四类必须分开：补救办法完全不同
+# （改映射名 / 改程序赋值 / 改结果类型 / 对齐数组长度）。
+ERROR_OUTPUT_MAPPING_INVALID = "output_mapping_invalid"
+ERROR_OUTPUT_VARIABLE_MISSING = "output_variable_missing"
+ERROR_OUTPUT_TYPE_MISMATCH = "output_variable_type_mismatch"
+ERROR_OUTPUT_LENGTH_MISMATCH = "output_variable_length_mismatch"
+ERROR_OUTPUT_EMPTY = "output_empty"
+
+_IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+@dataclass(frozen=True)
+class OutputMapping:
+    """显式输出映射：四个角色 → 程序里真实存在的变量名。
+
+    ``count`` 是对象个数（标量），``areas`` / ``rows`` / ``columns`` 是逐对象数组，
+    三者长度必须一致且等于 ``count``。名字之间必须互不相同——同一个变量既当
+    count 又当 areas，无法区分「1 个对象」与「1 个面积」。
+    """
+
+    count: str
+    areas: str
+    rows: str
+    columns: str
+
+    def as_dict(self) -> dict[str, str]:
+        return {
+            OUTPUT_ROLE_COUNT: self.count,
+            OUTPUT_ROLE_AREAS: self.areas,
+            OUTPUT_ROLE_ROWS: self.rows,
+            OUTPUT_ROLE_COLUMNS: self.columns,
+        }
+
+    @property
+    def names(self) -> tuple[str, ...]:
+        """要去 Worker 采集的变量名（按角色顺序，去重后保持稳定）。"""
+        return tuple(dict.fromkeys(self.as_dict()[role] for role in OUTPUT_ROLES))
+
+    def name_for(self, role: str) -> str:
+        return self.as_dict()[role]
+
+
+def parse_output_mapping(
+    raw: Mapping[str, Any] | None, *, source: str = "request"
+) -> OutputMapping:
+    """把请求里的 ``output_mapping`` 解析成 :class:`OutputMapping`。
+
+    ``None`` 表示调用方没声明：沿用硬币案例配置（旧请求兼容）。显式声明时
+    必须给全四个角色——少一个就无法建立「逐对象数组 ↔ 个数」的一致关系，
+    与其猜一个默认名，不如把缺的角色列出来让调用方补齐。
+    """
+    if raw is None:
+        return OutputMapping(**COIN_OUTPUT_MAPPING)
+    if not isinstance(raw, Mapping):
+        raise ExperimentError(
+            "output_mapping 必须是对象：{count: 变量名, areas: 变量名, "
+            "rows: 变量名, columns: 变量名}",
+            kind=ERROR_OUTPUT_MAPPING_INVALID,
+            field="output_mapping",
+            expected="object",
+            actual=type(raw).__name__,
+        )
+    unknown = sorted(set(raw) - set(OUTPUT_ROLES))
+    if unknown:
+        raise ExperimentError(
+            f"output_mapping 有未知角色: {unknown}；允许 {'/'.join(OUTPUT_ROLES)}",
+            kind=ERROR_OUTPUT_MAPPING_INVALID,
+            field="output_mapping",
+            expected="roles:" + ",".join(OUTPUT_ROLES),
+            actual=unknown,
+        )
+    missing = [role for role in OUTPUT_ROLES if role not in raw]
+    if missing:
+        raise ExperimentError(
+            f"output_mapping 缺少角色: {missing}；四个角色都必须显式给出"
+            "（不想改名的角色可以填回默认变量名）",
+            kind=ERROR_OUTPUT_MAPPING_INVALID,
+            field="output_mapping",
+            expected="roles:" + ",".join(OUTPUT_ROLES),
+            actual=f"missing:{','.join(missing)}",
+        )
+    resolved: dict[str, str] = {}
+    for role in OUTPUT_ROLES:
+        value = raw[role]
+        if not isinstance(value, str) or not _IDENTIFIER.fullmatch(value):
+            raise ExperimentError(
+                f"output_mapping[{role}] 不是合法的 HALCON 变量名: {value!r}",
+                kind=ERROR_OUTPUT_MAPPING_INVALID,
+                field=f"output_mapping.{role}",
+                expected="identifier",
+                actual=value if isinstance(value, (str, int, float, bool)) else None,
+            )
+        resolved[role] = value
+    duplicates = sorted(
+        {name for name in resolved.values() if list(resolved.values()).count(name) > 1}
+    )
+    if duplicates:
+        raise ExperimentError(
+            f"output_mapping 的变量名必须互不相同，重复: {duplicates}；"
+            "同一个变量无法同时承担两个角色",
+            kind=ERROR_OUTPUT_MAPPING_INVALID,
+            field="output_mapping",
+            expected="distinct names",
+            actual=duplicates,
+        )
+    return OutputMapping(**resolved)
+
+
+def output_mapping_from_dict(
+    raw: Mapping[str, Any] | None, *, source: str = "run_record"
+) -> OutputMapping:
+    """从**已落盘**的映射（``run.json`` 的 ``request.output_mapping``）还原。
+
+    旧 run 没有这一块：按硬币案例配置读取，保持历史可比。落盘内容非法时
+    退回默认值而不是让比较直接崩掉——比较的对象是几何，不是映射本身。
+    """
+    if not raw:
+        return OutputMapping(**COIN_OUTPUT_MAPPING)
+    try:
+        return parse_output_mapping(raw, source=source)
+    except ExperimentError:
+        return OutputMapping(**COIN_OUTPUT_MAPPING)
+
+
+@dataclass(frozen=True)
+class OutputDiagnostic:
+    """一次输出采集的结构化诊断（Ticket #5 AC3）。"""
+
+    kind: str
+    message: str
+    field: str | None = None
+    expected: str | None = None
+    actual: Any = None
+
+    def as_dict(self) -> dict[str, Any]:
+        payload: dict[str, Any] = {"code": self.kind, "kind": self.kind, "message": self.message}
+        if self.field is not None:
+            payload["field"] = self.field
+        if self.expected is not None:
+            payload["expected"] = self.expected
+        if self.actual is not None:
+            payload["actual"] = self.actual
+        return payload
+
+
+@dataclass(frozen=True)
+class OutputValues:
+    """按映射从一次运行里读出的评价输入。
+
+    ``error`` 非空时表示**硬失败**（读到的值不能用于评价）；``missing_roles``
+    是**软缺失**：``count`` 拿到了，但部分逐对象数组没采集到。两者必须分开——
+    「只采集了对象个数」的旧记录仍然可以披露数量差，不该被当成非法请求。
+    """
+
+    mapping: OutputMapping
+    count: int | None = None
+    areas: tuple[int, ...] = ()
+    centers: tuple[tuple[float, float], ...] = ()
+    error: OutputDiagnostic | None = None
+    missing_roles: tuple[str, ...] = ()
+
+    @property
+    def ok(self) -> bool:
+        return self.error is None
+
+    def diagnostic(self) -> OutputDiagnostic | None:
+        """对外披露用的诊断：硬失败优先，其次软缺失。"""
+        if self.error is not None:
+            return self.error
+        if not self.missing_roles:
+            return None
+        names = "、".join(
+            f"{role}({self.mapping.name_for(role)})" for role in self.missing_roles
+        )
+        return OutputDiagnostic(
+            kind=ERROR_OUTPUT_VARIABLE_MISSING,
+            message=(
+                f"逐对象数组未采集到：{names}；对象个数 "
+                f"{self.mapping.count}={self.count} 仍可用，"
+                "但面积/中心缺失，本次几何比较不可用"
+            ),
+            field="output_mapping",
+            expected=",".join(self.missing_roles),
+            actual=None,
+        )
+
+
+def _variable_items(variables: Mapping[str, Any], name: str) -> list[Any] | None:
+    """取一个已采集变量的条目数组；变量不存在时返回 ``None``（与空数组区分）。"""
+    if name not in variables:
+        return None
+    raw = variables.get(name)
+    if isinstance(raw, Mapping):
+        items = raw.get("items")
+        return list(items) if isinstance(items, list) else []
+    if isinstance(raw, (list, tuple)):
+        return list(raw)
+    return []
+
+
+def _variable_entry(variables: Mapping[str, Any], name: str) -> Mapping[str, Any]:
+    raw = variables.get(name)
+    return raw if isinstance(raw, Mapping) else {}
+
+
+def read_output_values(
+    variables: Mapping[str, Any],
+    mapping: OutputMapping,
+    *,
+    variable_errors: Mapping[str, str] | None = None,
+    strict: bool = True,
+) -> OutputValues:
+    """按显式映射读出一个运行的对象个数、面积与中心，并给出精确诊断。
+
+    检查顺序刻意固定，因为「为什么读不到」与「读到的是什么东西」需要分开回答：
+
+    1. **缺变量**：映射名不在本次采集结果里——附上 Worker 的读取错误原文（若有）
+       与本次实际采集到的变量名，让调用方能立刻看出是名字写错还是程序没赋值；
+    2. **类型不符**：count 不是整数标量，或 areas/rows/columns 出现非数值项；
+    3. **维度不一致**：三个数组长度不等，或与 count 不等；
+    4. **空结果**：count 为 0 / 三个数组全空（这是合法运行，但不是可用结果）。
+
+    ``strict=True``（实时运行）：四个角色都必须拿到，缺一个就是硬失败——调用方
+    刚声明的映射必须被真实执行验证。``strict=False``（读取历史 ``run.json``）：
+    逐对象数组缺失降级为 ``missing_roles`` 软缺失，只要 ``count`` 还在就仍可披露
+    数量差，与「旧记录只采集了 CoinCount」的历史证据保持可比。
+    """
+    errors = dict(variable_errors or {})
+    collected = sorted(str(name) for name in variables)
+
+    def _missing(role: str) -> OutputDiagnostic:
+        name = mapping.name_for(role)
+        detail = errors.get(name)
+        suffix = f"；Worker 读取错误：{detail}" if detail else ""
+        return OutputDiagnostic(
+            kind=ERROR_OUTPUT_VARIABLE_MISSING,
+            message=(
+                f"output_mapping.{role} 指向的变量 {name!r} 不在本次运行结果里"
+                f"{suffix}；本次实际采集到的变量：{collected}"
+            ),
+            field=f"output_mapping.{role}",
+            expected=name,
+            actual=collected,
+        )
+
+    if mapping.count not in variables:
+        return OutputValues(mapping=mapping, error=_missing(OUTPUT_ROLE_COUNT))
+
+    missing_roles: list[str] = []
+    for role in (OUTPUT_ROLE_AREAS, OUTPUT_ROLE_ROWS, OUTPUT_ROLE_COLUMNS):
+        if mapping.name_for(role) not in variables:
+            if strict:
+                return OutputValues(mapping=mapping, error=_missing(role))
+            missing_roles.append(role)
+
+    count_items = _variable_items(variables, mapping.count) or []
+    area_items = _variable_items(variables, mapping.areas) or []
+    row_items = _variable_items(variables, mapping.rows) or []
+    column_items = _variable_items(variables, mapping.columns) or []
+
+    count = _as_int(count_items[0]) if count_items else None
+    if count_items and count is None:
+        return OutputValues(
+            mapping=mapping,
+            error=OutputDiagnostic(
+                kind=ERROR_OUTPUT_TYPE_MISMATCH,
+                message=(
+                    f"output_mapping.count 变量 {mapping.count!r} 的第一个值不是整数："
+                    f"{count_items[0]!r}"
+                ),
+                field=f"output_mapping.{mapping.count}",
+                expected="integer",
+                actual=count_items[0] if isinstance(
+                    count_items[0], (str, int, float, bool)
+                ) else None,
+            ),
+        )
+
+    areas: list[int] = []
+    for item in area_items:
+        value = _as_int(item)
+        if value is None:
+            return OutputValues(
+                mapping=mapping,
+                error=OutputDiagnostic(
+                    kind=ERROR_OUTPUT_TYPE_MISMATCH,
+                    message=(
+                        f"output_mapping.areas 变量 {mapping.areas!r} 含非整数项：{item!r}"
+                    ),
+                    field=f"output_mapping.{mapping.areas}",
+                    expected="integer[]",
+                    actual=item if isinstance(item, (str, int, float, bool)) else None,
+                ),
+            )
+        areas.append(value)
+
+    rows = _as_float_list(row_items, mapping.rows, OUTPUT_ROLE_ROWS)
+    if isinstance(rows, OutputDiagnostic):
+        return OutputValues(mapping=mapping, error=rows)
+    columns = _as_float_list(column_items, mapping.columns, OUTPUT_ROLE_COLUMNS)
+    if isinstance(columns, OutputDiagnostic):
+        return OutputValues(mapping=mapping, error=columns)
+
+    # 只比对**非空**数组：空数组表示「这个角色本次没有值」（脚本没赋值、或调用方
+    # 只采集了部分角色），与「同一批对象长度不一致」是两件事——后者才是要诊断的
+    # 结构错误。空数组的情形由 ``centers`` 的完整性与下面的空结果检查分别表达。
+    populated = {
+        OUTPUT_ROLE_AREAS: len(areas),
+        OUTPUT_ROLE_ROWS: len(rows),
+        OUTPUT_ROLE_COLUMNS: len(columns),
+    }
+    populated = {role: length for role, length in populated.items() if length}
+    if len(set(populated.values())) > 1:
+        return OutputValues(
+            mapping=mapping,
+            count=count,
+            areas=tuple(areas),
+            centers=tuple(zip(rows, columns, strict=False)),
+            error=OutputDiagnostic(
+                kind=ERROR_OUTPUT_LENGTH_MISMATCH,
+                message=(
+                    "逐对象数组长度不一致："
+                    + "、".join(
+                        f"{role}({mapping.name_for(role)})={length}"
+                        for role, length in populated.items()
+                    )
+                    + "；同一批对象的面积/行/列必须一一对应"
+                ),
+                field="output_mapping",
+                expected="equal lengths",
+                actual=populated,
+            ),
+        )
+    if count is not None and populated and count != len(areas or rows or columns):
+        expected_length = len(areas or rows or columns)
+        return OutputValues(
+            mapping=mapping,
+            count=count,
+            areas=tuple(areas),
+            centers=tuple(zip(rows, columns, strict=False)),
+            error=OutputDiagnostic(
+                kind=ERROR_OUTPUT_LENGTH_MISMATCH,
+                message=(
+                    f"对象个数 {mapping.count}={count} 与逐对象数组长度 "
+                    f"{expected_length} 不一致；请确认 count 与 areas/rows/columns "
+                    "取自同一批对象"
+                ),
+                field=f"output_mapping.{mapping.count}",
+                expected=f"length == {expected_length}",
+                actual=count,
+            ),
+        )
+
+    if not areas and (count in (None, 0)):
+        return OutputValues(
+            mapping=mapping,
+            count=count,
+            error=OutputDiagnostic(
+                kind=ERROR_OUTPUT_EMPTY,
+                message=(
+                    f"本次运行没有对象：{mapping.count}={count}、"
+                    f"{mapping.areas}/{mapping.rows}/{mapping.columns} 均为空；"
+                    "空结果不能作为评价依据（参数可能把对象全过滤掉了）"
+                ),
+                field="output_mapping",
+                expected="count >= 1",
+                actual=count,
+            ),
+        )
+
+    centers = tuple(zip(rows, columns, strict=False))
+    return OutputValues(
+        mapping=mapping,
+        count=count,
+        areas=tuple(areas),
+        centers=centers,
+        missing_roles=tuple(missing_roles),
+    )
+
+
+def _as_int(value: Any) -> int | None:
+    """严格整数：``True``/``"16"``/``16.5`` 都不是对象个数。"""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if isinstance(value, float) and not value.is_integer():
+        return None
+    return int(value)
+
+
+def _as_float_list(
+    items: Sequence[Any], name: str, role: str
+) -> list[float] | OutputDiagnostic:
+    result: list[float] = []
+    for item in items:
+        if isinstance(item, bool) or not isinstance(item, (int, float)):
+            return OutputDiagnostic(
+                kind=ERROR_OUTPUT_TYPE_MISMATCH,
+                message=f"output_mapping.{role} 变量 {name!r} 含非数值项：{item!r}",
+                field=f"output_mapping.{name}",
+                expected="number[]",
+                actual=item if isinstance(item, (str, int, float, bool)) else None,
+            )
+        result.append(float(item))
+    return result
+
 
 # Worker 侧 golden 构建使用的独立管线（与 detect_coins 的 mean_image 不同）。
 GOLDEN_METHOD = "median_background_dyn_threshold"

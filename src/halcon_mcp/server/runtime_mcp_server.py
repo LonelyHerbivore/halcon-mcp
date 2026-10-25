@@ -394,6 +394,11 @@ def create_server(
             "多图未声明则身份 unverified（reason_kind=ambiguous_inputs）；两侧指纹"
             "不同返回 identity.status=conflict + image_identity_conflict 结构化错误；"
             "Golden 声明 source_image_path 时还会校验磁盘内容未被替换。"
+            "output_mapping（Ticket #5）显式声明评价所需的四个角色对应程序里的变量名："
+            "{count, areas, rows, columns}，例如 {count:'BlobCount', areas:'BlobArea', "
+            "rows:'BlobRow', columns:'BlobColumn'}；省略时沿用硬币案例配置 "
+            "CoinCount/Area/Row/Column。回执与落盘证据都会披露本次实际映射；缺变量、"
+            "非法映射、类型不符、维度不一致与空结果分别给出结构化诊断。"
         )
     )
     def sweep_parameters(
@@ -401,6 +406,7 @@ def create_server(
         grid: dict[str, Any],
         base_constants: dict[str, int | float | str | bool] | None = None,
         outputs: list[str] | None = None,
+        output_mapping: dict[str, str] | None = None,
         object_name: str = "SelectedRegions",
         image_name: str = "Image",
         golden: dict[str, Any] | None = None,
@@ -424,6 +430,7 @@ def create_server(
                 grid,
                 base_constants=base_constants,
                 outputs=outputs,
+                output_mapping=output_mapping,
                 object_name=object_name,
                 image_name=image_name,
                 golden=golden,

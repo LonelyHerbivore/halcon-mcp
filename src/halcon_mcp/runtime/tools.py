@@ -58,6 +58,8 @@ from halcon_mcp.runtime.experiment_contract import (
     GOLDEN_SCHEMA_VERSION,
     MAX_SWEEP_RUNS,
     MAX_SWEEP_SECONDS,
+    ExperimentError,
+    parse_output_mapping,
 )
 from halcon_mcp.runtime.sweep import (
     CompareRequest,
@@ -639,6 +641,7 @@ def sweep_parameters(
     grid: Mapping[str, Any],
     base_constants: Mapping[str, Any] | None = None,
     outputs: list[str] | None = None,
+    output_mapping: Mapping[str, Any] | None = None,
     object_name: str = "SelectedRegions",
     image_name: str = "Image",
     golden: Mapping[str, Any] | None = None,
@@ -665,6 +668,9 @@ def sweep_parameters(
     ``image_path``（Ticket #3）显式声明**哪一张输入图是 Golden 的来源原图**：
     多图脚本缺了它就只能得到 ``unverified``（附 ``ambiguous_inputs`` 与候选清单），
     不会被悄悄当成「第一张图」。
+
+    ``output_mapping``（Ticket #5）显式声明评价所需的四个角色各对应程序里的哪个
+    变量名；省略时沿用硬币案例配置，旧请求行为不变。
     """
     if not ctx.enabled:
         return ctx.disabled()
@@ -674,6 +680,10 @@ def sweep_parameters(
         return _error("invalid_argument", "iou_threshold 必须在 (0, 1]")
     if center_tolerance < 0:
         return _error("invalid_argument", "center_tolerance 必须 >= 0")
+    try:
+        mapping_value = parse_output_mapping(output_mapping)
+    except Exception as exc:
+        return _error_from_exception(exc, fallback="output_mapping_invalid")
     try:
         golden_value = parse_inline_golden(golden)
     except Exception as exc:
@@ -686,7 +696,8 @@ def sweep_parameters(
         script=Path(script).expanduser(),
         grid=dict(grid or {}),
         base_constants=dict(base_constants or {}),
-        outputs=tuple(outputs or ("CoinCount", "Area", "Row", "Column")),
+        output_mapping=mapping_value,
+        outputs=tuple(outputs or ()),
         object_name=object_name,
         image_name=image_name,
         # 不管调用方怎么配，几何比较的两个对象都必须捕获，否则无法判定。
@@ -715,6 +726,9 @@ def sweep_parameters(
             return run_sweep(sweep_controller, request)
         except ContractError as exc:
             return _error(exc.kind, str(exc))
+        except ExperimentError as exc:
+            # 输出映射的结构化诊断在编排深处才可能抛出（例如落盘映射非法）。
+            return _error_from_exception(exc)
         except ValueError as exc:
             # golden_path 的文件在 run_sweep 里才被读入，因此字段级诊断必须同样
             # 从这里透出——否则「内联 Golden 有 field，文件 Golden 没有」。

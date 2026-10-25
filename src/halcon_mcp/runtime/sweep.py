@@ -31,6 +31,7 @@ from halcon_mcp.runtime.experiment_contract import (
     ACCEPTANCE_MECHANISM,
     ACCEPTANCE_PRECISION,
     ACCEPTANCE_UNVERIFIED,
+    COIN_OUTPUT_MAPPING,
     DEFAULT_CENTER_TOLERANCE,
     DEFAULT_MAX_RUNS,
     DEFAULT_MAX_SECONDS,
@@ -51,6 +52,7 @@ from halcon_mcp.runtime.experiment_contract import (
     ExperimentError,
     Golden,
     ImageIdentity,
+    OutputMapping,
     RunMetrics,
     Shape,
     Verdict,
@@ -62,7 +64,9 @@ from halcon_mcp.runtime.experiment_contract import (
     golden_from_dict,
     load_golden,
     observed_inputs,
+    output_mapping_from_dict,
     parse_grid,
+    read_output_values,
     resolve_image_identity,
     select_best,
     shapes_from_payload,
@@ -100,7 +104,12 @@ class SweepRequest:
     script: Path
     grid: Mapping[str, Any]
     base_constants: Mapping[str, Any] = field(default_factory=dict)
-    outputs: tuple[str, ...] = ("CoinCount", "Area", "Row", "Column")
+    # Ticket #5：评价所需的四个角色 → 程序里的真实变量名。``outputs`` 由映射
+    # 派生（调用方仍可显式追加额外要采集的变量），引擎不再硬编码硬币命名。
+    output_mapping: OutputMapping = field(
+        default_factory=lambda: OutputMapping(**COIN_OUTPUT_MAPPING)
+    )
+    outputs: tuple[str, ...] = ()
     object_name: str = "SelectedRegions"
     image_name: str = "Image"
     capture_iconic: tuple[str, ...] = ()
@@ -121,6 +130,11 @@ class SweepRequest:
     # Ticket #3：显式声明「哪一张输入图是 Golden 的来源原图」。多图运行缺了它
     # 就只能落到 unverified，不允许猜第一张。
     image_path: Path | None = None
+
+    @property
+    def collected_outputs(self) -> tuple[str, ...]:
+        """真正交给 Worker 的采集清单：映射名在前，额外 ``outputs`` 去重追加。"""
+        return tuple(dict.fromkeys((*self.output_mapping.names, *self.outputs)))
 
 
 def _error_payload(kind: str, message: str) -> dict[str, Any]:
@@ -254,15 +268,20 @@ def _entry_from_run(
     request: SweepRequest,
     golden: Golden | None = None,
 ) -> dict[str, Any]:
-    """把一次 ``run_hdevelop`` 的结果转成实验表的一行（不推断任何未返回的值）。"""
+    """把一次 ``run_hdevelop`` 的结果转成实验表的一行（不推断任何未返回的值）。
+
+    Ticket #5：读取一律走 ``request.output_mapping``——引擎认识的是角色，
+    变量名由调用方声明；硬币命名只是默认的案例配置。
+    """
     variables = result.get("variables") or {}
-    count = _first_int(variables.get("CoinCount"))
-    areas = _int_list(variables.get("Area"))
-    rows = _float_list(variables.get("Row"))
-    columns = _float_list(variables.get("Column"))
-    centers = list(zip(rows, columns, strict=False))
-    if count is None and areas:
-        count = len(areas)
+    values = read_output_values(
+        variables,
+        request.output_mapping,
+        variable_errors=result.get("variable_errors"),
+    )
+    count = values.count
+    areas = list(values.areas)
+    centers = list(values.centers)
     inputs = result.get("inputs") or []
     # 身份映射在这里一次算清（Ticket #3）：先按显式 image_path 找对应输入，
     # 再与 Golden 的来源原图比对。entry 里同时留下 can-diagnose 的 identity 块。
@@ -299,6 +318,13 @@ def _entry_from_run(
         "source_unchanged": result.get("source_unchanged"),
         "run_dir": result.get("run_dir"),
         "failure": (result.get("failure") or {}).get("kind") if result.get("failure") else None,
+        # Ticket #5 AC2：每条候选都披露**本次实际用的映射**，历史落盘同样带。
+        "output_mapping": request.output_mapping.as_dict(),
+        # AC3：缺变量/类型不符/维度不一致/空结果分别结构化披露，不并入「失败」。
+        # 字段恒存在（无诊断时为 null），调用方不必区分「没这个键」与「没问题」。
+        "output_diagnostic": (
+            None if values.diagnostic() is None else values.diagnostic().as_dict()  # type: ignore[union-attr]
+        ),
     }
     if result.get("failure"):
         entry["failure_message"] = (result["failure"] or {}).get("message")
@@ -308,45 +334,6 @@ def _entry_from_run(
             "请确认 capture_iconic 生效（脚本必须成功执行）"
         )
     return entry
-
-
-def _first_int(value: Any) -> int | None:
-    items = _items(value)
-    if not items:
-        return None
-    try:
-        return int(items[0])
-    except (TypeError, ValueError):
-        return None
-
-
-def _items(value: Any) -> list[Any]:
-    if isinstance(value, Mapping):
-        raw = value.get("items")
-        return list(raw) if isinstance(raw, list) else []
-    if isinstance(value, (list, tuple)):
-        return list(value)
-    return []
-
-
-def _int_list(value: Any) -> list[int]:
-    result: list[int] = []
-    for item in _items(value):
-        try:
-            result.append(int(item))
-        except (TypeError, ValueError):
-            continue
-    return result
-
-
-def _float_list(value: Any) -> list[float]:
-    result: list[float] = []
-    for item in _items(value):
-        try:
-            result.append(float(item))
-        except (TypeError, ValueError):
-            continue
-    return result
 
 
 def _metrics_from_entry(entry: Mapping[str, Any], shapes: Sequence[Shape]) -> RunMetrics:
@@ -469,6 +456,9 @@ def run_sweep(
         "script": str(request.script),
         "grid": {spec.name: list(spec.expand()) for spec in specs},
         "base_constants": dict(request.base_constants),
+        # Ticket #5 AC2：回执披露实际映射与真正采集的变量清单。
+        "output_mapping": request.output_mapping.as_dict(),
+        "outputs_collected": list(request.collected_outputs),
         "candidates_total": len(candidates),
         "candidates_run": len(entries),
         "candidates_not_run": unrun,
@@ -554,11 +544,13 @@ def _run_candidate(
         run_request = RunRequest(
             script=request.script,
             constants=constants,
-            outputs=tuple(request.outputs),
+            outputs=request.collected_outputs,
+            output_mapping=request.output_mapping.as_dict(),
             sample=SampleSpec(limit=128, mode="items"),
             timeout_seconds=request.timeout_seconds,
             capture_iconic=capture,
-            capture_control=("CoinCount",),
+            # Ticket #5：M10 捕获的 count 变量同样来自映射，不再写死 CoinCount。
+            capture_control=(request.output_mapping.count,),
             # 显式输入图同样进 `inputs[]`，于是每次运行都带输入 SHA-256（T12-4）。
             extra_inputs=tuple(request.input_paths),
         )
@@ -579,7 +571,11 @@ def _run_candidate(
         request=request,
         golden=golden,
     )
-    entry["_areas"] = _int_list((result.get("variables") or {}).get("Area"))
+    entry["_areas"] = list(
+        read_output_values(
+            result.get("variables") or {}, request.output_mapping
+        ).areas
+    )
 
     shapes: list[Shape] = []
     if entry.get("status") == "ok":
@@ -1430,6 +1426,10 @@ def compare_runs(
                 "geometry_source": item.get("geometry_source"),
                 "image_sha256": item.get("image_sha256"),
                 "script_sha256": item.get("script_sha256"),
+                # Ticket #5 AC2：每个 run 披露它实际被读取时用的映射
+                # （旧记录没有映射时这里是生效的默认案例配置）。
+                "output_mapping": item.get("output_mapping"),
+                "output_diagnostic": item.get("output_diagnostic"),
             }
             for item in loaded
         ],
@@ -1541,12 +1541,16 @@ def _load_run_geometry(
             ),
         }
     variables = record.get("variables") or {}
-    count = _first_int(variables.get("CoinCount"))
-    areas = _int_list(variables.get("Area"))
-    rows = _float_list(variables.get("Row"))
-    columns = _float_list(variables.get("Column"))
-    if count is None and areas:
-        count = len(areas)
+    # Ticket #5：比较与 sweep 用**同一套**映射契约。旧 run.json 没有
+    # ``request.output_mapping`` 时按硬币案例配置读取，历史仍然可比。
+    mapping = output_mapping_from_dict(
+        (record.get("request") or {}).get("output_mapping")
+    )
+    # 历史记录用非严格模式：旧 run 可能只采集了 count，仍要能披露数量差。
+    values = read_output_values(variables, mapping, strict=False)
+    count = values.count
+    areas = list(values.areas)
+    centers = list(values.centers)
     inputs = record.get("inputs") or []
     # Ticket #3：这里不擅自选「第一张图」，只把观测项交出去，由 compare_runs
     # 依据显式 image_path 做统一映射（sweep 用同一套规则）。
@@ -1560,7 +1564,7 @@ def _load_run_geometry(
         "status": record.get("status"),
         "count": count,
         "areas": areas,
-        "centers": list(zip(rows, columns, strict=False)),
+        "centers": centers,
         "area_mean": round(sum(areas) / len(areas), 3) if areas else None,
         "shapes": shapes,
         "geometry_source": source or "none",
@@ -1568,6 +1572,11 @@ def _load_run_geometry(
         "input_images": observed,
         "script_sha256": record.get("script_sha256"),
         "source_unchanged": record.get("source_unchanged"),
+        # Ticket #5 AC2：compare 同样披露本次实际使用的映射（sweep/compare 一致契约）。
+        "output_mapping": mapping.as_dict(),
+        "output_diagnostic": (
+            None if values.diagnostic() is None else values.diagnostic().as_dict()  # type: ignore[union-attr]
+        ),
     }
 
 

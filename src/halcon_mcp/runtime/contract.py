@@ -718,6 +718,9 @@ class RunRequest:
     iconic_inputs: Mapping[str, Path] = field(default_factory=dict)
     constants: Mapping[str, Any] = field(default_factory=dict)
     outputs: tuple[str, ...] = ()
+    # Ticket #5：输出映射的角色→变量名。``outputs`` 是要采集的变量，映射说明
+    # 「哪个变量扮演哪个评价角色」；两者分开，额外采集的变量不影响评价语义。
+    output_mapping: Mapping[str, str] = field(default_factory=dict)
     sample: SampleSpec = field(default_factory=SampleSpec)
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS
     extra_inputs: tuple[Path, ...] = ()
@@ -756,6 +759,11 @@ class RunRequest:
         for name in self.outputs:
             if not _IDENTIFIER.fullmatch(name):
                 raise ContractError(f"输出变量名不是合法标识符: {name!r}")
+        for role, name in self.output_mapping.items():
+            if not isinstance(name, str) or not _IDENTIFIER.fullmatch(name):
+                raise ContractError(
+                    f"output_mapping[{role}] 不是合法的 HALCON 变量名: {name!r}"
+                )
         if self.procedure is not None and not _IDENTIFIER.fullmatch(self.procedure):
             raise ContractError(f"procedure 名不是合法标识符: {self.procedure!r}")
         for name in self.capture_iconic:

@@ -569,12 +569,50 @@ conflict_entries, unverified_entries, errors[], unverified[]}`，按**最坏情�
 
 #### `sweep_parameters`
 
+##### 输出映射（Ticket #5 / ADR-0004 决策 1、父规格 T02、R3/K11）
+
+评价引擎认识的是**四个角色**，变量名由调用方声明：
+
+| 角色 | 含义 | 类型要求 |
+|---|---|---|
+| `count` | 对象个数 | 整数标量（`true`/`"16"`/`16.5` 都不接受） |
+| `areas` | 逐对象面积 | 整数数组 |
+| `rows` | 逐对象质心 row | 数值数组 |
+| `columns` | 逐对象质心 column | 数值数组 |
+
+- 四个角色必须**全部显式给出**，名字必须是合法 HALCON 标识符且**互不相同**
+  （同一变量无法兼任两个角色）。
+- 省略 `output_mapping` 时沿用硬币案例配置 `CoinCount/Area/Row/Column`——
+  这是**案例配置**，不再写死在引擎里；旧请求行为一字未变。
+- `areas`/`rows`/`columns` 三个**非空**数组长度必须一致，且等于 `count`。
+  空数组表示「该角色本次没有值」，与长度不一致是两件事。
+- 映射随 `run.json` 的 `request.output_mapping` 落盘，`compare_runs` 用**同一套**
+  契约读取历史；旧记录没有该字段时按硬币案例配置读取，历史仍然可比。
+- 回执顶层 `output_mapping` / `outputs_collected`、每条 `entries[]` 的
+  `output_mapping`、`compare_runs` 的 `runs[].output_mapping` 都披露**实际生效**
+  的映射，调用方不必去猜。
+
+失败诊断（AC3）落在条目/运行记录的 `output_diagnostic`，**不**并入运行失败——
+HALCON 可能正常跑完，只是评价输入不成立：
+
+| `kind` | 触发条件 | `field` |
+|---|---|---|
+| `output_mapping_invalid` | 角色缺失/多余、名字非法、名字重复 | `output_mapping` 或 `output_mapping.<role>` |
+| `output_variable_missing` | 映射名不在采集结果里（附 Worker 读取错误与实际采集到的变量名） | `output_mapping.<role>` |
+| `output_variable_type_mismatch` | `count` 非整数标量，或数组含非数值项 | `output_mapping.<变量名>` |
+| `output_variable_length_mismatch` | 非空数组长度不等，或与 `count` 不等 | `output_mapping` 或 `output_mapping.<count 变量名>` |
+| `output_empty` | `count` 为 0 且三个数组全空 | `output_mapping` |
+
+`output_mapping_invalid` 在**启动 Worker 之前**拒绝（不产生证据目录）；
+其余四类在运行之后落在条目上，运行状态与历史照常保留。
+
 | 输入 | 类型 | 默认 | 说明 |
 |---|---|---|---|
 | `script` | str | — | 待执行的 `.hdev`/`.hdvp`（受 `--allow-root` 约束） |
 | `grid` | object | — | `{参数: {values:[...]}}` 或 `{参数: {start,stop,step,integer}}`；笛卡尔积 ≤256 |
 | `base_constants` | object | `{}` | 每个候选都套用的公共常量（隔离副本改写，原脚本不变） |
-| `outputs` | list[str] | `CoinCount/Area/Row/Column` | 要采集的控制变量 |
+| `output_mapping` | object | 硬币案例配置 | **Ticket #5**：四个评价角色 → 程序里的变量名，见下 |
+| `outputs` | list[str] | `[]` | **额外**要采集的控制变量（映射名之外的变量；去重追加） |
 | `object_name` / `image_name` | str | `SelectedRegions` / `Image` | 参与几何比较的对象；**无论是否传都会并入 `capture_iconic`** |
 | `golden` / `golden_path` | object / str | — | 独立 Golden（内联或文件）；都没有则为探索模式 |
 | `max_runs` / `max_seconds` | int / float | 12 / 120 | 双预算；超出的候选标 `not_run` |
@@ -671,7 +709,9 @@ conflict_entries, unverified_entries, errors[], unverified[]}`，按**最坏情�
   写盘前无法得知；文件的实际 SHA-256 由外部字段 `evidence.sha256` 回传。因此
   `artifacts` 在磁盘与内存中逐字段相同，只有 `evidence.sha256` 是写盘后才有的外部字段；
 - `runs[]`：每个 run 的 `run_id` / `status` / `count` / `geometry_source` /
-  `image_sha256` / `script_sha256`（保留运行标识与原图指纹）；
+  `image_sha256` / `script_sha256`（保留运行标识与原图指纹）；**Ticket #5** 追加
+  `output_mapping`（该 run 被读取时实际生效的映射；旧记录没有映射时为硬币案例配置）
+  与 `output_diagnostic`（软缺失诊断，例如只采集了 `count` 而没有逐对象数组）；
 - `verdicts[]`：每个 run 的 `verdict` / `acceptance` / `image_identity` /
   `identity` / `count_matches` / `count_delta` / `geometry`；`summary.acceptance`
   给出整批的结论性质；

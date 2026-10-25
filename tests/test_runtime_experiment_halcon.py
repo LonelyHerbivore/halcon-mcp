@@ -794,3 +794,122 @@ def test_ac5_compare_runs_matches_golden_from_the_same_real_image(
     assert rejected["error"]["code"] == ec.ERROR_IMAGE_IDENTITY_CONFLICT
     # 拒绝但不丢历史：两个 run 的判定仍在回执里
     assert len(rejected["verdicts"]) == 2
+
+
+# ---------------------------------------------------------------------------
+# Ticket #5 / T02：自定义输出映射经真实 HALCON 生效（隔离改名副本）
+# ---------------------------------------------------------------------------
+
+# 与 detect_coins 完全相同的管线，只是把三个输出变量改成自定义命名。
+# 原脚本 `halcon test/detect_coins.hdev` 一个字节都不改：本票只验证引擎能否
+# 按调用方声明的名字读取结果。
+_RENAMED_OUTPUTS = (
+    "count_obj (SelectedRegions, BlobCount)",
+    "area_center (SelectedRegions, BlobArea, BlobRow, BlobColumn)",
+)
+
+_CUSTOM_MAPPING = {
+    "count": "BlobCount",
+    "areas": "BlobArea",
+    "rows": "BlobRow",
+    "columns": "BlobColumn",
+}
+
+
+def _write_renamed_script(workdir: Path, name: str = "renamed_outputs") -> Path:
+    """复制硬币管线并改名输出变量（隔离副本，原程序与图像只读）。"""
+    statements = [line.format(image=COIN_IMAGE.as_posix()) for line in _PIPELINE]
+    statements.extend(_RENAMED_OUTPUTS)
+    script = workdir / f"{name}.hdev"
+    script.write_text(
+        render_program(statements=tuple(statements)), encoding="utf-8", newline="\n"
+    )
+    return script
+
+
+def test_t02_custom_output_mapping_runs_on_real_halcon(
+    runtime: controller.RuntimeController,
+    golden: ec.Golden,
+    workdir: Path,
+) -> None:
+    """T02：任意合法变量名经公开 sweep 进入真实执行、采集、评价与历史。
+
+    同时核对 AC4：原程序与原图在实验前后 SHA-256 一致（隔离副本改写）。
+    """
+    script = _write_renamed_script(workdir)
+    script_sha_before = _sha(script)
+    image_sha_before = _sha(COIN_IMAGE)
+
+    result = runtime_tools.sweep_parameters(
+        _ctx(runtime),
+        str(script),
+        {"DynOffset": {"values": [5]}},
+        output_mapping=_CUSTOM_MAPPING,
+        golden=golden.as_dict(include_runs=True),
+        evidence_dir=str(workdir / "sweep"),
+        include_overlay=False,
+    )
+    assert result["ok"] is True, result.get("error")
+    # 1) 回执披露实际映射与真正采集的变量。
+    assert result["output_mapping"] == _CUSTOM_MAPPING
+    assert set(_CUSTOM_MAPPING.values()) <= set(result["outputs_collected"])
+    entry = result["entries"][0]
+    assert entry["output_mapping"] == _CUSTOM_MAPPING
+    # 2) 采集到的是真实 HALCON 结果（16 枚，中心与 Golden 一一对应）。
+    assert entry["count"] == EXPECTED_COUNT, entry.get("output_diagnostic")
+    assert entry["area_mean"] is not None
+    assert len(entry["centers"]) == EXPECTED_COUNT
+    assert entry["verdict"] == "pass", entry.get("verdict_reason")
+    assert entry["output_diagnostic"] is None
+    # 3) 映射随 run.json 落盘，compare 用同一契约读取。
+    run_dir = Path(entry["run_dir"])
+    record = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    assert record["request"]["output_mapping"] == _CUSTOM_MAPPING
+    assert set(record["variables"]) >= set(_CUSTOM_MAPPING.values())
+    comparison = runtime_tools.compare_runs(
+        _ctx(runtime),
+        [entry["run_id"], entry["run_id"]],
+        golden=golden.as_dict(include_runs=True),
+    )
+    assert comparison["ok"] is True, comparison.get("error")
+    assert comparison["runs"][0]["output_mapping"] == _CUSTOM_MAPPING
+    assert comparison["runs"][0]["count"] == EXPECTED_COUNT
+    assert comparison["verdicts"][0]["verdict"] == "pass"
+    # 4) AC4：原程序与原图在实验前后指纹不变。
+    assert _sha(script) == script_sha_before
+    assert _sha(COIN_IMAGE) == image_sha_before
+
+
+def test_t02_missing_custom_variable_is_diagnosed_on_real_halcon(
+    runtime: controller.RuntimeController,
+    workdir: Path,
+) -> None:
+    """AC3：映射指向程序里不存在的变量时，真实 HALCON 上给出准确诊断。
+
+    运行本身成功（脚本语法与执行都没问题），失败的是评价输入——因此诊断落在
+    条目上，运行状态与历史照常保留。
+    """
+    script = _write_renamed_script(workdir, name="renamed_for_missing")
+    missing = dict(_CUSTOM_MAPPING, count="NoSuchVariable")
+    result = runtime_tools.sweep_parameters(
+        _ctx(runtime),
+        str(script),
+        {"DynOffset": {"values": [5]}},
+        output_mapping=missing,
+        evidence_dir=str(workdir / "sweep_missing"),
+        include_overlay=False,
+    )
+    assert result["ok"] is True, result.get("error")
+    entry = result["entries"][0]
+    assert entry["status"] == contract.STATUS_OK
+    diagnostic = entry["output_diagnostic"]
+    assert diagnostic["kind"] == "output_variable_missing"
+    assert diagnostic["field"] == "output_mapping.count"
+    assert "NoSuchVariable" in diagnostic["message"]
+    # 诊断里必须能看到实际采集到了哪些变量，调用方才能改正。
+    # 注意：count 变量本身没读到时不会出现在「实际采集到的变量」里——真正
+    # 有价值的是**确实读到的另外三个**，以及 Worker 的原始读取错误。
+    assert "BlobArea" in diagnostic["message"]
+    assert "no ctrl variable with name='NoSuchVariable'" in diagnostic["message"]
+    # 没有 count 就不能声称比较过几何。
+    assert entry["verdict"] == "not_evaluated"

@@ -512,6 +512,9 @@ class RuntimeController:
                 },
                 "constants": dict(request.constants),
                 "outputs": list(request.outputs),
+                # Ticket #5：映射随 run.json 落盘，compare_runs 才能用同一套契约
+                # 读取历史运行（而不是回头猜硬币命名）。
+                "output_mapping": dict(request.output_mapping),
                 "capture_iconic": list(request.capture_iconic),
                 "capture_control": list(request.capture_control),
                 "timeout_seconds": request.timeout_seconds,
