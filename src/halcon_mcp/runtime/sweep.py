@@ -45,6 +45,8 @@ from halcon_mcp.runtime.experiment_contract import (
     SELECTION_GOLDEN,
     SELECTION_UNVERIFIED,
     SWEEP_SCHEMA_VERSION,
+    VERDICT_GEOMETRY_FAILED,
+    VERDICT_PASS,
     ExperimentError,
     Golden,
     ImageIdentity,
@@ -1244,6 +1246,38 @@ class CompareRequest:
     image_path: Path | None = None
 
 
+def _count_mismatch_note(entry: Mapping[str, Any]) -> str:
+    """按**实际判定**生成数量差说明（Ticket #4 / N3）。
+
+    数量差只是披露项，本身不构成判定。文案必须让调用方看出这条 run 到底有没有
+    因为几何问题被升级，而不是无条件复述一句「未审核时不升级」——那在已审核
+    Golden 下是假话。
+
+    ``not_evaluated`` 有多个来源（无检测结果 / 无 Golden / 无 Region 几何 /
+    Golden 未 verified / 审核证据不全 / purpose=candidate / 图像身份缺失或冲突）。
+    这里**复用该 run 自己的判定理由**，而不是新写一句归因——否则会把身份缺失、
+    候选用途等情形一律误写成「Golden 未审核」。
+    """
+    verdict = str(entry.get("verdict") or "")
+    reason = str(entry.get("reason") or "").strip()
+    if verdict == VERDICT_GEOMETRY_FAILED:
+        note = (
+            "仅披露数量差异；本次判定已按空间归因升级为 geometry_failed，"
+            "数量差只是同一事实的另一种呈现"
+        )
+    elif verdict == VERDICT_PASS:
+        note = "仅披露数量差异；本次判定为 pass，空间一一对应已成立"
+    else:
+        note = (
+            "仅披露数量差异；本次判定为 not_evaluated，"
+            "数量差本身不构成通过或失败"
+        )
+    # 把该 run 的真实判定理由原样带上，避免用一句概括覆盖多种降级原因。
+    if reason:
+        note = f"{note}。判定理由：{reason}"
+    return note
+
+
 def compare_runs(
     controller: ExperimentController,
     request: CompareRequest,
@@ -1334,6 +1368,10 @@ def compare_runs(
     # 未审核 Golden 时判定会降级为 exploration，「数量陷阱」自然不会命中——但那
     # 不等于没比较过。这里把数量差异原样披露（只披露、不判定），避免调用方误以为
     # 连「5 vs 16」这种明显差异都被跳过了。
+    #
+    # Ticket #4（N3）：文案必须按**实际判定分支**生成。旧实现硬编码「Golden 未审核
+    # 时判定不升级」，在已审核（含机制测试用途）Golden 下与 ``geometry_failed``
+    # 自相矛盾——回执自己打自己的脸，调用方无从判断该信哪一句。
     count_mismatches = [
         {
             "label": entry["label"],
@@ -1342,7 +1380,7 @@ def compare_runs(
             "golden_count": entry.get("golden_count"),
             "count_delta": entry.get("count_delta"),
             "verdict": entry.get("verdict"),
-            "note": "仅披露数量差异；Golden 未审核时判定不升级为 geometry_failed",
+            "note": _count_mismatch_note(entry),
         }
         for entry in verdicts
         if entry.get("count_delta") not in (None, 0)

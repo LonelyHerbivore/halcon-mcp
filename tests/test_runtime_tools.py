@@ -1251,3 +1251,672 @@ def test_mcp_sweep_keeps_null_verified_diagnostic(tmp_path: Path) -> None:
     assert error["field"] == "verified"
     assert error["expected"] == "boolean"
     assert "actual" in error and error["actual"] is None
+
+
+# ---------------------------------------------------------------------------
+# Ticket #4：空间归因双侧完整、无重复（K2 / T06）
+# ---------------------------------------------------------------------------
+
+
+def _disk_payload(index: int, row: float, column: float, radius: float = 10.0) -> dict[str, Any]:
+    """整数网格实心圆，作为公开入口的几何 fixture。"""
+    runs: list[list[int]] = []
+    r_int = int(radius)
+    for dr in range(-r_int, r_int + 1):
+        limit = int((radius**2 - dr**2) ** 0.5)
+        center_row = int(round(row)) + dr
+        left = int(round(column)) - limit
+        right = int(round(column)) + limit
+        if right >= left:
+            runs.append([center_row, left, right])
+    area = sum(end - begin + 1 for _, begin, end in runs)
+    return {
+        "index": index,
+        "area": area,
+        "row": float(row),
+        "column": float(column),
+        "bbox": [runs[0][0], min(r[1] for r in runs), runs[-1][0], max(r[2] for r in runs)],
+        "runs": runs,
+    }
+
+
+def _attribution_cover(geometry: dict[str, Any]) -> tuple[list[int], list[int]]:
+    """按侧统计归因覆盖：返回 (golden 侧出现序列, predicted 侧出现序列)。
+
+    每个对象在**同一侧**只应出现一次；调用方据此检查「完整 + 无重复」。
+    """
+    golden_side: list[int] = [match["golden_index"] for match in geometry.get("matches") or ()]
+    predicted_side: list[int] = [
+        match["predicted_index"] for match in geometry.get("matches") or ()
+    ]
+    for item in geometry.get("split") or ():
+        golden_side.append(item["golden_index"])
+        predicted_side.extend(item.get("predicted_indices") or ())
+    for item in geometry.get("merged") or ():
+        predicted_side.append(item["index"])
+        golden_side.extend(item.get("golden_indices") or ())
+    for item in geometry.get("shifted") or ():
+        predicted_side.append(item["index"])
+        golden_side.append(item["golden_index"])
+    for item in geometry.get("false_positive") or ():
+        predicted_side.append(item["index"])
+    for item in geometry.get("missed") or ():
+        golden_side.append(item["index"])
+    return golden_side, predicted_side
+
+
+def test_mcp_sweep_attributes_every_golden_when_split_claims_predicted(tmp_path: Path) -> None:
+    """公开入口：split 认领预测侧后，未被认领的 Golden 仍必须出现在归因桶里。
+
+    M12 独立验收 N1：旧实现整条丢弃 ``shifted``，被 ``split``/``merged`` 认领的
+    配对会让它的 ``golden_index`` 从所有桶消失——「哪几枚 Golden 没对上」因此漏报，
+    ``error_count`` 少记。修法是按侧去重：预测侧交给 split/merged，Golden 侧未被
+    认领的补进 ``missed``。
+    """
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    # Golden：两枚相邻硬币（间距 12 px）。预测：整体右移 4 px 后再各自偏移，
+    # 使 g2 被 p1/p2 共同覆盖（split），而 g1 只被 p1 部分覆盖后退出匹配。
+    golden_shapes = [
+        _disk_payload(1, 60, 60),
+        _disk_payload(2, 60, 72),
+    ]
+    predicted_shapes = [
+        _disk_payload(1, 60, 64),
+        _disk_payload(2, 60, 78),
+    ]
+    ctx = runtime_tools.RuntimeToolContext(
+        controller=_ShapeController(predicted_shapes), runs_dir=tmp_path / "runs"
+    )
+    server = create_server(ctx)
+    payload = _mcp_call(
+        server,
+        "sweep_parameters",
+        {
+            "script": str(tmp_path / "coin.hdev"),
+            "grid": {"DynOffset": {"values": [5]}},
+            "golden": {
+                "verified": True,
+                "purpose": "mechanism_test",
+                "shapes": golden_shapes,
+            },
+            "evidence_dir": str(tmp_path / "sweep"),
+            "include_overlay": False,
+        },
+    )
+
+    assert payload["ok"] is True
+    geometry = payload["entries"][0]["geometry"]
+    golden_side, predicted_side = _attribution_cover(geometry)
+
+    # 两侧都必须逐项可核对：Golden 两枚、预测两枚，各出现且仅出现一次。
+    assert sorted(golden_side) == [1, 2], geometry
+    assert sorted(predicted_side) == [1, 2], geometry
+    # 数量相同（2 vs 2）也必须判失败，并说明缺陷数量与归因一致。
+    assert payload["entries"][0]["count"] == 2
+    assert payload["entries"][0]["verdict"] == "geometry_failed"
+    assert geometry["counts"]["split"] == 1
+    assert geometry["counts"]["missed"] == 1
+    assert geometry["error_count"] == 2
+
+
+def _write_public_run(runs_dir: Path, run_id: str, shapes: list[dict[str, Any]]) -> None:
+    """按公开历史落盘格式写 run.json + shapes.json（compare_runs 的直接输入）。"""
+    run_dir = runs_dir / run_id
+    run_dir.mkdir(parents=True, exist_ok=True)
+    (run_dir / "run.json").write_text(
+        json.dumps(
+            {
+                "run_id": run_id,
+                "status": "ok",
+                "exit_status": 0,
+                "script_sha256": "a" * 64,
+                "source_unchanged": True,
+                "inputs": _bound_inputs("e" * 64),
+                "variables": {
+                    "CoinCount": {"items": [len(shapes)], "length": 1},
+                    "Area": {"items": [item["area"] for item in shapes],
+                             "length": len(shapes)},
+                    "Row": {"items": [item["row"] for item in shapes],
+                            "length": len(shapes)},
+                    "Column": {"items": [item["column"] for item in shapes],
+                               "length": len(shapes)},
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    (run_dir / "shapes.json").write_text(
+        json.dumps({"run_id": run_id, "count": len(shapes), "shapes": shapes}),
+        encoding="utf-8",
+    )
+
+
+def _coin_field_payload(count: int = 16) -> list[dict[str, Any]]:
+    """4×4 网格、间距 40 px 的硬币场（与既有 fixture 同一几何）。"""
+    shapes: list[dict[str, Any]] = []
+    index = 1
+    for row in range(4):
+        for column in range(4):
+            shapes.append(_disk_payload(index, 60 + row * 40, 60 + column * 40))
+            index += 1
+    return shapes[:count]
+
+
+def _split_one_payload(golden: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """把第 1 枚拆成左右两半，并漏掉最后一枚：总数不变。"""
+    target = golden[0]
+    middle = (target["bbox"][3] - target["bbox"][1]) // 2 + target["bbox"][1]
+    left = [[r, b, min(e, middle)] for r, b, e in target["runs"]]
+    right = [[r, max(b, middle + 1), e] for r, b, e in target["runs"] if e >= middle + 1]
+    halves = [
+        _payload_from_runs(1, [run for run in left if run[2] >= run[1]]),
+        _payload_from_runs(2, [run for run in right if run[2] >= run[1]]),
+    ]
+    rest = [_payload_from_runs(i, s["runs"]) for i, s in enumerate(golden[2:], start=3)]
+    return halves + rest
+
+
+def _payload_from_runs(index: int, runs: list[list[int]]) -> dict[str, Any]:
+    """由游程反推面积/质心/bbox，保持与生产 Shape 同一口径。"""
+    area = sum(end - begin + 1 for _, begin, end in runs)
+    row_sum = sum(r * (end - begin + 1) for r, begin, end in runs)
+    col_sum = sum(((begin + end) / 2.0) * (end - begin + 1) for r, begin, end in runs)
+    return {
+        "index": index,
+        "area": area,
+        "row": row_sum / area,
+        "column": col_sum / area,
+        "bbox": [runs[0][0], min(r[1] for r in runs), runs[-1][0], max(r[2] for r in runs)],
+        "runs": runs,
+    }
+
+
+@pytest.mark.parametrize(
+    ("disturbance", "expected"),
+    [
+        # 每类扰动都保持总数 16：数量相同不能成为通过的依据。
+        ("split", {"split": 1, "missed": 1, "error_count": 2}),
+        ("merged", {"merged": 1, "false_positive": 1, "error_count": 2}),
+        ("shifted", {"shifted": 1, "error_count": 1}),
+        ("false_positive_only", {"false_positive": 1, "missed": 1, "error_count": 2}),
+    ],
+)
+def test_mcp_compare_attributes_same_count_disturbances(
+    tmp_path: Path, disturbance: str, expected: dict[str, int]
+) -> None:
+    """公开入口：同数量的拆分/粘连/位移/假阳性都必须给出正确空间归因。
+
+    父规格 T06：总数仍为 16 的扰动必须得到正确的空间判定与归因，两侧覆盖
+    可逐项核对。这里经真实 MCP 入口 ``compare_runs`` 读取公开历史落盘。
+    """
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    golden = _coin_field_payload()
+    if disturbance == "split":
+        predicted = _split_one_payload(golden)
+    elif disturbance == "merged":
+        # 第 1、2 枚粘连（-1），再用一个假阳性补足（+1）
+        merged_runs = list(golden[0]["runs"]) + list(golden[1]["runs"])
+        predicted = [_payload_from_runs(1, merged_runs)]
+        predicted += [_payload_from_runs(i, s["runs"]) for i, s in enumerate(golden[2:], start=2)]
+        predicted.append(_disk_payload(16, 260, 260))
+    elif disturbance == "shifted":
+        predicted = [_payload_from_runs(s["index"], s["runs"]) for s in golden]
+        predicted[2] = _disk_payload(3, golden[2]["row"], golden[2]["column"] + 4)
+    else:  # false_positive_only：漏掉一枚 + 补一个假阳性
+        predicted = [_payload_from_runs(s["index"], s["runs"]) for s in golden[:-1]]
+        predicted.append(_disk_payload(16, 260, 260))
+
+    assert len(predicted) == len(golden) == 16
+
+    runs_dir = tmp_path / "runs"
+    _write_public_run(runs_dir, "run_golden", golden)
+    _write_public_run(runs_dir, "run_under_test", predicted)
+    ctx = runtime_tools.RuntimeToolContext(
+        controller=_ShapeController(predicted), runs_dir=runs_dir
+    )
+    server = create_server(ctx)
+    payload = _mcp_call(
+        server,
+        "compare_runs",
+        {
+            "run_ids": ["run_golden", "run_under_test"],
+            "golden": {"verified": True, "purpose": "mechanism_test", "shapes": golden},
+            "evidence_dir": str(tmp_path / "compare"),
+            "include_overlay": False,
+        },
+    )
+
+    assert payload["ok"] is True
+    verdict = payload["verdicts"][1]
+    assert verdict["count"] == 16
+    assert verdict["count_matches"] is True
+    assert verdict["verdict"] == "geometry_failed"
+    geometry = verdict["geometry"]
+    for key, value in expected.items():
+        if key == "error_count":
+            assert geometry["error_count"] == value, geometry
+        else:
+            assert geometry["counts"][key] == value, geometry
+
+    # 两侧覆盖：每个 Golden 与每个预测对象都恰好被归因一次。
+    golden_side, predicted_side = _attribution_cover(geometry)
+    assert sorted(golden_side) == list(range(1, 17)), geometry
+    assert sorted(predicted_side) == list(range(1, 17)), geometry
+    # 数量相同但空间不符：必须被 count_only_trap 点名。
+    assert [item["label"] for item in payload["count_only_trap"]] == ["run2"]
+
+
+def test_mcp_compare_attributes_golden_when_split_claims_predicted(tmp_path: Path) -> None:
+    """公开入口：同数量下 split 认领预测侧，未被认领的 Golden 必须仍可核对。
+
+    这是 M12 独立验收 N1 在 ``compare_runs`` 公开链路上的同数量形态：两枚
+    Golden 对两枚预测，``split`` 认领了预测侧，旧实现会让 Golden#1 从所有
+    归因桶消失，``error_count`` 由 2 少记为 1。
+    """
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    golden = [_disk_payload(1, 60, 60), _disk_payload(2, 60, 72)]
+    predicted = [_disk_payload(1, 60, 64), _disk_payload(2, 60, 78)]
+    assert len(predicted) == len(golden) == 2
+
+    runs_dir = tmp_path / "runs"
+    _write_public_run(runs_dir, "run_golden", golden)
+    _write_public_run(runs_dir, "run_under_test", predicted)
+    ctx = runtime_tools.RuntimeToolContext(
+        controller=_ShapeController(predicted), runs_dir=runs_dir
+    )
+    server = create_server(ctx)
+    payload = _mcp_call(
+        server,
+        "compare_runs",
+        {
+            "run_ids": ["run_golden", "run_under_test"],
+            "golden": {"verified": True, "purpose": "mechanism_test", "shapes": golden},
+            "evidence_dir": str(tmp_path / "compare"),
+            "include_overlay": False,
+        },
+    )
+
+    assert payload["ok"] is True
+    verdict = payload["verdicts"][1]
+    assert verdict["count"] == 2
+    assert verdict["count_matches"] is True
+    assert verdict["verdict"] == "geometry_failed"
+    geometry = verdict["geometry"]
+    assert geometry["counts"]["split"] == 1
+    assert geometry["counts"]["missed"] == 1
+    assert geometry["error_count"] == 2
+    golden_side, predicted_side = _attribution_cover(geometry)
+    assert sorted(golden_side) == [1, 2], geometry
+    assert sorted(predicted_side) == [1, 2], geometry
+    # 落盘回执与内存回执同构：历史文件里同样能逐项核对。
+    stored = json.loads(
+        (Path(payload["evidence"]["path"])).read_text(encoding="utf-8")
+    )
+    stored_geometry = stored["verdicts"][1]["geometry"]
+    assert stored_geometry["counts"]["missed"] == 1
+    assert stored_geometry["error_count"] == 2
+
+
+def _compare_with_count_delta(
+    tmp_path: Path, golden: dict[str, Any], *, tag: str
+) -> dict[str, Any]:
+    """跑一次「16 枚 vs 5 枚」的公开 compare，返回回执。"""
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    full = _coin_field_payload()
+    short = full[:5]
+    runs_dir = tmp_path / tag / "runs"
+    _write_public_run(runs_dir, "run_full", full)
+    _write_public_run(runs_dir, "run_short", short)
+    ctx = runtime_tools.RuntimeToolContext(
+        controller=_ShapeController(full), runs_dir=runs_dir
+    )
+    return _mcp_call(
+        create_server(ctx),
+        "compare_runs",
+        {
+            "run_ids": ["run_full", "run_short"],
+            "golden": {**golden, "shapes": full},
+            "evidence_dir": str(tmp_path / tag / "compare"),
+            "include_overlay": False,
+        },
+    )
+
+
+def test_mcp_compare_count_mismatch_note_matches_actual_verdict(tmp_path: Path) -> None:
+    """公开入口：``count_mismatches[].note`` 必须与实际判定一致。
+
+    M12 独立验收 N3：旧文案硬编码「Golden 未审核时判定不升级为
+    geometry_failed」，在已审核（含机制测试用途）Golden 下与
+    ``verdict=geometry_failed`` 自相矛盾。
+    """
+    payload = _compare_with_count_delta(
+        tmp_path,
+        {"verified": True, "purpose": "mechanism_test"},
+        tag="mechanism",
+    )
+    assert payload["ok"] is True
+    mismatch = {item["label"]: item for item in payload["count_mismatches"]}["run2"]
+    assert mismatch["count"] == 5
+    assert mismatch["golden_count"] == 16
+    assert mismatch["count_delta"] == -11
+    # 判定确实升级了：文案不能再声称「不升级」。
+    assert mismatch["verdict"] == "geometry_failed"
+    assert "不升级" not in mismatch["note"]
+    # 文案必须点名实际结论，调用方不必再去猜。
+    assert "geometry_failed" in mismatch["note"]
+    # 数量差本身只是披露项，不能冒充「数量陷阱」。
+    assert payload["count_only_trap"] == []
+
+
+def test_mcp_compare_count_mismatch_note_explains_unverified(tmp_path: Path) -> None:
+    """公开入口：未审核 Golden 时文案必须说明「未审核」，而非泛泛而谈。"""
+    payload = _compare_with_count_delta(
+        tmp_path, {"verified": False}, tag="unverified"
+    )
+    assert payload["ok"] is True
+    mismatch = {item["label"]: item for item in payload["count_mismatches"]}["run2"]
+    assert mismatch["verdict"] == "not_evaluated"
+    # 文案必须点名「未标记 verified / 审核证据不足」这一真实原因。
+    assert "未标记 verified" in mismatch["note"]
+    # 并且必须给出实际结论 not_evaluated，不能只留一句泛泛的说明。
+    assert "not_evaluated" in mismatch["note"]
+
+
+def test_mcp_compare_omits_count_mismatch_when_counts_equal(tmp_path: Path) -> None:
+    """数量相等时不得出现在 ``count_mismatches``；数量差不是判定依据。"""
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    full = _coin_field_payload()
+    runs_dir = tmp_path / "equal" / "runs"
+    _write_public_run(runs_dir, "run_a", full)
+    _write_public_run(runs_dir, "run_b", full)
+    ctx = runtime_tools.RuntimeToolContext(
+        controller=_ShapeController(full), runs_dir=runs_dir
+    )
+    payload = _mcp_call(
+        create_server(ctx),
+        "compare_runs",
+        {
+            "run_ids": ["run_a", "run_b"],
+            "golden": {
+                "verified": True,
+                "purpose": "mechanism_test",
+                "shapes": full,
+            },
+            "include_overlay": False,
+        },
+    )
+    assert payload["ok"] is True
+    assert payload["count_mismatches"] == []
+    assert payload["count_only_trap"] == []
+    assert all(verdict["verdict"] == "pass" for verdict in payload["verdicts"])
+
+
+# ---------------------------------------------------------------------------
+# Ticket #4：公开失败路径的 code/kind 实际覆盖（K4）
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments"),
+    [
+        ("sweep_parameters", {"script": "", "grid": {"a": {"values": [1]}}}),
+        ("sweep_parameters", {"script": "x.hdev", "grid": {"a": {"values": [1]}},
+                              "iou_threshold": 0}),
+        ("compare_runs", {"run_ids": ["only_one"]}),
+        ("compare_runs", {"run_ids": ["a", "b"], "iou_threshold": 2}),
+    ],
+)
+def test_m12_public_failures_carry_code_and_kind(
+    tmp_path: Path, tool: str, arguments: dict[str, Any]
+) -> None:
+    """公开入口：M12 三工具的参数级拒绝必须同时给出 ``code`` 与 ``kind``。
+
+    Ticket #4（K4）：文档承诺的范围必须与实现一致。M12 工具层（``_error``）与
+    实验层（``_error_payload``）确实同值，这里用公开 MCP 入口守住这一条。
+    """
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    ctx = runtime_tools.RuntimeToolContext(
+        controller=_ShapeController(_coin_field_payload()), runs_dir=tmp_path / "runs"
+    )
+    payload = _mcp_call(create_server(ctx), tool, arguments)
+    assert payload["ok"] is False
+    error = payload["error"]
+    assert error["code"] == error["kind"], error
+    assert isinstance(error["code"], str) and error["code"]
+
+
+def test_m12_golden_errors_carry_code_and_kind(tmp_path: Path) -> None:
+    """公开入口：Golden 相关拒绝同样同值（含字段级诊断字段）。"""
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    shapes = _coin_field_payload()
+    ctx = runtime_tools.RuntimeToolContext(
+        controller=_ShapeController(shapes), runs_dir=tmp_path / "runs"
+    )
+    server = create_server(ctx)
+
+    invalid = _mcp_call(
+        server,
+        "sweep_parameters",
+        {
+            "script": str(tmp_path / "coin.hdev"),
+            "grid": {"DynOffset": {"values": [5]}},
+            "golden": {"verified": "false", "shapes": shapes},
+            "include_overlay": False,
+        },
+    )
+    assert invalid["ok"] is False
+    assert invalid["error"]["code"] == invalid["error"]["kind"] == "golden_invalid"
+    assert invalid["error"]["field"] == "verified"
+
+    missing = _mcp_call(
+        server,
+        "compare_runs",
+        {"run_ids": ["a", "b"], "golden_path": str(tmp_path / "nope.json")},
+    )
+    assert missing["ok"] is False
+    assert missing["error"]["code"] == missing["error"]["kind"] == "golden_missing"
+
+
+def test_m9_m11_tool_layer_validation_carries_code_and_kind(tmp_path: Path) -> None:
+    """公开入口：**工具层前置校验**对 M9–M11 同样是双字段。
+
+    Ticket #4（K4）：字段是否同值取决于失败层级，而非工具归属。空路径、非法
+    ``mode`` / ``detail`` 等请求级拒绝在进入 Worker 之前发生，统一由工具层
+    ``_error`` 产出 ``code`` + ``kind``。
+    """
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    ctx = runtime_tools.RuntimeToolContext(
+        controller=_FakeController(), runs_dir=tmp_path / "runs"
+    )
+    server = create_server(ctx)
+
+    cases = [
+        ("validate_hdevelop", {"path": "   "}),
+        ("run_hdevelop", {"path": "   "}),
+        ("run_hdevelop", {"path": "x.hdev", "mode": "bogus"}),
+        ("inspect_runtime", {"run_id": "   ", "object_ref": "r:1:Image"}),
+        ("inspect_runtime", {"run_id": "r", "object_ref": "r:1:Image", "detail": "bogus"}),
+        ("capture_view", {"view_id": "v", "mode": "bogus"}),
+    ]
+    for tool, arguments in cases:
+        payload = _mcp_call(server, tool, arguments)
+        assert payload["ok"] is False, (tool, arguments, payload)
+        error = payload["error"]
+        assert error["code"] == error["kind"], (tool, arguments, error)
+        assert isinstance(error["code"], str) and error["code"]
+
+
+def test_m9_m11_deep_worker_failures_remain_kind_only(tmp_path: Path) -> None:
+    """公开入口：**深层 Worker 回传**仍只有 ``kind``——文档必须如实标注。
+
+    Ticket #4（K4）：执行失败与对象检查失败由 Worker 进程回报，经 controller /
+    inspector 原样上抛，只带 ``kind``。本用例把这一层的实际形状钉死，避免文档
+    再次写成「总是同值」或「M9–M11 全部只有 kind」。
+    """
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    class _DeepKindOnlyController(_FakeController):
+        def run(self, request: Any, *, cancel_event: Any = None) -> dict[str, Any]:
+            return {
+                "ok": False,
+                "run_id": "run_x",
+                "status": "failed",
+                "exit_status": 1,
+                "error": {"kind": "program_missing", "message": "深层：程序缺失"},
+            }
+
+        def inspect(self, request: Any, *, cancel_event: Any = None) -> dict[str, Any]:
+            return {
+                "ok": False,
+                "status": "failed",
+                "error": {"kind": "object_not_found", "message": "深层：对象不存在"},
+            }
+
+    ctx = runtime_tools.RuntimeToolContext(
+        controller=_DeepKindOnlyController(), runs_dir=tmp_path / "runs"
+    )
+    server = create_server(ctx)
+
+    executed = _mcp_call(server, "run_hdevelop", {"path": "x.hdev"})
+    assert executed["ok"] is False
+    assert executed["error"]["kind"] == "program_missing"
+    assert "code" not in executed["error"], executed["error"]
+
+    inspected = _mcp_call(
+        server, "inspect_runtime", {"run_id": "run_x", "object_ref": "run_x:1:Image"}
+    )
+    assert inspected["ok"] is False
+    assert inspected["error"]["kind"] == "object_not_found"
+    assert "code" not in inspected["error"], inspected["error"]
+
+
+def test_mcp_compare_count_mismatch_note_reuses_identity_reason(tmp_path: Path) -> None:
+    """公开入口：审核齐全但缺来源原图指纹时，文案必须给出身份原因。
+
+    协调者验收跟进（msg_d4263afbdd22）：``not_evaluated`` 至少还有「审核齐全但
+    图像身份缺失」这一来源，把它写成「Golden 未标记 verified」是新引入的误归因。
+
+    本用例的 review 元数据是**合成的契约测试数据**，不代表任何人工审核。
+    """
+    from halcon_mcp.runtime import experiment_contract as ec
+
+    full = _coin_field_payload()
+    golden_full = {
+        "verified": True,
+        "purpose": "formal_review",
+        # 刻意不给 source_image_sha256：身份无法与运行输入对应 → unverified。
+        "review": {
+            "reviewer": "契约测试（合成，非人工审核）",
+            "reviewed_at": "2026-10-25T10:00:00+08:00",
+            "method": "合成元数据，仅用于契约测试",
+            "record": "tmp/local-loop/ticket-04/synthetic-review.json",
+            "annotation_sha256": ec.annotation_fingerprint(ec.shapes_from_payload(full)),
+        },
+        "shapes": full,
+    }
+    payload = _compare_with_count_delta(tmp_path, golden_full, tag="identity_missing")
+    assert payload["ok"] is True
+    mismatch = {item["label"]: item for item in payload["count_mismatches"]}["run2"]
+    assert mismatch["verdict"] == "not_evaluated"
+    assert mismatch["note"].startswith("仅披露数量差异")
+    assert "判定理由：" in mismatch["note"]
+    # 关键：不得把身份缺失误写成「未标记 verified」。
+    assert "未标记 verified" not in mismatch["note"], mismatch["note"]
+    assert "原图" in mismatch["note"] or "身份" in mismatch["note"], mismatch["note"]
+
+
+def test_mcp_compare_count_mismatch_note_reuses_candidate_reason(tmp_path: Path) -> None:
+    """公开入口：``purpose=candidate`` 的降级原因必须如实带出。
+
+    candidate 分支要求审核证据齐全才会命中（否则先落到「证据不全」），因此这里
+    补齐合成 review 记录，验证文案给出的是**用途**原因而不是别的。
+    """
+    from halcon_mcp.runtime import experiment_contract as ec
+
+    full = _coin_field_payload()
+    golden_full = {
+        "verified": True,
+        "purpose": "candidate",
+        "source_image_sha256": "e" * 64,
+        "review": {
+            "reviewer": "契约测试（合成，非人工审核）",
+            "reviewed_at": "2026-10-25T10:00:00+08:00",
+            "method": "合成元数据，仅用于契约测试",
+            "annotation_sha256": ec.annotation_fingerprint(ec.shapes_from_payload(full)),
+        },
+        "shapes": full,
+    }
+    payload = _compare_with_count_delta(tmp_path, golden_full, tag="candidate_purpose")
+    assert payload["ok"] is True
+    mismatch = {item["label"]: item for item in payload["count_mismatches"]}["run2"]
+    assert mismatch["verdict"] == "not_evaluated"
+    assert "判定理由：" in mismatch["note"]
+    assert "未标记 verified" not in mismatch["note"], mismatch["note"]
+    assert "candidate" in mismatch["note"], mismatch["note"]
+
+
+def test_mcp_compare_count_mismatch_note_when_geometry_missing(tmp_path: Path) -> None:
+    """公开入口：无 Region 几何时同样复用真实原因，不得归因为「未审核」。"""
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    full = _coin_field_payload()
+    runs_dir = tmp_path / "nogeo" / "runs"
+    _write_public_run(runs_dir, "run_full", full)
+    # 只写 run.json（有 CoinCount=5）但不写 shapes.json；控制器也无法实时抽取。
+    short_dir = runs_dir / "run_short"
+    short_dir.mkdir(parents=True)
+    (short_dir / "run.json").write_text(
+        json.dumps(
+            {
+                "run_id": "run_short",
+                "status": "ok",
+                "exit_status": 0,
+                "script_sha256": "a" * 64,
+                "source_unchanged": True,
+                "inputs": _bound_inputs("e" * 64),
+                "variables": {"CoinCount": {"items": [5], "length": 1}},
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    class _NoLiveGeometry(_ShapeController):
+        def experiment(self, action, payload, *, run_id, timeout_seconds=30.0,
+                       cancel_event=None):
+            if action == "shapes" and run_id == "run_short":
+                return {"ok": False, "error": {"kind": "object_expired",
+                                               "message": "引用已失效"}}
+            return super().experiment(
+                action, payload, run_id=run_id,
+                timeout_seconds=timeout_seconds, cancel_event=cancel_event,
+            )
+
+    ctx = runtime_tools.RuntimeToolContext(
+        controller=_NoLiveGeometry(full), runs_dir=runs_dir
+    )
+    payload = _mcp_call(
+        create_server(ctx),
+        "compare_runs",
+        {
+            "run_ids": ["run_full", "run_short"],
+            "golden": {"verified": True, "purpose": "mechanism_test", "shapes": full},
+            "include_overlay": False,
+        },
+    )
+    assert payload["ok"] is True
+    mismatch = {item["label"]: item for item in payload["count_mismatches"]}["run2"]
+    assert mismatch["verdict"] == "not_evaluated"
+    assert "判定理由：" in mismatch["note"]
+    # 无几何的真实原因必须被带出来，而不是「Golden 未标记 verified」。
+    assert "未标记 verified" not in mismatch["note"], mismatch["note"]
+    assert "几何" in mismatch["note"], mismatch["note"]

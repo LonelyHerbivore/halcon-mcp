@@ -617,8 +617,10 @@ conflict_entries, unverified_entries, errors[], unverified[]}`，按**最坏情�
 - `summary.count_same_but_geometry_failed`：数量与 Golden 相同但判失败的候选序号，
   用来直接暴露「数量陷阱」；
 - `summary.count_mismatched_candidates`：数量与 Golden 不同的候选（`count` /
-  `golden_count` / `count_delta`）。**只披露不判定**：未审核 Golden 时判定降级为
-  `exploration`，但仍能看见「5 vs 16」这类数量差，不会被误读成「没比较」；
+  `golden_count` / `count_delta`）。**只披露不判定**：数量差本身既不构成通过也不
+  构成失败；未审核 Golden 时判定降级为 `exploration`，但仍能看见「5 vs 16」这类
+  数量差，不会被误读成「没比较」。判定仍由空间归因给出（`count_mismatches[]`
+  的 `note` 按实际 `verdict` 分支生成，见 `compare_runs`）；
 - `source_integrity`：`{before, after, unchanged, note}`，脚本与显式输入图的
   SHA-256 对照；
 - `golden_evidence`：`{golden_file, golden_file_sha256, annotation_sha256,
@@ -676,13 +678,20 @@ conflict_entries, unverified_entries, errors[], unverified[]}`，按**最坏情�
 - `count_only_trap[]`：**数量与 Golden 相同但空间判定失败**的 run（含 `label`、
   `run_id`、`count`、`message`）；
 - `count_mismatches[]`：**数量与 Golden 不同**的 run（含 `count` / `golden_count` /
-  `count_delta`）。Golden 未 `verified` 时判定只走 `exploration`，这条字段负责
-  披露「确实比较过、差了几个」，避免被误读成「没比」；
+  `count_delta` / `verdict` / `note`）。这条字段只负责披露「确实比较过、差了几个」，
+  避免被误读成「没比」；数量差**本身不构成判定**。`note` 按该 run 的**实际
+  `verdict`** 生成，三种形态分别说明：`geometry_failed`（已按空间归因升级）、
+  `pass`（空间一一对应成立）、`not_evaluated`（Golden 未标记 `verified` 或审核证据
+  不足）。Ticket #4 前该文案是硬编码的，在已审核 Golden 下会与判定自相矛盾；
 - `comparisons[]`：两两 `diff_shapes`（`available=false` 表示缺几何，不是「一致」）。
-- **重复计数已消除**：一个预测与一个 Golden 配对后因中心超容差降级为
-  `shifted` 时，该对象不再同时计入 `false_positive` / `missed`；若它被更具体的
-  `split` / `merged` 认领，则以 `split` / `merged` 为准，`geometry.attribution_note`
-  会写明丢弃了几条位移项。一处结构错误因此只贡献 1 个 `error_count`。
+- **按侧去重，两侧都完整**：`matched` / `merged` / `split` / `shifted` /
+  `false_positive` / `missed` 六个桶合起来，必须让**每一个预测对象**与**每一个
+  Golden 对象**各出现且仅出现一次。一个配对因中心超容差降级为 `shifted` 时，
+  该预测对象不再同时计入 `false_positive`；若预测侧已被更具体的 `split` /
+  `merged` 认领，则该条位移项不再重复计入 `false_positive`，但**它所指的 Golden
+  若未被任何桶认领，仍会补进 `missed`**。`geometry.attribution_note` 写明预测侧
+  去重了几条。Ticket #4 修复前，被 `split` / `merged` 认领的配对会让对应 Golden
+  从所有桶消失（Golden 侧归因遗漏、`error_count` 少记），现已改为按侧独立归因。
 
 #### `build_golden`
 
@@ -725,11 +734,38 @@ Worker 重启/释放/逐出后返回 `object_expired`。作业目录：
 
 作业类型不执行 HDevEngine，只读已捕获对象或独立读图。
 
-#### 错误字段：`error.code` 与 `error.kind` 同值
+#### 错误字段：`error.code` 与 `error.kind` 的实际覆盖范围
 
-历史原因，工具层用 `error.code`、实验/运行层用 `error.kind`。**自 M12 返修起两者
-总是同值出现**（工具层 `_error`、实验层 `_error_payload` 都同时写两个字段），
-调用方按任一字段读取都能得到同一个错误标识；不需要再按调用深度切换字段名。
+历史原因，工具层用 `error.code`、实验/运行层用 `error.kind`。**字段是否同值取决于
+失败发生在哪一层，而不是取决于哪个工具**：
+
+| 失败层级 | 回执字段 | 覆盖范围 |
+| --- | --- | --- |
+| 工具层前置校验（`runtime/tools.py::_error`） | `code` + `kind`（同值） | **全部 11 个 Runtime 工具** |
+| 实验层（`runtime/sweep.py::_error_payload`） | `code` + `kind`（同值） | M12 三工具的下层错误 |
+| 深层 Worker / inspect / view 回传 | 仅 `kind` | M9–M11 的执行与对象检查路径 |
+
+**工具层前置校验是双字段的，M9–M11 同样如此。** 参数为空、`mode` / `detail` /
+`channel` 取值非法、`iou_threshold` 越界、`golden_path` 不存在等请求级拒绝都发生在
+进入 Worker 之前，统一由工具层 `_error` 产出，`code` 与 `kind` 同值。调用方在
+**任何工具**的请求级错误上都可以任选其一读取。
+
+**深层回传仍是 kind-only。** 真正的执行失败与对象检查失败由 Worker 进程回报，
+经 `controller.py` / `inspector.py` 原样上抛，只带 `kind`：
+
+| 深层来源 | 示例 `kind` | 字段 |
+| --- | --- | --- |
+| `run_hdevelop` / `validate_hdevelop` 执行失败 | `program_missing` / `program_format` / `license` / `cwd_dependent_path` | 仅 `kind`（`failure.kind`） |
+| `inspect_runtime` 对象检查 | `object_not_found` / `cross_run_reference` / `object_expired` | 仅 `kind` |
+| `open_view` / `update_view` / `capture_view` 深层回传 | `view_expired` / `view_not_found` | 仅 `kind` |
+
+**M12 三工具的传播**：`sweep_parameters` / `compare_runs` / `build_golden` 的请求级
+拒绝与实验层错误都是双字段；但它们传播的深层失败（例如 `unavailable_runs[]` 里的
+`run_invalid`、跨会话几何不可用）沿用上表的 kind-only 形状。
+
+因此调用方的稳妥读法是：**先读 `kind`（全部路径都有），需要时再读 `code` 作为
+请求级错误的同义字段**。统一两套字段名不在本阶段范围内（Ticket #4 只把文档收敛到
+实际分层，未改动深层错误构造，也未引入全局错误架构）。
 
 ## 3. 状态与退出码（四种「非成功」必须可区分）
 
