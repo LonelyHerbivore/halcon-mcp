@@ -1,0 +1,204 @@
+# Ticket #6 开发报告：Procedure 输入驱动的参数实验
+
+- 票据：GitHub Issue #6「Procedure 输入驱动的参数实验」（Part of #1），覆盖 R3/K11、ADR-0004、父规格 T02。
+- 仓库：`LonelyHerbivore/halcon-mcp`，分支 `LonelyHerbivore/local-loop-ticket-06`（独立工作树）。
+- 固定开发前 base_sha：`33d966c6b3e7a838d5b1ef72455d040dc774ba58`。
+- 编排：Orca Run `run_8f655a3db38b`；Task `task_6c65738efc08`；Dispatch `ctx_863e771f5bf8`；
+  终端 `term_0b63ddf1-d03d-4279-a3d0-0cb7a9d4368d`。
+- 报告时间：2026-10-26 04:05（+0800，本机 `date +%z` 实测 `+0800`）；对应冻结 HEAD 见 §8。
+- 证据目录：`tmp/local-loop/ticket-06/`（`preparation/`、`tdd/`、`real-halcon/`、`review-r1/`、`review-r2/`）。
+- **人工 Golden 与正式精度结论不在本票范围**，继续 UNVERIFIED。
+
+---
+
+## 1. 结论摘要
+
+| AC | 内容 | 状态 | 依据 |
+| --- | --- | --- | --- |
+| AC1 | sweep 复用 `run_hdevelop` 的过程选择、控制输入与 iconic 输入契约；参数搜索与固定输入组合及校验 | **PASS** | `SweepRequest`/`sweep_parameters`/MCP schema 新增 `procedure`/`parameters`/`iconic_inputs`；`validate_procedure_inputs` 在启动 Worker 前拒绝五类组合误用；纯单测 `tests/test_runtime_procedure_sweep.py` |
+| AC2 | 公开 MCP 真实 HALCON 证明控制参数与 iconic 输入影响结果；映射输出进入 sweep/compare 与历史 | **部分 PASS（stdio 未跑）** | 真实 HALCON：Offset=12/5 计数不同、换图后计数与几何改变、自定义映射四个角色全部读出；**完整 MCP stdio 按协调裁决留最终主根统一执行，本票未跑 → UNVERIFIED** |
+| AC3 | 真实外部 Procedure 覆盖引用失效、缺输入、错误类型/维度、加载/调用失败的准确诊断 | **PASS（引用失效 UNVERIFIED）** | `real-halcon/run-public-final2.log` 5 passed：缺图标参数 `input_not_initialized`(#21060, body_line 1)、类型错误 `operator_param`、未知过程 `param_not_found`(#4)、grid 维度 `invalid_argument`、缺图 `invalid_argument`+`field`；**Procedure 下对象引用失效未有独立实跑证据 → UNVERIFIED** |
+| AC4 | 实验前后核对原程序、过程库及图像指纹；改常量只在隔离副本；输入身份与来源留存 | **PASS** | `controller.py:431/435` 对 `request.script` 本身取 SHA，`533` 执行后核同一文件——`.hdvp` 时即过程库自身；Procedure 模式候选 `constants_applied` 恒空；真实 HALCON 用例核对过程库与图像前后 SHA；条目 `input_images` 带 `source=iconic_input` 与前后指纹 |
+| AC5 | 保留 main 实验与单次运行兼容回归；额外矩形完整案例继续暂缓 | **PASS** | `test_sweep_main_mode_discloses_no_procedure_inputs` 逐字段核对 main 路径；相关纯单测 337 passed；未做额外矩形案例 |
+| AC6 | 新 A 开发后新 B 独立验收（B 只读）；中文报告、源码基线、时区与本地提交 | **UNVERIFIED（编排项）** | 报告与本地提交见 §8；A/B 编排与独立 B 验收由协调者调度 |
+
+---
+
+## 2. 实现范围
+
+### 2.1 契约（`src/halcon_mcp/runtime/sweep.py`）
+
+- `SweepRequest` 新增 `procedure`、`parameters`（固定控制输入）、`iconic_inputs`（固定图标输入），
+  以及 `targets_procedure` / `control_inputs()`。
+- `validate_procedure_inputs()` 在 **Worker 启动前**拒绝：
+  - `parameter_conflict`：同名键既固定又在 grid 中搜索（`field=grid.<名字>`）；
+  - `base_constants_require_main`：Procedure 模式再传 `base_constants`；
+  - `parameters_require_procedure` / `iconic_inputs_require_procedure`：main 模式误用；
+  - `input_missing`：`iconic_inputs` 指向的文件不存在（`field=iconic_inputs.<名字>`）。
+- `_run_candidate`：Procedure 模式把 `parameters ∪ grid` 作为 Procedure 控制输入，
+  并把 `iconic_inputs` 原样送入，`constants` 恒空；main 模式代码路径逐字保持。
+- 回执：顶层 `mode` / `procedure` / `parameters` / `iconic_inputs`；条目新增
+  `effective_parameters`、`applied_iconic_inputs`（原样取自 Worker 回执）、`failure_detail`。
+- `compare_runs`：`runs[]` 追加 `mode` / `procedure` / `parameters` / `iconic_inputs`；
+  旧记录缺 `procedure` 时为 `null`（**不用脚本 stem 反推**，见 §5 review-r1 Spec 第 8 条）。
+
+### 2.2 工具与 MCP schema
+
+- `tools.sweep_parameters` 新增关键字参数 `procedure` / `parameters` / `iconic_inputs`
+  （既有位置参数与默认值不变）。
+- `server/runtime_mcp_server.py` 的 `sweep_parameters` schema 与描述同步。
+
+### 2.3 兼容
+
+- main 模式（`.hdev` 无 procedure 或 `procedure="main"`）的请求、常量改写、回执字段不变；
+  `tests/test_runtime_procedure_sweep.py::test_sweep_main_mode_discloses_no_procedure_inputs`
+  逐字段核对，既有 `test_runtime_tools.py` / `test_runtime_experiment.py` 全量回归通过。
+
+---
+
+## 3. TDD 记录
+
+| 切片 | RED（首次） | GREEN |
+| --- | --- | --- |
+| 1 Procedure 模式与固定 parameters 逐候选送入 | `tdd/slice1-red.log`：`TypeError: sweep_parameters() got an unexpected keyword argument 'procedure'`（exit=1） | `tdd/slice1-green.log`：1 passed |
+| 2 组合校验（同名 / main 误用 / 与 base_constants / 缺图） | 5 failed（`assert True is False`：全部被静默接受） | `tdd/slice2-green.log`：6 passed |
+| 3 回执/条目/历史与 compare 披露 | 3 failed（`KeyError: 'mode'`） | `tdd/slice3-green.log`：9 passed |
+| 4 MCP schema | 1 failed（`KeyError: 'procedure'`） | `tdd/slice4-green.log`：10 passed |
+| 真实 HALCON | `real-halcon/run1.log`（`TypeError: ...'parameters'`，即真实环境下的 RED）→ `run2.log` → `run3.log` | `real-halcon/run-public-final2.log`：5 passed |
+
+说明：切片 2 的第一次 RED 之后有两处**测试期望**被实测纠正（拒绝发生在启动 Worker 前、不返回
+`entries`；「缺图标参数」由 Worker 真实失败而非请求校验），原件保留在 `tdd/` 与 `real-halcon/`。
+
+---
+
+## 4. 验证结果
+
+### 4.1 环境
+
+- 知识侧解释器：根 `.venv/Scripts/python.exe`（只读复用）；`PYTHONPATH` 显式指向本树 `src`。
+- 真实 HALCON：同一解释器 + `PYTHONPATH=<本树 src>;D:/Halcon MCP/.venv-runtime/Lib/site-packages`。
+  `real-halcon/env-check.log` 记录：`tools/sweep/worker` 的 `__file__` 均指向本树 `src`，
+  `halcon/__init__.py` 指向根 `.venv-runtime`，`halcon_version=['24.11']`。
+- **导入路径风险（如实披露）**：根 `.venv` 内含 editable 的 `_editable_impl_halcon_mcp.pth`
+  （指向主根 `D:\Halcon MCP\src`），位于 `sys.path` 后段；本树 `src` 由 `PYTHONPATH` 前置。
+  本票全部命令均显式前置本树 `src` 并有 `__file__` 证据，但 `.pytest_cache` 之外的
+  `import halcon_mcp` 若未带 `PYTHONPATH` 会落到主根源码。
+
+### 4.2 本票记录
+
+| 项 | 版本 | 命令/证据 | 结果 |
+| --- | --- | --- | --- |
+| 纯单测（本票） | `c3fd7c8` 后 | `pytest tests/test_runtime_procedure_sweep.py` | 10 passed |
+| 相关纯单测 | `03b6f58` 后 | `pytest tests/test_runtime_procedure_sweep.py tests/test_runtime_tools.py tests/test_runtime_experiment.py tests/test_runtime_contract.py` | 272 passed |
+| **真实 HALCON 定向** | `c3fd7c8` 产品（`run-public-final2.log`） | `pytest tests/test_runtime_procedure_sweep_halcon.py -v` | **5 passed，exit=0**（3.43s），原图 SHA `e18532cf…` 前后一致 |
+| 预合后纯单测 | 合并 `f14b38e` | `pytest` 上述 5 个模块 + `test_runtime_evidence.py` | 337 passed |
+| 预合后全集 | `f14b38e` | `pytest tests/ --ignore=test_check_gate --ignore=*_halcon --ignore=*_stdio` | **876 passed / 5 failed / 7 skipped**；5 failed 全为本树固定环境门 |
+| ruff / mypy | `f14b38e` | `ruff check src tests` / `mypy` | 全通过；mypy 41 files |
+| 完整 MCP stdio | — | 未执行（协调裁决留最终主根统一） | **UNVERIFIED** |
+| `scripts/check.sh` | — | 未执行（同上） | **UNVERIFIED** |
+
+**5 项环境门（如实保留，不笼统全 PASS）**：`test_lock_sync::test_venv_is_synchronized_with_lockfile_and_dev_extra`、
+`test_pytest_isolation` 的 4 项。本树没有自己的 `.venv`，`uv sync --locked --extra dev --check`
+在根虚拟环境上必然不匹配；`test_check_gate` 两项同因（`[FAIL] uv sync --locked --extra dev --check --offline`）。
+与 `crash-recovery-03-20261025.md` 所记 #8 的 10 项固定环境门同源。
+
+### 4.3 真实 HALCON 度量（公开 `sweep_parameters`）
+
+来源：`tests/test_runtime_procedure_sweep_halcon.py::test_procedure_sweep_control_and_iconic_inputs_change_measurements`。
+
+| 事实 | 观测 |
+| --- | --- |
+| 控制输入影响测量 | grid `Offset∈{12,5}`、固定 `MinArea=900`：`count(12) < count(5) = 16` |
+| 固定输入随候选送出 | 两个候选 `effective_parameters.MinArea == 900` |
+| iconic 输入影响测量 | 换成 300×300 纯灰图后 `count == 0`，`input_images[0].sha256 == sha256(blank)` |
+| 自定义映射贯穿 | `count=FoundCount / areas=FoundArea / rows=FoundRow / columns=FoundColumn` 全部读出，`output_diagnostic=None`，`len(centers)==count` |
+| 输入身份与来源 | `applied_iconic_inputs == {"Image": <resolve(原图)>}`；`source=iconic_input` 的 `sha256` 等于磁盘原图 |
+| 原始指纹 | 过程库与图像实验前后 SHA-256 相等；`source_integrity.unchanged == true` |
+
+### 4.4 失败诊断实测（`real-halcon/diag-matrix.json`、`missing-param-receipt.json`、`missing-proc-entry.json`）
+
+| 场景 | 公开返回 | 实测值 |
+| --- | --- | --- |
+| 图标输入文件不存在 | `ok=false` + `error` | `code=kind=invalid_argument`，`field=iconic_inputs.Image`（协调裁决：保持各入口既有 code/kind，只新增 `field`） |
+| Procedure 声明 Image 却没给 | 候选进表 `status=failed` | `failure=input_not_initialized`，`failure_detail.error_code=21060`，`body_line=1`，`physical_line=23` |
+| 控制输入类型错误（`MinArea="big"`） | 候选进表 `status=failed` | `failure=operator_param`（HALCON 参数类型错误），`error_code` 非空 |
+| 未知过程名 | 候选进表 `status=failed` | `failure=param_not_found`，`error_code=4`，`body_line/physical_line=null`（HALCON 不提供位置，**不编造**） |
+| grid 维度错误（`Offset` 给数组） | 执行前拒绝 | `code=kind=invalid_argument`，`message` 含 `grid[Offset]`，无 `entries` |
+
+---
+
+## 5. 审查记录
+
+起点：`git diff 33d966c...HEAD`，冻结 HEAD `c3fd7c8`，时间 2026-10-25T19:33Z 起，
+使用真实 `Skill(code-review)`，两个独立上下文 subagent 并行（`model=opus`，后台方式，
+约 14 分钟完成）。原文落盘：`review-r1/standards-axis.md`、`review-r1/spec-axis.md`。
+
+### 5.1 Standards 轴（r1 摘要，判断性项见原文）
+
+1. 接口契约 `docs/runtime-mcp-interface.md` §2.9 未同步 → **已修**（本轮 §2.9 输入表、
+   Procedure 模式表、条目字段、compare `runs[]`、#5 中间状态注记）；
+2. ticket-06 报告缺失 → **本文件**；
+3. `mode` 与分页/Viewport 的同名字段冲突 → 按裁决「沿用既有 Runtime execution mode 作用域，
+   不改 GLOSSARY」，报告与契约里均写全限定（`sweep` 的 `mode=procedure|program`）；
+4. 测试注释文件名不符 → **已修**；
+5–10（smell：`targets_procedure` 双份判定、缺图校验与契约层重复、嵌套条件、
+   `control_inputs` 命名、`_error_from_exception` 绕路）→ 判断性，未阻塞；其中 8 的
+   嵌套条件已随裁决删除（改为 `null`）。
+
+### 5.2 Spec 轴（r1 摘要，原文保留于 `review-r1/spec-axis.md`）
+
+1. AC4「过程库指纹」缺口 → **撤回**：`controller.py:431/435` 对 `request.script`（`.hdvp`
+   时即过程库本身）取 SHA，`533` 执行后核同一文件；真实 HALCON 用例亦核对过程库前后 SHA。
+   **本报告保留 r1 原文，并以本条为原 Spec 轴的明确撤回。**
+2. AC2 完整 stdio / AC6 B 验收 → 范围外未完成，如实 UNVERIFIED；
+3. 范围蔓延：`failure_detail` 与 `ContractError.field` → **裁决保留（最小加法）**；全局
+   code/kind 重映射 → **裁决撤回**，`tools.py` 已恢复既有出口，`code==kind` 且各入口既有值不变；
+4. `_load_run_geometry` 新增 `script` 字段 → 披露于 §2.1；
+5. 旧记录 `procedure` 由 stem 推导 → **已改为 `null`**。
+
+### 5.3 review-r2（返修与预合增量）
+
+见 `review-r2/`（两轴完整正文，覆盖 `c3fd7c8..f14b38e` 的返修与 `a7c33f3` 预合相交增量；
+完成后由原 Standards / Spec 分别复核）。
+
+---
+
+## 6. 预合（#10）
+
+- 目标：`a7c33f38dcd70703cff873d9a06e717fd49ea782`（`git merge-base` 为 `33d966c`）。
+- `git merge --no-edit` 在 `sweep.py` / `tools.py` 报整文件伪冲突：本机 `F:/Git/etc/gitconfig`
+  设 `core.autocrlf=true`，主仓设 `false`，两侧行尾不一致。按授权在工作树内用
+  `git merge-file` 对 **LF 规范化**的三方版本（theirs=#10, base=33d966c, ours=#6）行级重做，
+  两文件零冲突写回；语义同时保留 #6（`procedure`/`validate_procedure_inputs`/`effective_parameters`/
+  `failure_detail`）与 #10（`evidence` / 空间策略）。合并提交 `f14b38e`，父 `03b6f58` + `a7c33f3`。
+- 未动主根、未 push。
+
+---
+
+## 7. 风险与未决
+
+| 项 | 状态 | 说明 |
+| --- | --- | --- |
+| 完整 MCP stdio | **UNVERIFIED** | 协调裁决留最终主根统一；`sweep_parameters` 的 stdio 往返与 stdout 纯协议本票未实跑 |
+| `scripts/check.sh` / 全量 pytest | **UNVERIFIED** | 同上；本树只跑纯单测全集（876 passed / 5 env-gate failed） |
+| Procedure 下对象引用失效 | **UNVERIFIED** | AC3 的「引用失效」本票只有 main 路径既有测试，无 Procedure 实跑证据 |
+| 独立 B 验收 | **UNVERIFIED** | 由协调者调度 |
+| `mode` 术语 | 已披露 | 新增 `sweep.mode=procedure|program`，未登记 GLOSSARY（裁决） |
+| editable `.pth` 指向主根 | 已披露 | §4.1；所有本票命令显式前置本树 `src` |
+
+---
+
+## 8. 提交清单
+
+| 提交 | 内容 |
+| --- | --- |
+| `834d4e7` | Procedure 输入驱动的参数实验：sweep 复用 run_hdevelop 契约 |
+| `68af161` | 公开边界：Procedure 输入诊断结构化，sweep 回执 procedure 取 stem |
+| `c3fd7c8` | 公开边界诊断全部经 sweep_parameters；失败条目保留 failure_detail |
+| `03b6f58` | review-r1 返修：撤回全局 code/kind 重映射，历史 procedure 不猜 |
+| `f14b38e` | 预合 `a7c33f3`（#10），冲突按 LF 规范化三方合并 |
+
+产品与报告文件 SHA-256（本报告提交前采集）：`sweep.py` `61bc7b36…`、`tools.py` `cd64796c…`、
+`contract.py` `234ba826…`、`test_runtime_procedure_sweep.py` `24ed79dd…`、
+`test_runtime_procedure_sweep_halcon.py` `bcdc24e2…`。最终提交 SHA 以 worker_done 给出为准，
+避免自引用提交循环。

@@ -519,6 +519,11 @@ Golden 的 schema 为 **v2**（v1 文件仍可读）。新增/强化的字段：
 `run_hdevelop(iconic_inputs=...)` 执行 Procedure，再用 `compare_runs` 判定
 （Procedure 输入扩展留给 #6 票）。
 
+> **Ticket #6 起**：`sweep_parameters` 已接受 `procedure` / `iconic_inputs`，
+> Procedure 模式的 sweep 会把图标输入送进 Worker，条目 `input_images` 因而可以出现
+> `source=iconic_input` 并支撑 `matched`；主程序（main）sweep 仍只有 `declared`
+> 输入，**恒为 `unverified`**——那条限制只针对 main 模式，参见 §「Procedure 模式」。
+
 `Verdict` / `entries[]` 在 `image_identity` 之外还给出可诊断的 `identity` 块：
 
 ```json
@@ -662,14 +667,45 @@ HALCON 可能正常跑完，只是评价输入不成立：
 | `include_overlay` | bool | true | 是否生成叠加证据图 |
 | `input_paths` | list[str] | `[]` | **显式输入图**：参与运行前后 SHA-256 核对（T12-4） |
 | `image_path` | str | — | **Ticket #3**：显式声明哪张输入图是 Golden 的来源原图；多图运行时必填，否则身份为 `unverified`（`ambiguous_inputs`） |
+| `procedure` | str? | 文件 stem | **Ticket #6**：显式指定被调过程（与 `run_hdevelop` 同名同义）；`main` 即程序模式 |
+| `parameters` | object? | `{}` | **Ticket #6**：**固定**控制输入，每个候选都送进 Procedure；`grid` 里的同名键会覆盖它，二者同名即 `parameter_conflict` |
+| `iconic_inputs` | object? | `{}` | **Ticket #6**：**固定**图标输入 `{名称: 本机图像路径}`，直接送进 Procedure |
+
+**Procedure 模式（Ticket #6）**：是否走 Procedure 执行路径由与 `run_hdevelop` 相同的
+`targets_procedure` 判定（`.hdvp` 恒为 Procedure 模式；`.hdev` 只有显式给出非 `main`
+的 `procedure` 才走 Procedure）。两种模式互斥，全部在启动 Worker 之前拒绝：
+
+| `error.code` = `kind` | 触发条件 | `field` |
+|---|---|---|
+| `parameter_conflict` | 同一名字既在 `parameters`（固定值）又在 `grid`（搜索维度） | `grid.<名字>` |
+| `base_constants_require_main` | Procedure 模式又传 `base_constants`（隔离副本改写只属于 main） | `base_constants` |
+| `parameters_require_procedure` | main 模式传了 `parameters` | `parameters` |
+| `iconic_inputs_require_procedure` | main 模式传了 `iconic_inputs` | `iconic_inputs` |
+| `input_missing` | `iconic_inputs` 指向的文件不存在（`sweep` 与 `run_hdevelop` 同码） | `iconic_inputs.<名字>` |
+
+名称/类型/过程是否存在等**执行期**错误沿用单次运行的验证链（Worker 回执里的
+`failure.kind` / `error_code` / 位置），本层不另造解释器。Procedure 模式下候选
+**不写隔离副本**（`constants_applied` 恒为空）；源脚本就是被调过程库本身，
+`source_integrity` 与 `run.json` 的 `source_unchanged` 都是该文件的执行前后指纹。
 
 回执要点：
 
-- `entries[]`：每个候选一行（`candidate_index` / `parameters` / `run_id` /
+
+- 顶层 `mode`（`procedure` / `program`）、`procedure`（省略时为文件 stem，main 为
+  `null`）、`parameters`、`iconic_inputs`：本次实际生效的执行模式与固定输入；
+  main 模式下后三者如实为空而不是省略键（Ticket #6）。
+- `entries[]`：每个候选一行（`candidate_index` / `parameters` / `effective_parameters` /
+  `applied_iconic_inputs` / `failure_detail` / `run_id` /
   `status` / `exit_status` / `count` / `area_*` / `centers` / `image_sha256` /
   `verdict` / `verdict_reason` / `acceptance` / `golden_purpose` /
   `image_identity` / `identity` / `input_images` / `missing_review_fields` /
-  `geometry` / `overlay` / `run_dir`）；`identity` 为可诊断块（见上），
+  `geometry` / `overlay` / `run_dir`）。Ticket #6 的三个字段：
+  `effective_parameters` 是候选**真正送出**的控制输入（固定 `parameters` + 本候选
+  grid 值；main 模式为 `{}`）；`applied_iconic_inputs` 原样来自 Worker 回执，证明
+  图标输入已加载；`failure_detail` 在失败候选上保留 `kind` / `error_code` /
+  `error_type` / `operator` / `procedure` / `body_line` / `physical_line` /
+  `statement`（HALCON 不提供的项如实为 `null`，不编造位置），成功候选为 `null`；
+  `identity` 为可诊断块（见上），
   `input_images` 是**按来源分级的观测输入清单**（path + sha256 + bytes + `source`）：
   只有 `source=iconic_input`（Worker 回执 `applied_iconic_inputs` 确认已加载的
   Procedure 图标输入）**且**执行前后指纹稳定才能支撑 `matched`；
@@ -751,6 +787,11 @@ HALCON 可能正常跑完，只是评价输入不成立：
   `image_sha256` / `script_sha256`（保留运行标识与原图指纹）；**Ticket #5** 追加
   `output_mapping`（该 run 被读取时实际生效的映射；旧记录没有映射时为硬币案例配置）
   与 `output_diagnostic`（软缺失诊断，例如只采集了 `count` 而没有逐对象数组）；
+  **Ticket #6** 再追加 `mode` / `procedure` / `parameters` / `iconic_inputs`——
+  该 run 的执行模式与 Procedure 固定输入（取自 `run.json` 的 `request`）。旧记录
+  没有 `procedure` 时为 `null`：旧 run 可能显式调用了非 stem 的过程名，compare
+  **不**用脚本 stem 反推执行事实。run 不存在或记录损坏时四者同样给
+  `null` / 空对象，调用方按统一形状读 `runs[]`；
 - `verdicts[]`：每个 run 的 `verdict` / `acceptance` / `image_identity` /
   `identity` / `count_matches` / `count_delta` / `geometry`；`summary.acceptance`
   给出整批的结论性质；
