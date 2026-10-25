@@ -127,8 +127,9 @@ def check_space(path: Path, policy: EvidencePolicy) -> dict[str, Any] | None:
             "path": str(target),
             "min_free_bytes": policy.min_free_bytes,
             "recovery": (
-                "确认该路径所在卷可访问（网络盘/可移动盘可能暂时离线），"
-                "或用 --min-free-bytes / HALCON_MCP_MIN_FREE_BYTES 调整阈值后重试"
+                "确认该路径所在卷可访问（网络盘/可移动盘可能暂时离线）；"
+                "阈值同样只能按入口调整（MCP 用 HALCON_MCP_MIN_FREE_BYTES，"
+                "CLI 用 runtime evidence status --min-free-bytes）"
             ),
         }
     if usage.free >= policy.min_free_bytes:
@@ -146,8 +147,9 @@ def check_space(path: Path, policy: EvidencePolicy) -> dict[str, Any] | None:
         "min_free_bytes": policy.min_free_bytes,
         "total_bytes": int(usage.total),
         "recovery": (
-            "清理不再需要的证据（halcon-mcp runtime evidence clean，先预览再确认），"
-            "或调整阈值（--min-free-bytes / HALCON_MCP_MIN_FREE_BYTES）后重试；"
+            "清理不再需要的证据（halcon-mcp runtime evidence clean，先预览再确认）；"
+            "调整阈值随入口而定：MCP 实验只能设置环境变量 HALCON_MCP_MIN_FREE_BYTES "
+            "并重启服务，CLI 的 --min-free-bytes 只作用于 runtime evidence status；"
             "既有证据保持可读"
         ),
     }

@@ -641,11 +641,22 @@ def test_sweep_tool_rejects_on_shortfall_via_environment_threshold(
     assert "min_free_bytes" not in schemas["sweep_parameters"]["properties"]
 
 
-def test_sweep_tool_survives_disk_write_error(workdir: Path) -> None:
+def test_sweep_tool_survives_disk_write_error(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """写入中途 ENOSPC：回执必须是 ``evidence_write_failed``，且已取得的候选结果保留。
+
+    阈值**显式**压到实际余量之下（环境变量入口，MCP 侧唯一可用入口），否则这条
+    用例会被空间拒绝挡在前面，测到的是另一条路径而不是写入失败。
+    """
     from halcon_mcp.runtime import sweep as sweep_mod
     from halcon_mcp.runtime import tools as runtime_tools
     from halcon_mcp.server.runtime_mcp_server import create_server
     from tests.test_runtime_experiment import _FakeController
+
+    script = workdir / "coin.hdev"
+    script.write_text("* fake source for write-failure path\n", encoding="utf-8")
+    monkeypatch.setenv("HALCON_MCP_MIN_FREE_BYTES", "0")
 
     def _boom(evidence_dir: Path, payload: object) -> None:
         raise OSError(28, "No space left on device")
@@ -660,11 +671,10 @@ def test_sweep_tool_survives_disk_write_error(workdir: Path) -> None:
             create_server(ctx),
             "sweep_parameters",
             {
-                "script": str(workdir / "coin.hdev"),
+                "script": str(script),
                 "grid": {"DynOffset": {"values": [5]}},
                 "evidence_dir": str(workdir / "evidence"),
                 "include_overlay": False,
-                "min_free_bytes": 1,
             },
         )
     finally:
@@ -673,6 +683,79 @@ def test_sweep_tool_survives_disk_write_error(workdir: Path) -> None:
     assert payload["ok"] is False
     assert payload["error"]["kind"] == "evidence_write_failed"
     assert payload["evidence_write"]["missing"]
+    # 故障只影响落盘：已跑完的候选结果仍在回执里，用户不会白跑一轮。
+    assert payload["candidates_run"] >= 1
+    assert payload["entries"], "写入失败不应丢弃已取得的候选结果"
+
+
+def test_derived_artifact_failure_is_summarized_at_top_level(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """派生材料（shapes.json / 叠加图）写不进证据目录：顶层要能看出缺了什么。"""
+    from halcon_mcp.runtime import sweep as sweep_mod
+    from halcon_mcp.runtime import tools as runtime_tools
+    from tests.test_runtime_experiment import _FakeController
+
+    script = workdir / "coin.hdev"
+    script.write_text("* fake source\n", encoding="utf-8")
+    monkeypatch.setenv("HALCON_MCP_MIN_FREE_BYTES", "0")
+
+    def _no_copy(src: object, dst: object) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(sweep_mod.shutil, "copyfile", _no_copy)
+    ctx = runtime_tools.RuntimeToolContext(
+        controller=_FakeController(_coin_plan()), runs_dir=workdir / "runs"
+    )
+    payload = runtime_tools.sweep_parameters(
+        ctx,
+        str(script),
+        {"DynOffset": {"values": [5]}},
+        evidence_dir=str(workdir / "evidence"),
+        include_overlay=True,
+    )
+
+    # 几何判定照常产生（本用例没有 Golden，判成 not_evaluated 即可）：
+    # 派生材料缺失不改变候选结论，也不该把整批拖垮。
+    assert payload["entries"][0]["verdict"]
+    assert payload["status"] == "ok"
+    status = payload["evidence"]["artifacts_status"]
+    assert status["complete"] is False
+    truncated = [item for item in status["truncated"] if item["artifact"] == "shapes.json"]
+    assert truncated, "shapes.json 没落盘要在顶层汇总里出现"
+    assert "shapes.json 未能写出" in str(truncated[0]["error"])
+    assert status["recovery"]
+    # 逐候选的原错误仍在，汇总是补充而不是替换。
+    assert payload["entries"][0]["shapes_save_error"]
+
+
+def test_artifacts_status_counts_written_and_truncated() -> None:
+    """汇总函数按 shapes.json / overlay 的实际落盘结果分桶。"""
+    from halcon_mcp.runtime.sweep import _artifacts_status
+
+    entries = [
+        {"run_id": "r1", "status": "ok", "shapes_path": "a/shapes.json",
+         "shapes_count": 16, "overlay": {"path": "a/c0.png"}},
+        {"run_id": "r2", "status": "ok", "shapes_count": 16,
+         "shapes_save_error": "形状已取到，但 shapes.json 未能写出",
+         "overlay": {"error": "OSError: 28", "missing": "b/c1.png",
+                     "note": "叠加图未能写入证据目录"}},
+    ]
+    status = _artifacts_status(entries, include_overlay=True)
+
+    assert status["complete"] is False
+    assert "r1:shapes.json" in status["written"]
+    assert "r1:overlay.png" in status["written"]
+    assert [item["run_id"] for item in status["truncated"]] == ["r2"]
+    assert [item["artifact"] for item in status["missing"]] == ["overlay.png"]
+    assert status["recovery"]
+
+    clean = _artifacts_status(
+        [{"run_id": "r1", "status": "ok", "shapes_path": "a", "overlay": {"path": "a/c.png"}}],
+        include_overlay=True,
+    )
+    assert clean["complete"] is True
+    assert clean["recovery"] is None
 
 
 def test_runtime_tool_set_is_unchanged_by_ticket_10() -> None:

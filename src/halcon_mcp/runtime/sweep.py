@@ -540,6 +540,9 @@ def run_sweep(
             # 写入途中故障披露：哪些没写成、哪些写了一半、以及如何恢复。
             "images_error": image_note,
             "owner_error": owner_note,
+            # 派生产物（叠加图 / shapes.json）缺失的整批汇总：逐候选的原错误
+            # 仍留在 entries[] 里，这里只给出「哪些材料没落地」，便于整批判断。
+            "artifacts_status": _artifacts_status(entries, include_overlay=request.include_overlay),
         },
         # AC4：证据按角色分三类，避免把显示图/派生材料当原图引用。
         "artifacts": _evidence_artifacts(
@@ -901,6 +904,71 @@ def _render_overlay(
         payload["path"] = str(target)
         payload["job_path"] = str(source)
     return payload
+
+
+def _artifacts_status(
+    entries: list[dict[str, Any]], *, include_overlay: bool
+) -> dict[str, Any]:
+    """派生产物的整批状态：写成了多少、缺了什么、被截断了什么。
+
+    「写入途中失败」时单条候选的 ``shapes_save_error`` / ``overlay.error`` 已经
+    表示原因，但整批回执还需要一眼看出**材料缺多少**：用户据此决定是重跑还是
+    就地补救。这里只做汇总，不改写逐候选的原错误。
+    """
+    written: list[str] = []
+    missing: list[dict[str, Any]] = []
+    truncated: list[dict[str, Any]] = []
+    for index, entry in enumerate(entries):
+        run_id = str(entry.get("run_id") or f"#{index}")
+        if entry.get("status") == "ok":
+            if entry.get("shapes_path"):
+                written.append(f"{run_id}:shapes.json")
+            elif entry.get("shapes_count") is not None:
+                truncated.append(
+                    {
+                        "run_id": run_id,
+                        "artifact": "shapes.json",
+                        "error": entry.get("shapes_save_error"),
+                        "note": "几何已取得并参与判定，只是没能落盘",
+                    }
+                )
+            elif include_overlay:
+                missing.append(
+                    {
+                        "run_id": run_id,
+                        "artifact": "shapes.json",
+                        "error": None,
+                        "note": str(entry.get("shapes_note") or "未取到 Region 几何"),
+                    }
+                )
+        if not include_overlay:
+            continue
+        overlay = entry.get("overlay") or {}
+        if overlay.get("path"):
+            written.append(f"{run_id}:overlay.png")
+        elif overlay.get("missing") or overlay.get("error"):
+            missing.append(
+                {
+                    "run_id": run_id,
+                    "artifact": "overlay.png",
+                    "error": overlay.get("error"),
+                    "missing": overlay.get("missing"),
+                    "job_path": overlay.get("job_path"),
+                    "note": overlay.get("note"),
+                }
+            )
+    return {
+        "written": written,
+        "missing": missing,
+        "truncated": truncated,
+        "complete": not missing and not truncated,
+        "recovery": (
+            None
+            if not missing and not truncated
+            else "几何与判定结果仍有效；缺失的派生材料可重跑对应候选补齐，"
+            "或从回执里的 job_path 另行取回"
+        ),
+    }
 
 
 def _golden_shapes_for_overlay(request: SweepRequest) -> tuple[Shape, ...]:
