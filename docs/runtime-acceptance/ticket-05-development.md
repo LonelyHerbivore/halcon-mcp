@@ -55,7 +55,7 @@
 | --- | --- |
 | 产品代码（`efdcafd`） | **未改动**；R4 轮的第一批产品尝试已回退（§6.2）。`efdcafd` 之后的**审查处置**改了 `sweep.py` / `tools.py`，见 §5.4 |
 | 终版验收 | 获批重负载槽后于产品 `66e345a` 跑完真实 HALCON / stdio / 全量 / 门禁，见 §4.5 |
-| 两轴复核后 | Standards N1 + R4 修正了 `budget.trimmed` 与 compare 上限口径（回执字段），只跑受影响回归 263 passed 与静态检查，见 §5.5 |
+| 两轴复核后 | Standards N1 + R4 修正了 `budget.trimmed` 与 compare 上限口径（回执字段），只跑受影响回归 262 passed 与静态检查，见 §5.5 |
 | 新增测试（`efdcafd`，3 文件、+443/−9） | `tests/test_runtime_experiment_halcon.py` **3 例**、`tests/test_runtime_tools.py` **2 个用例**（其中 1 个参数化为 2 个 case，共 3 个 case），另含本报告 |
 | 真实 HALCON | 实验模块 **24 passed**（`33-halcon-module-full.log`，**无审批窗口**，见 §6.4）；**终版在获批槽内重跑仍为 24 passed**（§4.5） |
 | 全量 / 静态 / 门禁 | 810 passed / 6 skipped；ruff、mypy、`check.sh` 全绿（同上，**无审批窗口**）；终版在获批槽内为 **813 passed / 6 skipped**、门禁全绿（§4.5） |
@@ -272,9 +272,9 @@ R3 的 `strict=request.mapping_declared` 实现正确**，产品无需修改。
 - 固定版本：产品 `66e345a`、HEAD `23d0c88`（定向补证时 HEAD 为 `ca61353`，产品代码未变）；
   `src/halcon_mcp` 树 `a33ff599…`。
 - **两轴复核后**（§5.5）`budget` 口径又改了一次：`budget.trimmed` 改登记裁剪种类、compare 的
-  上限改为逐条披露（`recorded_limits` / `recorded_offsets`）。该改动属回执字段，只做了
-  受影响回归（263 passed）与静态检查，**未重跑真实 HALCON / stdio**；上一轮真实运行验证的
-  裁剪事实（`truncated=true`、`trimmed_outputs` 128/140）在新字段集下语义不变。
+  上限改为逐条披露（`budget.recorded_limits`，逐 run 的 `runs[].recorded_sample_limit` 保留）。
+  该改动属回执字段，只做了受影响回归（262 passed）与静态检查，**未重跑真实 HALCON / stdio**；
+  上一轮真实运行验证的裁剪事实（`truncated=true`、`trimmed_outputs` 128/140）在新字段集下语义不变。
 - 证据目录名里的 `0210` 只是标签，实际 `generated_at` 为 01:55（见 `03-stdio-evidence.json`）；定向补证目录名与 `generated_at`（02:08）一致。
 - 环境与原件：`final-loadslot-20261026T0210/00-env.txt`（时间戳、HEAD、两解释器版本、PYTHONPATH、cwd）、`09-slot-return.txt`。
 
@@ -402,10 +402,10 @@ R3 的 `strict=request.mapping_declared` 实现正确**，产品无需修改。
 | 编号 | 处置 |
 | --- | --- |
 | N1 | `budget.trimmed` 改为登记**裁剪种类**（`["sample_items"]`），与 `:186` 的容器名语义对齐；角色明细仍只在 `trimmed_outputs` |
-| R4 | compare 撤销「本批最小值」口径：`budget.recorded_limits` / `recorded_offsets` 与 `runs[].recorded_sample_limit` / `recorded_sample_offset` 逐条披露，不再声明一个「本次生效的上限」，也不再与 sweep 的请求值同名不同义 |
+| R4 | compare 撤销「本批最小值」口径：`budget.recorded_limits` 与既有的 `runs[].recorded_sample_limit` 逐条披露，不再声明一个「本次生效的上限」，也不再与 sweep 的请求值同名不同义。按协调者裁决**不新增 `offset` / 新采样机制**；`offset` 类问题作为非阻塞建议记录在 `review-final/06-std-final2-text.txt` 的 R4 中 |
 | R2/R3 | 接口文档 `:632` 起更新为 sweep 请求值 vs compare 逐条记录，并补 `budget.trimmed` 一行；`sweep_parameters` docstring 列出三个键 |
 | R1、H5′–H9 | §4.2 改为「最新 + 逐轮历史」两表并补空行；补时刻口径、落盘位置说明、处置表对照；AC4 引用写成全名 |
-| R5 | 新增 `budget` 旧记录/多种上限/offset 用例，并把「缺陷原样冒泡」改成正面断言 |
+| R5 | 新增 `budget` 多种上限（含旧记录 `null`）用例，并把「缺陷原样冒泡」改成正面断言 |
 | J3 | 注释里的轮次代号统一为「Ticket #5 审查」口径 |
 
 ---
@@ -493,7 +493,7 @@ R3 的 `strict=request.mapping_declared` 实现正确**，产品无需修改。
 | compare 的 `budget.sample_limit` | **R4 起按实际记录披露** | 取本批 run 的最小值；旧记录无 `sample.limit` 时为 `null`，不再用常量冒充实际值 |
 | 多 Worker 并发 / 强隔离 / SID/ACL | **不在范围** | 沿用既有冻结决策 |
 | Procedure 参数扩展、显式目标与排序 | **不在本票** | 由 #6、#7 承担；R2 确认未提前实现 |
-| `output_truncated` 的 `budget` 登记 | **已实现并通过真实 stdio** | `budget.sample_limit`（sweep 为请求值）/ `budget.recorded_limits` 与 `budget.recorded_offsets`（compare 按各 run 实际记录逐条披露）/ `budget.truncated` / `budget.trimmed`（种类，本票为 `["sample_items"]`，与分页契约同义）/ `budget.trimmed_outputs.<role>.{limit,returned,available}`；终版 stdio 真实跑到 `count=140`、`truncated=true`、14 项断言全过 |
+| `output_truncated` 的 `budget` 登记 | **已实现并通过真实 stdio** | `budget.sample_limit`（sweep 为请求值）/ `budget.recorded_limits`（compare 按各 run 落盘记录逐条披露，旧记录为 `null`）/ `budget.truncated` / `budget.trimmed`（种类，本票为 `["sample_items"]`，与分页契约同义）/ `budget.trimmed_outputs.<role>.{limit,returned,available}`；终版 stdio 真实跑到 `count=140`、`truncated=true`、14 项断言全过 |
 
 ### 7.1 HALCON 环境故障（R2）
 

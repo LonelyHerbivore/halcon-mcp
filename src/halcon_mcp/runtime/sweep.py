@@ -1528,22 +1528,14 @@ def compare_runs(
                 # 协调者-1/3：count 来源与采样裁剪在 runs[] 上也必须可见。
                 "count_derived": item.get("count_derived", False),
                 "output_truncation": item.get("output_truncation") or {},
-                # 该 run 落盘时的采样记录（旧记录没有 sample 时为 null）。``offset``
-                # 同样要给：数组只保留 ``offset..offset+limit`` 这一段，缺了它调用方
-                # 会把「前段缺失」读成「前段完整」。
                 "recorded_sample_limit": item.get("recorded_sample_limit"),
-                "recorded_sample_offset": item.get("recorded_sample_offset"),
             }
             for item in loaded
         ],
         # 协调者-3 / M10：compare 的采样裁剪同样汇总进 budget（与 sweep 同形）。
         # 审查：历史 run 各自的采样上限可以不同，回执不能声明一个「本次生效的上限」
         # ——那会把没裁剪的 run 读成被裁剪到别的上限。按各 run 实际记录披露。
-        "budget": {
-            "recorded_limits": _recorded_limits(loaded),
-            "recorded_offsets": _recorded_offsets(loaded),
-            **_sample_budget(loaded),
-        },
+        "budget": {"recorded_limits": _recorded_limits(loaded), **_sample_budget(loaded)},
         "unavailable_runs": missing,
         "golden": None if golden is None else golden.evidence_block(),
         "golden_source": golden_provenance(request.golden_path),
@@ -1724,7 +1716,6 @@ def _load_run_geometry(
         "count_derived": values.derived_count,
         # Ticket #5 审查：该 run 落盘时的采样记录（旧记录没有 sample 时为 None）。
         "recorded_sample_limit": (record.get("sample") or {}).get("limit"),
-        "recorded_sample_offset": (record.get("sample") or {}).get("offset"),
         # 协调者-3 / M10：历史记录的采样裁剪事实（persisted 路径同样披露）。
         "output_truncation": sample_truncation_report(variables, mapping),
     }
@@ -1740,18 +1731,6 @@ def _recorded_limits(loaded: Sequence[Mapping[str, Any]]) -> list[int | None]:
     """
     return [
         int(limit) if isinstance(limit := item.get("recorded_sample_limit"), int) else None
-        for item in loaded
-    ]
-
-
-def _recorded_offsets(loaded: Sequence[Mapping[str, Any]]) -> list[int | None]:
-    """``budget.recorded_offsets``：与 ``recorded_limits`` 同序的落盘采样起点。
-
-    ``limit`` 说明「取回了几项」，``offset`` 说明「从第几项开始取」；两段合起来
-    才能回答「数组缺的是哪一段」。旧记录没有 ``sample.offset`` 时为 ``None``。
-    """
-    return [
-        int(offset) if isinstance(offset := item.get("recorded_sample_offset"), int) else None
         for item in loaded
     ]
 

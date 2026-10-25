@@ -1368,12 +1368,11 @@ def _write_public_run(
     *,
     variables: dict[str, Any] | None = None,
     sample_limit: int | None = None,
-    sample_offset: int = 0,
 ) -> None:
     """按公开历史落盘格式写 run.json + shapes.json（compare_runs 的直接输入）。
 
     ``variables`` 用于构造「变量被裁剪」的历史记录；省略时按 ``shapes`` 生成完整变量。
-    ``sample_limit`` / ``sample_offset`` 写进 ``sample``（历史 run 各自的采样记录）。
+    ``sample_limit`` 写进 ``sample``（历史 run 各自的采样上限）。
     """
     run_dir = runs_dir / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -1393,7 +1392,7 @@ def _write_public_run(
         },
     }
     if sample_limit is not None:
-        record["sample"] = {"limit": sample_limit, "offset": sample_offset, "mode": "items"}
+        record["sample"] = {"limit": sample_limit, "offset": 0, "mode": "items"}
     (run_dir / "run.json").write_text(
         json.dumps(record, ensure_ascii=False), encoding="utf-8"
     )
@@ -3440,35 +3439,6 @@ def test_mcp_never_reports_min_recorded_limit_as_the_applied_limit(
     assert budget["recorded_limits"] == [128, 200, None], budget
     limits = [run["recorded_sample_limit"] for run in payload["runs"]]
     assert limits == [128, 200, None]
-
-
-def test_mcp_compare_discloses_recorded_sample_offset(tmp_path: Path) -> None:
-    """只给 ``limit`` 说不出「缺的是哪一段」。
-
-    数组只保留 ``offset..offset+limit``；回执若只报上限，``offset>0`` 的前段缺失
-    就变成静默缺口。逐 run 的 ``offset`` 与 ``budget.recorded_offsets`` 都要出来。
-    """
-    from halcon_mcp.server.runtime_mcp_server import create_server
-
-    shapes = _grid_shapes()
-    runs_dir = tmp_path / "offset" / "runs"
-    _write_public_run(runs_dir, "run_head", shapes)
-    _write_public_run(runs_dir, "run_tail", shapes, sample_limit=8, sample_offset=800)
-    ctx = runtime_tools.RuntimeToolContext(
-        controller=_ShapeController(shapes), runs_dir=runs_dir
-    )
-    payload = _mcp_call(
-        create_server(ctx),
-        "compare_runs",
-        {"run_ids": ["run_head", "run_tail"], "include_overlay": False},
-    )
-    assert payload["ok"] is True, payload
-    tail = payload["runs"][1]
-    assert tail["run_id"] == "run_tail"
-    assert tail["recorded_sample_limit"] == 8
-    assert tail["recorded_sample_offset"] == 800
-    assert payload["budget"]["recorded_limits"] == [None, 8]
-    assert payload["budget"]["recorded_offsets"] == [None, 800]
 
 
 def test_mcp_budget_trimmed_names_the_sample_kind_not_roles(tmp_path: Path) -> None:
