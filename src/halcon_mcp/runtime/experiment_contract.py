@@ -794,10 +794,14 @@ def diff_shapes(
     # 一处结构错误只记一次，但**按侧去重**：预测侧与 Golden 侧各自独立归因，
     # 两侧都必须逐项可核对（Ticket #4 / K2）。
     #
-    # 旧实现整条丢弃被 split/merged 认领的 ``shifted``，连带把它的 ``golden_index``
-    # 从所有桶里删掉——「哪几枚 Golden 没对上」因此漏报，``error_count`` 也少记。
-    # 正确做法是：预测侧交给更具体的 split/merged（不重复计入 fp），Golden 侧若
-    # 没有被任何 split/merged/shifted 认领，则必须补进 ``missed``。
+    # 两个对称场景都必须处理，否则会丢项或重复：
+    #
+    # 1. 预测侧已被 split/merged 认领、Golden 侧未认领 —— 丢弃该 shifted 条目后，
+    #    该 Golden 必须补进 ``missed``（旧实现整条丢弃，Golden 从所有桶消失）。
+    # 2. Golden 侧已被 split/merged 认领、预测侧未认领 —— 丢弃该 shifted 条目后，
+    #    该预测对象必须补进 ``false_positive``（否则它会从预测侧消失）。
+    #
+    # 判据因此是「预测侧或 Golden 侧任一侧已被更具体的归因认领」。
     claimed_predicted = {item.get("index") for item in diff.merged}
     claimed_predicted |= {
         index for item in diff.split for index in item.get("predicted_indices") or ()
@@ -806,13 +810,19 @@ def diff_shapes(
     claimed_golden |= {
         index for item in diff.merged for index in item.get("golden_indices") or ()
     }
-    shifted_predicted = {item.get("index") for item in diff.shifted}
 
-    kept_shifted = [item for item in diff.shifted if item.get("index") not in claimed_predicted]
+    kept_shifted = [
+        item
+        for item in diff.shifted
+        if item.get("index") not in claimed_predicted
+        and item.get("golden_index") not in claimed_golden
+    ]
     dropped = len(diff.shifted) - len(kept_shifted)
     diff.shifted = kept_shifted
+    shifted_predicted = {item.get("index") for item in kept_shifted}
     shifted_golden = {item.get("golden_index") for item in kept_shifted}
 
+    # 预测侧：既没被 split/merged 认领、也没被保留的 shifted 认领 → false_positive。
     diff.false_positives = [
         _shape_brief(shape)
         for shape in leftover_predicted
@@ -828,8 +838,9 @@ def diff_shapes(
     ]
     if dropped:
         diff.note = (
-            f"{dropped} 个位移配对在预测侧已由更具体的 merged/split 认领，"
-            "不再重复计入 false_positive；未被认领的 Golden 仍计入 missed"
+            f"{dropped} 个位移配对的一侧已由更具体的 merged/split 认领，"
+            "不再重复计入 shifted；另一侧未被认领的对象分别归入 "
+            "false_positive / missed，保证两侧都完整"
         )
     return diff
 

@@ -770,8 +770,11 @@ Worker 重启/释放/逐出后返回 `object_expired`。作业目录：
 | `open_view` / `update_view` / `capture_view` 深层回传 | `view_expired` / `view_not_found` | 仅 `kind` |
 
 **M12 三工具的传播**：`sweep_parameters` / `compare_runs` / `build_golden` 的请求级
-拒绝与实验层错误都是双字段；但它们传播的深层失败（例如 `unavailable_runs[]` 里的
-`run_invalid`、跨会话几何不可用）沿用上表的 kind-only 形状。
+拒绝、实验层错误，以及实验层自己构造的 run 级错误（`unavailable_runs[]` 里的
+`run_invalid` / `run_not_found`，经 `sweep.py::_error_payload`）**都是双字段**。
+只有真正由 Worker / `controller.inspect` / `controller.view` 原样上抛的深层失败
+才沿用上表的 kind-only 形状（例如 `inspect_runtime` 的对象名不存在、
+`capture_view` 的 view 不存在）。
 
 因此调用方的稳妥读法是：**先读 `kind`（全部路径都有），需要时再读 `code` 作为
 请求级错误的同义字段**。统一两套字段名不在本阶段范围内（Ticket #4 只把文档收敛到

@@ -1920,3 +1920,94 @@ def test_mcp_compare_count_mismatch_note_when_geometry_missing(tmp_path: Path) -
     # 无几何的真实原因必须被带出来，而不是「Golden 未标记 verified」。
     assert "未标记 verified" not in mismatch["note"], mismatch["note"]
     assert "几何" in mismatch["note"], mismatch["note"]
+
+
+def test_mcp_compare_attributes_low_iou_without_duplicate_golden(tmp_path: Path) -> None:
+    """公开入口：低 IoU 阈值下 Golden 侧不得重复归因。
+
+    协调者只读反证（msg_9b493288c8fa）：``iou_threshold=0.1`` 是公开允许的参数。
+    此时一个预测可同时进入 ``merged``，而另一条 ``shifted`` 的 Golden 已被该
+    ``merged`` 认领——旧实现只按预测侧去重，导致同一 Golden 同时出现在
+    ``merged`` 与 ``shifted`` 中（Golden 侧 ``[1, 1, 2]``）。
+
+    修复要求：两侧都恰好一次。预测侧未被认领而 Golden 侧已被认领时，
+    该预测对象应归入 ``false_positive``，不得连带重复 Golden。
+    """
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    predicted = [
+        _payload_from_runs(1, [[0, 0, 19]]),
+        _payload_from_runs(2, [[0, 60, 99], [0, 260, 299], [0, 1000, 1999]]),
+    ]
+    golden = [
+        _payload_from_runs(1, [[0, 0, 99]]),
+        _payload_from_runs(2, [[0, 200, 299]]),
+    ]
+
+    runs_dir = tmp_path / "lowiou" / "runs"
+    _write_public_run(runs_dir, "run_golden", golden)
+    _write_public_run(runs_dir, "run_under_test", predicted)
+    ctx = runtime_tools.RuntimeToolContext(
+        controller=_ShapeController(predicted), runs_dir=runs_dir
+    )
+    payload = _mcp_call(
+        create_server(ctx),
+        "compare_runs",
+        {
+            "run_ids": ["run_golden", "run_under_test"],
+            "golden": {"verified": True, "purpose": "mechanism_test", "shapes": golden},
+            "iou_threshold": 0.1,
+            "include_overlay": False,
+        },
+    )
+
+    assert payload["ok"] is True
+    geometry = payload["verdicts"][1]["geometry"]
+    golden_side, predicted_side = _attribution_cover(geometry)
+
+    # 两侧各恰好一次：Golden 两个对象、预测两个对象。
+    assert sorted(golden_side) == [1, 2], geometry
+    assert sorted(predicted_side) == [1, 2], geometry
+    assert len(golden_side) == len(set(golden_side)) == 2, geometry
+    assert len(predicted_side) == len(set(predicted_side)) == 2, geometry
+    # merged 认领 Golden[1,2]；预测 1 未被认领 → 必须是 false_positive。
+    assert geometry["counts"]["merged"] == 1, geometry
+    assert geometry["counts"]["false_positive"] == 1, geometry
+    assert geometry["counts"]["shifted"] == 0, geometry
+    assert geometry["error_count"] == 2, geometry
+
+
+def test_mcp_compare_unavailable_run_invalid_carries_code_and_kind(tmp_path: Path) -> None:
+    """公开入口：``unavailable_runs[].run_invalid`` 是双字段（实验层构造）。
+
+    协调者反证（msg_60221a49cebc）：``sweep.py::_load_run_geometry`` 用
+    ``_error_payload('run_invalid', ...)`` 构造该错误，而 ``_error_payload``
+    同时写 ``code`` 与 ``kind``。文档曾把它错列为 kind-only。
+    """
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    full = _coin_field_payload()
+    runs_dir = tmp_path / "runinvalid" / "runs"
+    _write_public_run(runs_dir, "run_a", full)
+    _write_public_run(runs_dir, "run_b", full)
+    bad = runs_dir / "run_bad"
+    bad.mkdir(parents=True)
+    (bad / "run.json").write_text("{corrupt", encoding="utf-8")
+
+    ctx = runtime_tools.RuntimeToolContext(
+        controller=_ShapeController(full), runs_dir=runs_dir
+    )
+    payload = _mcp_call(
+        create_server(ctx),
+        "compare_runs",
+        {
+            "run_ids": ["run_a", "run_b", "run_bad"],
+            "golden": {"verified": True, "purpose": "mechanism_test", "shapes": full},
+            "include_overlay": False,
+        },
+    )
+    assert payload["ok"] is True
+    unavailable = {item["run_id"]: item for item in payload["unavailable_runs"]}
+    assert "run_bad" in unavailable, payload["unavailable_runs"]
+    error = unavailable["run_bad"]["error"]
+    assert error["code"] == error["kind"] == "run_invalid", error
