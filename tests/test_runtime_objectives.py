@@ -397,3 +397,22 @@ def test_non_finite_surfaces_are_invalid_and_json_safe(tmp_path: Path) -> None:
 
 def _no_constants(token: str) -> Any:
     raise ValueError(f"落盘证据含非 JSON 常量: {token}")
+
+
+def test_ranking_is_deterministic_across_runs(tmp_path: Path) -> None:
+    """同一固定输入的两次 sweep：排序、约束与最优序号逐字段相等（可复算）。"""
+    plan = {
+        3.0: {"areas": [2000, 2000, 2000]},
+        5.0: {"areas": [1200, 800]},
+        7.0: {"areas": [2200]},
+    }
+    objectives = [
+        {"metric": "area_mean", "direction": "minimize", "threshold": 1100},
+        {"metric": "count", "direction": "maximize", "threshold": None},
+    ]
+    first = _run_with_objectives(tmp_path / "a", plan, [3, 5, 7], objectives)
+    second = _run_with_objectives(tmp_path / "b", plan, [3, 5, 7], objectives)
+
+    for key in ("ranking", "constraints", "best_index", "valid_count", "tie_break"):
+        assert first["selection"][key] == second["selection"][key], key
+    assert [item["index"] for item in first["selection"]["ranking"]] == [2, 1, 3]
