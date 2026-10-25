@@ -1561,6 +1561,51 @@ def test_mcp_compare_attributes_golden_when_split_claims_predicted(tmp_path: Pat
     assert stored_geometry["error_count"] == 2
 
 
+def test_mcp_compare_keeps_every_attribution_detail_beyond_32(tmp_path: Path) -> None:
+    """公开入口：差异项超过 32 个时，每个对象仍必须能逐项核对（AC1）。
+
+    协调者反证 ``msg_0beac8efa944``：33 个 Golden 对 1 个远处预测时，
+    ``counts.missed=33`` 而 ``missed`` 明细只有 index 1..32——第 33 枚在任何
+    桶里都看不到，回执也没有任何裁剪披露。AC1 要求「预测侧与 Golden 侧覆盖
+    可逐项核对」，计数完整而明细缺项不满足这一条。
+    """
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    golden = [
+        _disk_payload(index, 60 + (index // 10) * 40, 60 + (index % 10) * 40)
+        for index in range(1, 34)
+    ]
+    assert len(golden) == 33
+    predicted = [_disk_payload(1, 900, 900)]
+
+    runs_dir = tmp_path / "runs"
+    _write_public_run(runs_dir, "run_golden", golden)
+    _write_public_run(runs_dir, "run_under_test", predicted)
+    ctx = runtime_tools.RuntimeToolContext(
+        controller=_ShapeController(predicted), runs_dir=runs_dir
+    )
+    payload = _mcp_call(
+        create_server(ctx),
+        "compare_runs",
+        {
+            "run_ids": ["run_golden", "run_under_test"],
+            "golden": {"verified": True, "purpose": "mechanism_test", "shapes": golden},
+            "evidence_dir": str(tmp_path / "compare"),
+            "include_overlay": False,
+        },
+    )
+
+    assert payload["ok"] is True
+    geometry = payload["verdicts"][1]["geometry"]
+    assert geometry["counts"]["missed"] == 33
+    assert geometry["counts"]["false_positive"] == 1
+    missed_indices = [item["index"] for item in geometry["missed"]]
+    assert sorted(missed_indices) == list(range(1, 34)), missed_indices
+    assert [item["index"] for item in geometry["false_positive"]] == [1]
+    # 明细完整时不得出现裁剪披露字段，避免调用方误判回执被削。
+    assert "details_truncated" not in geometry
+
+
 def _compare_with_count_delta(
     tmp_path: Path, golden: dict[str, Any], *, tag: str
 ) -> dict[str, Any]:

@@ -716,8 +716,13 @@ conflict_entries, unverified_entries, errors[], unverified[]}`，按**最坏情�
   在低 `iou_threshold` 下同一 Golden 还可能同时出现在 `merged` 与 `shifted` 中
   （Golden 侧重复）。现已改为两侧独立归因。
 
-  > 明细截断：六个桶的**计数**始终是全量；但明细数组按 `MAX_DIFF_DETAILS=32`
-  > 截断，差异项超过 32 个时只在 `counts` 里看得到总数。
+  > 明细完整性：六个桶的计数与明细都是全量，**不做截断**。每个桶的条目都归属
+  > 某一侧的对象，单桶条目数因此不超过单侧对象数（`matches` / `shifted` ≤
+  > min(预测, Golden)，`merged` / `false_positive` ≤ 预测数，`split` / `missed`
+  > ≤ Golden 数），而两侧各自受 `MAX_SHAPES=512` 约束，所以「逐项可核对」在
+  > 对象上限内始终成立。Ticket #4 前明细按 `MAX_DIFF_DETAILS=32` 静默截断
+  > （33 枚 Golden 对 1 个预测时 `missed` 只回显 index 1..32，第 33 枚在任何桶
+  > 里都看不到），现已取消该上限。
 
 #### `build_golden`
 

@@ -66,8 +66,11 @@ DEFAULT_MERGE_OVERLAP = 0.3
 MAX_SHAPES = 512
 # 每个对象最多保留多少条游程；超出则该对象降级为圆近似并标记 reduced。
 MAX_SHAPE_RUNS = 20000
-# 结果 JSON 里最多回显多少个差异对象（其余只给计数，避免撑爆上下文）。
-MAX_DIFF_DETAILS = 32
+# 归因桶的每一项都归属某一侧的对象，所以单桶条目数不会超过单侧对象数：
+# matches / shifted ≤ min(预测, Golden)，merged / false_positive ≤ 预测数，
+# split / missed ≤ Golden 数。两侧各自受 ``MAX_SHAPES`` 约束（Golden 侧在此文件
+# 校验，预测侧在 ``experiment.extract_shapes`` 校验），因此六个桶可以原样
+# 全量回显，「逐项可核对」（Ticket #4 AC1）在对象上限内始终成立，无需分页。
 
 # 差异类别（返回值里的键名固定，便于 Agent 机读）。
 DIFF_MATCHED = "matched"
@@ -646,6 +649,8 @@ class GeometryDiff:
         if self.note:
             payload["attribution_note"] = self.note
         if detail:
+            # 六个桶全部原样回显，不做裁剪：每桶条目数受 ``MAX_SHAPES`` 约束，
+            # 「逐项可核对」（Ticket #4 AC1）因此在对象上限内无条件成立。
             payload["matches"] = [match.as_dict() for match in self.matches]
             for key, items in (
                 (DIFF_MERGED, self.merged),
@@ -654,12 +659,8 @@ class GeometryDiff:
                 (DIFF_FALSE_POSITIVE, self.false_positives),
                 (DIFF_MISSED, self.missed),
             ):
-                payload[key] = _trim(items)
+                payload[key] = [dict(item) for item in items]
         return payload
-
-
-def _trim(items: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
-    return [dict(item) for item in items[:MAX_DIFF_DETAILS]]
 
 
 def diff_shapes(
