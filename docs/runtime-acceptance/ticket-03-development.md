@@ -54,7 +54,14 @@
 |---|---|---|---|---|
 | Standards | `standards-review` | `session-e01fd1f1` | 2026-10-25T00:45:31.525Z | `tmp/local-loop/ticket-03/review-standards-r1.md` |
 | Spec（首次） | `spec-review` | `session-e01fd1f1` | 2026-10-25T00:52:24.156Z | 429 失败，`review-spec-r1-failed.md` |
-| Spec（重跑） | `spec-review-r2` | `session-f39e1ef9` | 2026-10-25T03:14:14.607Z | `tmp/local-loop/ticket-03/review-spec-r2.md` |
+| Spec（重跑，逐字正文） | `spec-review-r2` | `session-f39e1ef9` | 2026-10-25T03:13:36.103Z | `tmp/local-loop/ticket-03/review-spec-r2-sendmessage-verbatim.md` |
+| Spec（重跑，末轮摘要） | `spec-review-r2` | `session-f39e1ef9` | 2026-10-25T03:14:14.607Z | `tmp/local-loop/ticket-03/review-spec-r2-final-assistant-summary.md` |
+
+Spec 轴原文的准确定位：转录 `agent-aspec-review-r2-efb00d1c7cdfe469.jsonl` 第 154 行（1-based），
+工具调用 `SendMessage`，call id `call_00_0nASEXajqnNzMWfOlybE9650`，
+记录 timestamp `2026-10-25T03:13:36.103Z`（UTC）／`2026-10-25T11:13:36+08:00`（本地）。
+该行是**真正发出的正文**；`review-spec-r2-final-assistant-summary.md` 是同一子代理结束轮次的
+assistant 摘要，两者结论一致但措辞不同，已分别命名，未覆盖任何旧证据。
 
 `Skill(code-review)` 的真实调用来源（协调者只读定位）：`C:/Users/asus/.claude/projects/D--Halcon-MCP/e01fd1f1-a2b2-4809-910b-d9bd532f9562.jsonl:4470-4473`，`call_00_ET_gAqQXwu6Jy458QM9Nzaf3154`，2026-10-25T00:42:20.629Z，`success=true` / `Launching skill: code-review`。
 
@@ -102,15 +109,28 @@ API Error: Request rejected (429) · All credentials for model Cline-deepseek-v4
 - `iconic`：实际被 Worker 回执确认加载的图标输入（含不稳定项）——构成多图歧义；
 - `binding`：其中稳定性也成立的部分——只有它能支撑 `matched` / `conflict`。
 
-配套覆盖（公开入口）：
+配套覆盖（**公开 `compare_runs` MCP handler**，见 §4.6）：
 
 | 场景 | 期望 | 结果 |
 |---|---|---|
 | A 稳定 + B `content_changed`，无映射 | UNVERIFIED | PASS |
 | A 稳定 + B 缺执行前指纹，无映射 | UNVERIFIED（`input_stability_unproven`） | PASS |
+| A 稳定 + B 前指纹为 `null`，无映射 | UNVERIFIED | PASS |
+| A 稳定 + B 前指纹不匹配，无映射 | UNVERIFIED | PASS |
 | 显式映射到稳定 A | matched | PASS |
 | 显式映射到不稳定 B | UNVERIFIED（`input_stability_unproven`），不报 conflict | PASS |
 | 无关 declared 输入运行期变化 | 仍 matched | PASS |
+
+### 4.6 同会话补修（本轮 Dispatch）
+
+原 Dispatch 结算后，协调者指出四项未落实，本轮补齐：
+
+| # | 问题 | 处置 |
+|---|---|---|
+| 1 | `compare_json` 自身摘要：磁盘 `null`、内存 `digest`，旁注却称「完全同构」 | 写盘后不再改写 `artifacts`；文件项摘要保持 `null` 并写明「见 `evidence.sha256`」；外部摘要字段 `evidence.sha256` 保留既有惯例；测试显式排除该字段后逐字段比对磁盘与内存 |
+| 2 | `_compare_evidence_artifacts` 的 `source_image` 写死 `declared`/`disk`，`seen` 预占后跳过同路径 run iconic 观测 | 先建 run 观测索引；执行指纹与执行来源优先，磁盘当前摘要如需保留改用独立字段 `disk_sha256` 并加 `note`；sweep 与 compare 均通过公开 MCP handler 验证 |
+| 3 | 多图回归只调内部 `ec.resolve_image_identity`，报告却称公开入口 | 新增 7 条公开 `compare_runs` handler 用例（B 的四种不稳定形态 + 显式映射 A/B + 无关 declared 变化） |
+| 4 | `review-spec-r2.md` 是末轮 assistant 摘要，却标称逐字原始回传 | 从转录第 154 行提取真实 `SendMessage` 正文另存 `review-spec-r2-sendmessage-verbatim.md`（call id、UTC/本地时间齐备）；旧文件改名 `review-spec-r2-final-assistant-summary.md` 并写清性质，未覆盖任何旧证据 |
 
 ### 4.5 Smell 处置
 
@@ -145,17 +165,36 @@ API Error: Request rejected (429) · All credentials for model Cline-deepseek-v4
 | 多图不稳定 GREEN | `green-18-multi-iconic.txt` | 53 passed，EXIT=0 |
 | 证据回填 GREEN | `green-21-evidence-paths.txt` | 56 passed，EXIT=0 |
 | 全量（无绑定） | `green-22-full-no-binding.txt` | 730 passed / 6 skipped，EXIT=0 |
-| 全量（带绑定） | `green-23-full-with-binding.txt` | 784 passed，EXIT=0 |
-| `scripts/check.sh` | `check-sh-r3.txt` | ALL CHECKS PASSED，EXIT=0 |
-| stdio 身份验收 | `stdio-r6.txt` | PASS 16 / FAIL 0 / SKIP 0，EXIT=0 |
-| M9 回归 | `regress3-e2e_m9_runtime.txt` | PASS 20 / FAIL 0 |
-| M10 回归 | `regress3-e2e_m10_inspector.txt` | PASS 51 / FAIL 0 |
-| M11 回归 | `regress3-e2e_m11_viewport.txt` | PASS 38 / FAIL 0 / UNVERIFIED 1 |
-| M12 回归 | `regress3-e2e_m12_experiment.txt` | PASS 32 / FAIL 0 / UNVERIFIED 1 |
+| 全量（带绑定）@ `e43838d` | `green-23-full-with-binding.txt` | 784 passed，EXIT=0 |
+| `scripts/check.sh` @ `e43838d` | `check-sh-r3.txt` | ALL CHECKS PASSED，EXIT=0 |
+| stdio 身份验收 @ `e43838d` | `stdio-r6.txt` | PASS 16 / FAIL 0 / SKIP 0，EXIT=0 |
+| M9 回归 @ `e43838d` | `regress3-e2e_m9_runtime.txt` | PASS 20 / FAIL 0 |
+| M10 回归 @ `e43838d` | `regress3-e2e_m10_inspector.txt` | PASS 51 / FAIL 0 |
+| M11 回归 @ `e43838d` | `regress3-e2e_m11_viewport.txt` | PASS 38 / FAIL 0 / UNVERIFIED 1 |
+| M12 回归 @ `e43838d` | `regress3-e2e_m12_experiment.txt` | PASS 32 / FAIL 0 / UNVERIFIED 1 |
 
-静态检查：`ruff check src tests` 通过；`mypy src` 40 个源文件无问题。
+同会话补修轮次（本轮 Dispatch，HEAD `747994e` + 未提交改动）：
 
-原件指纹：`source-fingerprints-before.json` 与 `source-fingerprints-after-r3.json` 逐项相同，`SOURCE_UNCHANGED = YES`。
+| 用途 | 日志 | 结果 |
+|---|---|---|
+| compare 自摘要一致性 RED | `red-14-compare-self-digest.txt` | 1 failed（`sha256` 应为 `None` 实为 digest），EXIT=1 |
+| compare 自摘要一致性 GREEN | `green-25-compare-self-digest.txt` | 56 passed，EXIT=0 |
+| compare 来源回填 RED | `red-15-compare-source-backfill.txt` | 1 failed（`declared != iconic_input`），EXIT=1 |
+| compare 来源回填 GREEN | `green-26-compare-source-backfill.txt` | 58 passed，EXIT=0 |
+| sweep 公开 handler 去重回填 | `green-27-mcp-sweep-backfill.txt` | 1 passed（补测直接 GREEN），EXIT=0 |
+| 公开 compare 多图回归 | `green-28-mcp-multi-image.txt` | 7 passed（补测直接 GREEN），EXIT=0 |
+| 身份全集 | `green-29-identity-full.txt` | 66 passed，EXIT=0 |
+| 定向套件 | `green-30-targeted-suite.txt` | 214 passed，EXIT=0 |
+| 全量（带绑定）最终 | `green-31-full-with-binding.txt` | 794 passed，EXIT=0 |
+| `scripts/check.sh` 最终 | `check-sh-r4.txt` | ALL CHECKS PASSED，EXIT=0 |
+| stdio 身份验收 最终 | `stdio-r7.txt` | PASS 16 / FAIL 0 / SKIP 0，EXIT=0 |
+| 真实 HALCON 身份复验 | `green-32-halcon-identity-recheck.txt` | 4 passed（AC5 ×2 + T12-4 ×2），EXIT=0 |
+
+静态检查（最终）：`ruff check src tests` 通过（`All checks passed!`）；`mypy src` 40 个源文件无问题。
+
+原件指纹：`source-fingerprints-before.json` 与 `source-fingerprints-after-r4.json` 逐项相同，`SOURCE_UNCHANGED = YES`。
+
+**证据适用范围**：M9–M12 真实回归（`regress3-e2e_*`）是在 `e43838d` 检查点跑出的，未在本轮最终改动后重跑——本轮改动只触及 `sweep.py` 的 compare 证据块与测试，未触及 M9/M10/M11 路径；M12 的 compare 行为已由 `green-28` / `green-31` / `green-32` 与 `stdio-r7` 覆盖。
 
 ## 6. 失败路径与如实披露
 
@@ -166,6 +205,8 @@ API Error: Request rejected (429) · All credentials for model Cline-deepseek-v4
 5. **证据覆盖事故（如实披露）**：P1 阶段曾用 `rm -rf` 重建 `p1b-green` / `p1b-red` 并覆盖 `green-05` / `red-05` 日志。可恢复来源为 git 历史与协调者快照 `tmp/local-loop/ticket-03-coordinator-snapshot-20261025T0039Z/`；自该反馈起全部改用新路径（r6/r7 及 regress3 系列），不再删除或覆盖既有证据。
 6. **换行往返（如实披露）**：返修中一度把本票七个文件整体改为 CRLF 又改回 LF，造成一次大范围 diff 噪声；经 `git ls-files --eol` 核实，`contract.py` / `controller.py` 索引为 CRLF、其余五个为 LF，已按各文件原始格式恢复，最终 `git diff --numstat` 行数与真实改动一致。`git diff --check` 对这两个 CRLF 文件的新增行报 trailing whitespace，与前序提交 `6af377d` 表现一致，属仓库既有格式，未改 Git 配置。
 7. **`_load_run_geometry` 缺 `run_dir`**：compare artifacts 拼 `shapes.json` 路径时暴露，已补该字段。
+8. **提交前与完成前未处理全部消息（如实披露）**：原 Dispatch 在提交 `e43838d` 与发送 `worker_done` 之前，编排邮箱里仍有 `msg_64465413f8e8`、`msg_be10e004c5e5`、`msg_747419c21bd8` 未处理，导致当时报告给出的 AC PASS 结论缺少这几条要求对应的证据。本轮 Dispatch 已补齐 §4.6 的四项并重新验证；本报告 §8 的结论以本轮最终证据为准。
+9. **compare 自身摘要的固定点问题（如实披露）**：`e43838d` 曾在写盘后回填 `artifacts.derived[compare_json].sha256`，使磁盘与内存不一致而旁注声称「完全同构」。本轮改为文件项保持 `null`、外部字段 `evidence.sha256` 回传，避免设计「包含自身摘要」的固定点。
 
 ## 7. 遗留风险
 
@@ -173,8 +214,28 @@ API Error: Request rejected (429) · All credentials for model Cline-deepseek-v4
 2. **动态路径无法静态证明**：`ImagePath := '...'` 后 `read_image(Image, ImagePath)` 保持 `unverified`，不引入通用 HDevelop 解释器。
 3. **`hash_inputs` 的 `Path | tuple` 签名**（J6）与去重键三套并存（J5）为已知技术债，本票按最小改动原则未处理。
 4. **AC6 独立 B 未执行**：按用户授权以同会话双轴审查替代，审查者与被审代码同源，独立性弱于全新 B 会话。
-5. **人工审核**：Golden 的正式审核仍待用户执行；本票测试中的 Golden 均为 `mechanism_test` 用途，不构成精度验收。
+5. **人工审核**：Golden 的**真实人工审核**仍待用户执行。本票证据里出现的审核元数据分两类，不能混为一谈：
+   - **契约测试的合成审核元数据**：`tests/` 中 `_formal_golden()` 等构造的 `review={reviewer, reviewed_at, method, annotation_sha256, record}` 与 `purpose=formal_review`，只用于验证「证据齐全时判定链路如何走」，不代表任何人真的逐枚看过；
+   - **机制演示**：`stdio-r6.txt` / `stdio-r7.txt` 的 S2 用例以 `purpose=formal_review / verified=True` 写出一份 Golden，同样是验证写入与校验逻辑（用例标题已标「机制演示」），不是精度验收结论；
+   - **真实 HALCON 身份用例**：`tests/test_runtime_experiment_halcon.py` 的 AC5 用例使用 `purpose=mechanism_test`，只验证身份判定与 compare 链路。
+
+   三类都不构成人工精度验收；真正的 `formal_review` Golden 与逐枚审核记录仍待用户产出。
 
 ## 8. 验收结论
 
-AC1–AC5 在本地测试、公开 MCP stdio 与真实 HALCON 三层证据下均达成。AC6 按用户授权以双轴并行审查替代，两轴意见已全部落地或记录不采纳理由。原件只读与指纹一致性已核对。剩余风险见 §7，其中第 1、4 项需后续票或用户决策。
+以下结论以**本轮补修后的最终证据**为准（`green-29`…`green-32`、`check-sh-r4.txt`、`stdio-r7.txt`），不再沿用补修前的表述。
+
+| 验收项 | 最终结论 | 支撑证据 |
+|---|---|---|
+| AC1 单图/多图身份映射、SHA-256 绑定实际执行输入、声明冲突、同路径替换 | PASS | `green-29`、`green-31`、`stdio-r7` S1/S6 |
+| AC2 异图明确冲突 / 身份缺失 UNVERIFIED / 同图继续评价 | PASS | `green-29`、`stdio-r7` S5/S8b/S8c |
+| AC3 sweep 与 compare 一致核验，保留运行标识/原图指纹/标注指纹/审核记录/证据定位 | PASS | `green-25`（磁盘与内存一致）、`green-26`/`green-27`（来源回填）、`stdio-r7` S8/S9 |
+| AC4 原件只读、执行前后指纹核对、原图/显示图/派生材料区分 | PASS | `green-25`/`green-26`、`stdio-r7` S9、`SOURCE_UNCHANGED = YES` |
+| AC5 公开 MCP 覆盖同图/异图/缺失/替换/多图 + 真实 HALCON 验证身份对应运行输入 | PASS | `green-28`（公开 compare 多图 7 条）、`green-32`（真实 HALCON AC5）、`stdio-r7` S7b/S7c/S10 |
+| AC6 独立 B 验收 | 用户授权改为同会话双轴并行审查 | §3，两轴意见已全部落地或记录不采纳理由 |
+
+全量：带 HALCON 绑定 794 passed（`green-31`）；`scripts/check.sh` ALL CHECKS PASSED（`check-sh-r4`）；ruff / mypy 干净。
+
+**未达成或需外部输入的部分**：真实人工审核 Golden（§7.5）；主程序 sweep 的 `precision` 路径需 #6 票扩展 Procedure 输入。
+
+**遗留风险**见 §7，其中第 1、4 项需后续票或用户决策。

@@ -1048,18 +1048,31 @@ def _compare_evidence_artifacts(
     """
     originals: list[dict[str, Any]] = []
     seen: set[str] = set()
+    # run 观测索引要在 source_image 之前建好：显式声明的原图如果正是某个 run
+    # 实际读过的输入，证据必须给出**执行来源与执行指纹**，而不是退回 declared。
+    observed = _observed_index(loaded)
     if request.image_path is not None:
         key = str(request.image_path)
+        hit = observed.get(_evidence_key(key)) or {}
         seen.add(_evidence_key(key))
-        originals.append(
-            {
-                "role": "source_image",
-                "path": key,
-                "sha256": _file_sha(request.image_path),
-                "sha256_source": "disk",
-                "source": INPUT_SOURCE_DECLARED,
-            }
-        )
+        entry: dict[str, Any] = {
+            "role": "source_image",
+            "path": key,
+            # 执行指纹优先（run 记录里那次运行实际读到的内容）；没有观测记录时
+            # 才用磁盘当前内容，并用 sha256_source 讲清来源。
+            "sha256": hit.get("sha256") or _file_sha(request.image_path),
+            "sha256_source": "run_inputs" if hit.get("sha256") else "disk",
+            "source": hit.get("source") or INPUT_SOURCE_DECLARED,
+        }
+        disk_sha = _file_sha(request.image_path)
+        if disk_sha and hit.get("sha256") and disk_sha != hit["sha256"]:
+            # 磁盘当前内容与执行时读到的不一致：单独留一个字段，不覆盖执行指纹。
+            entry["disk_sha256"] = disk_sha
+            entry["note"] = (
+                "磁盘当前内容与运行记录里的执行指纹不同：sha256 是执行时读到的那份，"
+                "disk_sha256 是当前磁盘内容"
+            )
+        originals.append(entry)
     for item in loaded:
         for raw in item.get("input_images") or ():
             key = _evidence_key(str(raw.get("path") or ""))
@@ -1099,7 +1112,10 @@ def _compare_evidence_artifacts(
             {
                 "role": "compare_json",
                 "path": str(compare_path),
-                "sha256": _file_sha(compare_path),
+                # 这份文件正在写，自身摘要无法在内容确定前算出，保持 null；
+                # 文件的实际 SHA-256 由外部字段 ``evidence.sha256`` 回传。
+                "sha256": None,
+                "note": "本文件自身的摘要见 evidence.sha256（写盘后回传）",
             }
         )
     for item in loaded:
@@ -1407,13 +1423,12 @@ def compare_runs(
             encoding="utf-8",
             newline="\n",
         )
-        digest = _file_sha(compare_path)
-        payload["evidence"]["sha256"] = digest
-        # 文件是在 artifacts 之后才写出来的，这一条指纹要回填；磁盘上的 JSON 与
-        # 内存回执因此完全同构（写完后不再改动 payload）。
-        for item in payload["artifacts"]["derived"]:
-            if item.get("role") == "compare_json":
-                item["sha256"] = digest
+        # 沿用 sweep 的既有惯例：落盘后把**文件摘要**回传给外部字段
+        # ``evidence.sha256``。``artifacts.derived[compare_json].sha256`` 描述的是
+        # 「这份文件自己的摘要」，写盘前无法得知，因此保持 ``null`` 并在
+        # ``_compare_evidence_artifacts`` 的 ``note`` 里写明——磁盘与内存因此逐字段
+        # 相同，不必在写盘后二次改写 payload（那会让两边不一致）。
+        payload["evidence"]["sha256"] = _file_sha(compare_path)
     return payload
 
 

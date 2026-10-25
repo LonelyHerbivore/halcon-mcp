@@ -1428,11 +1428,26 @@ def test_compare_artifacts_point_to_the_file_actually_written(tmp_path: Path) ->
     written = result["evidence"]["path"]
     assert derived["compare_json"]["path"] == written
     assert Path(written).is_file()
-    assert derived["compare_json"]["sha256"] == hashlib.sha256(
+    # 外部摘要字段（evidence.sha256）是本服务既有惯例：写盘后回传文件 SHA-256。
+    assert result["evidence"]["sha256"] == hashlib.sha256(
         Path(written).read_bytes()
     ).hexdigest()
+    # artifacts 里的文件项指向「正在写的这份文件」，它不能包含自身摘要：
+    # 该字段保持 null，磁盘与内存因此逐字段相同。
+    assert derived["compare_json"]["sha256"] is None
+    stored = json.loads(Path(written).read_text(encoding="utf-8"))
+    assert stored["artifacts"] == result["artifacts"]
+    # 磁盘与内存逐字段一致；唯一例外是「写盘后才存在」的外部摘要字段。
+    assert {
+        key: value for key, value in stored["evidence"].items() if key != "sha256"
+    } == {key: value for key, value in result["evidence"].items() if key != "sha256"}
+    assert "sha256" not in stored["evidence"]
+    assert result["evidence"]["sha256"]
     # shapes.json 确实来自磁盘，登记路径必须存在
     assert Path(derived["shapes_json"]["path"]).is_file()
+    assert derived["shapes_json"]["sha256"] == hashlib.sha256(
+        Path(derived["shapes_json"]["path"]).read_bytes()
+    ).hexdigest()
 
 
 def test_compare_artifacts_omit_derived_when_nothing_is_written(tmp_path: Path) -> None:
@@ -1506,3 +1521,307 @@ def test_evidence_source_image_backfills_when_also_declared(tmp_path: Path) -> N
     assert entry["sha256_source"] == "disk"
     # 运行确实读过它，就不能只留 declared
     assert entry["source"] == runtime_contract.INPUT_SOURCE_ICONIC
+
+
+def _write_compare_runs(runs_dir: Path, shapes: list[ec.Shape], inputs: list[dict[str, Any]]) -> tuple[str, str]:
+    """在磁盘上造两个可比较的 run（run.json + shapes.json）。"""
+    ids: list[str] = []
+    for run_id in ("run_a", "run_b"):
+        run_dir = runs_dir / run_id
+        run_dir.mkdir(parents=True, exist_ok=True)
+        (run_dir / "run.json").write_text(
+            json.dumps(
+                {
+                    "run_id": run_id,
+                    "status": "ok",
+                    "exit_status": 0,
+                    "script_sha256": SHA_C,
+                    "source_unchanged": True,
+                    "inputs": inputs,
+                    "variables": {
+                        "CoinCount": {"items": [16], "length": 1},
+                        "Area": {"items": [s.area for s in shapes], "length": 16},
+                        "Row": {"items": [s.row for s in shapes], "length": 16},
+                        "Column": {"items": [s.column for s in shapes], "length": 16},
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        (run_dir / "shapes.json").write_text(
+            json.dumps(
+                {
+                    "run_id": run_id,
+                    "count": 16,
+                    "shapes": [s.as_dict(include_runs=True) for s in shapes],
+                }
+            ),
+            encoding="utf-8",
+        )
+        ids.append(run_id)
+    return ids[0], ids[1]
+
+
+def test_mcp_compare_source_image_keeps_run_evidence(tmp_path: Path) -> None:
+    """公开 MCP：显式 image_path 命中同路径 run 输入时，必须保留执行来源与指纹。
+
+    该路径已被 run 实际读取（``source=iconic_input``），若证据清单写死
+    ``declared``/``disk``，就把「已读取的原图」降级成「只是声明」。
+    """
+    from halcon_mcp.runtime import tools as runtime_tools
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    image = tmp_path / "source.png"
+    image.write_bytes(b"image-bytes")
+    actual = hashlib.sha256(b"image-bytes").hexdigest()
+    shapes = _field()
+    runs_dir = tmp_path / "runs"
+    run_a, run_b = _write_compare_runs(
+        runs_dir, shapes, [_bound(str(image.resolve()), actual)]
+    )
+    ctx = runtime_tools.RuntimeToolContext(
+        controller=_IdentityController(shapes, []), runs_dir=runs_dir
+    )
+    payload = _mcp_call(
+        create_server(ctx),
+        "compare_runs",
+        {
+            "run_ids": [run_a, run_b],
+            "golden": _formal_golden(source_image_sha256=actual).as_dict(
+                include_runs=True
+            ),
+            "image_path": str(image),
+            "evidence_dir": str(tmp_path / "evidence"),
+        },
+    )
+    assert payload["ok"] is True
+    originals = {
+        item["role"]: item for item in payload["artifacts"]["originals"]
+    }
+    source = originals["source_image"]
+    assert source["source"] == runtime_contract.INPUT_SOURCE_ICONIC
+    assert source["sha256"] == actual
+    # 同路径不得再以 run_input 重复出现
+    assert not [
+        item
+        for item in payload["artifacts"]["originals"]
+        if item["role"] == "run_input"
+        and Path(str(item["path"])).resolve() == image.resolve()
+    ]
+    # 落盘与回执的 artifacts 一致（排除写盘后才有的外部摘要字段）
+    stored = json.loads(
+        Path(payload["evidence"]["path"]).read_text(encoding="utf-8")
+    )
+    assert stored["artifacts"] == payload["artifacts"]
+
+
+def test_mcp_compare_source_image_discloses_when_run_never_read_it(tmp_path: Path) -> None:
+    """run 没有读过该路径时，来源必须如实标成 declared，不冒充执行证据。"""
+    from halcon_mcp.runtime import tools as runtime_tools
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    image = tmp_path / "source.png"
+    image.write_bytes(b"image-bytes")
+    actual = hashlib.sha256(b"image-bytes").hexdigest()
+    shapes = _field()
+    runs_dir = tmp_path / "runs"
+    run_a, run_b = _write_compare_runs(
+        runs_dir, shapes, [_bound(str(tmp_path / "other.png"), SHA_B)]
+    )
+    ctx = runtime_tools.RuntimeToolContext(
+        controller=_IdentityController(shapes, []), runs_dir=runs_dir
+    )
+    payload = _mcp_call(
+        create_server(ctx),
+        "compare_runs",
+        {
+            "run_ids": [run_a, run_b],
+            "golden": _formal_golden(source_image_sha256=actual).as_dict(
+                include_runs=True
+            ),
+            "image_path": str(image),
+            "evidence_dir": str(tmp_path / "evidence"),
+        },
+    )
+    source = next(
+        item
+        for item in payload["artifacts"]["originals"]
+        if item["role"] == "source_image"
+    )
+    assert source["source"] == runtime_contract.INPUT_SOURCE_DECLARED
+    assert source["sha256"] == actual
+    assert source["sha256_source"] == "disk"
+
+
+def test_mcp_sweep_source_image_backfills_when_also_declared(tmp_path: Path) -> None:
+    """公开 MCP：sweep 的 image_path 同时出现在 input_paths 时，去重分支要回填。
+
+    与 ``test_evidence_source_image_backfills_when_also_declared`` 同一行为，但走
+    ``sweep_parameters`` handler（预先约定的公开接口），并核对落盘与回执一致。
+    """
+    from halcon_mcp.runtime import tools as runtime_tools
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    source = tmp_path / "source.png"
+    source.write_bytes(b"image-bytes")
+    actual = hashlib.sha256(b"image-bytes").hexdigest()
+    shapes = _field()
+    ctx = runtime_tools.RuntimeToolContext(
+        controller=_IdentityController(
+            shapes, [_bound(str(source.resolve()), actual)], runs_dir=tmp_path / "runs"
+        ),
+        runs_dir=tmp_path / "runs",
+    )
+    payload = _mcp_call(
+        create_server(ctx),
+        "sweep_parameters",
+        {
+            "script": str(tmp_path / "coin.hdev"),
+            "grid": {"DynOffset": {"values": [5]}},
+            "golden": _formal_golden(source_image_sha256=actual).as_dict(
+                include_runs=True
+            ),
+            "image_path": str(source),
+            "input_paths": [str(source)],
+            "evidence_dir": str(tmp_path / "sweep"),
+            "include_overlay": False,
+        },
+    )
+    assert payload["ok"] is True
+    source_entries = [
+        item
+        for item in payload["artifacts"]["originals"]
+        if item["role"] == "source_image"
+    ]
+    assert len(source_entries) == 1
+    entry = source_entries[0]
+    assert entry["sha256"] == actual
+    assert entry["sha256_source"] == "disk"
+    assert entry["source"] == runtime_contract.INPUT_SOURCE_ICONIC
+    stored = json.loads(
+        (Path(payload["evidence"]["dir"]) / "sweep.json").read_text(encoding="utf-8")
+    )
+    assert stored["artifacts"] == payload["artifacts"]
+
+
+def _mcp_compare_payload(
+    tmp_path: Path, inputs: list[dict[str, Any]], *, image_path: str | None = None
+) -> dict[str, Any]:
+    """用公开 ``compare_runs`` handler 跑一次两 run 比较。"""
+    from halcon_mcp.runtime import tools as runtime_tools
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    shapes = _field()
+    runs_dir = tmp_path / "runs"
+    run_a, run_b = _write_compare_runs(runs_dir, shapes, inputs)
+    ctx = runtime_tools.RuntimeToolContext(
+        controller=_IdentityController(shapes, []), runs_dir=runs_dir
+    )
+    arguments: dict[str, Any] = {
+        "run_ids": [run_a, run_b],
+        "golden": _formal_golden().as_dict(include_runs=True),
+    }
+    if image_path is not None:
+        arguments["image_path"] = image_path
+    return _mcp_call(create_server(ctx), "compare_runs", arguments)
+
+
+def _multi_iconic_inputs(b_state: str) -> list[dict[str, Any]]:
+    """A 稳定绑定 + B 也是 iconic，但稳定性状态由 ``b_state`` 决定。"""
+    stable_a = _bound(str(Path("a.png").resolve()), SHA_A)
+    if b_state == "changed":
+        unstable_b = {
+            **_bound(str(Path("b.png").resolve()), SHA_B),
+            "sha256_before": SHA_C,
+            "content_changed": True,
+        }
+    elif b_state == "missing_before":
+        unstable_b = {
+            **_input(str(Path("b.png").resolve()), SHA_B),
+            "source": runtime_contract.INPUT_SOURCE_ICONIC,
+        }
+    elif b_state == "null_before":
+        unstable_b = {
+            **_input(str(Path("b.png").resolve()), SHA_B),
+            "source": runtime_contract.INPUT_SOURCE_ICONIC,
+            "sha256_before": None,
+        }
+    else:  # wrong_before
+        unstable_b = {
+            **_input(str(Path("b.png").resolve()), SHA_B),
+            "source": runtime_contract.INPUT_SOURCE_ICONIC,
+            "sha256_before": SHA_C,
+        }
+    return [stable_a, unstable_b]
+
+
+@pytest.mark.parametrize("b_state", ["changed", "missing_before", "null_before", "wrong_before"])
+def test_mcp_compare_two_iconic_without_mapping_stays_unverified(
+    tmp_path: Path, b_state: str
+) -> None:
+    """公开 MCP 多图回归：A 稳定 + B 不稳定，无映射必须 UNVERIFIED。
+
+    这四条覆盖 B 的四种不稳定形态；任一形态都不能被稳定性过滤掉后当成单图 matched。
+    """
+    payload = _mcp_compare_payload(tmp_path, _multi_iconic_inputs(b_state))
+    assert payload["identity"]["status"] == ec.IDENTITY_UNVERIFIED, payload.get("error")
+    for verdict in payload["verdicts"]:
+        assert verdict["identity"]["status"] == ec.IDENTITY_UNVERIFIED
+        assert verdict["identity"]["actual_sha256"] == ""
+        assert verdict["identity"]["reason_kind"] in {
+            ec.IDENTITY_REASON_AMBIGUOUS,
+            ec.IDENTITY_REASON_CONTENT_CHANGED,
+            ec.IDENTITY_REASON_STABILITY_UNPROVEN,
+        }
+
+
+def test_mcp_compare_two_iconic_mapped_to_stable_a_matches(tmp_path: Path) -> None:
+    """公开 MCP 多图回归：显式映射到稳定的 A 允许 matched。"""
+    payload = _mcp_compare_payload(
+        tmp_path,
+        _multi_iconic_inputs("changed"),
+        image_path=str(Path("a.png").resolve()),
+    )
+    assert payload["ok"] is True
+    assert payload["identity"]["status"] == ec.IDENTITY_MATCHED
+    for verdict in payload["verdicts"]:
+        assert verdict["identity"]["status"] == ec.IDENTITY_MATCHED
+        assert verdict["identity"]["actual_sha256"] == SHA_A
+
+
+def test_mcp_compare_two_iconic_mapped_to_unstable_b_stays_unverified(
+    tmp_path: Path,
+) -> None:
+    """公开 MCP 多图回归：显式映射到不稳定的 B 是 UNVERIFIED，不误报 conflict。"""
+    payload = _mcp_compare_payload(
+        tmp_path,
+        _multi_iconic_inputs("missing_before"),
+        image_path=str(Path("b.png").resolve()),
+    )
+    assert payload["ok"] is True
+    assert payload["identity"]["status"] == ec.IDENTITY_UNVERIFIED
+    for verdict in payload["verdicts"]:
+        identity = verdict["identity"]
+        assert identity["status"] == ec.IDENTITY_UNVERIFIED
+        assert identity["reason_kind"] == ec.IDENTITY_REASON_STABILITY_UNPROVEN
+        assert identity.get("error") is None
+
+
+def test_mcp_compare_unrelated_declared_change_does_not_break_mapping(
+    tmp_path: Path,
+) -> None:
+    """公开 MCP 回归：无关 declared 输入在运行期变化，不影响已映射的稳定绑定。"""
+    stable_a = _bound(str(Path("a.png").resolve()), SHA_A)
+    collateral = {
+        **_input(str(Path("sidecar.txt").resolve()), SHA_C),
+        "source": runtime_contract.INPUT_SOURCE_DECLARED,
+        "sha256_before": SHA_B,
+        "content_changed": True,
+    }
+    payload = _mcp_compare_payload(
+        tmp_path,
+        [stable_a, collateral],
+        image_path=str(Path("a.png").resolve()),
+    )
+    assert payload["ok"] is True
+    assert payload["identity"]["status"] == ec.IDENTITY_MATCHED

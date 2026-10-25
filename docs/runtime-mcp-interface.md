@@ -661,7 +661,13 @@ conflict_entries, unverified_entries, errors[], unverified[]}`，按**最坏情�
   `ok=false` + `image_identity_conflict`，与 `sweep_parameters` 完全一致；
 - `artifacts`：与 `sweep_parameters` 同结构的 `{originals[], display[], derived[]}`
   三分类（compare 不产叠加图，`display` 为空；`originals` 记录声明的来源原图、
-  各 run 的输入图与 Golden 文件，`derived` 记录落盘回执与 `shapes.json`）；
+  各 run 的输入图与 Golden 文件，`derived` 只登记**磁盘上确实存在**的落盘回执与
+  `shapes.json`）。`originals` 里 `role=source_image` 的那一条：若该路径正是某个 run
+  实际读过的输入，`source` / `sha256` 取**执行来源与执行指纹**（不是写死的
+  `declared` / `disk`）；磁盘当前内容与执行指纹不同时，另给 `disk_sha256` 与 `note`。
+  `derived` 中 `role=compare_json` 的 `sha256` 恒为 `null`——它描述文件自身摘要，
+  写盘前无法得知；文件的实际 SHA-256 由外部字段 `evidence.sha256` 回传。因此
+  `artifacts` 在磁盘与内存中逐字段相同，只有 `evidence.sha256` 是写盘后才有的外部字段；
 - `runs[]`：每个 run 的 `run_id` / `status` / `count` / `geometry_source` /
   `image_sha256` / `script_sha256`（保留运行标识与原图指纹）；
 - `verdicts[]`：每个 run 的 `verdict` / `acceptance` / `image_identity` /
