@@ -1263,3 +1263,121 @@ def test_t02_ac4_original_script_with_base_constants_stays_byte_identical(
 
     # 5) 两轮之后原件仍是原样（防止「跑完才改回去」的假象）。
     assert _sha(COIN_SCRIPT) == source_before
+
+
+# ---------------------------------------------------------------------------
+# Ticket #7：显式目标在真实 HALCON 上的测量来源与确定性排序
+# ---------------------------------------------------------------------------
+
+
+def test_t7_objectives_rank_on_real_halcon_measurements(
+    runtime: controller.RuntimeController, golden: ec.Golden, tmp_path: Path
+) -> None:
+    """真实测量经 objectives 排序：值与条目一致、并列按序号、阈值相等含等号。"""
+    ctx = _ctx(runtime)
+    source_before = _sha(COIN_SCRIPT)
+    image_before = _sha(COIN_IMAGE)
+    grid = {"DynOffset": {"values": [12, 11, 10, 9, 8, 7, 6, 5, 4, 3]}}
+    common = dict(
+        golden=golden.as_dict(include_runs=True),
+        input_paths=[str(COIN_IMAGE)],
+        max_runs=10,
+        max_seconds=180.0,
+        timeout_seconds=60.0,
+        stop_on_pass=False,
+        include_overlay=False,
+    )
+    legacy = runtime_tools.sweep_parameters(
+        ctx, str(COIN_SCRIPT), grid, evidence_dir=str(tmp_path / "legacy"), name="t7-legacy", **common
+    )
+    assert legacy["ok"] is True, legacy.get("error")
+    assert legacy["selection"]["objectives"]["mode"] == "legacy"
+    by_index = {entry["candidate_index"]: entry for entry in legacy["entries"]}
+
+    declared = runtime_tools.sweep_parameters(
+        ctx,
+        str(COIN_SCRIPT),
+        grid,
+        objectives=[
+            {"metric": "error_count", "direction": "minimize", "threshold": 0},
+            {"metric": "mean_iou", "direction": "maximize", "threshold": None},
+        ],
+        evidence_dir=str(tmp_path / "declared"),
+        name="t7-declared",
+        **common,
+    )
+    assert declared["ok"] is True, declared.get("error")
+    selection = declared["selection"]
+    assert selection["objectives"]["mode"] == "declared"
+    ranking = selection["ranking"]
+    assert len(ranking) == len(declared["entries"])
+
+    # 每个排名项的目标值必须等于同序号条目的真实测量（来源可核对）
+    for item in ranking:
+        entry = by_index[item["index"]]
+        per_metric = {m["metric"]: m for m in item["per_metric"]}
+        ok_entry = entry.get("geometry") is not None
+        if item["valid"]:
+            assert ok_entry
+            assert per_metric["error_count"]["value"] == entry["geometry"]["error_count"]
+            assert per_metric["mean_iou"]["value"] == round(entry["geometry"]["mean_iou"], 6)
+        else:
+            assert item["invalid_reason"]["kind"] in ("non_applicable", "run_failed", "missing")
+
+    valid = [item for item in ranking if item["valid"]]
+    assert valid, ranking
+    # 字典序：error_count 升序是主键
+    assert [i["per_metric"][0]["value"] for i in valid] == sorted(
+        i["per_metric"][0]["value"] for i in valid
+    )
+    # 排名序号严格 1..n
+    assert [item["rank"] for item in ranking] == list(range(1, len(ranking) + 1))
+
+    # 阈值相等含等号：把 error_count 阈值设成最佳候选的真实值，它必须达标。
+    # 直接对同一份真实测量求值（不额外启动运行），来源仍是上面声明的 runs。
+    best_error = valid[0]["per_metric"][0]["value"]
+    from halcon_mcp.runtime import objectives as objectives_mod
+
+    boundary = objectives_mod.evaluate_candidate(
+        valid[0]["index"],
+        objectives_mod.parse_objectives(
+            [{"metric": "error_count", "direction": "minimize", "threshold": best_error}]
+        ),
+        lambda metric: (
+            by_index[valid[0]["index"]]["geometry"]["error_count"]
+            if metric == "error_count"
+            else by_index[valid[0]["index"]]["geometry"]["mean_iou"],
+            None,
+        ),
+    )
+    assert boundary.valid is True
+    assert boundary.per_metric[0]["met"] is True
+
+    # 确定性：同一批真实运行的已落盘测量重复求值，排序逐字段一致
+    repeat = runtime_tools.compare_runs(
+        ctx,
+        [entry["run_id"] for entry in declared["entries"] if entry.get("run_id")],
+        objectives=[
+            {"metric": "error_count", "direction": "minimize", "threshold": None},
+            {"metric": "mean_iou", "direction": "maximize", "threshold": None},
+        ],
+        golden=golden.as_dict(include_runs=True),
+        image_path=str(COIN_IMAGE),
+    )
+    assert repeat["ok"] is True, repeat.get("error")
+    again = runtime_tools.compare_runs(
+        ctx,
+        [entry["run_id"] for entry in declared["entries"] if entry.get("run_id")],
+        objectives=[
+            {"metric": "error_count", "direction": "minimize", "threshold": None},
+            {"metric": "mean_iou", "direction": "maximize", "threshold": None},
+        ],
+        golden=golden.as_dict(include_runs=True),
+        image_path=str(COIN_IMAGE),
+    )
+    assert repeat["selection"]["ranking"] == again["selection"]["ranking"]
+    assert repeat["selection"]["best_run_id"] == again["selection"]["best_run_id"]
+
+    # 原程序与图像字节不变
+    assert _sha(COIN_SCRIPT) == source_before
+    assert _sha(COIN_IMAGE) == image_before
