@@ -1,0 +1,1226 @@
+"""Ticket #10：证据保留与磁盘不足处理（ADR-0006 T10）。
+
+测试策略：核心验收走**公开边界**（Runtime MCP 工具、CLI 子命令），纯逻辑部分
+（空间阈值与清理计划）直接测公开函数。故障注入只用**可控输入**：
+空间不足用「阈值大于实际余量」制造，写入故障用显式测试开关制造，
+不填盘、不删他人证据、不改 ACL。
+"""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from halcon_mcp.runtime import evidence
+
+MIB = 1024 * 1024
+# 不存在的 PID：Windows 上 OpenProcess 返回 ERROR_INVALID_PARAMETER(87) → dead。
+_DEAD_PID = 0x7FFF_FFFE
+
+
+# ---------------------------------------------------------------------------
+# 1. 空间阈值策略（公开 policy 接口）
+# ---------------------------------------------------------------------------
+
+
+def test_space_check_reports_shortfall_with_both_numbers(tmp_path: Path) -> None:
+    """余量低于阈值时必须给出结构化拒绝，并同时披露实际余量与阈值。"""
+    policy = evidence.EvidencePolicy(min_free_bytes=10**15)
+
+    error = evidence.check_space(tmp_path, policy)
+
+    assert error is not None
+    assert error["ok"] is False
+    assert error["kind"] == "disk_space_insufficient"
+    assert error["min_free_bytes"] == 10**15
+    assert 0 <= error["free_bytes"] < 10**15
+    assert error["path"] == str(tmp_path)
+    assert error["recovery"]
+
+
+def test_space_check_passes_when_threshold_is_met(tmp_path: Path) -> None:
+    assert evidence.check_space(tmp_path, evidence.EvidencePolicy(min_free_bytes=1)) is None
+
+
+def test_policy_defaults_to_256_mib() -> None:
+    assert evidence.EvidencePolicy().min_free_bytes == 256 * MIB
+
+
+def test_policy_reads_threshold_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HALCON_MCP_MIN_FREE_BYTES", str(123456789))
+    assert evidence.policy_from_env().min_free_bytes == 123456789
+
+
+def test_policy_ignores_invalid_env_value(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HALCON_MCP_MIN_FREE_BYTES", "not-a-number")
+    policy = evidence.policy_from_env()
+    assert policy.min_free_bytes == 256 * MIB
+    assert "HALCON_MCP_MIN_FREE_BYTES" in (policy.note or "")
+
+
+# ---------------------------------------------------------------------------
+# 2. 所有权记录：写入中 / 已结束 / 无法判定
+# ---------------------------------------------------------------------------
+
+
+def test_active_record_is_protected_from_cleanup(tmp_path: Path) -> None:
+    record = tmp_path / "run_active"
+    record.mkdir()
+    evidence.mark_active(record, run_id="run_active")
+
+    plan = evidence.plan_cleanup(record)
+
+    assert plan["ok"] is True
+    assert plan["entries"][0]["state"] == "refused"
+    assert plan["entries"][0]["reason"] == "owner_active"
+    assert plan["entries"][0]["deletable"] is False
+    assert record.is_dir()
+
+
+def test_settled_record_is_cleanable(tmp_path: Path) -> None:
+    record = _settled_record(tmp_path, "run_done")
+
+    plan = evidence.plan_cleanup(record)
+
+    assert plan["entries"][0]["state"] == "cleanable"
+    assert plan["entries"][0]["deletable"] is True
+    assert plan["entries"][0]["files"] == 2, "sweep.json + candidate_01.png；owner.json 不算证据材料"
+    assert [item["path"] for item in plan["entries"][0]["manifest"]] == [
+        "images/candidate_01.png",
+        "sweep.json",
+    ]
+    assert plan["total_bytes"] > 0
+
+
+def test_missing_owner_file_is_refused_conservatively(tmp_path: Path) -> None:
+    legacy = tmp_path / "run_legacy"
+    legacy.mkdir()
+    (legacy / "run.json").write_text("{}", encoding="utf-8")
+
+    plan = evidence.plan_cleanup(legacy)
+
+    assert plan["entries"][0]["deletable"] is False
+    assert plan["entries"][0]["reason"] == "owner_unknown"
+
+
+def test_unreadable_owner_file_is_refused(tmp_path: Path) -> None:
+    broken = tmp_path / "run_broken"
+    broken.mkdir()
+    (broken / evidence.OWNER_FILE).write_text("{not json", encoding="utf-8")
+
+    plan = evidence.plan_cleanup(broken)
+
+    assert plan["entries"][0]["deletable"] is False
+    assert plan["entries"][0]["reason"] == "owner_unknown"
+
+
+def test_active_owner_of_dead_process_still_requires_explicit_force(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    record = tmp_path / "run_stale"
+    record.mkdir()
+    evidence.mark_active(record, run_id="run_stale")
+    monkeypatch.setattr(evidence, "pid_state", lambda pid: "dead")
+
+    conservative = evidence.plan_cleanup(record)
+    assert conservative["entries"][0]["deletable"] is False
+    assert conservative["entries"][0]["reason"] == "owner_stale"
+
+    forced = evidence.plan_cleanup(record, force_stale=True)
+    assert forced["entries"][0]["deletable"] is True
+    assert forced["entries"][0]["reason"] == "owner_stale_forced"
+
+
+def test_unknown_pid_state_is_refused_even_with_force(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    record = tmp_path / "run_unknown"
+    record.mkdir()
+    evidence.mark_active(record, run_id="run_unknown")
+    monkeypatch.setattr(evidence, "pid_state", lambda pid: "unknown")
+
+    plan = evidence.plan_cleanup(record, force_stale=True)
+
+    assert plan["entries"][0]["deletable"] is False
+    assert plan["entries"][0]["reason"] == "owner_unknown"
+
+
+# ---------------------------------------------------------------------------
+# 3. 清理执行：确认绑定范围 + 删除前重验
+# ---------------------------------------------------------------------------
+
+
+def _settled_record(root: Path, name: str) -> Path:
+    """已结束、写入者与 Worker 都已退出的记录（可清理的正常终态）。
+
+    夹具里写入者仍存活（测试进程本身），所以把写入者 PID 指向一个不存在的
+    PID：这样测到的是「settled + 双身份都退出」这条路径，而不是写入者保护。
+    """
+    record = root / name
+    (record / "images").mkdir(parents=True)
+    (record / "sweep.json").write_text('{"ok": true}', encoding="utf-8")
+    (record / "images" / "candidate_01.png").write_bytes(b"png-bytes")
+    evidence.mark_active(record, run_id=name)
+    owner = evidence.read_owner(record) or {}
+    owner["pid"] = _DEAD_PID
+    (record / evidence.OWNER_FILE).write_text(json.dumps(owner), encoding="utf-8")
+    evidence.mark_settled(record)
+    return record
+
+
+def test_cleanup_requires_matching_fingerprint(tmp_path: Path) -> None:
+    record = _settled_record(tmp_path, "sweep_a")
+    preview = evidence.plan_cleanup(record)
+
+    rejected = evidence.execute_cleanup(
+        record, expected_fingerprint="deadbeef", allowed_roots=(tmp_path,)
+    )
+    assert rejected["ok"] is False
+    assert rejected["error"]["kind"] == "cleanup_scope_changed"
+    assert record.is_dir()
+
+    applied = evidence.execute_cleanup(
+        record, expected_fingerprint=preview["fingerprint"], allowed_roots=(tmp_path,)
+    )
+    assert applied["ok"] is True
+    assert applied["removed"] == [str(record)]
+    assert not record.exists()
+
+
+def test_cleanup_refuses_when_material_added_after_preview(tmp_path: Path) -> None:
+    record = _settled_record(tmp_path, "sweep_b")
+    preview = evidence.plan_cleanup(record)
+    (record / "images" / "candidate_02.png").write_bytes(b"late-arrival")
+
+    result = evidence.execute_cleanup(
+        record, expected_fingerprint=preview["fingerprint"], allowed_roots=(tmp_path,)
+    )
+
+    assert result["ok"] is False
+    assert result["error"]["kind"] == "cleanup_scope_changed"
+    assert (record / "sweep.json").is_file()
+    assert (record / "images" / "candidate_02.png").is_file()
+
+
+def test_cleanup_skips_refused_entries_and_reports_them(tmp_path: Path) -> None:
+    done = _settled_record(tmp_path, "sweep_done")
+    active = tmp_path / "sweep_active"
+    active.mkdir()
+    evidence.mark_active(active, run_id="sweep_active")
+
+    preview = evidence.plan_cleanup([done, active])
+    result = evidence.execute_cleanup(
+        [done, active], expected_fingerprint=preview["fingerprint"], allowed_roots=(tmp_path,)
+    )
+
+    assert result["ok"] is True
+    assert result["removed"] == [str(done)]
+    assert [item["reason"] for item in result["skipped"]] == ["owner_active"]
+    assert active.is_dir()
+
+
+def test_cleanup_rejects_allowed_root_itself(tmp_path: Path) -> None:
+    root = tmp_path / "runs_root"
+    root.mkdir()
+    evidence.mark_active(root, run_id="root")
+    evidence.mark_settled(root)
+
+    preview = evidence.plan_cleanup(root)
+    result = evidence.execute_cleanup(
+        root, expected_fingerprint=preview["fingerprint"], allowed_roots=(root,)
+    )
+
+    assert result["ok"] is False
+    assert result["error"]["kind"] == "cleanup_target_rejected"
+    assert root.is_dir()
+
+
+def test_cleanup_rejects_target_outside_allowed_root(tmp_path: Path) -> None:
+    allowed = tmp_path / "allowed"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    record = _settled_record(outside, "sweep_outside")
+    allowed.mkdir()
+
+    preview = evidence.plan_cleanup(record)
+    result = evidence.execute_cleanup(
+        record,
+        expected_fingerprint=preview["fingerprint"],
+        allowed_roots=(allowed,),
+    )
+
+    assert result["ok"] is False
+    assert result["error"]["kind"] == "cleanup_target_rejected"
+    assert record.is_dir()
+
+
+def test_cleanup_rejects_reparse_point_target(tmp_path: Path) -> None:
+    real = _settled_record(tmp_path, "sweep_real")
+    link = tmp_path / "sweep_link"
+    try:
+        link.symlink_to(real, target_is_directory=True)
+    except (OSError, NotImplementedError):  # pragma: no cover
+        pytest.skip("本机无法创建目录符号链接")
+    if not evidence.is_reparse_point(link):  # pragma: no cover
+        pytest.skip("链接未被识别为重解析点")
+
+    preview = evidence.plan_cleanup(link)
+    result = evidence.execute_cleanup(
+        link, expected_fingerprint=preview["fingerprint"], allowed_roots=(tmp_path,)
+    )
+
+    assert result["ok"] is False
+    assert result["error"]["kind"] == "cleanup_target_rejected"
+    assert real.is_dir()
+
+
+def test_cleanup_revalidates_owner_before_deleting(tmp_path: Path) -> None:
+    """预览后被新实验接管：即使范围指纹一致，删除前重验所有权也会挡住。"""
+    record = _settled_record(tmp_path, "sweep_race")
+    preview = evidence.plan_cleanup(record)
+    evidence.mark_active(record, run_id="sweep_race")
+    assert evidence.plan_cleanup(record)["fingerprint"] == preview["fingerprint"], (
+        "owner.json 不进指纹：这条测的是删除前的所有权重验"
+    )
+
+    result = evidence.execute_cleanup(
+        record, expected_fingerprint=preview["fingerprint"], allowed_roots=(tmp_path,)
+    )
+
+    assert result["ok"] is True
+    assert result["removed"] == []
+    assert [item["reason"] for item in result["skipped"]] == ["owner_active"]
+    assert (record / "sweep.json").is_file()
+
+
+# ---------------------------------------------------------------------------
+# 4. 公开边界：空间不足时拒绝新增实验，既有证据保持可读
+# ---------------------------------------------------------------------------
+
+
+def _coin_plan() -> dict[float, dict[str, object]]:
+    return {5.0: {"status": "ok", "count": 16, "areas": [1500] * 16}}
+
+
+def test_sweep_refuses_new_experiment_when_space_is_low(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from halcon_mcp.runtime import tools as runtime_tools
+    from tests.test_runtime_experiment import _FakeController
+
+    evidence_root = workdir / "evidence"
+    ctx = runtime_tools.RuntimeToolContext(
+        controller=_FakeController(_coin_plan()), runs_dir=workdir / "runs"
+    )
+    monkeypatch.setenv("HALCON_MCP_MIN_FREE_BYTES", str(10**15))
+
+    payload = runtime_tools.sweep_parameters(
+        ctx,
+        str(workdir / "coin.hdev"),
+        {"DynOffset": {"values": [5]}},
+        evidence_dir=str(evidence_root),
+        include_overlay=False,
+    )
+
+    assert payload["ok"] is False
+    assert payload["error"]["code"] == "disk_space_insufficient"
+    assert payload["error"]["kind"] == "disk_space_insufficient"
+    assert payload["error"]["recovery"]
+    assert not evidence_root.exists(), "拒绝新增实验时不得留下空证据目录"
+
+
+def test_sweep_runs_when_threshold_is_explicitly_lowered(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from halcon_mcp.runtime import tools as runtime_tools
+    from tests.test_runtime_experiment import _FakeController
+
+    ctx = runtime_tools.RuntimeToolContext(
+        controller=_FakeController(_coin_plan()), runs_dir=workdir / "runs"
+    )
+    monkeypatch.setenv("HALCON_MCP_MIN_FREE_BYTES", "1")
+
+    payload = runtime_tools.sweep_parameters(
+        ctx,
+        str(workdir / "coin.hdev"),
+        {"DynOffset": {"values": [5]}},
+        evidence_dir=str(workdir / "evidence"),
+        include_overlay=False,
+    )
+
+    assert payload["ok"] is True
+    assert payload["candidates_run"] == 1
+
+
+def test_existing_evidence_stays_readable_after_space_refusal(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from halcon_mcp.runtime import tools as runtime_tools
+    from tests.test_runtime_experiment import _FakeController
+
+    evidence_root = workdir / "evidence"
+    old = evidence_root / "sweep_old"
+    old.mkdir(parents=True)
+    (old / "sweep.json").write_text('{"ok": true, "sweep_id": "sweep_old"}', encoding="utf-8")
+    evidence.mark_active(old, run_id="sweep_old")
+    evidence.mark_settled(old)
+    before = (old / "sweep.json").read_bytes()
+
+    ctx = runtime_tools.RuntimeToolContext(
+        controller=_FakeController(_coin_plan()), runs_dir=workdir / "runs"
+    )
+    monkeypatch.setenv("HALCON_MCP_MIN_FREE_BYTES", str(10**15))
+    refused = runtime_tools.sweep_parameters(
+        ctx,
+        str(workdir / "coin.hdev"),
+        {"DynOffset": {"values": [5]}},
+        evidence_dir=str(evidence_root),
+        include_overlay=False,
+    )
+
+    assert refused["ok"] is False
+    assert (old / "sweep.json").read_bytes() == before
+
+
+# ---------------------------------------------------------------------------
+# 5. 写入故障：准确披露部分写入 / 缺失材料 / 恢复方式
+# ---------------------------------------------------------------------------
+
+
+def test_evidence_write_failure_discloses_written_and_missing(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from halcon_mcp.runtime import sweep as sweep_mod
+    from tests.test_runtime_experiment import _FakeController
+
+    def _fail(evidence_dir: Path, payload: object) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(sweep_mod, "_write_evidence", _fail)
+    monkeypatch.setenv("HALCON_MCP_MIN_FREE_BYTES", "1")
+
+    result = sweep_mod.run_sweep(
+        _FakeController(_coin_plan()),
+        sweep_mod.SweepRequest(
+            script=workdir / "coin.hdev",
+            grid={"DynOffset": {"values": [5]}},
+            evidence_dir=workdir / "evidence",
+            include_overlay=False,
+        ),
+    )
+
+    assert result["ok"] is False
+    assert result["error"]["kind"] == "evidence_write_failed"
+    write = result["evidence_write"]
+    assert write["written"] == []
+    assert any(path.endswith("sweep.json") for path in write["missing"])
+    assert any(path.endswith("sweep.csv") for path in write["missing"])
+    assert write["partial"] is False
+    assert write["recovery"]
+    assert result["candidates_run"] == 1
+    assert result["entries"][0]["status"] == "ok"
+
+
+def test_evidence_write_failure_keeps_already_written_files(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from halcon_mcp.runtime import sweep as sweep_mod
+    from tests.test_runtime_experiment import _FakeController
+
+    original = sweep_mod._write_evidence
+
+    def _partial(evidence_dir: Path, payload: object) -> None:
+        original(evidence_dir, payload)
+        (Path(evidence_dir) / "sweep.json").unlink()
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(sweep_mod, "_write_evidence", _partial)
+    monkeypatch.setenv("HALCON_MCP_MIN_FREE_BYTES", "1")
+
+    result = sweep_mod.run_sweep(
+        _FakeController(_coin_plan()),
+        sweep_mod.SweepRequest(
+            script=workdir / "coin.hdev",
+            grid={"DynOffset": {"values": [5]}},
+            evidence_dir=workdir / "evidence",
+            include_overlay=False,
+        ),
+    )
+
+    write = result["evidence_write"]
+    assert result["ok"] is False
+    assert any(path.endswith("sweep.csv") for path in write["written"])
+    assert any(path.endswith("sweep.json") for path in write["missing"])
+
+
+def test_successful_sweep_reports_complete_evidence(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from halcon_mcp.runtime import sweep as sweep_mod
+    from tests.test_runtime_experiment import _FakeController
+
+    monkeypatch.setenv("HALCON_MCP_MIN_FREE_BYTES", "1")
+    result = sweep_mod.run_sweep(
+        _FakeController(_coin_plan()),
+        sweep_mod.SweepRequest(
+            script=workdir / "coin.hdev",
+            grid={"DynOffset": {"values": [5]}},
+            evidence_dir=workdir / "evidence",
+            include_overlay=False,
+        ),
+    )
+
+    assert result["ok"] is True
+    write = result["evidence_write"]
+    assert write["complete"] is True
+    assert write["missing"] == []
+    assert len(write["written"]) == 2
+
+
+def test_sweep_marks_evidence_settled_on_completion(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from halcon_mcp.runtime import sweep as sweep_mod
+    from tests.test_runtime_experiment import _FakeController
+
+    monkeypatch.setenv("HALCON_MCP_MIN_FREE_BYTES", "1")
+    result = sweep_mod.run_sweep(
+        _FakeController(_coin_plan()),
+        sweep_mod.SweepRequest(
+            script=workdir / "coin.hdev",
+            grid={"DynOffset": {"values": [5]}},
+            evidence_dir=workdir / "evidence",
+            include_overlay=False,
+        ),
+    )
+
+    owner = evidence.read_owner(Path(result["evidence"]["dir"]))
+    assert owner is not None
+    assert owner["state"] == evidence.OWNER_SETTLED
+
+
+# ---------------------------------------------------------------------------
+# 6. 公开 MCP 工具边界：阈值参数、OSError 不穿透、工具集不变
+# ---------------------------------------------------------------------------
+
+
+def _mcp_call(server: object, tool: str, arguments: dict[str, object]) -> dict[str, object]:
+    from tests.test_runtime_tools import _mcp_call as call
+
+    return call(server, tool, arguments)
+
+
+def test_sweep_tool_accepts_min_free_bytes_and_rejects_on_shortfall(
+    workdir: Path,
+) -> None:
+    from halcon_mcp.runtime import tools as runtime_tools
+    from halcon_mcp.server.runtime_mcp_server import create_server
+    from tests.test_runtime_experiment import _FakeController
+
+    ctx = runtime_tools.RuntimeToolContext(
+        controller=_FakeController(_coin_plan()), runs_dir=workdir / "runs"
+    )
+    payload = _mcp_call(
+        create_server(ctx),
+        "sweep_parameters",
+        {
+            "script": str(workdir / "coin.hdev"),
+            "grid": {"DynOffset": {"values": [5]}},
+            "evidence_dir": str(workdir / "evidence"),
+            "include_overlay": False,
+            "min_free_bytes": 10**15,
+        },
+    )
+
+    assert payload["ok"] is False
+    assert payload["error"]["code"] == "disk_space_insufficient"
+    assert not (workdir / "evidence").exists()
+
+
+def test_sweep_tool_survives_disk_write_error(workdir: Path) -> None:
+    from halcon_mcp.runtime import sweep as sweep_mod
+    from halcon_mcp.runtime import tools as runtime_tools
+    from halcon_mcp.server.runtime_mcp_server import create_server
+    from tests.test_runtime_experiment import _FakeController
+
+    def _boom(evidence_dir: Path, payload: object) -> None:
+        raise OSError(28, "No space left on device")
+
+    original = sweep_mod._write_evidence
+    sweep_mod._write_evidence = _boom  # type: ignore[assignment]
+    try:
+        ctx = runtime_tools.RuntimeToolContext(
+            controller=_FakeController(_coin_plan()), runs_dir=workdir / "runs"
+        )
+        payload = _mcp_call(
+            create_server(ctx),
+            "sweep_parameters",
+            {
+                "script": str(workdir / "coin.hdev"),
+                "grid": {"DynOffset": {"values": [5]}},
+                "evidence_dir": str(workdir / "evidence"),
+                "include_overlay": False,
+                "min_free_bytes": 1,
+            },
+        )
+    finally:
+        sweep_mod._write_evidence = original  # type: ignore[assignment]
+
+    assert payload["ok"] is False
+    assert payload["error"]["kind"] == "evidence_write_failed"
+    assert payload["evidence_write"]["missing"]
+
+
+def test_runtime_tool_set_is_unchanged_by_ticket_10() -> None:
+    from tests.test_runtime_tools import RUNTIME_TOOLS
+
+    assert len(RUNTIME_TOOLS) == 11
+    assert "evidence" not in " ".join(RUNTIME_TOOLS)
+    assert "cleanup" not in " ".join(RUNTIME_TOOLS)
+
+
+# ---------------------------------------------------------------------------
+# 7. CLI 管理入口：预览 → 确认两步，Knowledge 七工具不动
+# ---------------------------------------------------------------------------
+
+
+def _cli(*argv: str) -> tuple[int, str, str]:
+    from halcon_mcp.cli.main import main
+
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        code = main(list(argv))
+    return code, out.getvalue(), err.getvalue()
+
+
+def test_cli_evidence_list_shows_owner_state(workdir: Path) -> None:
+    root = workdir / "evidence"
+    _settled_record(root, "sweep_ok")
+    active = root / "sweep_live"
+    active.mkdir()
+    evidence.mark_active(active, run_id="sweep_live")
+
+    code, out, _ = _cli("runtime", "evidence", "list", "--dir", str(root), "--json")
+
+    assert code == 0
+    payload = json.loads(out)
+    states = {entry["name"]: entry["state"] for entry in payload["entries"]}
+    assert states == {"sweep_ok": "cleanable", "sweep_live": "refused"}
+
+
+def test_cli_evidence_clean_without_yes_only_previews(workdir: Path) -> None:
+    root = workdir / "evidence"
+    record = _settled_record(root, "sweep_ok")
+
+    code, out, err = _cli("runtime", "evidence", "clean", "--dir", str(root))
+
+    assert code == 0
+    assert record.is_dir(), "预览不得删除"
+    assert "fingerprint" in out + err
+    assert (record / "sweep.json").is_file()
+
+
+def test_cli_evidence_clean_with_yes_and_fingerprint_deletes(workdir: Path) -> None:
+    root = workdir / "evidence"
+    record = _settled_record(root, "sweep_ok")
+    preview = evidence.plan_cleanup(record)
+
+    code, out, _ = _cli(
+        "runtime",
+        "evidence",
+        "clean",
+        "--dir",
+        str(root),
+        "--target",
+        record.name,
+        "--fingerprint",
+        preview["fingerprint"],
+        "--yes",
+        "--json",
+    )
+
+    assert code == 0
+    assert not record.exists()
+    payload = json.loads(out)
+    assert payload["removed"] == [str(record)]
+
+
+def test_cli_evidence_clean_rejects_stale_fingerprint(workdir: Path) -> None:
+    root = workdir / "evidence"
+    record = _settled_record(root, "sweep_ok")
+
+    code, _, err = _cli(
+        "runtime",
+        "evidence",
+        "clean",
+        "--dir",
+        str(root),
+        "--target",
+        record.name,
+        "--fingerprint",
+        "0" * 64,
+        "--yes",
+    )
+
+    assert code == 1
+    assert "cleanup_scope_changed" in err
+    assert record.is_dir()
+
+
+def test_cli_evidence_clean_refuses_target_outside_dir(workdir: Path) -> None:
+    root = workdir / "evidence"
+    root.mkdir()
+    outside = _settled_record(workdir, "outside_record")
+
+    for bad in ("..\\outside_record", str(outside), "a/b"):
+        code, _, err = _cli(
+            "runtime", "evidence", "clean", "--dir", str(root), "--target", bad, "--yes"
+        )
+        assert code == 2, bad
+        assert "target" in err.lower() or "非法" in err, bad
+    assert outside.is_dir()
+
+
+def test_cli_evidence_status_reports_disk_state(workdir: Path) -> None:
+    code, out, _ = _cli("runtime", "evidence", "status", "--dir", str(workdir), "--json")
+
+    assert code == 0
+    payload = json.loads(out)
+    assert payload["min_free_bytes"] > 0
+    assert payload["free_bytes"] >= 0
+    assert isinstance(payload["sufficient"], bool)
+
+
+# ---------------------------------------------------------------------------
+# 8. 单次运行边界：空间不足拒绝、运行记录带所有权
+# ---------------------------------------------------------------------------
+
+
+def test_run_refuses_when_space_is_low(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from halcon_mcp.runtime import tools as runtime_tools
+    from tests.test_runtime_tools import _FakeController
+
+    runs_dir = workdir / "runs"
+    ctx = runtime_tools.RuntimeToolContext(controller=_FakeController(), runs_dir=runs_dir)
+    script = workdir / "a.hdev"
+    script.write_text("<hdevelop/>", encoding="utf-8")
+    monkeypatch.setenv("HALCON_MCP_MIN_FREE_BYTES", str(10**15))
+
+    payload = runtime_tools.run_hdevelop(ctx, str(script))
+
+    assert payload["ok"] is False
+    assert payload["error"]["code"] == "disk_space_insufficient"
+    assert not runs_dir.exists() or not any(runs_dir.iterdir())
+
+
+def test_run_marks_owner_settled_after_completion(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """运行走完即结束所有权：写入者仍存活时保持 active 保护，退出后可清理。"""
+    from halcon_mcp.runtime import controller as controller_mod
+    from halcon_mcp.writers.hdevelop import render_program, write_source
+
+    _install_fake_worker(workdir, monkeypatch)
+    config = controller_mod.RuntimeWorkerConfig(
+        home=workdir / "home",
+        work_dir=workdir / "work",
+        runs_dir=workdir / "runs",
+    )
+    script = workdir / "scripts" / "ok.hdev"
+    script.parent.mkdir(parents=True, exist_ok=True)
+    write_source(script, render_program(statements=("A := 1",)), overwrite=True)
+
+    with controller_mod.RuntimeController(config) as ctl:
+        result = ctl.run(controller_mod.RunRequest(script=script))
+        run_dir = Path(str(result["run_dir"]))
+        during = evidence.read_owner(run_dir)
+        assert during is not None
+        # 运行已走完，但写入者（控制器）仍开着 → 保持 active，清理侧据此拒绝。
+        assert during["state"] == evidence.OWNER_ACTIVE
+        assert evidence.plan_cleanup(run_dir)["entries"][0]["reason"] == "owner_active"
+
+    owner = evidence.read_owner(run_dir)
+    assert owner is not None
+    assert owner["run_id"] == result["run_id"]
+    assert owner["pid"] == os.getpid()
+    assert owner["worker_pid"] == result["worker"]["pid"]
+
+
+# ---------------------------------------------------------------------------
+# 9. 候选间检查：中途空间耗尽时停止调度，已完成候选照常留存
+# ---------------------------------------------------------------------------
+
+
+def test_sweep_stops_scheduling_when_space_runs_out_between_candidates(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from halcon_mcp.runtime import sweep as sweep_mod
+    from tests.test_runtime_experiment import _FakeController
+
+    plan = {
+        3.0: {"status": "ok", "count": 16, "areas": [1500] * 16},
+        4.0: {"status": "ok", "count": 16, "areas": [1500] * 16},
+        5.0: {"status": "ok", "count": 16, "areas": [1500] * 16},
+    }
+    calls = {"count": 0}
+    real_check = evidence.check_space
+
+    def _check(path: Path, policy: evidence.EvidencePolicy) -> dict[str, object] | None:
+        calls["count"] += 1
+        if calls["count"] >= 3:
+            return {
+                "ok": False,
+                "code": evidence.ERROR_DISK_SPACE,
+                "kind": evidence.ERROR_DISK_SPACE,
+                "message": "模拟中途空间不足",
+                "free_bytes": 0,
+                "min_free_bytes": policy.min_free_bytes,
+                "recovery": "释放空间后重跑",
+            }
+        return real_check(path, policy)
+
+    monkeypatch.setattr(evidence, "check_space", _check)
+
+    result = sweep_mod.run_sweep(
+        _FakeController(plan),
+        sweep_mod.SweepRequest(
+            script=workdir / "coin.hdev",
+            grid={"DynOffset": {"values": [3, 4, 5]}},
+            stop_on_pass=False,
+            evidence_dir=workdir / "evidence",
+            include_overlay=False,
+        ),
+    )
+
+    assert result["ok"] is True, "已取得的候选必须保住，不因中途空间不足整批失败"
+    assert result["candidates_run"] == 1
+    assert result["stopped_early"] is True
+    assert result["stop_reason"].startswith("disk_space_insufficient")
+    assert [item["status"] for item in result["candidates_not_run"]] == [
+        "not_run",
+        "not_run",
+    ]
+    assert result["entries"][0]["status"] == "ok"
+    assert (Path(result["evidence"]["dir"]) / "sweep.json").is_file()
+    assert result["space"]["stopped_for_space"] is True
+    assert result["space"]["detail"]["kind"] == evidence.ERROR_DISK_SPACE
+    assert result["budget"]["min_free_bytes"] > 0
+
+
+# ---------------------------------------------------------------------------
+# 10. Worker 仍存活时的引用保护（协调者核验追加）
+# ---------------------------------------------------------------------------
+
+
+def _wait_dead(pid: int, timeout: float = 15.0) -> None:
+    """等 PID 真正消失（关闭 Worker 是异步的收尸）。"""
+    deadline = time.monotonic() + timeout
+    while evidence.pid_state(pid) != "dead":
+        if time.monotonic() > deadline:
+            pytest.fail(f"等待 PID {pid} 退出超时")
+        time.sleep(0.1)
+
+
+def _install_fake_worker(workdir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """把控制器接到假 Worker（不依赖真实 HALCON 绑定），与 test_runtime_controller 同法。"""
+    from halcon_mcp.runtime import controller as controller_mod
+    from tests.test_runtime_controller import FAKE_WORKER_SOURCE
+
+    package = workdir / "fakeworker"
+    package.mkdir(parents=True, exist_ok=True)
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    (package / "fake_worker.py").write_text(FAKE_WORKER_SOURCE, encoding="utf-8")
+    monkeypatch.syspath_prepend(str(workdir))
+    monkeypatch.setattr(controller_mod, "WORKER_MODULE", "fakeworker.fake_worker")
+    monkeypatch.setattr(
+        controller_mod, "find_worker_python", lambda explicit=None: Path(sys.executable)
+    )
+    # dll_env 会重写 PYTHONPATH；确保假 Worker 的父目录在其中。
+    monkeypatch.setenv(
+        "PYTHONPATH",
+        os.pathsep.join([str(workdir), str(Path(__file__).resolve().parents[1] / "src")]),
+    )
+
+
+def _settled_with_worker(root: Path, name: str, pid: int) -> Path:
+    record = _settled_record(root, name)
+    evidence.mark_settled(record, worker_pid=pid)
+    return record
+
+
+def test_settled_record_with_live_worker_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """写入已结束但 Worker 仍存活：对象引用与读取都依赖它，必须拒绝清理。"""
+    record = _settled_with_worker(tmp_path, "run_live", pid=4242)
+    monkeypatch.setattr(
+        evidence, "pid_state", lambda pid: "alive" if pid == 4242 else "dead"
+    )
+
+    plan = evidence.plan_cleanup(record)
+
+    assert plan["entries"][0]["deletable"] is False
+    assert plan["entries"][0]["reason"] == "owner_worker_alive"
+
+
+def test_settled_record_with_dead_worker_is_cleanable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    record = _settled_with_worker(tmp_path, "run_dead", pid=4242)
+    monkeypatch.setattr(evidence, "pid_state", lambda pid: "dead")
+
+    plan = evidence.plan_cleanup(record)
+
+    assert plan["entries"][0]["deletable"] is True
+    assert plan["entries"][0]["reason"] == "owner_settled"
+
+
+def test_settled_record_with_unknown_worker_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Worker PID 探测失败按未知处理：不因「没看到活进程」就删。"""
+    record = _settled_with_worker(tmp_path, "run_unknown_worker", pid=4242)
+    monkeypatch.setattr(evidence, "pid_state", lambda pid: "unknown")
+
+    plan = evidence.plan_cleanup(record, force_stale=True)
+
+    assert plan["entries"][0]["deletable"] is False
+    assert plan["entries"][0]["reason"] == "owner_unknown"
+
+
+def test_cleanup_revalidates_live_worker_before_deleting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """预览后 Worker 仍存活（期间被重新拉起）：确认时重验并拒绝。"""
+    record = _settled_with_worker(tmp_path, "run_reraise", pid=4242)
+    # 写入者已退出、Worker 已退出 → 预览可清理；随后 Worker 被重新拉起。
+    monkeypatch.setattr(
+        evidence,
+        "pid_state",
+        lambda pid: "dead" if pid in (4242, _DEAD_PID) else "alive",
+    )
+    preview = evidence.plan_cleanup(record)
+    assert preview["entries"][0]["deletable"] is True
+
+    # 确认前 Worker 被重新拉起：真实存活（本测试进程 PID），写入者仍是已死的
+    # _DEAD_PID——确认阶段不许替身，测的是真实探测到的 Worker 存活。
+    resurrect = evidence.read_owner(record) or {}
+    resurrect["worker_pid"] = os.getpid()
+    (record / evidence.OWNER_FILE).write_text(json.dumps(resurrect), encoding="utf-8")
+    result = evidence.execute_cleanup(
+        record, expected_fingerprint=preview["fingerprint"], allowed_roots=(tmp_path,)
+    )
+
+    assert result["ok"] is True
+    assert result["removed"] == []
+    # 写入者已退出，存活的是 Worker → 报 Worker 保护。
+    assert [item["reason"] for item in result["skipped"]] == ["owner_worker_alive"]
+    assert record.is_dir()
+
+
+def test_run_records_worker_pid_in_owner_file(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """真实 Controller 在所有权记录里写下 Worker PID，供清理侧核对存活。"""
+    from halcon_mcp.runtime import controller as controller_mod
+    from halcon_mcp.writers.hdevelop import render_program, write_source
+
+    _install_fake_worker(workdir, monkeypatch)
+    config = controller_mod.RuntimeWorkerConfig(
+        home=workdir / "home",
+        work_dir=workdir / "work",
+        runs_dir=workdir / "runs",
+    )
+    script = workdir / "scripts" / "ok.hdev"
+    script.parent.mkdir(parents=True, exist_ok=True)
+    write_source(script, render_program(statements=("A := 1",)), overwrite=True)
+
+    with controller_mod.RuntimeController(config) as ctl:
+        result = ctl.run(controller_mod.RunRequest(script=script))
+        run_dir = Path(str(result["run_dir"]))
+        owner = evidence.read_owner(run_dir)
+        assert owner is not None
+        assert owner.get("worker_pid") == result["worker"]["pid"]
+        # 控制器仍 open：写入者仍持有该目录 → 预览必须拒绝（即便运行已走完）。
+        plan = evidence.plan_cleanup(run_dir)
+        # 写入结束但 Worker 仍存活：对象引用还在，必须保护（active 已先挡住）。
+        assert plan["entries"][0]["deletable"] is False
+        assert plan["entries"][0]["reason"] in ("owner_active", "owner_worker_alive")
+        assert plan["entries"][0]["owner"]["writer"] == "alive"
+        assert owner["state"] == evidence.OWNER_ACTIVE, "写入者存活时不得写成 settled"
+
+    # close 之后 Worker 进程消失；写入者就是本测试进程（仍存活），
+    # 所以写入者保护依然成立——这正是「同一次会话仍在用证据就不能删」。
+    _wait_dead(int(owner.get("worker_pid") or 0))
+    reason = evidence.plan_cleanup(run_dir)["entries"][0]["reason"]
+    assert reason in ("owner_active", "owner_writer_alive"), reason
+
+    # 写入者也退出（夹具里把 PID 换成不存在的，真实探测 → dead）：正常终态，
+    # 无需 force-stale 即可清理。Worker PID 保留但同样已退出。
+    final = evidence.read_owner(run_dir) or {}
+    final["pid"] = _DEAD_PID
+    final["state"] = evidence.OWNER_SETTLED
+    final["settled_at"] = final.get("settled_at") or "2026-01-01T00:00:00.000+00:00"
+    (run_dir / evidence.OWNER_FILE).write_text(json.dumps(final), encoding="utf-8")
+    plan = evidence.plan_cleanup(run_dir)
+    assert plan["entries"][0]["deletable"] is True
+    assert plan["entries"][0]["reason"] == "owner_settled"
+
+
+def test_settled_record_with_live_writer_is_refused(tmp_path: Path) -> None:
+    """运行已结束但写入者进程仍存活：同一次会话可能继续追加/读取，必须保护。"""
+    record = _settled_with_worker(tmp_path, "run_writer_live", pid=4242)
+    owner = evidence.read_owner(record) or {}
+    owner["pid"] = os.getpid()  # 真实存活：本测试进程
+    (record / evidence.OWNER_FILE).write_text(json.dumps(owner), encoding="utf-8")
+
+    plan = evidence.plan_cleanup(record)
+    assert plan["entries"][0]["deletable"] is False
+    assert plan["entries"][0]["reason"] == "owner_writer_alive"
+
+    # force_stale 只解 active 的已证明死亡，不解存活写入者
+    forced = evidence.plan_cleanup(record, force_stale=True)
+    assert forced["entries"][0]["deletable"] is False
+    assert forced["entries"][0]["reason"] == "owner_writer_alive"
+
+
+def test_settled_record_without_writer_pid_is_refused(tmp_path: Path) -> None:
+    """老记录缺写入者身份：无法证明它已退出 → 保守拒绝。"""
+    record = _settled_with_worker(tmp_path, "run_no_writer", pid=4242)
+    owner = evidence.read_owner(record) or {}
+    owner.pop("pid", None)
+    (record / evidence.OWNER_FILE).write_text(json.dumps(owner), encoding="utf-8")
+
+    plan = evidence.plan_cleanup(record, force_stale=True)
+    assert plan["entries"][0]["deletable"] is False
+    assert plan["entries"][0]["reason"] == "owner_unknown"
+
+
+def test_cli_refuses_cleanup_while_writer_is_live(workdir: Path) -> None:
+    """公开 CLI 纵向：写入者仍存活时预览与确认都拒绝，证据保持可读。"""
+    root = workdir / "evidence"
+    record = _settled_with_worker(root, "sweep_writer", pid=_DEAD_PID)
+    owner = evidence.read_owner(record) or {}
+    owner["pid"] = os.getpid()
+    (record / evidence.OWNER_FILE).write_text(json.dumps(owner), encoding="utf-8")
+
+    code, out, _ = _cli("runtime", "evidence", "clean", "--dir", str(root), "--json")
+    assert code == 0
+    preview = json.loads(out)
+    assert preview["entries"][0]["reason"] == "owner_writer_alive"
+    assert preview["cleanable_count"] == 0
+
+    code, _, err = _cli(
+        "runtime",
+        "evidence",
+        "clean",
+        "--dir",
+        str(root),
+        "--target",
+        record.name,
+        "--fingerprint",
+        preview["fingerprint"],
+        "--yes",
+    )
+    assert code == 1
+    assert "owner_writer_alive" in err
+    assert record.is_dir()
+
+
+def test_fingerprint_binds_to_file_list_not_just_size(tmp_path: Path) -> None:
+    """同尺寸替换 / 改名 / 删一个再添一个：指纹必须变化，确认被拒绝。"""
+    record = _settled_record(tmp_path, "sweep_fp")
+    before = evidence.plan_cleanup(record)["fingerprint"]
+
+    target = record / "images" / "candidate_01.png"
+    target.write_bytes(b"PNG-bytes")  # 同尺寸、不同内容
+    assert evidence.plan_cleanup(record)["fingerprint"] != before
+
+    evidence.mark_settled(record)
+    target.write_bytes(b"png-bytes")
+    same = evidence.plan_cleanup(record)["fingerprint"]
+    assert same == before
+
+    (record / "images" / "candidate_01.png").rename(record / "images" / "candidate_02.png")
+    assert evidence.plan_cleanup(record)["fingerprint"] != before
+
+    (record / "images" / "candidate_02.png").rename(record / "images" / "candidate_01.png")
+    (record / "sweep.json").rename(record / "other.json")
+    (record / "other.json").rename(record / "sweep.json")
+    (record / "images" / "candidate_01.png").write_bytes(b"png-bytes")
+    assert evidence.plan_cleanup(record)["fingerprint"] == before
+
+
+def test_cli_rejects_confirm_after_same_size_swap(workdir: Path) -> None:
+    """公开 CLI 回归：预览后同尺寸替换材料，--yes 必须拒绝。"""
+    root = workdir / "evidence"
+    record = _settled_record(root, "sweep_swap")
+    preview = evidence.plan_cleanup(record)
+
+    (record / "images" / "candidate_01.png").write_bytes(b"PNG-BYTES")
+
+    code, _, err = _cli(
+        "runtime",
+        "evidence",
+        "clean",
+        "--dir",
+        str(root),
+        "--target",
+        record.name,
+        "--fingerprint",
+        preview["fingerprint"],
+        "--yes",
+    )
+    assert code == 1
+    assert "cleanup_scope_changed" in err
+    assert record.is_dir()
+
+
+def test_cli_rejects_confirm_after_large_middle_swap(workdir: Path) -> None:
+    """公开 CLI 回归：>2 MiB 文件在中段同尺寸改写，旧确认必须被拒绝（全文件摘要）。"""
+    root = workdir / "evidence"
+    record = _settled_record(root, "sweep_big")
+    image = record / "images" / "candidate_01.png"
+    size = 3 * 1024 * 1024
+    image.write_bytes(b"A" * size)
+    preview = evidence.plan_cleanup(record)
+
+    middle = size // 2
+    with image.open("r+b") as handle:
+        handle.seek(middle)
+        handle.write(b"B" * 16)
+    assert image.stat().st_size == size, "同尺寸改写"
+
+    code, _, err = _cli(
+        "runtime",
+        "evidence",
+        "clean",
+        "--dir",
+        str(root),
+        "--target",
+        record.name,
+        "--fingerprint",
+        preview["fingerprint"],
+        "--yes",
+    )
+    assert code == 1
+    assert "cleanup_scope_changed" in err
+    assert record.is_dir()
+    assert image.stat().st_size == size
+
+
+def test_cleanup_without_allowed_root_is_refused(tmp_path: Path) -> None:
+    """缺省允许根不放行：删除必须显式给出允许根（保守设计）。"""
+    record = _settled_record(tmp_path, "sweep_no_root")
+    preview = evidence.plan_cleanup(record)
+
+    result = evidence.execute_cleanup(record, expected_fingerprint=preview["fingerprint"])
+
+    assert result["ok"] is False
+    assert result["error"]["code"] == "cleanup_target_rejected"
+    assert "允许根" in result["error"]["message"]
+    assert record.is_dir()
+
+
+def test_cleanup_refuses_reparse_root(tmp_path: Path) -> None:
+    root = tmp_path / "evidence"
+    record = _settled_record(root, "sweep_link_root")
+    preview = evidence.plan_cleanup(record)
+
+    def fake_reparse(path: Path) -> bool:
+        return Path(path) == root
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(evidence, "is_reparse_point", fake_reparse)
+        result = evidence.execute_cleanup(
+            record,
+            expected_fingerprint=preview["fingerprint"],
+            allowed_roots=(root,),
+        )
+
+    assert result["ok"] is False
+    assert "重解析点" in result["error"]["message"]
+    assert record.is_dir()
+
+
+def test_cli_rejects_reparse_evidence_root(workdir: Path) -> None:
+    root = workdir / "evidence_link"
+    real = workdir / "evidence_real"
+    _settled_record(real, "sweep_in_real")
+    root.mkdir()
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(
+            evidence, "is_reparse_point", lambda path: Path(path) == root.resolve()
+        )
+        code, _, err = _cli("runtime", "evidence", "list", "--dir", str(root))
+
+    assert code == 2
+    assert "重解析点" in err
+
+
+def test_cli_refuses_cleanup_while_worker_is_live(workdir: Path) -> None:
+    """公开 CLI：Worker 仍存活时 --yes 也拒绝（保持证据可读），退出码非 0。"""
+    root = workdir / "evidence"
+    # 用本测试进程自己的 PID 当 Worker：真实存活探测，不替身 pid_state。
+    record = _settled_with_worker(root, "sweep_live", pid=__import__("os").getpid())
+    preview = evidence.plan_cleanup(record)
+    assert preview["entries"][0]["reason"] == "owner_worker_alive"
+
+    code, _, err = _cli(
+        "runtime",
+        "evidence",
+        "clean",
+        "--dir",
+        str(root),
+        "--target",
+        record.name,
+        "--fingerprint",
+        preview["fingerprint"],
+        "--yes",
+    )
+
+    assert code == 1, "全部候选被拒绝即失败退出"
+    assert "owner_worker_alive" in err
+    assert record.is_dir()
+
+
+def test_cli_cleans_after_worker_exits(workdir: Path) -> None:
+    """纵向：Worker 退出（引用随之失效）后，同一预览/确认链可以正常清理。"""
+    root = workdir / "evidence"
+    record = _settled_with_worker(root, "sweep_done", pid=4242)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(evidence, "pid_state", lambda pid: "alive")
+        code, out, _ = _cli("runtime", "evidence", "clean", "--dir", str(root), "--json")
+        assert code == 0, "无 --yes 的预览始终成功"
+        assert json.loads(out)["cleanable_count"] == 0
+        assert record.is_dir()
+
+    # Worker 已退出：真实探测（4242 不存在于本机）→ 可清理
+    preview = evidence.plan_cleanup(record)
+    assert preview["entries"][0]["reason"] == "owner_settled"
+    code, _, _ = _cli(
+        "runtime",
+        "evidence",
+        "clean",
+        "--dir",
+        str(root),
+        "--target",
+        record.name,
+        "--fingerprint",
+        preview["fingerprint"],
+        "--yes",
+    )
+    assert code == 0
+    assert not record.exists()
+

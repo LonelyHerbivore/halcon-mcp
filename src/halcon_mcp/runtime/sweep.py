@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
+from halcon_mcp.runtime import evidence
 from halcon_mcp.runtime.contract import INPUT_SOURCE_DECLARED
 from halcon_mcp.runtime.experiment_contract import (
     ACCEPTANCE_EXPLORATION,
@@ -122,6 +123,8 @@ class SweepRequest:
     golden: Golden | None = None
     golden_path: Path | None = None
     include_overlay: bool = True
+    # Ticket #10：本次实验的空间阈值（None 时用环境变量或默认 256 MiB）。
+    min_free_bytes: int | None = None
     # 显式输入图（T12-4：运行前后都要核对哈希）。脚本里 `read_image(Image, ImagePath)`
     # 这类间接路径无法从字面量发现，因此必须允许调用方显式声明。
     input_paths: tuple[Path, ...] = ()
@@ -371,7 +374,14 @@ def run_sweep(
         verify_golden_source_image(golden)
     sweep_id = _sweep_id(request.name)
     evidence_dir = _evidence_dir(request, sweep_id)
+    # Ticket #10：**建目录之前**先检查余量。先 mkdir 再检查会留下空证据目录，
+    # 让「被拒绝的实验」看起来像「跑过但没写成」。
+    policy = _evidence_policy(request)
+    shortage = evidence.check_space(evidence_dir.parent, policy)
+    if shortage is not None:
+        return _space_refusal(sweep_id, shortage)
     evidence_dir.mkdir(parents=True, exist_ok=True)
+    evidence.mark_active(evidence_dir, run_id=sweep_id)
     images_dir = evidence_dir / "images"
     if request.include_overlay:
         images_dir.mkdir(parents=True, exist_ok=True)
@@ -385,6 +395,7 @@ def run_sweep(
     stopped_early = False
     stop_reason: str | None = None
     best: dict[str, Any] | None = None
+    space_stop: dict[str, Any] | None = None
 
     for position, parameters in enumerate(candidates):
         elapsed = time.monotonic() - started
@@ -409,6 +420,23 @@ def run_sweep(
                  "status": "not_run", "reason": stop_reason}
                 for index, candidate in enumerate(candidates[position:], start=position)
             ]
+            break
+        # Ticket #10：候选间再查一次余量——中途空间耗尽只停止调度，已完成候选
+        # 照常留存并落盘，不把整批变成失败。
+        shortage = evidence.check_space(evidence_dir, policy)
+        if shortage is not None:
+            stopped_early = True
+            stop_reason = (
+                f"disk_space_insufficient：候选 {position} 之后磁盘余量低于阈值 "
+                f"{policy.min_free_bytes} 字节（剩 {shortage.get('free_bytes')}），已停止调度；"
+                "已完成的候选保留在证据里"
+            )
+            unrun = [
+                {"candidate_index": index + 1, "parameters": candidate,
+                 "status": "not_run", "reason": stop_reason}
+                for index, candidate in enumerate(candidates[position:], start=position)
+            ]
+            space_stop = shortage
             break
 
         entry = _run_candidate(
@@ -466,6 +494,17 @@ def run_sweep(
             "timeout_seconds_per_run": request.timeout_seconds,
             "elapsed_seconds": round(time.monotonic() - started, 3),
             "runs_completed": len(entries),
+            # Ticket #10：本次使用的空间阈值，便于事后判断为何中途停止调度。
+            "min_free_bytes": policy.min_free_bytes,
+        },
+        "space": {
+            "policy": policy.as_dict(),
+            "stopped_for_space": space_stop is not None,
+            "detail": (
+                None
+                if space_stop is None
+                else {key: value for key, value in space_stop.items() if key != "ok"}
+            ),
         },
         "selection": {
             "basis": summary["selection_basis"],
@@ -515,10 +554,88 @@ def run_sweep(
     }
     if conflict_error is not None:
         payload["error"] = conflict_error
-    _write_evidence(evidence_dir, payload)
+    # Ticket #10：写盘失败不得抹掉已取得材料——回执照样返回，另附
+    # evidence_write 块说明写成了什么、缺了什么、怎么恢复。
+    payload["evidence_write"] = _persist_evidence(evidence_dir, payload)
+    if not payload["evidence_write"]["complete"]:
+        payload["ok"] = False
+        payload["error"] = _write_failure_error(payload["evidence_write"])
     payload["evidence"]["csv_sha256"] = _file_sha(evidence_dir / "sweep.csv")
     payload["evidence"]["json_sha256"] = _file_sha(evidence_dir / "sweep.json")
+    evidence.mark_settled(evidence_dir, worker_pid=_last_worker_pid(payload))
     return payload
+
+
+def _last_worker_pid(payload: Mapping[str, Any]) -> int | None:
+    """最后一个候选的 Worker PID：清理前据此核对对象引用是否仍存活（Ticket #10）。
+
+    条目里只留 ``run_dir``，Worker 信息在落盘的 ``run.json`` 里。
+    """
+    entries = payload.get("entries") or []
+    for entry in reversed(entries):
+        raw = entry.get("run_dir")
+        if not raw:
+            continue
+        try:
+            run = json.loads((Path(raw) / "run.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        value = (run.get("worker") or {}).get("pid") or (
+            run.get("lifetime") or {}
+        ).get("worker_pid")
+        if isinstance(value, int) and value > 0:
+            return value
+    return None
+
+
+def _persist_evidence(evidence_dir: Path, payload: Mapping[str, Any]) -> dict[str, Any]:
+    """写证据并回报逐文件结果；异常不外抛（否则已取得材料会随异常丢失）。"""
+    json_path = evidence_dir / "sweep.json"
+    csv_path = evidence_dir / "sweep.csv"
+    try:
+        _write_evidence(evidence_dir, payload)
+    except OSError as exc:
+        written = [
+            str(path) for path in (json_path, csv_path) if path.is_file()
+        ]
+        missing = [
+            str(path) for path in (json_path, csv_path) if not path.is_file()
+        ]
+        return {
+            "complete": False,
+            "written": written,
+            "missing": missing,
+            "partial": bool(written),
+            "error": f"{type(exc).__name__}: {exc}",
+            "recovery": (
+                "已取得的候选结果仍在本回执的 entries 里；"
+                "释放磁盘空间后重跑同一实验可补齐 sweep.json / sweep.csv，"
+                "或用已落盘的 shapes.json 离线复算。缺失文件不会被伪装成已写出"
+            ),
+        }
+    return {
+        "complete": True,
+        "written": [str(json_path), str(csv_path)],
+        "missing": [],
+        "partial": False,
+        "error": None,
+        "recovery": None,
+    }
+
+
+def _write_failure_error(write: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "code": "evidence_write_failed",
+        "kind": "evidence_write_failed",
+        "message": (
+            f"证据写入失败（已写成 {len(write.get('written') or [])} 个、"
+            f"缺失 {len(write.get('missing') or [])} 个）: {write.get('error')}"
+        ),
+        "written": list(write.get("written") or []),
+        "missing": list(write.get("missing") or []),
+        "partial": bool(write.get("partial")),
+        "recovery": write.get("recovery"),
+    }
 
 
 def _run_candidate(
@@ -1169,6 +1286,32 @@ def _evidence_dir(request: SweepRequest, sweep_id: str) -> Path:
     if request.evidence_dir is not None:
         return Path(request.evidence_dir).expanduser().resolve() / sweep_id
     return (Path.cwd() / "tmp" / "m12-sweep").resolve() / sweep_id
+
+
+def _evidence_policy(request: SweepRequest) -> evidence.EvidencePolicy:
+    """本次实验使用的空间策略：显式阈值优先，其次环境变量，最后默认 256 MiB。"""
+    policy = evidence.policy_from_env()
+    return evidence.with_min_free_bytes(policy, request.min_free_bytes)
+
+
+def _space_refusal(sweep_id: str, shortage: Mapping[str, Any]) -> dict[str, Any]:
+    """空间不足的拒绝回执：与正常 sweep 同形（有 sweep_id/status），但不落盘。"""
+    return {
+        "ok": False,
+        "schema_version": SWEEP_SCHEMA_VERSION,
+        "sweep_id": sweep_id,
+        "status": "rejected",
+        "candidates_total": 0,
+        "candidates_run": 0,
+        "candidates_not_run": [],
+        "stopped_early": True,
+        "stop_reason": "磁盘余量不足，未启动任何候选",
+        "entries": [],
+        "evidence": {"dir": None, "json": None, "csv": None, "written": False},
+        "error": {key: value for key, value in shortage.items() if key != "ok"},
+        "note": "被拒绝的实验不产生证据目录；既有证据保持可读",
+        "finished_at": _now(),
+    }
 
 
 def _sweep_id(name: str | None) -> str:

@@ -37,6 +37,7 @@ from datetime import UTC
 from pathlib import Path
 from typing import Any
 
+from halcon_mcp.runtime import evidence
 from halcon_mcp.runtime.contract import (
     DEFAULT_TIMEOUT_SECONDS,
     INPUT_SOURCE_DECLARED,
@@ -424,6 +425,9 @@ class RuntimeController:
                 kind=KIND_UNKNOWN, message="未取得 Worker 结果"
             )).as_dict()
         _write_json(run_dir / "run.json", result)
+        evidence.mark_settled(
+            run_dir, worker_pid=_worker_pid_of(result), run_done=True
+        )
         return result
 
     def run(self, request: RunRequest, *, cancel_event: Any = None) -> dict[str, Any]:
@@ -556,6 +560,9 @@ class RuntimeController:
         result["ok"] = status == STATUS_OK
         result["run_dir"] = str(run_dir)
         _write_json(run_dir / "run.json", result)
+        evidence.mark_settled(
+            run_dir, worker_pid=_worker_pid_of(result), run_done=True
+        )
         return result
 
     # -- M10：对象检查 ------------------------------------------------------
@@ -883,6 +890,8 @@ class RuntimeController:
     def _prepare_run_dir(self, run_id: str) -> Path:
         run_dir = self.config.resolved_runs_dir() / run_id
         run_dir.mkdir(parents=True, exist_ok=False)
+        # Ticket #10：先声明所有权再派发作业，写入中的记录不能被清理。
+        evidence.mark_active(run_dir, run_id=run_id)
         return run_dir
 
     def _inspect_dir(self, run_id: str, job_id: str) -> Path:
@@ -1250,6 +1259,17 @@ def _hash_run_inputs(
         if before.get("exists") is False or not before_sha or before_sha != after_sha:
             entry["content_changed"] = True
     return entries
+
+
+def _worker_pid_of(result: Mapping[str, Any]) -> int | None:
+    """结果里记录的 Worker PID：清理前据此核对对象引用是否仍存活（Ticket #10）。"""
+    for path in (("worker", "pid"), ("lifetime", "worker_pid")):
+        value: Any = result
+        for key in path:
+            value = value.get(key) if isinstance(value, Mapping) else None
+        if isinstance(value, int) and value > 0:
+            return value
+    return None
 
 
 def _now() -> str:
