@@ -1375,8 +1375,27 @@ def test_t7_objectives_rank_on_real_halcon_measurements(
         golden=golden.as_dict(include_runs=True),
         image_path=str(COIN_IMAGE),
     )
-    assert repeat["selection"]["ranking"] == again["selection"]["ranking"]
+    # 确定性：两次独立 compare_runs 的 selection（排名、约束、最优、覆盖、精度块）
+    # 逐字段一致，不只比排名首项。
+    assert repeat["selection"] == again["selection"]
     assert repeat["selection"]["best_run_id"] == again["selection"]["best_run_id"]
+    # 并列稳定序：同一测量值的组内，序号按输入位置升序。
+    tied = [
+        item
+        for item in repeat["selection"]["ranking"]
+        if item["valid"] and item["sort_key"] == repeat["selection"]["ranking"][0]["sort_key"]
+    ]
+    assert [item["index"] for item in tied] == sorted(item["index"] for item in tied)
+    # 异常候选经公开入口分类：运行失败/不适用/缺失都在 invalid_reason.kind 里。
+    invalid = [item for item in repeat["selection"]["ranking"] if not item["valid"]]
+    for item in invalid:
+        assert item["invalid_reason"]["kind"] in (
+            "missing",
+            "wrong_type",
+            "non_finite",
+            "non_applicable",
+            "run_failed",
+        )
 
     # 原程序与图像字节不变
     assert _sha(COIN_SCRIPT) == source_before

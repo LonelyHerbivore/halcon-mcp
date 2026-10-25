@@ -3,7 +3,8 @@
 - 日期：2026-10-26（+08:00）
 - Issue：[#7 显式评价目标与候选排序](https://github.com/LonelyHerbivore/halcon-mcp/issues/7)，父规格 #1，T03
 - 开发前 base_sha：`33d966c6b3e7a838d5b1ef72455d040dc774ba58`
-- 报审 HEAD：本报告所在提交（2026-10-26 文档定稿；提交号见分支 tip）
+- 报审 HEAD：合并主根 `1ee6cd7` 纯文档 tip 之后的提交（2026-10-26；提交号见分支 tip）
+- 轻量运行（纯逻辑 pytest、单文件 stdio 定向）与文档收尾在重负载槽归还后进行，未重复整套重负载运行
 - 工作树：`D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/local-loop-ticket-07`
 - 依据：ADR-0004（通用实验契约）、ADR-0005（Golden 身份与审核）、`docs/specs/halcon-mcp-local-development-loop.md` T03
 
@@ -24,6 +25,9 @@
 | `src/halcon_mcp/runtime/tools.py` | 两个工具入口解析并校验 `objectives`，非法声明结构化拒绝 |
 | `src/halcon_mcp/server/runtime_mcp_server.py` | 两个 MCP 工具签名与描述新增 `objectives` |
 | `tests/test_runtime_objectives.py`（新增） | 纯逻辑公开边界回归 |
+| `tests/test_runtime_objectives_stdio.py`（新增） | 真实 MCP stdio：声明校验、公开 `compare_runs` 目标排序与 sweep 一致、legacy 披露 |
+| `tests/test_runtime_experiment_halcon.py` | 追加 `test_t7_objectives_rank_on_real_halcon_measurements` |
+| `docs/runtime-mcp-interface.md` | 新增「显式评价目标 `objectives`」契约与两入口字段 |
 
 ## 2. 契约（协调者裁决后）
 
@@ -52,11 +56,11 @@
 
 | AC | 结论 | 证据 |
 | --- | --- | --- |
-| AC1 指标、目标 schema、多指标优先顺序、并列规则、兼容策略；请求明确指标/方向/阈值 | PASS | `tests/test_runtime_objectives.py` 21 项；旧请求 legacy 用例 |
+| AC1 指标、目标 schema、多指标优先顺序、并列规则、兼容策略；请求明确指标/方向/阈值 | PASS | `tests/test_runtime_objectives.py` 25 项（含重复 run_id 与 legacy 口径）；旧请求 legacy 用例 |
 | AC2 公开 sweep/compare 返回真实测量、参数、输出映射、目标、约束与可复查排序依据 | PASS（定向） | 纯逻辑路径 + 真实 HALCON 用例 `t7` + 完整 stdio `test_runtime_objectives_stdio.py` 逐项核对排名值与条目测量 |
 | AC3 缺失/类型/非有限/不适用/运行失败准确诊断并保留历史 | PASS | 分类用例 + `red-06` 溢出反例；stdio 侧非法声明结构化拒绝且不产生运行 |
 | AC4 约束失败、排序领先与正式精度分别披露 | PASS | `selection.constraints` / `selection.precision`（两入口同形）/ `objective_precision_note` |
-| AC5 多指标/并列/阈值边界/异常候选经真实 HALCON 核验测量来源，确定性排序证据 | PASS（定向） | 真实 HALCON 网格 `DynOffset` 12..3：`per_metric` 等于条目真实测量、`error_count` 字典序、`rank` 为 1..n、阈值相等含等号、两次 `compare_runs` 逐字段一致、源脚本 SHA 不变（`halcon/run-halcon-objectives-r2.log`）；stdio 侧复算证据（`halcon/run-stdio-objectives-r2.log`）。正式空间精度仍 UNVERIFIED |
+| AC5 多指标/并列/阈值边界/异常候选经真实 HALCON 核验测量来源，确定性排序证据 | PASS（定向） | 真实 HALCON 网格 `DynOffset` 12..3：`per_metric` 等于条目真实测量、`error_count` 字典序、`rank` 为 1..n、阈值相等含等号、两次 `compare_runs` 逐字段一致、源脚本 SHA 不变（`halcon/run-halcon-objectives-r3.log`，含 `selection` 逐字段一致、并列组内按序号、`invalid_reason.kind` 落在五类之内）；stdio 侧公开 `compare_runs` 与 sweep 排名按 run_id 逐项一致、legacy 披露 `rank_key` 最优（`halcon/run-stdio-objectives-r3.log`）。正式空间精度仍 UNVERIFIED |
 | AC6 本轮为每票一个全新 Claude Worker（非历史双 Worker A/B 口径），以真实 `Skill(code-review)` 派生 Standards/Spec 两轴核对；开发、中文报告、基线与本地提交 | 部分 | 本报告；两轴正文与复核落盘于 `tmp/local-loop/ticket-07/`（第 2 轮为单个代理合并两轴核对）；人工 Golden 仍待用户 |
 
 ## 4. TDD 与证据
@@ -70,8 +74,9 @@
 | 5 协调者复核反例（超大整数、三字段、规范 metric） | `red-06-overflow.log`、`red-06.log` | `green-06.log` |
 | 确定性补充 | —（协调者裁决后补充） | `green-05-determinism.log` |
 | 6 协调者复核：compare 缺失 run 的排列序号错位 | `red`（缺失中间/首位 run 的条目序号断言失败，期望 `[1,3]` 实得 `[1,2]`） | `2e11eaf`、`0f4259c`；`tests/test_runtime_objectives.py` 两条反例 |
-| 7 真实 HALCON 与完整 stdio 定向 | 工作树缺 `halcon test/` 素材时 2 errors（环境原因，日志保留） | `halcon/run-halcon-baseline-r2.log`（2 passed）、`halcon/run-halcon-objectives-r2.log`（1 passed）、`halcon/run-stdio-objectives-r2.log`（2 passed，首跑 1 failed 为捕获字典被同名工具覆盖，已修正） |
+| 7 真实 HALCON 与完整 stdio 定向 | 工作树缺 `halcon test/` 素材时 2 errors（环境原因，日志保留） | `halcon/run-halcon-baseline-r2.log`（2 passed）、`halcon/run-halcon-objectives-r2.log`（1 passed）、`halcon/run-stdio-objectives-r2.log`（2 passed）→ 返修后 `run-stdio-objectives-r3.log`（2 passed）、`run-halcon-objectives-r3.log`（1 passed） |
 | 8 重复 run_id 按每次出现位置映射、compare legacy 披露 | `red-duplicate-run-id.log`（期望 `[1,2]` 实得 `[2,2]`；含缺口者实得 `[4,3,3]`） | `2c31f77`；`green-duplicate-run-id.log`（24 passed） |
+| 9 两入口 legacy 同形（`selection.legacy` 始终披露）与 stdio 用例真实测量 | stdio 首跑 `selection.ranking` 缺 `run_id`、legacy 取错块（`run-stdio-objectives-r3.log` 之前的失败运行） | `run-stdio-objectives-r3.log`（2 passed）、`run-halcon-objectives-r3.log`（1 passed） |
 
 纯逻辑回归：`tests/test_runtime_experiment.py` + `tests/test_runtime_tools.py` 通过；
 `ruff check src tests` 全绿；`mypy` 改动源文件无问题。

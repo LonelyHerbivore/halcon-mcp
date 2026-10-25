@@ -654,6 +654,24 @@ def test_compare_duplicate_run_ids_with_gap_keep_positions(tmp_path: Path) -> No
     ]
 
 
+def test_compare_legacy_with_duplicate_run_ids_keeps_rank_key_best(tmp_path: Path) -> None:
+    """未声明目标时：重复 run_id 仍按出现位置给 legacy 序号，rank_key 兜底取第一次出现。"""
+    runs_dir = tmp_path / "runs"
+    _write_run(runs_dir, "same", areas=[1500, 1500])
+    request = sweep_mod.CompareRequest(run_ids=("same", "run_missing", "same"))
+    result = sweep_mod.compare_runs(_PlanController({}), request, runs_dir=runs_dir)
+
+    selection = result["selection"]
+    assert selection["objectives"]["mode"] == "legacy"
+    assert selection["ranking"] == []
+    assert selection["stable_index"] == ["same", "run_missing", "same"]
+    legacy = selection["legacy"]
+    assert legacy["basis"] == "rank_key"
+    # 两次 same 的 rank_key 完全相同，兜底按位置取第一次出现。
+    assert legacy["best"]["candidate_index"] == 1
+    assert legacy["best"]["run_id"] == "same"
+
+
 def test_compare_tool_keeps_duplicate_run_ids_by_occurrence(tmp_path: Path) -> None:
     """公开入口：tools.compare_runs 保留重复 ID，序号按每次出现映射。"""
     from halcon_mcp.runtime import tools as runtime_tools

@@ -1926,15 +1926,15 @@ def _compare_selection_block(
         "valid_count": 0,
         "invalid_count": 0,
     }
+    # legacy 口径（``rank_key``）的最优 run 始终披露：调用方按同一批运行算出后传入；
+    # 这里只披露，不改写，也不冒充目标排序。
+    base["legacy"] = {
+        "basis": "rank_key",
+        "best_index": None,
+        "best": None if legacy_best is None else dict(legacy_best),
+        "note": "未声明 objectives：排序沿用既有的 rank_key 口径，不产生目标排序",
+    }
     if not request.objectives:
-        # 旧请求：排序口径仍是 ``rank_key``，best 由调用方按同一批运行算出后传入。
-        # 这里只披露（口径与按键），不改写，也不冒充目标排序。
-        base["legacy"] = {
-            "basis": "rank_key",
-            "best_index": None,
-            "best": None if legacy_best is None else dict(legacy_best),
-            "note": "未声明 objectives：排序沿用既有 rank_key 口径，不产生目标排序",
-        }
         return base
     # 评价序号取**调用方 run_ids 的下标**，不是成功加载序列的下标：中间某个 run
     # 无法加载时，若用紧凑下标，排名里的 index 会与 stable_index 错位一位。
