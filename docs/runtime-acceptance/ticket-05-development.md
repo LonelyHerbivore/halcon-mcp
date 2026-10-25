@@ -23,12 +23,8 @@
 | AC2 | 任意合法变量名经公开 MCP 进入执行/采集/评价/历史；回执披露实际映射 | **PASS** | 13 次真实 stdio 往返；自定义命名与默认映射分别披露 |
 | AC3 | 缺变量、非法映射、类型不符、维度不一致、空结果的结构化诊断 | **PASS** | 六类诊断各有公开边界测试；`count=[1,2]`、`rows`/`columns` 不成对已覆盖 |
 | AC4 | 隔离副本；原程序与图像执行前后 SHA-256 一致 | **PASS** | 原程序 + `base_constants` + grid 经真实 HALCON 与 stdio 双路验证，前后指纹相等 |
-| AC5 | 新/旧命名接口回归、真实 HALCON、Knowledge 七工具/stdout 纯协议 | **PARTIAL** | 新旧命名回归、stdio 纯协议、早前真实 HALCON 21 passed 均已完成；**本轮最终真实 HALCON 全量复跑 UNVERIFIED**（见 §7） |
+| AC5 | 新/旧命名接口回归、真实 HALCON、Knowledge 七工具/stdout 纯协议 | **PASS** | 新旧命名回归、stdio 纯协议、以及**本轮最终代码**在正式 dll_env 链路下真实 HALCON 全量 **21 passed**（rc=0） |
 | AC6 | 额外合成矩形案例暂缓；中文报告与本地提交 | **PASS** | 未做额外矩形案例；报告与本地提交见 §8 |
-
-> AC5 标 PARTIAL **不是**功能缺陷：功能证据齐备且早前全量通过；受限的是
-> 「本轮修复后的最终代码在真实 HALCON 上再跑一遍全量」这一验证动作，
-> 原因是 HALCON 原生崩溃（§7）。不得据此声称 AC5 已全绿。
 
 **核心改动**：评价引擎从「认识四个硬币变量名」改为「认识四个角色（count / areas /
 rows / columns）」，变量名由调用方通过 `output_mapping` 显式声明；
@@ -236,7 +232,7 @@ rows / columns）」，变量名由调用方通过 `output_mapping` 显式声明
 | 项 | 状态 | 说明 |
 | --- | --- | --- |
 | 正式人工 Golden 逐枚审核 | **UNVERIFIED** | 本票未做，也不得替代；需用户担任审核人；M12 精度门禁仍未放行 |
-| **本轮最终代码的真实 HALCON 全量复跑** | **UNVERIFIED** | HALCON 原生崩溃（`0xC0000005`），正式链路下同样失败，见下「HALCON 环境故障」 |
+| 本轮最终代码的真实 HALCON 全量复跑 | **已验证（R2 收尾）** | 环境恢复后经正式 dll_env 链路重跑：**21 passed，rc=0**（`tdd-r2/20-halcon-formal-full.json`） |
 | `base_constants` 改写路径下的原程序指纹 | **已覆盖（R2）** | R2 新增 `test_t02_ac4_original_script_with_base_constants_stays_byte_identical`：直接对用户原件跑常量实验，断言原件与原图前后 SHA-256 相等、`source_integrity.unchanged`、副本指纹不同、`isolated_copy=true`。stdio 侧 `ac4_original_constants` 同样复核 |
 | 采样裁剪上限 | **已披露未调优** | `limit=128` 数值未变（调优属 #7 或后续范围）；本票保证不再误诊，并已登记进 `budget` |
 | 多 Worker 并发 / 强隔离 / SID/ACL | **不在范围** | 沿用既有冻结决策 |
@@ -254,9 +250,10 @@ rows / columns）」，变量名由调用方通过 `output_mapping` 显式声明
   结果 `rc=3221225477`，记录于 `tdd-r2/19-halcon-formal-full.json`。
 - **对照文档**：`tmp/local-loop/ticket-05/09-formal-probe-vs-direct-r2.md`
   （已区分【观测】与【推断】）。
-- **未决**：未做 DLL 级诊断（不允许改系统环境、未装调试器），因此**不归因到具体 DLL**；
-  也未证明与本轮改动无关——现有依据只是 controller.py 的 HALCON 相关函数本轮未改动、
-  且多种启动方式同时失败。
+- **收尾**：约 22:35 环境恢复，正式链路重跑真实 HALCON 全量 **21 passed（rc=0）**，
+  记录 `tdd-r2/20-halcon-formal-full.json`。故障期间的产品提交 `6890e77` 之后
+  未再改动产品代码，因此该次通过即为**本轮最终代码**的验证结果。
+- **仍未决**：未做 DLL 级诊断（不允许改系统环境、未装调试器），因此**不归因到具体 DLL**。
 - **保留的失败原件**：`tdd-r2/14-halcon-full-r2-SEGFAULT.txt`、`15`、`17`、`18`、`19`。
 
 ### 7.2 可复核的成功证据（崩溃之前采集）
