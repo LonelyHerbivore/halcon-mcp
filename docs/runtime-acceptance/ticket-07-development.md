@@ -49,12 +49,12 @@
 
 | AC | 结论 | 证据 |
 | --- | --- | --- |
-| AC1 指标、目标 schema、多指标优先顺序、并列规则、兼容策略；请求明确指标/方向/阈值 | PASS（接口）；真实链路待槽 | `tests/test_runtime_objectives.py` 16 项；旧请求 legacy 用例 |
+| AC1 指标、目标 schema、多指标优先顺序、并列规则、兼容策略；请求明确指标/方向/阈值 | PASS（接口）；真实链路待槽 | `tests/test_runtime_objectives.py` 19 项；旧请求 legacy 用例 |
 | AC2 公开 sweep/compare 返回真实测量、参数、输出映射、目标、约束与可复查排序依据 | 部分 PASS | 纯逻辑路径覆盖排序与落盘；真实 HALCON 见 AC5 |
 | AC3 缺失/类型/非有限/不适用/运行失败准确诊断并保留历史 | PASS（纯逻辑） | 分类用例 + `red-06` 溢出反例 |
-| AC4 约束失败、排序领先与正式精度分别披露 | PASS | `constraints` / `objective_precision_note` / `summary.acceptance` |
+| AC4 约束失败、排序领先与正式精度分别披露 | PASS | `selection.constraints` / `selection.precision`（两入口同形）/ `objective_precision_note` |
 | AC5 多指标/并列/阈值边界/异常候选经真实 HALCON 核验测量来源，确定性排序证据 | UNVERIFIED | 纯单元确定性用例已过；真实 HALCON 等待重负载槽 |
-| AC6 新 A 开发、新 B 独立验收、中文报告、基线与本地提交 | 部分 | 本报告、检查点提交；独立 B 验收由协调者安排；人工 Golden 仍待用户 |
+| AC6 本轮为每票一个全新 Claude Worker（非历史双 Worker A/B 口径），以真实 `Skill(code-review)` 派生 Standards/Spec 两轴核对；开发、中文报告、基线与本地提交 | 部分 | 本报告；两轴正文与复核落盘于 `tmp/local-loop/ticket-07/`（第 2 轮为单个代理合并两轴核对）；人工 Golden 仍待用户 |
 
 ## 4. TDD 与证据
 
@@ -81,19 +81,27 @@
    `sweep.py` 引入过 CRLF 并一度被 ruff format 整体改写；审查发现后已全部归一为
    LF，实质改动回落到 `sweep.py` 新增 326 行 / 删除 3 行、`tools.py` 新增 31 行、
    `runtime_mcp_server.py` 新增 12 行。
-3. 一次测试演示数据在**工作树根**生成 `shapes.json`，已删除；`/tmp/patch1.py` 为一次
-   项目外临时脚本（解析为 `C:\Users\asus\AppData\Local\Temp\patch1.py`），未再使用，
-   原件按协调者要求保留、未进一步清理项目外目录。
+3. 测试期间曾在**工作树根**出现未跟踪的 `shapes.json`（受控控制器 `run_dir=None`
+   时 `Path("")` 解析为 CWD 的副作用）。来源已定位并在 `b250b02` 修复：无真实运行
+   目录时不再落盘，并补 `test_sweep_does_not_write_shapes_json_into_cwd` 防止复发。
+   协调者核实时该文件已被清理，故报告此前的「已删除」描述与当时现场不完全一致，
+   以本条为准。`/tmp/patch1.py` 为一次项目外临时脚本（解析为
+   `C:\Users\asus\AppData\Local\Temp\patch1.py`），未再使用，原件按协调者要求保留、
+   未进一步清理项目外目录。
 4. 真实 HALCON、完整 stdio、全量 pytest、`check.sh` 未在本树运行，等待重负载槽；
    M12 人工 Golden 与正式精度结论仍为 UNVERIFIED。
-5. 审查两轮：第 1 轮两轴共 29 条（Standards 15、Spec 14），逐条复核见
+5. 审查安排（本轮实际）：每票仅一个全新 Claude Worker，由真实 `Skill(code-review)`
+   调用派生 Standards 与 Spec 两个并行子代理（Agent 工具后台创建，非前台，也非
+   独立 Orca Worker/Dispatch）；两轴各自独立回传，未合并上下文。第 2 轮为**单个**
+   代理合并两轴对返修与合并基线做静态核对，自述环境无 pytest、未运行测试。
+6. 审查两轮：第 1 轮两轴共 29 条（Standards 15、Spec 14），逐条复核见
    `tmp/local-loop/ticket-07/review-round-01-20261026.md`，两轴末条完整正文落盘为
    `review-standards-transcript-last.txt` 与 `review-spec-transcript-last.txt`。第 2 轮
    为返修核对与整合基线增量（a7c33f3..HEAD），见 `review-fix-round-02.txt` 与
    `review-round-02-a7c33f3.md`；其中「正式精度未在 selection 结构化披露」与
    「compare 覆盖块重复实现」两条已返修为共用 `_coverage_block`，并新增
    `selection.precision`。
-6. 多个目标同时非法时按顺序只报第一条（`objectives[i]`），调用方需逐条修正。
+7. 多个目标同时非法时按顺序只报第一条（`objectives[i]`），调用方需逐条修正。
 
 ## 6. 建议后续
 
