@@ -229,7 +229,10 @@ def _sweep_once(
 def test_procedure_sweep_public_diagnostics_for_missing_image(
     runtime: controller.RuntimeController, tmp_path: Path
 ) -> None:
-    """缺输入文件：公开请求返回 ``input_missing`` + 字段定位，且不启动任何候选。"""
+    """缺输入文件：公开请求返回 ``input_missing`` + 字段定位，且不启动任何候选。
+
+    （``run_hdevelop`` 对同一情况仍报既有的 ``invalid_argument``，本票不改其形状。）
+    """
     absent = tmp_path / "absent.png"
     result = _sweep_once(
         _ctx(runtime),

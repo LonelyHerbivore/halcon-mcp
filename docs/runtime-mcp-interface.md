@@ -681,10 +681,31 @@ HALCON 可能正常跑完，只是评价输入不成立：
 | `base_constants_require_main` | Procedure 模式又传 `base_constants`（隔离副本改写只属于 main） | `base_constants` |
 | `parameters_require_procedure` | main 模式传了 `parameters` | `parameters` |
 | `iconic_inputs_require_procedure` | main 模式传了 `iconic_inputs` | `iconic_inputs` |
-| `input_missing` | `iconic_inputs` 指向的文件不存在（`sweep` 与 `run_hdevelop` 同码） | `iconic_inputs.<名字>` |
+| `input_missing` | `iconic_inputs` 指向的文件不存在 | `iconic_inputs.<名字>` |
+
+> **`run_hdevelop` 侧的差异（如实披露）**：它在构造 `RunRequest` 时同样会拒绝缺图，但
+> M9 起的既有出口把这类 `ContractError` 一律报成 `error.code = error.kind =
+> invalid_argument`，**不**透出 `field`。本票按裁决保持该既有形状不变，因此同一缺图在
+> `sweep_parameters` 是 `input_missing` + `field`，在 `run_hdevelop` 是 `invalid_argument`。
 
 名称/类型/过程是否存在等**执行期**错误沿用单次运行的验证链（Worker 回执里的
-`failure.kind` / `error_code` / 位置），本层不另造解释器。Procedure 模式下候选
+`failure.kind` / `error_code` / 位置），本层不另造解释器。
+
+#### 实验回执里的空间与证据字段（Ticket #10，预合 `a7c33f3`）
+
+以下字段来自 #10 的证据保留能力，与本票的 Procedure 输入并存、互不覆盖：
+
+| 字段 | 位置 | 含义 |
+|---|---|---|
+| `budget.min_free_bytes` | `sweep_parameters` / `compare_runs` | 本次使用的磁盘余量阈值（默认 256 MiB，MCP 用 `HALCON_MCP_MIN_FREE_BYTES` 覆盖） |
+| `space` | `sweep_parameters` | `{policy, stopped_for_space, detail}`：候选**之间**余量不足时停止调度，已完成候选照常留存 |
+| `status="rejected"` | `sweep_parameters` | 建证据目录**之前**余量不足：不落盘、`candidates_total=0`、`error.kind=disk_space_insufficient` |
+| `evidence.artifacts_status` | `sweep_parameters` | `{written, missing, truncated, complete, recovery}`：叠加图 / `shapes.json` 的整批落盘状态 |
+| `evidence.images_error` / `owner_error` | `sweep_parameters` | 叠加图目录 / 所有权标记写失败时的原文；失败不阻断测量，但必须披露 |
+| `evidence_write` | `sweep_parameters` | `{complete, written, missing, truncated, partial, error, recovery}`；不完整时顶层同时给 `error.kind=evidence_write_failed` |
+| `space_refusal` 形状 | `run_hdevelop` 等工具 | `{ok:false, error}`，`error.kind=disk_space_insufficient`；启动 Worker 前的统一拒绝 |
+
+Procedure 模式下候选
 **不写隔离副本**（`constants_applied` 恒为空）；源脚本就是被调过程库本身，
 `source_integrity` 与 `run.json` 的 `source_unchanged` 都是该文件的执行前后指纹。
 

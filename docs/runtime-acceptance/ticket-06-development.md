@@ -34,7 +34,9 @@
   - `parameter_conflict`：同名键既固定又在 grid 中搜索（`field=grid.<名字>`）；
   - `base_constants_require_main`：Procedure 模式再传 `base_constants`；
   - `parameters_require_procedure` / `iconic_inputs_require_procedure`：main 模式误用；
-  - `input_missing`：`iconic_inputs` 指向的文件不存在（`field=iconic_inputs.<名字>`）。
+  - `input_missing`：`iconic_inputs` 指向的文件不存在（`field=iconic_inputs.<名字>`）；
+    单次运行的 `run_hdevelop` 对同一情况仍报既有的 `invalid_argument`（裁决：不改其错误形状），
+    每个入口的既有错误码与 `code==kind` 保持不变。
 - `_run_candidate`：Procedure 模式把 `parameters ∪ grid` 作为 Procedure 控制输入，
   并把 `iconic_inputs` 原样送入，`constants` 恒空；main 模式代码路径逐字保持。
 - 回执：顶层 `mode` / `procedure` / `parameters` / `iconic_inputs`；条目新增
@@ -158,8 +160,15 @@
 
 ### 5.3 review-r2（返修与预合增量）
 
-见 `review-r2/`（两轴完整正文，覆盖 `c3fd7c8..f14b38e` 的返修与 `a7c33f3` 预合相交增量；
-完成后由原 Standards / Spec 分别复核）。
+复核范围 `c3fd7c8..HEAD`（含返修 `03b6f58`、预合 `f14b38e`、文档 `1fdb963`），原两轴
+分别复核，完整正文 `review-r2/standards-axis.md`、`review-r2/spec-axis.md`（同一 subagent
+继续，后台方式，约 9 分钟）。
+
+| 轴 | 结论 | 处置 |
+| --- | --- | --- |
+| Standards | r1 六项**全部处置**；新增 2 条硬性、2 条判断性 | H1 `input_missing` 文档表述与实际代码不符 → **已修**（§2.9 改为只写 `sweep` 侧，并加 `run_hdevelop` 差异注记）；H2 预合 #10 的公开字段无契约 → **已修**（§2.9 新增「空间与证据字段」表）；J1 `_space_refusal.candidates_total=0`、J2 `space_policy`/`_schedule_policy` 路径 → **不修**，属 #10 代码面，超出本票范围，转入报告 §7 |
+| Spec | **AC4 撤回成立**：`controller.py:435/533` 在 Procedure 模式下核对的即 `.hdvp` 过程库本身，`sweep.py` 整轮前后亦核对；返修合规、无旧记录反推；预合无 #6 语义回归；AC2/AC3/AC6 的 UNVERIFIED 标注与证据一致 | 唯一问题同 Standards H1 → **已修** |
+| 合并语义 | 两轴均确认 `validate_procedure_inputs` 与 #10 盘前/候选间余量检查并存，`ContractError`/`ExperimentError` 出口与 `field` 透出均未丢失 | — |
 
 ---
 
@@ -185,6 +194,7 @@
 | 独立 B 验收 | **UNVERIFIED** | 由协调者调度 |
 | `mode` 术语 | 已披露 | 新增 `sweep.mode=procedure|program`，未登记 GLOSSARY（裁决） |
 | editable `.pth` 指向主根 | 已披露 | §4.1；所有本票命令显式前置本树 `src` |
+| #10 判断项 J1/J2 | 转交 | `_space_refusal.candidates_total=0`、`space_policy`/`_schedule_policy` 两条策略路径属 #10 代码，本票不改；已在 review-r2 正文记录 |
 
 ---
 
@@ -200,5 +210,9 @@
 
 产品与报告文件 SHA-256（本报告提交前采集）：`sweep.py` `61bc7b36…`、`tools.py` `cd64796c…`、
 `contract.py` `234ba826…`、`test_runtime_procedure_sweep.py` `24ed79dd…`、
-`test_runtime_procedure_sweep_halcon.py` `bcdc24e2…`。最终提交 SHA 以 worker_done 给出为准，
-避免自引用提交循环。
+`test_runtime_procedure_sweep_halcon.py` `bcdc24e2…`（纯注释调整前）。
+
+| `1fdb963` | 文档：§2.9 Procedure 输入契约与 ticket-06 中文开发报告 |
+| `review-r2 补充` | 文档：§2.9 空间/证据字段表、`input_missing` 表述修正；报告 review-r2 结果 |
+
+最终提交 SHA 以 worker_done 给出为准，避免自引用提交循环。
