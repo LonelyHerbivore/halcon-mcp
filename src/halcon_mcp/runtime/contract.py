@@ -538,6 +538,13 @@ def rewrite_constants(
 # ---------------------------------------------------------------------------
 
 
+# 输入证据来源（Ticket #3 / P1）：决定一条 inputs[] 记录能支撑多强的身份结论。
+INPUT_SOURCE_STATIC = "static"
+INPUT_SOURCE_ICONIC = "iconic_input"
+INPUT_SOURCE_DECLARED = "declared"
+INPUT_SOURCES = (INPUT_SOURCE_STATIC, INPUT_SOURCE_ICONIC, INPUT_SOURCE_DECLARED)
+
+
 def discover_input_paths(script_text: str, base_dir: Path) -> tuple[Path, ...]:
     """从脚本里静态发现 ``read_image`` 的字面量路径（按脚本所在目录解析）。
 
@@ -573,19 +580,58 @@ def file_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def hash_inputs(paths: Iterable[Path]) -> list[dict[str, Any]]:
-    """为每个输入文件给出 ``path/exists/sha256/bytes``；缺失不当作错误。"""
-    results: list[dict[str, Any]] = []
-    for path in paths:
-        entry: dict[str, Any] = {"path": str(path), "exists": path.is_file()}
+def _source_rank(source: str) -> int:
+    """证据强度：真正送进执行的图标输入 > 静态字面量候选 > 调用方声明。"""
+    if source == INPUT_SOURCE_ICONIC:
+        return 3
+    if source == INPUT_SOURCE_STATIC:
+        return 2
+    return 1
+
+
+def hash_inputs(
+    paths: Iterable[Path | tuple[Path, str]],
+) -> list[dict[str, Any]]:
+    """为每个输入文件给出 ``path/exists/sha256/bytes/source``；缺失不当作错误。
+
+    ``source``（Ticket #3 / P1）区分**这份输入的证据等级**：
+
+    - ``iconic_input``：Procedure 图标参数，Worker 回执确认已加载进 HCall——
+      唯一能证明「执行真的用了这张图」的证据；
+    - ``static``：从脚本的 ``read_image`` 字面量发现的，**只是 best_effort 候选**：
+      可能位于未执行分支、也可能被执行的是另一条变量路径。不足以支撑 `matched`；
+    - ``declared``：调用方在 ``extra_inputs`` 里声明的，**只是声明**，不证明脚本读过。
+
+    同一路径被多处提到时合并成一条并保留**最强**证据：声明 A 同时又是真正加载的
+    图标输入，就不该因为「调用方说了 A」而降级成 declared。
+    """
+    merged: dict[str, dict[str, Any]] = {}
+    order: list[str] = []
+    for item in paths:
+        if isinstance(item, tuple):
+            path, source = item[0], item[1]
+        else:
+            path, source = item, INPUT_SOURCE_STATIC
+        entry: dict[str, Any] = {
+            "path": str(path),
+            "exists": Path(path).is_file(),
+            "source": source,
+        }
+        key = str(Path(path))
+        existing = merged.get(key)
+        if existing is not None:
+            if _source_rank(source) > _source_rank(str(existing.get("source") or "")):
+                existing["source"] = source
+            continue
         if entry["exists"]:
             try:
-                entry["sha256"] = file_sha256(path)
-                entry["bytes"] = path.stat().st_size
+                entry["sha256"] = file_sha256(Path(path))
+                entry["bytes"] = Path(path).stat().st_size
             except OSError as exc:
                 entry["error"] = f"{type(exc).__name__}: {exc}"
-        results.append(entry)
-    return results
+        merged[key] = entry
+        order.append(key)
+    return [merged[key] for key in order]
 
 
 # ---------------------------------------------------------------------------
@@ -1622,6 +1668,10 @@ __all__ = [
     "MAX_INSPECT_BYTES",
     "MAX_INSPECT_LIMIT",
     "MIN_INSPECT_BYTES",
+    "INPUT_SOURCES",
+    "INPUT_SOURCE_DECLARED",
+    "INPUT_SOURCE_ICONIC",
+    "INPUT_SOURCE_STATIC",
     "MAX_SAMPLE_LIMIT",
     "MAX_TIMEOUT_SECONDS",
     "MODES",

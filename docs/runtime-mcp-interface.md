@@ -467,9 +467,9 @@ Golden 的 schema 为 **v2**（v1 文件仍可读）。新增/强化的字段：
 
 | `image_identity` | 触发条件 | 后果 |
 |---|---|---|
-| `matched` | 映射出的运行原图与 Golden `source_image_sha256` 相同（忽略大小写） | 可能给出 `precision` |
-| `unverified` | 任一侧缺 SHA-256、多图未显式映射、或声明的原图没出现在本次运行输入里 | 降级 `acceptance=unverified` |
-| `conflict` | 两侧都有 SHA-256 但不同 | 降级 `acceptance=unverified`，并给出结构化 `identity_conflict` 错误块 |
+| `matched` | **有执行绑定证据**的输入与 Golden `source_image_sha256` 相同（忽略大小写） | 可能给出 `precision` |
+| `unverified` | 缺执行绑定证据、任一侧缺 SHA-256、多图未显式映射、或声明的原图没出现在本次运行输入里 | 降级 `acceptance=unverified` |
+| `conflict` | 存在执行绑定证据，且与 Golden/声明不一致 | 降级 `acceptance=unverified`，并给出结构化 `identity_conflict` 错误块 |
 | `not_applicable` | 根本没做身份核验（无 Golden / Golden 未 verified / 无检测结果 / 候选用途） | 与原结论无关 |
 
 **Ticket #3 的身份映射规则（显式优先，绝不猜）**：
@@ -477,11 +477,47 @@ Golden 的 schema 为 **v2**（v1 文件仍可读）。新增/强化的字段：
 1. `sweep_parameters` / `compare_runs` 的 `image_path` 显式声明「哪一张输入图是
    Golden 的来源原图」；调用方未传时，Golden 自带的 `source_image_path` 也按同一
    语义生效（显式参数优先，便于纠正写错的路径）。
-2. 声明了路径 → 只在本次运行的 `inputs[]` 里找那一条；找不到即
-   `unverified` + `reason_kind=declared_input_not_observed`，**不会**拿别的图顶上。
-3. 未声明路径且运行只有一个输入 → 用它（单图脚本保持 #2 行为）。
-4. 未声明路径且输入多于一张 → `unverified` + `reason_kind=ambiguous_inputs`，
+2. 声明了路径 → 只在本次运行的 `inputs[]` 里找那一条；找不到且没有执行绑定证据时
+   是 `unverified`（`reason_kind=declared_input_not_observed`），**不会**拿别的图顶上。
+3. 未声明路径且只有一个执行绑定输入 → 用它。
+4. 未声明路径且有多个执行绑定输入 → `unverified` + `reason_kind=ambiguous_inputs`，
    并把全部候选（path + sha256）列在 `identity.candidates`。
+
+**证据分级（Ticket #3 / P1：声明 A、脚本实际执行 B）**：输入清单里每项都有
+`source`，它决定这条输入能否支撑 `matched` / `conflict`：
+
+| `source` | 含义 | 能否支撑 `matched` |
+|---|---|---|
+| `iconic_input` | Procedure 图标输入：Worker 回执 `applied_iconic_inputs` 证明该图被 `read_image` 后 `set_input_iconic_param_by_name` 送进执行 | **能** |
+| `static` | 脚本 `read_image` 的**字面量**路径，best_effort：可能位于未执行分支（`if(false)`），实际执行的也可能是变量/表达式路径 | 否 |
+| `declared` | 调用方在 `input_paths` 里声明，或主程序路径上**被忽略**的图标参数 | 否 |
+
+于是：
+
+- 声明的那张图**只有** `declared` 证据 → `unverified` + `reason_kind=declared_not_bound`
+  （无 `error` 块：无法证明脚本读了别的图，也不能证明读了这张）；
+- **指纹时序**：每条输入都带执行前采样的 `sha256_before`；执行结束后再采样一次，
+  两次不同即标 `content_changed=true` 并保留两份指纹，身份降级为
+  `unverified` + `reason_kind=input_content_changed`。判定用的是**执行前**指纹，
+  执行期间同路径被换图不会被误认为「执行读到的是新内容」；
+- **稳定性必须显式成立**：`source=iconic_input` 还要满足 `sha256_before` 与
+  `sha256` 都存在、都是有效 64 位十六进制且相同，才支撑 `matched`。缺字段、
+  前指纹为 `null`、或前后不一致（未标 `content_changed`）都判
+  `unverified` + `reason_kind=input_stability_unproven`——「没记录变化」不等于
+  「已验证稳定」；
+- 其余缺绑定的情形（`static` 指向别处、旧 run.json 无 `source`、仅
+  `image_sha256` 汇总）→ `unverified` + `reason_kind=input_not_bound`；
+- **只有**存在 `iconic_input` 绑定、且与声明路径/指纹不一致时才判 `conflict`
+  （`field=source_image_path` 表示路径层面的不符，`field=source_image_sha256`
+  表示同一路径内容不符）；
+- 动态路径（`ImagePath := '...'` 后 `read_image(Image, ImagePath)`）无法静态证明
+  → 保持 `unverified`，本服务不引入通用 HDevelop 解释器去猜。
+
+**本票的中间状态（协调者裁决 A）**：`sweep_parameters` 只把 `input_paths` 作为
+`declared` 传入、不给 Procedure 图标参数，因此**主程序脚本的 sweep 恒为
+`unverified`**。要拿到可支撑 `precision` 的身份证据，请用
+`run_hdevelop(iconic_inputs=...)` 执行 Procedure，再用 `compare_runs` 判定
+（Procedure 输入扩展留给 #6 票）。
 
 `Verdict` / `entries[]` 在 `image_identity` 之外还给出可诊断的 `identity` 块：
 
@@ -498,9 +534,13 @@ Golden 的 schema 为 **v2**（v1 文件仍可读）。新增/强化的字段：
 }
 ```
 
-`unverified` 时用 `reason_kind` 区分四种补救办法：`no_expected_sha256`（Golden 未记录
+`unverified` 时用 `reason_kind` 区分六种补救办法：`no_expected_sha256`（Golden 未记录
 来源原图）/ `no_input_image`（本次运行没有输入指纹）/ `ambiguous_inputs`（多图未映射，
-`candidates` 给出候选）/ `declared_input_not_observed`（声明的图没被读过）。
+`candidates` 给出候选）/ `declared_input_not_observed`（声明的图没出现在输入清单里）/
+`declared_not_bound`（声明过但只有 `declared` 证据）/ `input_not_bound`（有观测项但
+没有任何执行绑定证据：`static`/旧记录/仅 `image_sha256` 汇总）/
+`input_content_changed`（执行期间同路径内容被改写，两份指纹都留在 `candidates`）/
+`input_stability_unproven`（有图标输入记录，但缺执行前指纹或前后不一致）。
 
 `sweep`/`compare` 顶层另有 `identity` 汇总块：`{status, checked_entries,
 conflict_entries, unverified_entries, errors[], unverified[]}`，按**最坏情况**汇总
@@ -546,7 +586,13 @@ conflict_entries, unverified_entries, errors[], unverified[]}`，按**最坏情�
   `verdict` / `verdict_reason` / `acceptance` / `golden_purpose` /
   `image_identity` / `identity` / `input_images` / `missing_review_fields` /
   `geometry` / `overlay` / `run_dir`）；`identity` 为可诊断块（见上），
-  `input_images` 是本次运行实际读入的输入清单（path + sha256 + bytes）；
+  `input_images` 是**按来源分级的观测输入清单**（path + sha256 + bytes + `source`）：
+  只有 `source=iconic_input`（Worker 回执 `applied_iconic_inputs` 确认已加载的
+  Procedure 图标输入）**且**执行前后指纹稳定才能支撑 `matched`；
+  `source=static`（脚本 `read_image` 字面量，best_effort）与 `source=declared`
+  （调用方声明）都不等于已读取，单凭它们只能得到 `unverified`
+  （见上节 `declared_not_bound` / `input_not_bound`）；条目另带
+  `sha256_before`（执行前指纹）与 `content_changed`（执行期间内容是否被改写）；
 - `golden`：`{count, purpose, verified, verified_by, method, source_image_sha256,
   note, review, missing_review_fields}`——用途、审核证据与缺项一次说清；
 - `golden_source`：`{path, sha256}` 或 `null`——本次实际读取的 Golden 文件及其
@@ -570,8 +616,9 @@ conflict_entries, unverified_entries, errors[], unverified[]}`，按**最坏情�
   **Ticket #3** 的证据定位：一次评价能回指「审的是哪一份标注、记录在哪、来源原图是哪张」。
   `golden_source` 保持 `{path, sha256}` 形状不变（既有消费者不受影响）；
 - `artifacts`：`{originals[], display[], derived[]}`，把证据按角色分三类：
-  `originals` 是只读输入（脚本 / 显式输入 / 被认作来源原图的那张，带 `sha256` 与
-  `sha256_source=disk|run_inputs`）；`display` 是给人看的叠加图（**不是原图**，
+  `originals` 是只读输入（脚本 / 显式输入 / 被认作来源原图的那张，带 `sha256`、
+  `sha256_source=disk|run_inputs` 与 `source`——`source` 与 `input_images` 同口径，
+  `declared` 的原图不得被引用成「已读取」）；`display` 是给人看的叠加图（**不是原图**，
   不得当作原图指纹引用）；`derived` 是本次计算产物（`sweep.json` / `sweep.csv` /
   `shapes.json`）；
 - `identity`：整批身份汇总（见上）；

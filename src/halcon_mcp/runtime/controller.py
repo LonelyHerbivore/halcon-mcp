@@ -39,6 +39,9 @@ from typing import Any
 
 from halcon_mcp.runtime.contract import (
     DEFAULT_TIMEOUT_SECONDS,
+    INPUT_SOURCE_DECLARED,
+    INPUT_SOURCE_ICONIC,
+    INPUT_SOURCE_STATIC,
     KIND_CANCELLED,
     KIND_INVALID_REQUEST,
     KIND_OBJECT_NOT_FOUND,
@@ -435,13 +438,16 @@ class RuntimeController:
             script, script_text, request.constants, run_dir
         )
         executed_sha = file_sha256(executed)
-        inputs = hash_inputs(
-            (
-                *discover_input_paths(script_text, script.parent),
-                *(Path(path) for path in request.iconic_inputs.values()),
-                *request.extra_inputs,
+        # Ticket #3 / P1：输入指纹必须在**执行前**采样。执行后再取哈希会把
+        # 「运行期间同一路径被换成另一张图」误记成实际执行的输入（回执里的路径写
+        # 的是 A，事后读到的却是 B 的内容）。执行后再采一次只用于核对稳定性。
+        input_paths_before = _candidate_input_paths(request, script_text, script.parent)
+        inputs_before = {
+            str(Path(item["path"])): item
+            for item in hash_inputs(
+                [(path, INPUT_SOURCE_DECLARED) for path in input_paths_before]
             )
-        )
+        }
 
         job = {
             "job_id": run_id,
@@ -476,6 +482,9 @@ class RuntimeController:
         if failure is None and status == STATUS_OK and payload.get("variable_errors"):
             # 变量读不到不是执行失败（HALCON 已跑完），但必须如实披露。
             pass
+        inputs = _hash_run_inputs(
+            request, script_text, script.parent, payload, status, inputs_before
+        )
         record = RunRecord(
             run_id=run_id,
             status=status,
@@ -1152,6 +1161,95 @@ def _sha_unchanged(path: Path, expected: str) -> bool:
         return file_sha256(path) == expected
     except OSError:
         return False
+
+
+def _candidate_input_paths(
+    request: RunRequest, script_text: str, base_dir: Path
+) -> tuple[Path, ...]:
+    """执行**前**就能列出的全部候选输入路径（去重，保序）。
+
+    三处来源：脚本 ``read_image`` 字面量、请求里的 Procedure 图标参数、调用方
+    ``extra_inputs``。执行前先给它们取一次指纹，供执行后核对「同一路径内容是否
+    在运行期间被换掉」。
+    """
+    candidates: list[Path] = []
+    seen: set[str] = set()
+    for path in (
+        *discover_input_paths(script_text, base_dir),
+        *(Path(item).expanduser().resolve() for item in request.iconic_inputs.values()),
+        *request.extra_inputs,
+    ):
+        resolved = Path(path).expanduser()
+        key = str(resolved)
+        if key in seen:
+            continue
+        seen.add(key)
+        candidates.append(resolved)
+    return tuple(candidates)
+
+
+def _hash_run_inputs(
+    request: RunRequest,
+    script_text: str,
+    base_dir: Path,
+    payload: Mapping[str, Any],
+    status: str,
+    inputs_before: Mapping[str, Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """按来源分级记录本次运行的输入（Ticket #3 / P1）。
+
+    ``iconic_input`` 只认 Worker 回执里的 ``applied_iconic_inputs``——那是它真正
+    ``read_image`` 之后 ``set_input_iconic_param_by_name`` 的那一份。仅凭请求里
+    写了 ``iconic_inputs`` 不足以证明已加载：main 程序路径会忽略它。
+
+    其余两类：
+
+    - ``static``：脚本 ``read_image`` 字面量，best_effort 候选（可能位于未执行分支，
+      也可能实际执行的是变量/表达式路径），不构成执行绑定；
+    - ``declared``：调用方 ``extra_inputs`` 的声明，以及**请求了但未被加载**的
+      图标参数（主程序路径忽略它们，谎报成 iconic 就成了假通过）。
+
+    **时序**：每条都带执行前指纹 ``sha256_before``。执行后磁盘内容变了就标
+    ``content_changed=true`` 并把两份指纹都留下——此时「读了哪一份」无法事后断定，
+    因此不计入执行绑定（详见 :func:`experiment_contract.resolve_image_identity`）。
+    """
+    applied: Mapping[str, Any] = {}
+    if status == STATUS_OK:
+        candidate = payload.get("applied_iconic_inputs")
+        if isinstance(candidate, Mapping):
+            applied = candidate
+    loaded = {
+        str(Path(str(path)).expanduser().resolve())
+        for path in applied.values()
+        if str(path or "").strip()
+    }
+    discovered = discover_input_paths(script_text, base_dir)
+    iconic: list[Path] = []
+    requested_only: list[Path] = []
+    for path in request.iconic_inputs.values():
+        resolved = Path(path).expanduser().resolve()
+        target = iconic if str(resolved) in loaded else requested_only
+        target.append(resolved)
+    entries = hash_inputs(
+        (
+            *((path, INPUT_SOURCE_STATIC) for path in discovered),
+            *((path, INPUT_SOURCE_ICONIC) for path in iconic),
+            *((path, INPUT_SOURCE_DECLARED) for path in (*request.extra_inputs, *requested_only)),
+        )
+    )
+    for entry in entries:
+        before = inputs_before.get(str(Path(entry["path"])))
+        if before is None:
+            # 执行前没能采样（例如路径在执行期间才出现）：无法证明稳定性。
+            entry["sha256_before"] = None
+            entry["content_changed"] = True
+            continue
+        entry["sha256_before"] = before.get("sha256")
+        after_sha = entry.get("sha256")
+        before_sha = before.get("sha256")
+        if before.get("exists") is False or not before_sha or before_sha != after_sha:
+            entry["content_changed"] = True
+    return entries
 
 
 def _now() -> str:

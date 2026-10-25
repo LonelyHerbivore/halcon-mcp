@@ -23,11 +23,26 @@ import pytest
 
 from halcon_mcp.runtime import tools as runtime_tools
 from halcon_mcp.runtime.contract import (
+    INPUT_SOURCE_ICONIC,
     STATUS_OK,
     RunRequest,
     SampleSpec,
     ValidateRequest,
 )
+
+
+def _bound_inputs(sha: str, path: str = "img.png") -> list[dict[str, Any]]:
+    """受控 fixture：Worker 回执确认已加载，且执行前后指纹稳定。"""
+    return [
+        {
+            "path": path,
+            "exists": True,
+            "sha256": sha,
+            "sha256_before": sha,
+            "source": INPUT_SOURCE_ICONIC,
+        }
+    ]
+
 
 pytest.importorskip("mcp")
 
@@ -867,7 +882,7 @@ class _ShapeController(_FakeController):
             "exit_status": 0,
             "script_sha256": "a" * 64,
             "source_unchanged": True,
-            "inputs": [{"path": "img.png", "exists": True, "sha256": "e" * 64}],
+            "inputs": _bound_inputs("e" * 64),
             "object_refs": {"iconic": list(request.capture_iconic)},
             "run_dir": str(Path("tmp") / "runs"),
             "variables": {
@@ -1012,7 +1027,7 @@ def test_mcp_compare_reports_unverified_when_review_missing(tmp_path: Path) -> N
                 "exit_status": 0,
                 "script_sha256": "a" * 64,
                 "source_unchanged": True,
-                "inputs": [{"path": "img.png", "exists": True, "sha256": "e" * 64}],
+                "inputs": _bound_inputs("e" * 64),
                 "variables": {
                     "CoinCount": {"items": [len(shapes)], "length": 1},
                     "Area": {"items": [item["area"] for item in shapes],

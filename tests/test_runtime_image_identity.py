@@ -22,6 +22,7 @@ from typing import Any
 
 import pytest
 
+from halcon_mcp.runtime import contract as runtime_contract
 from halcon_mcp.runtime import experiment_contract as ec
 from halcon_mcp.runtime import sweep as sweep_mod
 
@@ -74,7 +75,22 @@ def _formal_golden(**overrides: Any) -> ec.Golden:
 
 
 def _input(path: str, sha: str) -> dict[str, Any]:
+    """旧版输入项：没有 ``source``，来源不可考（行为上等价于 best_effort 候选）。"""
     return {"path": path, "exists": True, "sha256": sha, "bytes": 1024}
+
+
+def _bound(path: str, sha: str) -> dict[str, Any]:
+    """执行绑定证据：Worker 回执确认已加载，且执行前后指纹稳定。"""
+    return {
+        **_input(path, sha),
+        "source": runtime_contract.INPUT_SOURCE_ICONIC,
+        "sha256_before": sha,
+    }
+
+
+def _static(path: str, sha: str) -> dict[str, Any]:
+    """脚本字面量发现项：best_effort 候选，不构成执行绑定。"""
+    return {**_input(path, sha), "source": runtime_contract.INPUT_SOURCE_STATIC}
 
 
 def _metrics(inputs: list[dict[str, Any]], sha: str = "") -> ec.RunMetrics:
@@ -97,8 +113,8 @@ def test_declared_image_path_selects_the_golden_source_among_multiple_inputs() -
     identity = ec.resolve_image_identity(
         golden=_formal_golden(),
         input_images=(
-            _input("c:/data/other.png", SHA_B),
-            _input("c:/data/source.png", SHA_A),
+            _bound("c:/data/other.png", SHA_B),
+            _bound("c:/data/source.png", SHA_A),
         ),
         source_image_path="c:/data/source.png",
     )
@@ -112,7 +128,7 @@ def test_multiple_inputs_without_declared_path_stay_unverified() -> None:
     """未声明 image_path 且输入多于一张：unverified，并列出候选供调用方补映射。"""
     identity = ec.resolve_image_identity(
         golden=_formal_golden(),
-        input_images=(_input("a.png", SHA_A), _input("b.png", SHA_B)),
+        input_images=(_bound("a.png", SHA_A), _bound("b.png", SHA_B)),
     )
     assert identity.status == ec.IDENTITY_UNVERIFIED
     assert identity.reason_kind == "ambiguous_inputs"
@@ -120,11 +136,11 @@ def test_multiple_inputs_without_declared_path_stay_unverified() -> None:
     assert identity.actual_sha256 == ""
 
 
-def test_single_input_without_declared_path_is_still_matched() -> None:
-    """单图脚本保持 #2 行为：唯一输入即可作为身份依据。"""
+def test_single_bound_input_without_declared_path_is_matched() -> None:
+    """单图脚本：唯一被加载的图标输入即可作为身份依据。"""
     identity = ec.resolve_image_identity(
         golden=_formal_golden(),
-        input_images=(_input("only.png", SHA_A),),
+        input_images=(_bound("only.png", SHA_A),),
     )
     assert identity.status == ec.IDENTITY_MATCHED
     assert identity.actual_sha256 == SHA_A
@@ -135,8 +151,8 @@ def test_golden_declared_source_path_acts_as_explicit_mapping() -> None:
     identity = ec.resolve_image_identity(
         golden=_formal_golden(source_image_path="c:/data/source.png"),
         input_images=(
-            _input("c:/data/other.png", SHA_B),
-            _input("c:/data/source.png", SHA_A),
+            _bound("c:/data/other.png", SHA_B),
+            _bound("c:/data/source.png", SHA_A),
         ),
     )
     assert identity.status == ec.IDENTITY_MATCHED
@@ -149,8 +165,8 @@ def test_explicit_argument_overrides_golden_declared_path() -> None:
     identity = ec.resolve_image_identity(
         golden=_formal_golden(source_image_path="c:/data/stale.png"),
         input_images=(
-            _input("c:/data/stale.png", SHA_B),
-            _input("c:/data/actual.png", SHA_A),
+            _bound("c:/data/stale.png", SHA_B),
+            _bound("c:/data/actual.png", SHA_A),
         ),
         source_image_path="c:/data/actual.png",
     )
@@ -162,7 +178,7 @@ def test_declared_path_not_present_in_run_inputs_is_unverified() -> None:
     """显式声明的原图没出现在本次运行的 inputs[] 里：不能凭空认定同图。"""
     identity = ec.resolve_image_identity(
         golden=_formal_golden(),
-        input_images=(_input("a.png", SHA_B),),
+        input_images=(_static("a.png", SHA_B),),
         source_image_path="c:/data/source.png",
     )
     assert identity.status == ec.IDENTITY_UNVERIFIED
@@ -180,7 +196,7 @@ def test_conflicting_source_image_returns_structured_identity_error() -> None:
     """同几何、不同来源原图：必须给出可机读的身份冲突，而不只是一句话。"""
     identity = ec.resolve_image_identity(
         golden=_formal_golden(),
-        input_images=(_input("other.png", SHA_B),),
+        input_images=(_bound("other.png", SHA_B),),
     )
     assert identity.status == ec.IDENTITY_CONFLICT
     assert identity.error is not None
@@ -197,7 +213,7 @@ def test_conflicting_source_image_returns_structured_identity_error() -> None:
 def test_verdict_exposes_identity_block_on_conflict() -> None:
     """判定层：冲突时降级为 unverified，但 identity 块必须完整披露。"""
     verdict = ec.evaluate_against_golden(
-        _metrics([_input("other.png", SHA_B)]), _formal_golden()
+        _metrics([_bound("other.png", SHA_B)]), _formal_golden()
     )
     assert verdict.verdict == ec.VERDICT_NOT_EVALUATED
     assert verdict.acceptance == ec.ACCEPTANCE_UNVERIFIED
@@ -213,7 +229,7 @@ def test_verdict_exposes_identity_block_on_conflict() -> None:
 def test_verdict_identity_matched_keeps_precision() -> None:
     """同图条件继续按 #2 的审核与几何规则评价：precision 不变。"""
     verdict = ec.evaluate_against_golden(
-        _metrics([_input("source.png", SHA_A)]), _formal_golden()
+        _metrics([_bound("source.png", SHA_A)]), _formal_golden()
     )
     assert verdict.acceptance == ec.ACCEPTANCE_PRECISION
     assert verdict.identity is not None
@@ -385,7 +401,7 @@ def test_sweep_records_identity_for_each_entry(tmp_path: Path) -> None:
     """sweep 每个候选都要带 identity 块，顶层给出统一汇总。"""
     shapes = _field()
     controller = _IdentityController(
-        shapes, [_input("source.png", SHA_A)], runs_dir=tmp_path / "runs"
+        shapes, [_bound("source.png", SHA_A)], runs_dir=tmp_path / "runs"
     )
     result = sweep_mod.run_sweep(
         controller,
@@ -410,7 +426,7 @@ def test_sweep_reports_conflict_in_summary_and_on_disk(tmp_path: Path) -> None:
     """异图时 sweep 回执与落盘证据都要有明确冲突，且整批不升级为 precision。"""
     shapes = _field()
     controller = _IdentityController(
-        shapes, [_input("other.png", SHA_B)], runs_dir=tmp_path / "runs"
+        shapes, [_bound("other.png", SHA_B)], runs_dir=tmp_path / "runs"
     )
     result = sweep_mod.run_sweep(
         controller,
@@ -436,7 +452,7 @@ def test_sweep_evidence_separates_originals_display_and_derived(tmp_path: Path) 
     """AC4：证据里必须区分原图 / 显示图 / 派生材料。"""
     shapes = _field()
     controller = _IdentityController(
-        shapes, [_input("source.png", SHA_A)], runs_dir=tmp_path / "runs"
+        shapes, [_bound("source.png", SHA_A)], runs_dir=tmp_path / "runs"
     )
     result = sweep_mod.run_sweep(
         controller,
@@ -474,7 +490,7 @@ def test_compare_runs_uses_the_same_identity_rules(tmp_path: Path) -> None:
                     "exit_status": 0,
                     "script_sha256": SHA_C,
                     "source_unchanged": True,
-                    "inputs": [_input("source.png", sha)],
+                    "inputs": [_bound("source.png", sha)],
                     "variables": {
                         "CoinCount": {"items": [16], "length": 1},
                         "Area": {"items": [s.area for s in shapes], "length": 16},
@@ -526,7 +542,7 @@ def test_compare_runs_reports_identity_conflict(tmp_path: Path) -> None:
                     "exit_status": 0,
                     "script_sha256": SHA_C,
                     "source_unchanged": True,
-                    "inputs": [_input("other.png", sha)],
+                    "inputs": [_bound("other.png", sha)],
                     "variables": {
                         "CoinCount": {"items": [16], "length": 1},
                         "Area": {"items": [s.area for s in shapes], "length": 16},
@@ -570,7 +586,7 @@ def test_sweep_golden_evidence_includes_annotation_and_review_locator(
     ec.save_golden(_formal_golden(), golden_path)
     shapes = _field()
     controller = _IdentityController(
-        shapes, [_input("source.png", SHA_A)], runs_dir=tmp_path / "runs"
+        shapes, [_bound("source.png", SHA_A)], runs_dir=tmp_path / "runs"
     )
     result = sweep_mod.run_sweep(
         controller,
@@ -616,7 +632,7 @@ def test_mcp_sweep_accepts_image_path_and_reports_conflict(tmp_path: Path) -> No
     shapes = _field()
     ctx = runtime_tools.RuntimeToolContext(
         controller=_IdentityController(
-            shapes, [_input("other.png", SHA_B)], runs_dir=tmp_path / "runs"
+            shapes, [_bound("other.png", SHA_B)], runs_dir=tmp_path / "runs"
         ),
         runs_dir=tmp_path / "runs",
     )
@@ -640,6 +656,40 @@ def test_mcp_sweep_accepts_image_path_and_reports_conflict(tmp_path: Path) -> No
     # 冲突由 error 表达，reason_kind 只用于「未验证」的补救原因
     assert entry_identity.get("reason_kind") is None
     assert entry_identity["error"]["field"] == "source_image_sha256"
+    assert payload["selection"]["acceptance"] == ec.ACCEPTANCE_UNVERIFIED
+
+
+def test_mcp_sweep_downgrades_declared_only_input_to_unverified(tmp_path: Path) -> None:
+    """公开 MCP：清单里只有 declared 证据时不得给出 precision（P1 声明 A 实际执行 B）。"""
+    from halcon_mcp.runtime import tools as runtime_tools
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    ctx = runtime_tools.RuntimeToolContext(
+        controller=_IdentityController(
+            _field(),
+            [_tagged("a.png", SHA_A, runtime_contract.INPUT_SOURCE_DECLARED)],
+            runs_dir=tmp_path / "runs",
+        ),
+        runs_dir=tmp_path / "runs",
+    )
+    payload = _mcp_call(
+        create_server(ctx),
+        "sweep_parameters",
+        {
+            "script": str(tmp_path / "coin.hdev"),
+            "grid": {"DynOffset": {"values": [5]}},
+            "golden": _formal_golden().as_dict(include_runs=True),
+            "image_path": "a.png",
+            "evidence_dir": str(tmp_path / "sweep"),
+            "include_overlay": False,
+        },
+    )
+    assert payload["ok"] is True
+    assert payload["identity"]["status"] == ec.IDENTITY_UNVERIFIED
+    entry = payload["entries"][0]
+    assert entry["identity"]["status"] == ec.IDENTITY_UNVERIFIED
+    assert entry["identity"]["reason_kind"] == ec.IDENTITY_REASON_DECLARED_NOT_BOUND
+    assert entry["input_images"][0]["source"] == runtime_contract.INPUT_SOURCE_DECLARED
     assert payload["selection"]["acceptance"] == ec.ACCEPTANCE_UNVERIFIED
 
 
@@ -670,7 +720,7 @@ def test_mcp_sweep_rejects_ambiguous_multi_input_with_reason(tmp_path: Path) -> 
     ctx = runtime_tools.RuntimeToolContext(
         controller=_IdentityController(
             shapes,
-            [_input("a.png", SHA_A), _input("b.png", SHA_B)],
+            [_bound("a.png", SHA_A), _bound("b.png", SHA_B)],
             runs_dir=tmp_path / "runs",
         ),
         runs_dir=tmp_path / "runs",
@@ -704,7 +754,7 @@ def test_mcp_sweep_rejects_replaced_golden_source_image(tmp_path: Path) -> None:
         source_image_path=str(image), source_image_sha256=SHA_A
     )
     ctx = runtime_tools.RuntimeToolContext(
-        controller=_IdentityController(_field(), [_input(str(image), SHA_A)]),
+        controller=_IdentityController(_field(), [_bound(str(image), SHA_A)]),
         runs_dir=tmp_path / "runs",
     )
     payload = _mcp_call(
@@ -766,3 +816,255 @@ def test_cli_sweep_passes_image_path(tmp_path: Path, monkeypatch: pytest.MonkeyP
     )
     cli_main._cmd_runtime_experiment(object(), args)
     assert captured["image_path"] == str(tmp_path / "source.png")
+
+
+# ---------------------------------------------------------------------------
+# 7. 输入来源分级（P1：声明 A、实际执行 B）
+# ---------------------------------------------------------------------------
+
+
+def _tagged(path: str, sha: str, source: str) -> dict[str, Any]:
+    return {**_input(path, sha), "source": source}
+
+
+def test_declared_only_input_cannot_yield_matched() -> None:
+    """调用方声明 ≠ 脚本真的读过：仅 declared 证据必须降为 unverified。"""
+    identity = ec.resolve_image_identity(
+        golden=_formal_golden(),
+        input_images=(_tagged("c:/data/a.png", SHA_A, runtime_contract.INPUT_SOURCE_DECLARED),),
+        source_image_path="c:/data/a.png",
+    )
+    assert identity.status == ec.IDENTITY_UNVERIFIED
+    assert identity.reason_kind == ec.IDENTITY_REASON_DECLARED_NOT_BOUND
+    assert identity.actual_sha256 == ""
+    assert identity.actual_path == ""
+    # 声明的指纹仍要如实披露，便于调用方补绑定
+    assert identity.expected_sha256 == SHA_A
+
+
+def test_static_literal_input_cannot_yield_matched() -> None:
+    """静态字面量只是 best_effort 候选：可能在 if(false) 里，不能证明执行读过它。"""
+    identity = ec.resolve_image_identity(
+        golden=_formal_golden(),
+        input_images=(_static("a.png", SHA_A),),
+        source_image_path="a.png",
+    )
+    assert identity.status == ec.IDENTITY_UNVERIFIED
+    assert identity.reason_kind == ec.IDENTITY_REASON_INPUT_NOT_BOUND
+    assert identity.actual_path == ""
+
+
+def test_iconic_input_counts_as_binding_evidence() -> None:
+    """Procedure 图标输入（Worker 回执 applied_iconic_inputs）才算执行绑定。"""
+    identity = ec.resolve_image_identity(
+        golden=_formal_golden(),
+        input_images=(_bound("a.png", SHA_A),),
+    )
+    assert identity.status == ec.IDENTITY_MATCHED
+    assert identity.actual_path == "a.png"
+
+
+def test_static_pointing_elsewhere_stays_unverified_not_conflict() -> None:
+    """声明 A、静态发现只见到 B：没有执行绑定，不得升级成冲突。"""
+    identity = ec.resolve_image_identity(
+        golden=_formal_golden(),
+        input_images=(
+            _static("c:/data/b.png", SHA_B),
+            _tagged("c:/data/a.png", SHA_A, runtime_contract.INPUT_SOURCE_DECLARED),
+        ),
+        source_image_path="c:/data/a.png",
+    )
+    assert identity.status == ec.IDENTITY_UNVERIFIED
+    assert identity.error is None
+    # 声明的 A 只有 declared 证据 → 报 declared_not_bound；B 作为候选如实披露
+    assert identity.reason_kind == ec.IDENTITY_REASON_DECLARED_NOT_BOUND
+    assert {item["path"] for item in identity.candidates} == {"c:/data/b.png", "c:/data/a.png"}
+
+
+def test_bound_input_elsewhere_is_conflict() -> None:
+    """声明 A、实际加载的是 B：这才是可判定的明确冲突。"""
+    identity = ec.resolve_image_identity(
+        golden=_formal_golden(),
+        input_images=(
+            _bound("c:/data/b.png", SHA_B),
+            _tagged("c:/data/a.png", SHA_A, runtime_contract.INPUT_SOURCE_DECLARED),
+        ),
+        source_image_path="c:/data/a.png",
+    )
+    assert identity.status == ec.IDENTITY_CONFLICT
+    error = identity.error or {}
+    assert error["code"] == ec.ERROR_IMAGE_IDENTITY_CONFLICT
+    assert error["field"] == "source_image_path"
+    assert error["expected"] == "c:/data/a.png"
+    assert error["actual"] == "c:/data/b.png"
+    assert identity.actual_sha256 == SHA_B
+
+
+def test_declared_only_mismatch_is_not_reported_as_conflict() -> None:
+    """只有声明项时无法证明实际读了别的图，不得升级成冲突（保持 unverified）。"""
+    identity = ec.resolve_image_identity(
+        golden=_formal_golden(),
+        input_images=(_tagged("c:/data/a.png", SHA_B, runtime_contract.INPUT_SOURCE_DECLARED),),
+        source_image_path="c:/data/a.png",
+    )
+    assert identity.status == ec.IDENTITY_UNVERIFIED
+    assert identity.reason_kind == ec.IDENTITY_REASON_DECLARED_NOT_BOUND
+    assert identity.error is None
+
+
+def test_legacy_inputs_without_source_are_downgraded_to_unverified() -> None:
+    """旧 run.json 没有 source：字段仍可读，但没有执行绑定证据 → UNVERIFIED。"""
+    identity = ec.resolve_image_identity(
+        golden=_formal_golden(),
+        input_images=(_input("legacy.png", SHA_A),),
+    )
+    assert identity.status == ec.IDENTITY_UNVERIFIED
+    assert identity.reason_kind == ec.IDENTITY_REASON_INPUT_NOT_BOUND
+    assert identity.expected_sha256 == SHA_A
+    assert identity.actual_sha256 == ""
+
+
+def test_legacy_summary_only_sha_is_downgraded_to_unverified() -> None:
+    """仅 image_sha256 的旧汇总视图：保留可读性，同样收敛为 UNVERIFIED。"""
+    metrics = ec.RunMetrics(
+        status="ok", count=16, shapes=tuple(_field()), image_sha256=SHA_A
+    )
+    verdict = ec.evaluate_against_golden(metrics, _formal_golden())
+    assert verdict.image_identity == ec.IDENTITY_UNVERIFIED
+    assert verdict.acceptance == ec.ACCEPTANCE_UNVERIFIED
+    assert verdict.identity is not None
+    assert verdict.identity.reason_kind == ec.IDENTITY_REASON_INPUT_NOT_BOUND
+
+
+def test_verdict_downgrades_declared_only_binding_to_unverified() -> None:
+    """判定层必须跟着降级：declared-only 不得产出 precision。"""
+    verdict = ec.evaluate_against_golden(
+        _metrics([_tagged("a.png", SHA_A, runtime_contract.INPUT_SOURCE_DECLARED)]),
+        _formal_golden(),
+        source_image_path="a.png",
+    )
+    assert verdict.acceptance == ec.ACCEPTANCE_UNVERIFIED
+    assert verdict.image_identity == ec.IDENTITY_UNVERIFIED
+    assert verdict.identity is not None
+    assert verdict.identity.reason_kind == ec.IDENTITY_REASON_DECLARED_NOT_BOUND
+
+
+def test_content_changed_during_run_downgrades_to_unverified() -> None:
+    """执行期间同路径内容被换掉：事后指纹不能代表执行时加载的那份。"""
+    changed = {
+        **_bound("c:/data/a.png", SHA_B),  # 事后读到 B
+        "sha256_before": SHA_A,  # 执行前是 A
+        "content_changed": True,
+    }
+    identity = ec.resolve_image_identity(
+        golden=_formal_golden(),
+        input_images=(changed,),
+    )
+    assert identity.status == ec.IDENTITY_UNVERIFIED
+    assert identity.reason_kind == ec.IDENTITY_REASON_CONTENT_CHANGED
+    assert identity.actual_sha256 == ""
+
+
+def test_content_changed_keeps_both_fingerprints_in_candidates() -> None:
+    """两份指纹都要留下，否则复查时无法判断差异来自哪一端。"""
+    changed = {
+        **_bound("c:/data/a.png", SHA_B),
+        "sha256_before": SHA_A,
+        "content_changed": True,
+    }
+    identity = ec.resolve_image_identity(
+        golden=_formal_golden(), input_images=(changed,)
+    )
+    entry = identity.candidates[0]
+    assert entry["sha256"] == SHA_B
+    assert entry["sha256_before"] == SHA_A
+    assert entry["content_changed"] is True
+
+
+def test_stable_fingerprint_keeps_binding_evidence() -> None:
+    """执行前后指纹一致时绑定证据不受影响（正常路径不能被时序检查误伤）。"""
+    identity = ec.resolve_image_identity(
+        golden=_formal_golden(), input_images=(_bound("c:/data/a.png", SHA_A),)
+    )
+    assert identity.status == ec.IDENTITY_MATCHED
+    assert identity.actual_sha256 == SHA_A
+
+
+def test_iconic_without_before_fingerprint_is_stability_unproven() -> None:
+    """中间版本落过 source=iconic_input 但只有事后哈希：可读，但不得 matched。"""
+    legacy_iconic = {
+        **_input("c:/data/a.png", SHA_A),
+        "source": runtime_contract.INPUT_SOURCE_ICONIC,
+    }
+    identity = ec.resolve_image_identity(
+        golden=_formal_golden(), input_images=(legacy_iconic,)
+    )
+    assert identity.status == ec.IDENTITY_UNVERIFIED
+    assert identity.reason_kind == ec.IDENTITY_REASON_STABILITY_UNPROVEN
+    assert identity.actual_sha256 == ""
+
+
+def test_iconic_with_null_before_fingerprint_is_stability_unproven() -> None:
+    """显式 null 的前指纹同样是「没证据」，不能当成稳定。"""
+    null_before = {
+        **_input("c:/data/a.png", SHA_A),
+        "source": runtime_contract.INPUT_SOURCE_ICONIC,
+        "sha256_before": None,
+        "content_changed": False,
+    }
+    identity = ec.resolve_image_identity(
+        golden=_formal_golden(), input_images=(null_before,)
+    )
+    assert identity.status == ec.IDENTITY_UNVERIFIED
+    assert identity.reason_kind == ec.IDENTITY_REASON_STABILITY_UNPROVEN
+
+
+def test_iconic_with_mismatched_before_fingerprint_is_unverified() -> None:
+    """前后指纹不一致（且未标 content_changed）同样不构成稳定证据。"""
+    drifting = {
+        **_input("c:/data/a.png", SHA_B),
+        "source": runtime_contract.INPUT_SOURCE_ICONIC,
+        "sha256_before": SHA_A,
+    }
+    identity = ec.resolve_image_identity(
+        golden=_formal_golden(), input_images=(drifting,)
+    )
+    assert identity.status == ec.IDENTITY_UNVERIFIED
+    # 有图标输入记录 → 走「稳定性未证」而不是普通缺绑定
+    assert identity.reason_kind == ec.IDENTITY_REASON_STABILITY_UNPROVEN
+
+
+def test_hash_inputs_tags_sources_and_prefers_strongest_evidence(tmp_path: Path) -> None:
+    """同一路径被声明又被字面量发现时合并成一条，取最强证据（static）。"""
+    from halcon_mcp.runtime import contract
+
+    image = tmp_path / "same.png"
+    image.write_bytes(b"same-bytes")
+    entries = contract.hash_inputs(
+        [
+            (image, contract.INPUT_SOURCE_DECLARED),
+            (image, contract.INPUT_SOURCE_STATIC),
+        ]
+    )
+    assert len(entries) == 1
+    assert entries[0]["source"] == contract.INPUT_SOURCE_STATIC
+    assert entries[0]["sha256"] == contract.file_sha256(image)
+
+
+def test_hash_inputs_keeps_per_file_source(tmp_path: Path) -> None:
+    """不同文件各自保留来源；声明项不会因为排在前面就顶替静态项。"""
+    from halcon_mcp.runtime import contract
+
+    declared = tmp_path / "declared.png"
+    declared.write_bytes(b"declared")
+    literal = tmp_path / "literal.png"
+    literal.write_bytes(b"literal")
+    entries = contract.hash_inputs(
+        [
+            (declared, contract.INPUT_SOURCE_DECLARED),
+            (literal, contract.INPUT_SOURCE_STATIC),
+        ]
+    )
+    by_name = {Path(item["path"]).name: item["source"] for item in entries}
+    assert by_name == {"declared.png": "declared", "literal.png": "static"}
+

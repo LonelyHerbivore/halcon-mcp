@@ -29,6 +29,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from halcon_mcp.runtime.contract import (
+    INPUT_SOURCE_DECLARED,
+    INPUT_SOURCE_ICONIC,
+)
+
 # ---------------------------------------------------------------------------
 # 常量
 # ---------------------------------------------------------------------------
@@ -118,6 +123,19 @@ IDENTITY_REASON_NO_EXPECTED = "no_expected_sha256"
 IDENTITY_REASON_NO_INPUT = "no_input_image"
 IDENTITY_REASON_AMBIGUOUS = "ambiguous_inputs"
 IDENTITY_REASON_NOT_OBSERVED = "declared_input_not_observed"
+# 声明路径确实出现在输入清单里，但**只有** ``declared`` 这一层证据：清单里有它
+# 不等于脚本读过它（P1：声明 A、实际执行 B）。
+IDENTITY_REASON_DECLARED_NOT_BOUND = "declared_not_bound"
+# 有观测项，但没有**执行绑定**证据：``static`` 只是 best_effort 候选（可能在未执行
+# 分支里），旧 run.json 的 ``inputs[]`` 连来源都无从区分，``image_sha256`` 旧汇总
+# 更是只有一句「这次运行认作原图的是它」。三者都只能贡献 UNVERIFIED。
+IDENTITY_REASON_INPUT_NOT_BOUND = "input_not_bound"
+# 执行期间同一路径的内容变了：事后读到的字节不能代表执行时加载的那一份，
+# 「读了哪一份」无法断定。两份指纹都保留，结论只能是 UNVERIFIED。
+IDENTITY_REASON_CONTENT_CHANGED = "input_content_changed"
+# 有 ``source=iconic_input`` 却**没有**执行前指纹（旧记录）或前后指纹不一致到
+# 无法证明稳定：缺字段不等于「已验证稳定」，不能默认放行。
+IDENTITY_REASON_STABILITY_UNPROVEN = "input_stability_unproven"
 
 # 结构化错误 kind（Ticket #3 / ADR-0005 决策 4：冲突返回明确错误）。
 ERROR_IMAGE_IDENTITY_CONFLICT = "image_identity_conflict"
@@ -1119,6 +1137,47 @@ class ImageIdentity:
         return payload
 
 
+def _input_source(item: Mapping[str, Any]) -> str:
+    """取一条输入项的来源；缺字段视为旧版记录（``""``，来源不可考）。
+
+    旧 run.json 没有 ``source``：那时的 ``inputs[]`` 把静态发现项和调用方声明项
+    合并在一起，无法再区分。可读性保留，但它不构成执行绑定证据。
+    """
+    return str(item.get("source") or "")
+
+
+def _binds_execution(item: Mapping[str, Any]) -> bool:
+    """这条输入能否作为「实际执行输入」的证据。
+
+    需要两个条件同时成立：
+
+    1. ``source=iconic_input``：Worker 回执 ``applied_iconic_inputs`` 证明那份图
+       确实被 ``read_image`` 并 ``set_input_iconic_param_by_name`` 送进了执行；
+    2. **指纹在执行前后稳定**：同路径内容若在运行期间被换掉，事后读到的字节
+       已经不能代表执行时加载的那一份（``content_changed``）。
+
+    ``static`` 只是 best_effort 候选（可能写在未执行分支，实际执行的是变量/
+    表达式路径）；``declared`` 只是调用方的声明；旧记录连来源都无法区分。
+    这些都不足以支撑 ``matched``（P1）。
+
+    **稳定性必须显式成立**：``sha256_before`` 与 ``sha256`` 都存在、都是有效
+    64 位十六进制、且彼此相同。缺字段或前指纹为 null 只说明「没记录变化」，
+    不能当成「已验证稳定」——本票中间版本落过 ``source=iconic_input`` 但只有
+    事后哈希的 run.json，必须保留可读并降级。
+    """
+    if _input_source(item) != INPUT_SOURCE_ICONIC:
+        return False
+    if item.get("content_changed") is True:
+        return False
+    before = str(item.get("sha256_before") or "").strip().lower()
+    after = str(item.get("sha256") or "").strip().lower()
+    if len(before) != 64 or len(after) != 64:
+        return False
+    if any(char not in "0123456789abcdef" for char in before + after):
+        return False
+    return before == after
+
+
 def observed_inputs(
     input_images: Iterable[Mapping[str, Any]],
 ) -> list[dict[str, Any]]:
@@ -1127,6 +1186,9 @@ def observed_inputs(
     ``exists`` 缺省视为 True：内部已收敛过的观测项（本函数的输出）本来就没有这个
     键，再要求一次会把有效的指纹全部丢掉。``sweep`` / ``compare`` 与身份映射共用
     同一份口径，避免「回执里的输入清单」和「身份判定用的输入清单」不一致。
+
+    每条结果保留 ``source``（``static`` / ``iconic_input`` / ``declared``）：
+    这是**按来源分级的观测输入**，清单里出现某个文件不代表脚本读过它。
     """
     observed: list[dict[str, Any]] = []
     seen: set[str] = set()
@@ -1140,14 +1202,46 @@ def observed_inputs(
         if key in seen:
             continue
         seen.add(key)
-        observed.append(
-            {
-                "path": path,
-                "sha256": str(item["sha256"]).strip().lower(),
-                "bytes": item.get("bytes"),
-            }
-        )
+        entry: dict[str, Any] = {
+            "path": path,
+            "sha256": str(item["sha256"]).strip().lower(),
+            "bytes": item.get("bytes"),
+        }
+        source = _input_source(item)
+        if source:
+            entry["source"] = source
+        if "sha256_before" in item:
+            before = item.get("sha256_before")
+            entry["sha256_before"] = (
+                str(before).strip().lower() if isinstance(before, str) and before else None
+            )
+        if item.get("content_changed") is True:
+            entry["content_changed"] = True
+        observed.append(entry)
     return observed
+
+
+def _path_conflict(
+    *, expected_path: str, actual: Mapping[str, Any], message: str
+) -> ImageIdentity:
+    actual_sha = str(actual["sha256"]).strip().lower()
+    return ImageIdentity(
+        status=IDENTITY_CONFLICT,
+        expected_sha256="",
+        expected_path=expected_path,
+        actual_sha256=actual_sha,
+        actual_path=str(actual["path"]),
+        error={
+            "code": ERROR_IMAGE_IDENTITY_CONFLICT,
+            "kind": ERROR_IMAGE_IDENTITY_CONFLICT,
+            "message": message,
+            "field": "source_image_path",
+            "expected": expected_path,
+            "actual": str(actual["path"]),
+            "expected_path": expected_path,
+            "actual_path": str(actual["path"]),
+        },
+    )
 
 
 def resolve_image_identity(
@@ -1161,15 +1255,29 @@ def resolve_image_identity(
     映射规则（显式优先，绝不猜）：
 
     1. 调用方给了 ``source_image_path``（或 Golden 自己声明了 ``source_image_path``）
-       → 只在本次运行记录的输入里找那一条；找不到就是 ``unverified``
-       （``declared_input_not_observed``），**不**退化成「用另一张图的哈希顶上」。
+       → 只在本次运行记录的输入里找那一条；找不到且没有任何「确实读了别的图」的
+       证据时是 ``unverified``（``declared_input_not_observed``），**不**退化成
+       「用另一张图的哈希顶上」。
     2. 没给路径但运行只有一个输入 → 就用它（单图脚本保持 #2 行为）。
     3. 没给路径且有多个输入 → ``unverified``（``ambiguous_inputs``），并把候选
        全部列出来，让调用方显式指定。
     4. 两侧指纹都有且不同 → ``conflict`` + 结构化 ``error``。
 
+    **证据分级（P1：声明 A、实际执行 B）**：``matched`` 与 ``conflict`` 都需要
+    执行绑定证据（``iconic_input``，即 Worker 回执 ``applied_iconic_inputs``）。
+    只有 ``declared`` / ``static`` / 旧记录时一律 ``unverified``：
+
+    - 声明的那张图只有 ``declared`` → ``declared_not_bound``；
+    - 其余（``static`` 指向别处、旧 run.json 无来源、仅 ``image_sha256`` 汇总）
+      → ``input_not_bound``。
+
+    静态字面量可能位于未执行分支（``if(false)`` 里的 ``read_image``），也可能实际
+    执行的是变量/表达式路径，因此它指向另一张图**不能**升级为 ``conflict``：没有
+    执行绑定就没有「确定执行输入」可比。``conflict`` 只在存在绑定且与声明不一致时给。
+
     条目里没有 ``inputs[]`` 明细时，调用方改用 :meth:`RunMetrics.image_sha256`
-    这个单图汇总视图（见 :func:`_image_identity`），据此仍可完成 #2 的历史调用方式。
+    这个单图汇总视图（见 :func:`_image_identity`）：可读性保留，但同样只是
+    ``input_not_bound``。
     """
     expected_sha = (golden.source_image_sha256 if golden is not None else "").strip().lower()
     expected_path = str(
@@ -1178,14 +1286,18 @@ def resolve_image_identity(
         )
     ).strip()
     observed = observed_inputs(input_images)
+    binding = [item for item in observed if _binds_execution(item)]
 
-    def _unverified(reason: str) -> ImageIdentity:
+    def _unverified(
+        reason: str, candidates: Sequence[Mapping[str, Any]] | None = None
+    ) -> ImageIdentity:
+        listed = [dict(item) for item in (observed if candidates is None else candidates)]
         return ImageIdentity(
             status=IDENTITY_UNVERIFIED,
             expected_sha256=expected_sha,
             expected_path=expected_path,
             reason_kind=reason,
-            candidates=tuple(observed),
+            candidates=tuple(listed),
         )
 
     if not expected_sha:
@@ -1197,17 +1309,57 @@ def resolve_image_identity(
             expected_path=expected_path,
             reason_kind=IDENTITY_REASON_NO_INPUT,
         )
+    if any(item.get("content_changed") is True for item in observed):
+        # 执行期间内容变了：事前/事后两份指纹都留下，但无法断定执行时读的是哪一份。
+        return _unverified(IDENTITY_REASON_CONTENT_CHANGED)
+    if not binding:
+        # 没有任何执行绑定：声明/静态/旧记录都只够披露，不够判同图或冲突。
+        if any(_input_source(item) == INPUT_SOURCE_ICONIC for item in observed):
+            # 声称是图标输入，但缺执行前指纹或前后不一致：稳定性没有证据，不能放行。
+            return _unverified(IDENTITY_REASON_STABILITY_UNPROVEN)
+        if expected_path:
+            target = _normalized_path(expected_path)
+            declared = next(
+                (
+                    item
+                    for item in observed
+                    if _normalized_path(item["path"]) == target
+                    and _input_source(item) == INPUT_SOURCE_DECLARED
+                ),
+                None,
+            )
+            if declared is not None:
+                return _unverified(IDENTITY_REASON_DECLARED_NOT_BOUND)
+            if any(_normalized_path(item["path"]) == target for item in observed):
+                # 有静态/旧记录命中声明路径，同样缺执行绑定。
+                return _unverified(IDENTITY_REASON_INPUT_NOT_BOUND)
+            return _unverified(IDENTITY_REASON_NOT_OBSERVED)
+        if len(observed) == 1:
+            return _unverified(
+                IDENTITY_REASON_DECLARED_NOT_BOUND
+                if _input_source(observed[0]) == INPUT_SOURCE_DECLARED
+                else IDENTITY_REASON_INPUT_NOT_BOUND
+            )
+        return _unverified(IDENTITY_REASON_INPUT_NOT_BOUND)
     if expected_path:
         target = _normalized_path(expected_path)
         actual = next(
-            (item for item in observed if _normalized_path(item["path"]) == target), None
+            (item for item in binding if _normalized_path(item["path"]) == target), None
         )
         if actual is None:
-            return _unverified(IDENTITY_REASON_NOT_OBSERVED)
-    elif len(observed) == 1:
-        actual = observed[0]
+            return _path_conflict(
+                expected_path=expected_path,
+                actual=binding[0],
+                message=(
+                    f"声明的来源原图 {expected_path} 没有被加载进本次执行，"
+                    f"实际加载的是 {binding[0]['path']}：声明与执行输入不符，"
+                    "不能按声明的原图继续评价。"
+                ),
+            )
+    elif len(binding) == 1:
+        actual = binding[0]
     else:
-        return _unverified(IDENTITY_REASON_AMBIGUOUS)
+        return _unverified(IDENTITY_REASON_AMBIGUOUS, candidates=binding)
 
     actual_sha = str(actual["sha256"]).strip().lower()
     if actual_sha == expected_sha:
@@ -1700,11 +1852,41 @@ def _image_identity(
 def _identity_reason(identity: ImageIdentity) -> str:
     """把身份状态翻成可执行的中文理由（冲突/缺证据的补救办法不同）。"""
     if identity.status == IDENTITY_CONFLICT:
+        field = (identity.error or {}).get("field")
+        if field == "source_image_path":
+            return (
+                f"声明的来源原图 {identity.expected_path or '（未给出路径）'} "
+                f"与脚本实际读取的 {identity.actual_path or '（未知）'} 不一致："
+                "声明与执行输入不符，空间比较结果只作参考，不能作为精度验收"
+            )
         return (
             "运行原图与 Golden 来源原图的 SHA-256 不一致（声明 "
             f"{identity.expected_sha256[:12]}…，实际 {identity.actual_sha256[:12]}…）："
             "空间比较结果只作参考，不能作为精度验收（复用旧 Golden 或选错图片时"
             "几何可能碰巧匹配）"
+        )
+    if identity.reason_kind == IDENTITY_REASON_DECLARED_NOT_BOUND:
+        return (
+            "声明的来源原图只有调用方声明、没有脚本实际读取的证据（脚本可能用变量/"
+            "表达式指定路径）：结论为 UNVERIFIED，请改用 Procedure 图标输入"
+            "（Worker 回执 applied_iconic_inputs 可证）后重跑"
+        )
+    if identity.reason_kind == IDENTITY_REASON_INPUT_NOT_BOUND:
+        return (
+            "本次运行没有可证明的执行绑定证据（静态字面量可能位于未执行分支，"
+            "旧记录也不区分来源）：结论为 UNVERIFIED，请改用 Procedure 图标输入"
+            "或提供可绑定的执行证据后重跑"
+        )
+    if identity.reason_kind == IDENTITY_REASON_CONTENT_CHANGED:
+        return (
+            "输入图在本次执行期间被改写（执行前后 SHA-256 不同）：事后读到的字节"
+            "不能代表执行时加载的那一份，结论为 UNVERIFIED；请固定输入文件后重跑"
+        )
+    if identity.reason_kind == IDENTITY_REASON_STABILITY_UNPROVEN:
+        return (
+            "输入图只有图标输入的加载记录、没有执行前后的指纹稳定性证据"
+            "（旧记录缺 sha256_before 或前后不一致）：结论为 UNVERIFIED，"
+            "请用当前版本重新执行以补齐执行前指纹"
         )
     if identity.reason_kind == IDENTITY_REASON_AMBIGUOUS:
         return (

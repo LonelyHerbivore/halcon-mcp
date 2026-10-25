@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
+from halcon_mcp.runtime.contract import INPUT_SOURCE_DECLARED
 from halcon_mcp.runtime.experiment_contract import (
     ACCEPTANCE_EXPLORATION,
     ACCEPTANCE_MECHANISM,
@@ -865,13 +866,25 @@ def _evidence_artifacts(
             continue
         seen_paths.add(key)
         originals.append(
-            {"role": "declared_input", "path": key, "sha256": _file_sha(item)}
+            {
+                "role": "declared_input",
+                "path": key,
+                "sha256": _file_sha(item),
+                "source": INPUT_SOURCE_DECLARED,
+            }
         )
     source_image = request.image_path
     # 运行里实际观测到的指纹可作兜底：证据可能在不含原图的机器上复算（例如 CI），
     # 此时磁盘哈希取不到，仍应保留「本次运行认作原图的那份指纹」。
     observed_shas = {
         str(item.get("path") or ""): item.get("sha256")
+        for entry in entries
+        for item in (entry.get("input_images") or ())
+        if item.get("path")
+    }
+    # 来源也要跟着 evidence 走：仅 declared 的「原图」不能让人误读成已被读取。
+    observed_sources = {
+        str(item.get("path") or ""): item.get("source")
         for entry in entries
         for item in (entry.get("input_images") or ())
         if item.get("path")
@@ -887,6 +900,7 @@ def _evidence_artifacts(
                     "path": key,
                     "sha256": disk_sha or observed_shas.get(key),
                     "sha256_source": "disk" if disk_sha else "run_inputs",
+                    "source": observed_sources.get(key) or INPUT_SOURCE_DECLARED,
                 }
             )
         else:
@@ -905,6 +919,7 @@ def _evidence_artifacts(
                     "role": "run_input",
                     "path": key,
                     "sha256": observation.get("sha256"),
+                    "source": observation.get("source"),
                 }
             )
     if golden is not None and golden.source_image_path:

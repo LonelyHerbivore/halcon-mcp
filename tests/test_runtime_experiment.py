@@ -25,6 +25,7 @@ from typing import Any
 
 import pytest
 
+from halcon_mcp.runtime import contract
 from halcon_mcp.runtime import experiment_contract as ec
 from halcon_mcp.runtime import sweep as sweep_mod
 
@@ -389,7 +390,7 @@ class _FakeController:
             "constants_applied": {key: {"new_literal": str(value)}
                                   for key, value in request.constants.items()},
             "constants_skipped": {},
-            "inputs": [{"path": "img.png", "exists": True, "sha256": "c" * 64}],
+            "inputs": [_bound_input("c" * 64)],
             "object_refs": {"iconic": list(request.capture_iconic)},
             "variables": {},
             "source_unchanged": True,
@@ -644,6 +645,21 @@ def test_sweep_rejects_empty_grid() -> None:
 # ---------------------------------------------------------------------------
 
 
+def _bound_input(sha: str, path: str = "img.png") -> dict[str, Any]:
+    """执行绑定输入（``iconic_input``）。
+
+    受控 fixture：模拟 Worker 回执确认该图被加载进 HCall，且执行前后指纹稳定
+    （``sha256_before`` 与 ``sha256`` 相同）。
+    """
+    return {
+        "path": path,
+        "exists": True,
+        "sha256": sha,
+        "sha256_before": sha,
+        "source": contract.INPUT_SOURCE_ICONIC,
+    }
+
+
 def _write_run(runs_dir: Path, run_id: str, *, shapes: list[ec.Shape], count: int) -> None:
     run_dir = runs_dir / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -655,7 +671,7 @@ def _write_run(runs_dir: Path, run_id: str, *, shapes: list[ec.Shape], count: in
                 "exit_status": 0,
                 "script_sha256": "d" * 64,
                 "source_unchanged": True,
-                "inputs": [{"path": "img.png", "exists": True, "sha256": "e" * 64}],
+                "inputs": [_bound_input("e" * 64)],
                 "variables": {
                     "CoinCount": {"items": [count], "length": 1},
                     "Area": {"items": [shape.area for shape in shapes],
@@ -957,7 +973,11 @@ def test_formal_review_with_evidence_yields_precision() -> None:
         ),
     )
     metrics = ec.RunMetrics(
-        status="ok", count=16, shapes=tuple(shapes), image_sha256="c" * 64
+        status="ok",
+        count=16,
+        shapes=tuple(shapes),
+        image_sha256="c" * 64,
+        input_images=(_bound_input("c" * 64),),
     )
     verdict = ec.evaluate_against_golden(metrics, golden)
     assert verdict.verdict == ec.VERDICT_PASS
@@ -1127,11 +1147,30 @@ def test_precision_requires_same_source_image() -> None:
     golden = _formal_golden(shapes)
     object.__setattr__(golden, "source_image_sha256", "a" * 64)
     metrics = ec.RunMetrics(
-        status="ok", count=16, shapes=tuple(shapes), image_sha256="a" * 64
+        status="ok",
+        count=16,
+        shapes=tuple(shapes),
+        image_sha256="a" * 64,
+        input_images=(_bound_input("a" * 64),),
     )
     matched = ec.evaluate_against_golden(metrics, golden)
     assert matched.acceptance == ec.ACCEPTANCE_PRECISION
     assert matched.image_identity == ec.IDENTITY_MATCHED
+
+
+def test_summary_only_image_sha_cannot_claim_precision() -> None:
+    """Ticket #3 / P1：仅 ``image_sha256`` 汇总没有执行绑定证据，不得判 precision。"""
+    shapes = _coin_field()
+    golden = _formal_golden(shapes)
+    object.__setattr__(golden, "source_image_sha256", "a" * 64)
+    metrics = ec.RunMetrics(
+        status="ok", count=16, shapes=tuple(shapes), image_sha256="a" * 64
+    )
+    verdict = ec.evaluate_against_golden(metrics, golden)
+    assert verdict.image_identity == ec.IDENTITY_UNVERIFIED
+    assert verdict.acceptance == ec.ACCEPTANCE_UNVERIFIED
+    assert verdict.identity is not None
+    assert verdict.identity.reason_kind == ec.IDENTITY_REASON_INPUT_NOT_BOUND
 
 
 def test_missing_image_identity_degrades_precision_to_unverified() -> None:
@@ -1151,7 +1190,11 @@ def test_conflicting_image_identity_degrades_precision() -> None:
     golden = _formal_golden(shapes)
     object.__setattr__(golden, "source_image_sha256", "a" * 64)
     metrics = ec.RunMetrics(
-        status="ok", count=16, shapes=tuple(shapes), image_sha256="b" * 64
+        status="ok",
+        count=16,
+        shapes=tuple(shapes),
+        image_sha256="b" * 64,
+        input_images=(_bound_input("b" * 64),),
     )
     verdict = ec.evaluate_against_golden(metrics, golden)
     assert verdict.acceptance == ec.ACCEPTANCE_UNVERIFIED

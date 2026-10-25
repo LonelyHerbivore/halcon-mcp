@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pytest
 
-from halcon_mcp.runtime import controller
+from halcon_mcp.runtime import contract, controller
 from halcon_mcp.runtime.contract import (
     EXIT_CANCELLED,
     EXIT_TIMEOUT,
@@ -89,6 +89,15 @@ for line in sys.stdin:
     elif name.startswith("broken"):
         write(result_path, {"job_id": job["job_id"], "status": "failed"})
         print("garbage line from worker", flush=True)
+    elif name.startswith("swapiconic"):
+        # 模拟「加载 A 之后、回执之前同一路径被换成 B」：回执里的路径仍是 A，
+        # 但磁盘内容已经不是加载时的那一份。
+        applied = {k: str(v) for k, v in (job.get("iconic_inputs") or {}).items()}
+        for value in applied.values():
+            Path(value).write_bytes(b"swapped-during-run")
+        base.update(status="ok", duration_ms=1.5, applied_iconic_inputs=applied,
+                    variables={}, iconic={})
+        write(result_path, base)
     else:
         sample = job.get("sample") or {}
         limit = int(sample.get("limit", 16))
@@ -366,6 +375,30 @@ def test_run_reports_input_hashes(fake_env: Path) -> None:
     assert entry["exists"] is True
     assert entry["sha256"] == controller.file_sha256(image)
     assert entry["bytes"] == len(b"png-bytes")
+
+
+def test_input_hashes_are_sampled_before_execution(fake_env: Path) -> None:
+    """输入指纹必须是执行**前**采样：执行后内容变了要能看出来。"""
+    workdir = fake_env
+    image = workdir / "scripts" / "swap.png"
+    image.parent.mkdir(parents=True, exist_ok=True)
+    image.write_bytes(b"before-bytes")
+    before_sha = controller.file_sha256(image)
+    source = workdir / "scripts" / "swapiconic.hdev"
+    write_source(source, render_program(statements=("dev_update_off ()",)), overwrite=True)
+    with controller.RuntimeController(_config(workdir)) as ctl:
+        result = ctl.run(
+            RunRequest(
+                script=source,
+                iconic_inputs={"Image": image},
+            )
+        )
+    entry = result["inputs"][0]
+    assert entry["source"] == contract.INPUT_SOURCE_ICONIC
+    assert entry["sha256_before"] == before_sha
+    assert entry["sha256"] == controller.file_sha256(image)
+    assert entry["sha256"] != before_sha, "假 Worker 已在执行期间替换内容"
+    assert entry["content_changed"] is True
 
 
 def test_missing_input_file_is_recorded_not_fatal(fake_env: Path) -> None:
