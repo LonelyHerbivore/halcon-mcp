@@ -554,3 +554,26 @@ def test_sweep_does_not_write_shapes_json_into_cwd(
 
     assert result["ok"] is True
     assert not (workdir / "shapes.json").exists()
+
+
+def test_compare_keeps_run_alignment_when_a_run_is_missing(tmp_path: Path) -> None:
+    """协调者复现：中间 run 无法加载时，排名序号与 best_run_id 不能错位。"""
+    runs_dir = tmp_path / "runs"
+    _write_run(runs_dir, "run_a", areas=[1500, 1500])
+    _write_run(runs_dir, "run_c", areas=[900, 900])
+    request = sweep_mod.CompareRequest(
+        run_ids=("run_a", "run_missing", "run_c"),
+        objectives=parse_objectives(
+            [{"metric": "area_mean", "direction": "minimize", "threshold": None}]
+        ),
+    )
+    result = sweep_mod.compare_runs(_PlanController({}), request, runs_dir=runs_dir)
+
+    ranking = result["selection"]["ranking"]
+    # run_missing 不参与排序；排名里的 index 必须映射到正确的 run。
+    assert result["selection"]["best_run_id"] == "run_c"
+    by_index = {item["index"]: item for item in ranking}
+    assert sorted(by_index) == [1, 3]
+    assert by_index[1]["run_id"] == "run_a"
+    assert by_index[3]["run_id"] == "run_c"
+    assert [item["rank"] for item in ranking] == [1, 2]

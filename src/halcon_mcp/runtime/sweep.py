@@ -1927,6 +1927,14 @@ def _compare_selection_block(
     }
     if not request.objectives:
         return base
+    # 评价序号取**调用方 run_ids 的下标**，不是成功加载序列的下标：中间某个 run
+    # 无法加载时，若用紧凑下标，排名里的 index 会与 stable_index 错位一位。
+    positions = {run_id: position for position, run_id in enumerate(stable_index, start=1)}
+    indexed = [
+        (positions[str(item.get("run_id"))], item, verdict)
+        for item, verdict in zip(loaded, verdicts, strict=True)
+    ]
+    run_id_by_position = {position: str(item.get("run_id")) for position, item, _ in indexed}
     ordered, best = rank_candidates(
         [
             evaluate_candidate(
@@ -1935,7 +1943,7 @@ def _compare_selection_block(
                 _compare_metric_reader(item, verdict),
                 run_status=str(verdict.get("status") or item.get("status") or ""),
             )
-            for position, (item, verdict) in enumerate(zip(loaded, verdicts, strict=True), start=1)
+            for position, item, verdict in indexed
         ]
     )
     ranking = ranking_block(
@@ -1944,10 +1952,12 @@ def _compare_selection_block(
         tie_break="调用方 run_ids 顺序",
         ranking_basis=ranking_basis("调用方 run_ids 顺序"),
     )
-    best_position = None if best is None else best.index
+    # 每个排名项直接带 run_id，调用方不必再用下标反查。
+    for entry in ranking["ranking"]:
+        entry["run_id"] = run_id_by_position.get(int(entry["index"]))
     base.update(ranking)
     base["best_run_id"] = (
-        None if best_position is None else str(loaded[best_position - 1]["run_id"])
+        None if best is None else run_id_by_position.get(int(best.index))
     )
     base["constraints"] = _constraint_block(ordered, request.objectives)
     # 无法加载的 run 不进入排序：与 sweep 的「预算未运行」同一实现、同一口径。
