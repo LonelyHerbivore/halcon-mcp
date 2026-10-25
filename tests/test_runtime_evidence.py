@@ -712,29 +712,38 @@ def test_derived_artifact_failure_is_summarized_at_top_level(
     script.write_text("* fake source\n", encoding="utf-8")
     monkeypatch.setenv("HALCON_MCP_MIN_FREE_BYTES", "0")
 
-    # FakeController 的 run_dir 不在磁盘上，几何落盘本就会失败；
-    # 基线取得的是「同一夹具、未注入拷贝失败」的那一份，用于对比判定与测量。
+    # 让 Controller 的 overlay 产物指向一个**真实存在**的文件：只有源文件
+    # 存在，真实的 shutil.copyfile 才会被调用，随后注入 ENOSPC。
+    rendered = workdir / "rendered" / "overlay.png"
+    rendered.parent.mkdir(parents=True, exist_ok=True)
+    rendered.write_bytes(b"png")
+
+    class _RenderedOverlayController(_FakeController):
+        """run_dir 落在 workdir 内并真实建目录；overlay 返回项目内真实 PNG。"""
+
+        def run(self, request: object, *, cancel_event: object = None) -> dict[str, object]:
+            result = super().run(request, cancel_event=cancel_event)
+            run_dir = workdir / "runs" / str(result["run_id"])
+            run_dir.mkdir(parents=True, exist_ok=True)
+            result["run_dir"] = str(run_dir)
+            return result
+
+        def experiment(self, action: str, payload: dict[str, object], **kw: object) -> dict[str, object]:
+            if action == "overlay":
+                return {"ok": True, "path": str(rendered), "bytes": 3}
+            return super().experiment(action, payload, **kw)  # type: ignore[arg-type]
+
+    # 基线：同一控制器、同一输入、**不注入**拷贝失败。
     baseline = runtime_tools.sweep_parameters(
         runtime_tools.RuntimeToolContext(
-            controller=_FakeController(_shapes_plan()), runs_dir=workdir / "runs_base"
+            controller=_RenderedOverlayController(_shapes_plan()),
+            runs_dir=workdir / "runs_base",
         ),
         str(script),
         {"DynOffset": {"values": [5]}},
         evidence_dir=str(workdir / "evidence_base"),
         include_overlay=True,
     )
-
-    # 让 Controller 的 overlay 产物指向一个**真实存在**的文件：只有源文件
-    # 存在，真实的 shutil.copyfile 才会被调用，随后注入了 ENOSPC。
-    rendered = workdir / "rendered" / "overlay.png"
-    rendered.parent.mkdir(parents=True, exist_ok=True)
-    rendered.write_bytes(b"png")
-
-    class _RenderedOverlayController(_FakeController):
-        def experiment(self, action: str, payload: dict[str, object], **kw: object) -> dict[str, object]:
-            if action == "overlay":
-                return {"ok": True, "path": str(rendered), "bytes": 3}
-            return super().experiment(action, payload, **kw)  # type: ignore[arg-type]
 
     def _no_copy(src: object, dst: object) -> None:
         raise OSError(28, "No space left on device")
@@ -757,8 +766,21 @@ def test_derived_artifact_failure_is_summarized_at_top_level(
     assert entry["selection_basis"] == "exploration"
     assert payload["status"] == "ok"
     # 与基线对比：写失败只影响派生材料，不改变测量值与判定。
+    # 先确认双方都拿到了**真实测量**，否则「同为空/同为零」的等值对比毫无意义。
+    base_entry = baseline["entries"][0]
+    for side, item in (("注入分支", entry), ("基线", base_entry)):
+        assert item["count"] == 16, f"{side} 应测到 16 个对象"
+        for metric in ("area_mean", "area_min", "area_max"):
+            assert item[metric] is not None, f"{side} 的 {metric} 不应为空"
+            assert item[metric] > 0, f"{side} 的 {metric} 应为真实正数"
     for field in ("count", "area_mean", "area_min", "area_max", "verdict", "selection_basis"):
-        assert entry[field] == baseline["entries"][0][field], f"{field} 不应受写盘失败影响"
+        assert entry[field] == base_entry[field], f"{field} 不应受写盘失败影响"
+
+    # 基线（未注入）所有派生材料都落地：缺失确实是这次 copyfile 失败造成的。
+    base_status = baseline["evidence"]["artifacts_status"]
+    assert base_status["complete"] is True, base_status
+    assert "run_fake_001:shapes.json" in base_status["written"]
+    assert "run_fake_001:overlay.png" in base_status["written"]
 
     status = payload["evidence"]["artifacts_status"]
     assert status["complete"] is False
