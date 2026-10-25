@@ -15,9 +15,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import csv
 import io
 import json
+import os
 import shutil
 import time
 from collections.abc import Mapping, Sequence
@@ -381,10 +383,17 @@ def run_sweep(
     if shortage is not None:
         return _space_refusal(sweep_id, shortage)
     evidence_dir.mkdir(parents=True, exist_ok=True)
-    evidence.mark_active(evidence_dir, run_id=sweep_id)
+    owner_write = evidence.mark_active(evidence_dir, run_id=sweep_id)
+    # 所有权标记写失败时实验照常跑（它是清理保护、不是运行前提），但必须如实披露。
+    owner_note = None if owner_write.get("written") else owner_write.get("error")
     images_dir = evidence_dir / "images"
+    image_note = None
     if request.include_overlay:
-        images_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            images_dir.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            # 叠加图写不出来不阻断测量，但回执要说明「图缺失、数据仍在」。
+            image_note = f"{type(exc).__name__}: {exc}"
 
     # T12-4：把「运行前后输入图/脚本哈希不变」做成结构性保证，而不是靠肉眼。
     source_hashes_before = _hash_paths(
@@ -525,7 +534,14 @@ def run_sweep(
             "dir": str(evidence_dir),
             "json": str(evidence_dir / "sweep.json"),
             "csv": str(evidence_dir / "sweep.csv"),
-            "images_dir": str(images_dir) if request.include_overlay else None,
+            "images_dir": (
+                str(images_dir)
+                if request.include_overlay and image_note is None
+                else None
+            ),
+            # 写入途中故障披露：哪些没写成、哪些写了一半、以及如何恢复。
+            "images_error": image_note,
+            "owner_error": owner_note,
         },
         # AC4：证据按角色分三类，避免把显示图/派生材料当原图引用。
         "artifacts": _evidence_artifacts(
@@ -580,47 +596,83 @@ def _last_worker_pid(payload: Mapping[str, Any]) -> int | None:
             run = json.loads((Path(raw) / "run.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        value = (run.get("worker") or {}).get("pid") or (
-            run.get("lifetime") or {}
-        ).get("worker_pid")
+        value = _worker_pid(run)
+        if value is not None:
+            return value
+    return None
+
+
+def _worker_pid(run: Mapping[str, Any]) -> int | None:
+    """从落盘的 ``run.json`` 取真实执行的 Worker PID（inspect 记录另有 ``lifetime``）。"""
+    for holder, key in ((run.get("worker") or {}, "pid"), (run.get("lifetime") or {}, "worker_pid")):
+        value = holder.get(key) if isinstance(holder, Mapping) else None
         if isinstance(value, int) and value > 0:
             return value
     return None
 
 
+class EvidenceWriteError(OSError):
+    """证据落盘中途失败；消息里带上是哪个文件、哪一步失败的。"""
+
+
 def _persist_evidence(evidence_dir: Path, payload: Mapping[str, Any]) -> dict[str, Any]:
-    """写证据并回报逐文件结果；异常不外抛（否则已取得材料会随异常丢失）。"""
+    """写证据并回报逐文件结果；异常不外抛（否则已取得材料会随异常丢失）。
+
+    写失败时**逐个文件**核对：存在且能被完整解析（JSON）或读出表头（CSV）才算
+    已写成；写了一半的文件列进 ``truncated``，不混进 ``missing``，也不冒充完整。
+    """
     json_path = evidence_dir / "sweep.json"
     csv_path = evidence_dir / "sweep.csv"
     try:
         _write_evidence(evidence_dir, payload)
-    except OSError as exc:
-        written = [
-            str(path) for path in (json_path, csv_path) if path.is_file()
-        ]
-        missing = [
-            str(path) for path in (json_path, csv_path) if not path.is_file()
-        ]
+    except (OSError, EvidenceWriteError) as exc:
+        written: list[str] = []
+        missing: list[str] = []
+        truncated: list[str] = []
+        for path in (json_path, csv_path):
+            state = _evidence_file_state(path)
+            bucket = {"complete": written, "missing": missing, "truncated": truncated}[state]
+            bucket.append(str(path))
         return {
             "complete": False,
             "written": written,
             "missing": missing,
-            "partial": bool(written),
+            "truncated": truncated,
+            "partial": bool(written or truncated),
             "error": f"{type(exc).__name__}: {exc}",
             "recovery": (
                 "已取得的候选结果仍在本回执的 entries 里；"
                 "释放磁盘空间后重跑同一实验可补齐 sweep.json / sweep.csv，"
-                "或用已落盘的 shapes.json 离线复算。缺失文件不会被伪装成已写出"
+                "或用已落盘的 shapes.json 离线复算。缺失与截断文件都不会被伪装成已写出"
             ),
         }
     return {
         "complete": True,
         "written": [str(json_path), str(csv_path)],
         "missing": [],
+        "truncated": [],
         "partial": False,
         "error": None,
         "recovery": None,
     }
+
+
+def _evidence_file_state(path: Path) -> str:
+    """单个证据文件的状态：``complete`` / ``truncated`` / ``missing``。"""
+    if not path.is_file():
+        return "missing"
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return "truncated"
+    if path.suffix == ".json":
+        try:
+            json.loads(text)
+        except ValueError:
+            return "truncated"
+        return "complete"
+    header = text.splitlines()[:1]
+    return "complete" if header and "," in header[0] else "truncated"
 
 
 def _write_failure_error(write: Mapping[str, Any]) -> dict[str, Any]:
@@ -629,10 +681,12 @@ def _write_failure_error(write: Mapping[str, Any]) -> dict[str, Any]:
         "kind": "evidence_write_failed",
         "message": (
             f"证据写入失败（已写成 {len(write.get('written') or [])} 个、"
-            f"缺失 {len(write.get('missing') or [])} 个）: {write.get('error')}"
+            f"缺失 {len(write.get('missing') or [])} 个、"
+            f"截断 {len(write.get('truncated') or [])} 个）: {write.get('error')}"
         ),
         "written": list(write.get("written") or []),
         "missing": list(write.get("missing") or []),
+        "truncated": list(write.get("truncated") or []),
         "partial": bool(write.get("partial")),
         "recovery": write.get("recovery"),
     }
@@ -1290,8 +1344,7 @@ def _evidence_dir(request: SweepRequest, sweep_id: str) -> Path:
 
 def _evidence_policy(request: SweepRequest) -> evidence.EvidencePolicy:
     """本次实验使用的空间策略：显式阈值优先，其次环境变量，最后默认 256 MiB。"""
-    policy = evidence.policy_from_env()
-    return evidence.with_min_free_bytes(policy, request.min_free_bytes)
+    return evidence.resolve_policy(request.min_free_bytes)
 
 
 def _space_refusal(sweep_id: str, shortage: Mapping[str, Any]) -> dict[str, Any]:
@@ -1324,18 +1377,30 @@ def _sweep_id(name: str | None) -> str:
 
 
 def _write_evidence(evidence_dir: Path, payload: Mapping[str, Any]) -> None:
+    """先写临时文件再原子替换：中途失败不会留下截断的 sweep.json / sweep.csv。"""
     evidence_dir.mkdir(parents=True, exist_ok=True)
-    json_path = evidence_dir / "sweep.json"
-    json_path.write_text(
-        json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
-        encoding="utf-8",
-        newline="\n",
-    )
-    csv_path = evidence_dir / "sweep.csv"
-    # utf-8-sig：Excel 直接打开中文/千分位不会乱码；字节口径由 sha256 固定。
-    csv_path.write_text(
-        entries_to_csv(payload.get("entries") or ()), encoding="utf-8-sig", newline=""
-    )
+    targets = {
+        evidence_dir / "sweep.json": (
+            json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
+            "utf-8",
+        ),
+        # utf-8-sig：Excel 直接打开中文/千分位不会乱码；字节口径由 sha256 固定。
+        evidence_dir / "sweep.csv": (entries_to_csv(payload.get("entries") or ()), "utf-8-sig"),
+    }
+    for target, (text, encoding) in targets.items():
+        # 临时文件必须留在 try 内：硬盘写满时 write_text 本身就会抛 OSError，
+        # 那正是「中途写入故障」最真实的形态。
+        temporary = target.with_suffix(target.suffix + ".tmp")
+        try:
+            temporary.write_text(text, encoding=encoding, newline="")
+            os.replace(temporary, target)
+        except OSError as exc:
+            # 半截临时文件不留：它带着 .tmp 后缀，既不是证据也不该被当成证据。
+            with contextlib.suppress(OSError):
+                temporary.unlink()
+            raise EvidenceWriteError(
+                f"{target.name}: {type(exc).__name__}: {exc}"
+            ) from exc
 
 
 def _file_sha(path: Path) -> str | None:

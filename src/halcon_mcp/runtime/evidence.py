@@ -38,7 +38,7 @@ MIN_FREE_ENV = "HALCON_MCP_MIN_FREE_BYTES"
 ERROR_DISK_SPACE = "disk_space_insufficient"
 ERROR_DISK_UNKNOWN = "disk_space_unknown"
 
-# 所有权状态：写入中 / 已结束。只有 ``settled`` 才允许清理。
+# 所有权状态：持有者存活（active）/ 已收尾（settled）；是否可清理由存活证据决定。
 OWNER_ACTIVE = "active"
 OWNER_SETTLED = "settled"
 OWNER_FILE = "owner.json"
@@ -91,6 +91,14 @@ def with_min_free_bytes(policy: EvidencePolicy, value: int | None) -> EvidencePo
             note=f"min_free_bytes={value} 为负数，已忽略并使用 {policy.min_free_bytes} 字节",
         )
     return replace(policy, min_free_bytes=int(value))
+
+
+def resolve_policy(min_free_bytes: int | None = None) -> EvidencePolicy:
+    """空间策略的唯一解析入口：显式参数优先，其次环境变量，最后默认 256 MiB。
+
+    CLI、sweep、工具层都走这里，避免三处各写一遍同样的两级覆盖。
+    """
+    return with_min_free_bytes(policy_from_env(), min_free_bytes)
 
 
 def existing_ancestor(path: Path) -> Path:
@@ -153,9 +161,11 @@ def check_space(path: Path, policy: EvidencePolicy) -> dict[str, Any] | None:
 def pid_state(pid: int) -> str:
     """判断 PID 状态：``alive`` / ``dead`` / ``unknown``。
 
-    不能用 ``os.kill(pid, 0)``（Windows 上 CPython 会真的结束目标进程）；
-    这里与 ``knowledge/publish.py`` 同一口径：``OpenProcess`` 成功即存活，
-    ``ERROR_INVALID_PARAMETER(87)`` 才是「不存在」，其余一律未知。
+    不能用 ``os.kill(pid, 0)``（Windows 上 CPython 会真的结束目标进程）。
+    ``OpenProcess`` 成功后再用同步句柄确认：signaled 即「已退出」，否则存活；
+    ``ERROR_INVALID_PARAMETER(87)`` 是「不存在」，其余（如 ``ERROR_ACCESS_DENIED``）
+    一律未知。存活与否的判据必须能证明「已退出」，否则 settles 的证据永远无法
+    被用户清理。
     PID 复用无法排除，因此「存活」只用于**保守拒绝**，不用来证明结束。
     """
     if pid <= 0:
@@ -172,10 +182,16 @@ def pid_state(pid: int) -> str:
         import ctypes
 
         kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        handle = kernel32.OpenProcess(0x1000, False, int(pid))
+        # 必须同时申请 SYNCHRONIZE：已退出但句柄尚未释放的进程，
+        # OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION) 仍会成功（典型是父进程
+        # 未 wait 的子进程），只看「句柄能开」会把它误判成 alive。持有同步句柄
+        # 再等 0 毫秒即可确定它已经 signaled（即已退出）。
+        handle = kernel32.OpenProcess(0x1000 | 0x0010_0000, False, int(pid))
         if handle:
-            kernel32.CloseHandle(handle)
-            return "alive"
+            try:
+                return "dead" if kernel32.WaitForSingleObject(handle, 0) == 0 else "alive"
+            finally:
+                kernel32.CloseHandle(handle)
         return "dead" if ctypes.get_last_error() == 87 else "unknown"
     except Exception:  # pragma: no cover - ctypes 不可用
         return "unknown"
@@ -227,20 +243,33 @@ def mark_active(
     return {"written": True, "owner": payload}
 
 
-def mark_settled(
-    directory: Path, *, worker_pid: int | None = None, run_done: bool = False
-) -> dict[str, Any]:
-    """把所有权标记改为 ``settled``（正常结束、失败、取消、超时、断连都走这里）。
+def mark_settled(directory: Path, *, worker_pid: int | None = None) -> dict[str, Any]:
+    """把所有权标记改为 ``settled``：写入者已收尾这份记录（sweep 结束、测试夹具）。
 
     ``worker_pid`` 给定时覆盖写入阶段记录的值：同一次运行可能重启过 Worker，
-    以**最后一次**执行它为完成的那个为准。
-
-    ``run_done`` 表示这是一次运行已经走完（``run.json`` 已落盘）。但 Controller
-    可能仍开着——同一次会话还会继续追加产物或读取证据；此时写入者本身仍视为
-    持有者，状态保持不变（仍是 ``active``，``active`` 语义是「持有者进程存活」），
-    等下一次标记或进程退出后由清理侧按存活证据判定。没有 ``run_done`` 的调用
-    是显式收尾（例如 sweep 结束、测试夹具），直接写 ``settled``。
+    以**最后一次**执行它为完成的那个为准。``settled`` 只是「不再有新增写入」，
+    能否清理仍由 :func:`owner_verdict` 按写入者与 Worker 的存活证据判定。
     """
+    return _update_owner(
+        directory,
+        {"state": OWNER_SETTLED, "settled_at": _now_iso()},
+        worker_pid=worker_pid,
+    )
+
+
+def mark_run_finished(directory: Path, *, worker_pid: int | None = None) -> dict[str, Any]:
+    """运行已走完（``run.json`` 落盘），记录 Worker 身份并**保持 active**。
+
+    Controller 可能仍开着：同一次会话还会继续追加产物或读取证据，写入者本身
+    仍持有这份记录。``active`` 的语义就是「持有者进程存活」，因此这里不改状态，
+    只补记 Worker PID；等进程退出后由 :func:`owner_verdict` 按存活证据判定。
+    """
+    return _update_owner(directory, {}, worker_pid=worker_pid)
+
+
+def _update_owner(
+    directory: Path, changes: Mapping[str, Any], *, worker_pid: int | None
+) -> dict[str, Any]:
     path = Path(directory) / OWNER_FILE
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
@@ -248,9 +277,7 @@ def mark_settled(
             raise ValueError("owner.json 不是对象")
     except (OSError, ValueError) as exc:
         return {"written": False, "error": f"{type(exc).__name__}: {exc}"}
-    if not run_done:
-        payload["state"] = OWNER_SETTLED
-        payload["settled_at"] = _now_iso()
+    payload.update(changes)
     if worker_pid is not None:
         payload["worker_pid"] = worker_pid
     try:
@@ -260,6 +287,29 @@ def mark_settled(
     return {"written": True, "owner": payload}
 
 
+def _pid_verdict(raw: Any, *, missing: str) -> str:
+    """所有权记录里一个 PID 字段的结论：``clear`` / ``alive`` / ``unknown``。
+
+    只有「探测到已退出」才是 ``clear``。PID 复用无法排除（活着的可能是别的
+    进程），因此 ``alive`` 只用于保守拒绝；合法但越界的 PID 与探测失败都算
+    ``unknown``——无法证明它已退出。
+    """
+    if raw is None or raw == "":
+        return missing
+    try:
+        pid = int(raw)
+    except (TypeError, ValueError):
+        return "unknown"
+    if pid <= 0 or pid > 0xFFFFFFFF:
+        return "unknown"
+    state = pid_state(pid)
+    if state == "alive":
+        return "alive"
+    if state == "dead":
+        return "clear"
+    return "unknown"
+
+
 def writer_verdict(owner: Mapping[str, Any]) -> str:
     """记录写入者进程是否仍持有该目录：``clear`` / ``alive`` / ``unknown``。
 
@@ -267,18 +317,8 @@ def writer_verdict(owner: Mapping[str, Any]) -> str:
     ``worker_pid`` 是执行 Worker。两者都可能还在用这份证据——写入者可能仍在
     同一次会话里追加产物，Worker 手里有对象引用。
     """
-    raw = owner.get("pid")
-    if raw is None or raw == "":
-        # 没有写入者身份就无法证明它已退出（老记录/手工改动），按未知处理。
-        return "unknown"
-    try:
-        pid = int(raw)
-    except (TypeError, ValueError):
-        return "unknown"
-    if pid <= 0:
-        return "unknown"
-    state = pid_state(pid)
-    return {"alive": "alive", "dead": "clear"}.get(state, "unknown")
+    # 没有写入者身份就无法证明它已退出（老记录/手工改动），按未知处理。
+    return _pid_verdict(owner.get("pid"), missing="unknown")
 
 
 def worker_verdict(owner: Mapping[str, Any]) -> str:
@@ -286,19 +326,9 @@ def worker_verdict(owner: Mapping[str, Any]) -> str:
 
     Worker 进程持有对象引用（``inspect_runtime`` / 视口 / 几何抽取都读它），
     因此「写完了」不足以证明可以删。空 ``worker_pid`` 视为没有 Worker 依赖
-    （例如纯落盘的 compare）；PID 探测失败一律按 ``unknown`` 保守处理。
+    （例如纯落盘的 compare）；非法值与探测失败一律按 ``unknown`` 保守处理。
     """
-    raw = owner.get("worker_pid")
-    if raw is None or raw == "":
-        return "clear"
-    try:
-        pid = int(raw)
-    except (TypeError, ValueError):
-        return "unknown"
-    if pid <= 0:
-        return "clear"
-    state = pid_state(pid)
-    return {"alive": "alive", "dead": "clear"}.get(state, "unknown")
+    return _pid_verdict(owner.get("worker_pid"), missing="clear")
 
 
 def read_owner(directory: Path) -> dict[str, Any] | None:
@@ -317,8 +347,9 @@ def owner_verdict(owner: Mapping[str, Any] | None, *, force_stale: bool) -> tupl
     判定顺序刻意保守：
 
     1. 无记录 / 状态不可识别 → ``owner_unknown``；
-    2. ``active`` 且 PID 存活 → ``owner_active``；
-    3. ``active`` 且 PID 未知 → ``owner_unknown``（``force_stale`` 不跳未知）；
+    2. ``active`` 且 Worker 仍存活 → ``owner_worker_alive``（对象引用还在；
+       ``force_stale`` 不解除）；
+    3. ``active`` 且写入者 PID 存活 → ``owner_active``；
     4. ``active`` 且 PID 已死 → 需显式 ``force_stale`` 才可删（``owner_stale``）；
     5. ``settled`` 且写入者仍存活 → ``owner_writer_alive``（同一次会话仍在
        追加产物/读取证据；``force_stale`` 不解除）；
@@ -345,14 +376,14 @@ def owner_verdict(owner: Mapping[str, Any] | None, *, force_stale: bool) -> tupl
         return "cleanable", "owner_settled"
     if state != OWNER_ACTIVE:
         return "refused", "owner_unknown"
-    try:
-        pid = int(owner.get("pid") or 0)
-    except (TypeError, ValueError):
-        return "refused", "owner_unknown"
-    alive = pid_state(pid)
-    if alive == "alive":
+    # 持有者状态同样要核对 Worker：写完了但对象引用还在，就不能删。
+    workers = worker_verdict(owner)
+    if workers == "alive":
+        return "refused", "owner_worker_alive"
+    writers = writer_verdict(owner)
+    if writers == "alive":
         return "refused", "owner_active"
-    if alive == "unknown":
+    if writers == "unknown" or workers == "unknown":
         return "refused", "owner_unknown"
     if force_stale:
         return "cleanable", "owner_stale_forced"
@@ -432,19 +463,30 @@ def directory_stats(
 
 
 def fingerprint(entries: Iterable[Mapping[str, Any]]) -> str:
-    """预览范围指纹：绑定「路径 + 每个文件的相对路径/字节数/内容摘要」。
+    """预览范围指纹：绑定「路径 + 可删判定 + 每个文件的相对路径/字节数/内容摘要」。
 
     只计文件数与总字节时，同尺寸替换、改名、删一个再添一个都能保持指纹，
-    确认范围就会与看到的材料脱节。清单逐文件入摘要，任何一项变化都让
-    ``--yes`` 被拒绝——这正是「确认只作用于看到的那一份范围」。
+    确认范围就会与看到的材料脱节。清单逐文件入摘要。``deletable``、拒绝原因与
+    持有者身份也入摘要：新实验接管目录（状态变化或换了写入者/Worker）同样让旧
+    确认失效，确认范围始终等于**将被删除的那一份**。
     """
     digest = hashlib.sha256()
     for entry in sorted(entries, key=lambda item: str(item.get("path"))):
+        owner = entry.get("owner") or {}
         digest.update(str(entry.get("path")).encode("utf-8"))
         digest.update(b"\0")
         digest.update(str(entry.get("files", 0)).encode("ascii"))
         digest.update(b"\0")
         digest.update(str(entry.get("bytes", 0)).encode("ascii"))
+        digest.update(b"\0")
+        digest.update(str(bool(entry.get("deletable"))).encode("ascii"))
+        digest.update(b"\0")
+        digest.update(str(entry.get("reason", "")).encode("utf-8"))
+        digest.update(b"\0")
+        # 持有者身份也入摘要：换了一个写入者/Worker 就是另一份「将被删除」的范围。
+        for key in ("state", "pid", "worker_pid"):
+            digest.update(str(owner.get(key)).encode("utf-8"))
+            digest.update(b"\0")
         digest.update(b"\n")
         for item in entry.get("manifest") or ():
             digest.update(str(item.get("path")).encode("utf-8"))
@@ -593,15 +635,20 @@ def execute_cleanup(
     removed: list[str] = []
     skipped: list[dict[str, Any]] = []
     failed: list[dict[str, Any]] = []
+    reclaimed = 0
     for entry in plan["entries"]:
         path = Path(entry["path"])
         if not entry["deletable"]:
             skipped.append({"path": entry["path"], "reason": entry["reason"]})
             continue
-        # 删除前重验所有权：预览后可能被新实验接管。
+        # 删除前重验：所有权可能被新实验接管，材料也可能在逐条删除期间变化。
         state, reason = owner_verdict(read_owner(path), force_stale=force_stale)
         if state != "cleanable":
             skipped.append({"path": entry["path"], "reason": reason})
+            continue
+        current = _entry_for(path, force_stale=force_stale)
+        if fingerprint([current]) != fingerprint([entry]):
+            skipped.append({"path": entry["path"], "reason": "cleanup_scope_changed"})
             continue
         try:
             shutil.rmtree(path)
@@ -610,16 +657,16 @@ def execute_cleanup(
             failed.append({"path": entry["path"], "reason": f"{type(exc).__name__}: {exc}"})
             continue
         removed.append(entry["path"])
+        reclaimed += int(entry["bytes"])
 
     return {
-        "ok": True,
+        # 有删除失败即整批不算成功：成功只是一部分，如实返回 False。
+        "ok": not failed,
         "action": "cleanup",
         "removed": removed,
         "skipped": skipped,
         "failed": failed,
         "removed_count": len(removed),
-        "reclaimed_bytes": sum(
-            entry["bytes"] for entry in plan["entries"] if entry["path"] in removed
-        ),
+        "reclaimed_bytes": reclaimed,
         "fingerprint": plan["fingerprint"],
     }

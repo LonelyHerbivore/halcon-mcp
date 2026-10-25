@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import sqlite3
 import sys
 from collections.abc import Sequence
@@ -1420,9 +1421,7 @@ def _evidence_policy(args: argparse.Namespace) -> Any:
     """CLI 的空间策略：``--min-free-bytes`` 优先，其次环境变量，最后默认值。"""
     from halcon_mcp.runtime import evidence
 
-    return evidence.with_min_free_bytes(
-        evidence.policy_from_env(), getattr(args, "min_free_bytes", None)
-    )
+    return evidence.resolve_policy(getattr(args, "min_free_bytes", None))
 
 
 def _evidence_root(value: Path | None, config: AppConfig) -> Path:
@@ -1460,80 +1459,105 @@ def _evidence_targets(args: argparse.Namespace, root: Path) -> tuple[list[Path],
     return targets, None
 
 
-def _cmd_runtime_evidence(args: argparse.Namespace, config: AppConfig) -> int:
-    """``runtime evidence status|list|clean``（Ticket #10）。
+def _emit(payload: Any, as_json: bool) -> None:
+    """``--json`` 时整份打印结果；否则由调用方的文本分支负责显示。"""
+    if as_json:
+        print(json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False))
 
-    清理是两步动作：不带 ``--yes`` 只预览，带 ``--yes`` 必须同时回传预览指纹，
-    保证「确认的就是看到的那一份范围」。
-    """
+
+def _cmd_runtime_evidence(args: argparse.Namespace, config: AppConfig) -> int:
+    """``runtime evidence status|list|clean``（Ticket #10）的统一入口。"""
+    action = args.evidence_action
+    if action == "status":
+        return _evidence_status(args, config)
+    if action == "list":
+        return _evidence_list(args, config)
+    return _evidence_clean(args, config)
+
+
+def _evidence_status(args: argparse.Namespace, config: AppConfig) -> int:
+    """只读：报告证据根所在卷的余量与阈值，不做任何删除。"""
     from halcon_mcp.runtime import evidence
 
-    action = args.evidence_action
     root = _evidence_root(getattr(args, "dir", None), config)
+    policy = _evidence_policy(args)
+    shortage = evidence.check_space(root, policy)
+    payload: dict[str, Any] = {
+        "ok": shortage is None,
+        "dir": str(root),
+        "min_free_bytes": policy.min_free_bytes,
+        **({"note": policy.note} if policy.note else {}),
+        "free_bytes": None,
+        "total_bytes": None,
+    }
+    try:
+        usage = shutil.disk_usage(evidence.existing_ancestor(root))
+        payload["free_bytes"] = int(usage.free)
+        payload["total_bytes"] = int(usage.total)
+    except OSError as exc:
+        payload["note"] = f"{payload.get('note') or ''} 无法读取余量: {exc}".strip()
+    payload["sufficient"] = shortage is None
+    if shortage is not None:
+        payload["error"] = shortage
+    if args.json:
+        _emit(payload, True)
+    else:
+        _info(
+            f"证据根: {root}  余量 {payload['free_bytes']} / 总 {payload['total_bytes']} 字节"
+            f"  阈值 {payload['min_free_bytes']}  充足={payload['sufficient']}"
+        )
+        if payload.get("note"):
+            _info(payload["note"])
+    return 0 if payload["ok"] else 1
 
-    if action == "status":
-        policy = _evidence_policy(args)
-        shortage = evidence.check_space(root, policy)
-        payload: dict[str, Any] = {
-            "ok": shortage is None,
-            "dir": str(root),
-            "min_free_bytes": policy.min_free_bytes,
-            **({"note": policy.note} if policy.note else {}),
-        }
-        try:
-            import shutil as _shutil
 
-            usage = _shutil.disk_usage(evidence.existing_ancestor(root))
-            payload["free_bytes"] = int(usage.free)
-            payload["total_bytes"] = int(usage.total)
-        except OSError as exc:
-            payload["free_bytes"] = None
-            payload["total_bytes"] = None
-            payload["note"] = (payload.get("note") or "") + f" 无法读取余量: {exc}"
-        payload["sufficient"] = shortage is None
-        if shortage is not None:
-            payload["error"] = shortage
-        if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False))
-        else:
-            _info(
-                f"证据根: {root}  余量 {payload.get('free_bytes')} / 总 {payload.get('total_bytes')} 字节"
-                f"  阈值 {payload['min_free_bytes']}  充足={payload['sufficient']}"
-            )
-            if payload.get("note"):
-                _info(payload["note"])
-        return 0 if payload["ok"] else 1
+def _evidence_root_checked(args: argparse.Namespace, config: AppConfig) -> tuple[Path, int | None]:
+    """解析证据根并拒绝重解析点；返回 ``(root, 出错时的退出码)``。"""
+    from halcon_mcp.runtime import evidence
 
+    root = _evidence_root(getattr(args, "dir", None), config)
     if evidence.is_reparse_point(root):
         _err(f"拒绝把重解析点当作证据根（可能重定向到别处）: {root}")
+        return root, 2
+    return root, None
+
+
+def _evidence_list(args: argparse.Namespace, config: AppConfig) -> int:
+    """只读：逐条列出证据目录的所有权判定与体积。"""
+    from halcon_mcp.runtime import evidence
+
+    root, failure = _evidence_root_checked(args, config)
+    if failure is not None:
+        return failure
+    if not root.is_dir():
+        _err(f"证据根目录不存在: {root}")
         return 2
-
-    if action == "list":
-        if not root.is_dir():
-            _err(f"证据根目录不存在: {root}")
-            return 2
-        entries = [
-            path
-            for path in sorted(root.iterdir())
-            if path.is_dir()
-        ]
-        plan = evidence.plan_cleanup(entries, force_stale=args.force_stale)
-        payload = {"ok": True, "dir": str(root), **plan}
-        if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False))
-        else:
-            for entry in plan["entries"]:
-                _info(
-                    f"{entry['name']}  {entry['state']} ({entry['reason']})  "
-                    f"{entry['files']} files / {entry['bytes']} bytes"
-                )
+    plan = evidence.plan_cleanup(
+        [path for path in sorted(root.iterdir()) if path.is_dir()],
+        force_stale=args.force_stale,
+    )
+    if args.json:
+        _emit({"ok": True, "dir": str(root), **plan}, True)
+    else:
+        for entry in plan["entries"]:
             _info(
-                f"可清理 {plan['cleanable_count']} 条，拒绝 {plan['refused_count']} 条；"
-                f"fingerprint={plan['fingerprint']}"
+                f"{entry['name']}  {entry['state']} ({entry['reason']})  "
+                f"{entry['files']} files / {entry['bytes']} bytes"
             )
-        return 0
+        _info(
+            f"可清理 {plan['cleanable_count']} 条，拒绝 {plan['refused_count']} 条；"
+            f"fingerprint={plan['fingerprint']}"
+        )
+    return 0
 
-    # clean
+
+def _evidence_clean(args: argparse.Namespace, config: AppConfig) -> int:
+    """两步清理：不带 ``--yes`` 只预览，带 ``--yes`` 必须回传同一预览指纹。"""
+    from halcon_mcp.runtime import evidence
+
+    root, failure = _evidence_root_checked(args, config)
+    if failure is not None:
+        return failure
     targets, problem = _evidence_targets(args, root)
     if problem is not None:
         _err(problem)
@@ -1544,9 +1568,8 @@ def _cmd_runtime_evidence(args: argparse.Namespace, config: AppConfig) -> int:
 
     if not args.yes:
         plan = evidence.plan_cleanup(targets, force_stale=args.force_stale)
-        payload = {"ok": True, "dir": str(root), **plan}
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False))
+            _emit({"ok": True, "dir": str(root), **plan}, True)
         else:
             for entry in plan["entries"]:
                 _info(
@@ -1569,7 +1592,7 @@ def _cmd_runtime_evidence(args: argparse.Namespace, config: AppConfig) -> int:
         force_stale=args.force_stale,
     )
     if args.json:
-        print(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False))
+        _emit(result, True)
     else:
         for path in result.get("removed") or []:
             _info(f"已删除: {path}")
@@ -1586,8 +1609,8 @@ def _cmd_runtime_evidence(args: argparse.Namespace, config: AppConfig) -> int:
             )
         elif result.get("skipped"):
             _err("未删除任何记录：全部候选都被保护性拒绝（上面列出的原因）")
-    # 一条都没删成功（全部被拒绝）也是失败退出，便于脚本区分。
-    return 0 if result.get("removed_count") else 1
+    # 一条都没删成功（全部被拒绝）或有删除失败，都是失败退出，便于脚本区分。
+    return 0 if result.get("removed_count") and not result.get("failed") else 1
 
 
 def _cmd_runtime_inspect(

@@ -282,17 +282,41 @@ def test_cleanup_rejects_reparse_point_target(tmp_path: Path) -> None:
 
 
 def test_cleanup_revalidates_owner_before_deleting(tmp_path: Path) -> None:
-    """预览后被新实验接管：即使范围指纹一致，删除前重验所有权也会挡住。"""
+    """预览后被新实验接管：指纹与所有权在确认时都变了，旧确认被拒绝且不删。"""
     record = _settled_record(tmp_path, "sweep_race")
     preview = evidence.plan_cleanup(record)
     evidence.mark_active(record, run_id="sweep_race")
-    assert evidence.plan_cleanup(record)["fingerprint"] == preview["fingerprint"], (
-        "owner.json 不进指纹：这条测的是删除前的所有权重验"
+    assert evidence.plan_cleanup(record)["fingerprint"] != preview["fingerprint"], (
+        "持有者身份入指纹：接管后旧确认不能复用"
     )
 
     result = evidence.execute_cleanup(
         record, expected_fingerprint=preview["fingerprint"], allowed_roots=(tmp_path,)
     )
+
+    assert result["ok"] is False
+    assert result["error"]["kind"] == "cleanup_scope_changed"
+    assert (record / "sweep.json").is_file()
+
+
+def test_cleanup_rechecks_owner_after_matching_preview(tmp_path: Path) -> None:
+    """指纹一致时删除前仍逐条重验所有权：预览后重新标记 active 即拒绝。"""
+    record = _settled_record(tmp_path, "sweep_recheck")
+    preview = evidence.plan_cleanup(record)
+    original = evidence.owner_verdict
+    calls: list[str] = []
+
+    def flaky(owner, *, force_stale):
+        verdict = original(owner, force_stale=force_stale)
+        calls.append(verdict[1])
+        # 第二次判定（删除前）模拟「预览后又被标记为 active」。
+        return ("refused", "owner_active") if len(calls) == 2 else verdict
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(evidence, "owner_verdict", flaky)
+        result = evidence.execute_cleanup(
+            record, expected_fingerprint=preview["fingerprint"], allowed_roots=(tmp_path,)
+        )
 
     assert result["ok"] is True
     assert result["removed"] == []
@@ -458,6 +482,70 @@ def test_evidence_write_failure_keeps_already_written_files(
     assert result["ok"] is False
     assert any(path.endswith("sweep.csv") for path in write["written"])
     assert any(path.endswith("sweep.json") for path in write["missing"])
+
+
+def test_evidence_write_failure_midway_discloses_truncated_file(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """写一半就失败：截断文件列进 truncated，不冒充已写出也不混进 missing。"""
+    from halcon_mcp.runtime import sweep as sweep_mod
+    from tests.test_runtime_experiment import _FakeController
+
+    def _half_written(evidence_dir: Path, payload: object) -> None:
+        # 模拟 write_text 写到大半时磁盘写满：目标文件留下半截内容。
+        (Path(evidence_dir) / "sweep.json").write_text('{"schema_ver', encoding="utf-8")
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(sweep_mod, "_write_evidence", _half_written)
+    monkeypatch.setenv("HALCON_MCP_MIN_FREE_BYTES", "1")
+
+    result = sweep_mod.run_sweep(
+        _FakeController(_coin_plan()),
+        sweep_mod.SweepRequest(
+            script=workdir / "coin.hdev",
+            grid={"DynOffset": {"values": [5]}},
+            evidence_dir=workdir / "evidence",
+            include_overlay=False,
+        ),
+    )
+
+    write = result["evidence_write"]
+    assert result["ok"] is False
+    assert result["error"]["kind"] == "evidence_write_failed"
+    assert any(path.endswith("sweep.json") for path in write["truncated"])
+    assert any(path.endswith("sweep.csv") for path in write["missing"])
+    assert write["written"] == []
+    assert write["partial"] is True
+    assert result["candidates_run"] == 1, "已取得的候选结果必须保留"
+
+
+def test_sweep_reports_recovery_when_evidence_directory_cannot_be_written(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """证据目录建不出来：实验照常跑完，回执说明未写成与恢复方式，候选不丢。"""
+    from halcon_mcp.runtime import sweep as sweep_mod
+    from tests.test_runtime_experiment import _FakeController
+
+    def _no_dir(evidence_dir: Path, payload: object) -> None:
+        raise NotADirectoryError(20, "Not a directory", str(evidence_dir))
+
+    monkeypatch.setattr(sweep_mod, "_write_evidence", _no_dir)
+    monkeypatch.setenv("HALCON_MCP_MIN_FREE_BYTES", "1")
+
+    result = sweep_mod.run_sweep(
+        _FakeController(_coin_plan()),
+        sweep_mod.SweepRequest(
+            script=workdir / "coin.hdev",
+            grid={"DynOffset": {"values": [5]}},
+            evidence_dir=workdir / "evidence",
+            include_overlay=False,
+        ),
+    )
+
+    assert result["ok"] is False
+    assert result["error"]["kind"] == "evidence_write_failed"
+    assert result["error"]["recovery"]
+    assert result["candidates_run"] == 1
 
 
 def test_successful_sweep_reports_complete_evidence(
@@ -746,7 +834,9 @@ def test_run_marks_owner_settled_after_completion(
         assert during is not None
         # 运行已走完，但写入者（控制器）仍开着 → 保持 active，清理侧据此拒绝。
         assert during["state"] == evidence.OWNER_ACTIVE
-        assert evidence.plan_cleanup(run_dir)["entries"][0]["reason"] == "owner_active"
+        reason = evidence.plan_cleanup(run_dir)["entries"][0]["reason"]
+        # Worker 存活优先报引用保护；只有写入者存活时报 active——两者都拒绝。
+        assert reason in ("owner_active", "owner_worker_alive"), reason
 
     owner = evidence.read_owner(run_dir)
     assert owner is not None
@@ -828,6 +918,18 @@ def _wait_dead(pid: int, timeout: float = 15.0) -> None:
         if time.monotonic() > deadline:
             pytest.fail(f"等待 PID {pid} 退出超时")
         time.sleep(0.1)
+
+
+def _exited_pid() -> int:
+    """起一个立即结束的子进程，返回它真实的 PID（调用后探测为 ``dead``）。"""
+    import subprocess
+
+    # Windows 上必须用独立进程对象：复用本解释器会返回已缓存的 PID。
+    process = subprocess.Popen([sys.executable, "-c", "pass"])
+    pid = process.pid
+    process.wait()
+    _wait_dead(pid)
+    return pid
 
 
 def _install_fake_worker(workdir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -920,9 +1022,19 @@ def test_cleanup_revalidates_live_worker_before_deleting(
         record, expected_fingerprint=preview["fingerprint"], allowed_roots=(tmp_path,)
     )
 
+    # 确认时重算范围指纹：Worker 身份变了 → 旧确认失效，不删。
+    assert result["ok"] is False
+    assert result["error"]["kind"] == "cleanup_scope_changed"
+    assert record.is_dir()
+
+    # 用新预览（Worker 存活）确认：可删集合为空，Worker 保护如实报出。
+    fresh = evidence.plan_cleanup(record)
+    assert fresh["entries"][0]["deletable"] is False
+    result = evidence.execute_cleanup(
+        record, expected_fingerprint=fresh["fingerprint"], allowed_roots=(tmp_path,)
+    )
     assert result["ok"] is True
     assert result["removed"] == []
-    # 写入者已退出，存活的是 Worker → 报 Worker 保护。
     assert [item["reason"] for item in result["skipped"]] == ["owner_worker_alive"]
     assert record.is_dir()
 
@@ -964,16 +1076,17 @@ def test_run_records_worker_pid_in_owner_file(
     reason = evidence.plan_cleanup(run_dir)["entries"][0]["reason"]
     assert reason in ("owner_active", "owner_writer_alive"), reason
 
-    # 写入者也退出（夹具里把 PID 换成不存在的，真实探测 → dead）：正常终态，
-    # 无需 force-stale 即可清理。Worker PID 保留但同样已退出。
+    # 服务进程退出后，普通记录走「active 死亡残留 + 显式 force-stale」：
+    # 默认预览仍拒绝，只有显式 force-stale 才放行（报告中如实披露这一点）。
     final = evidence.read_owner(run_dir) or {}
     final["pid"] = _DEAD_PID
-    final["state"] = evidence.OWNER_SETTLED
-    final["settled_at"] = final.get("settled_at") or "2026-01-01T00:00:00.000+00:00"
     (run_dir / evidence.OWNER_FILE).write_text(json.dumps(final), encoding="utf-8")
     plan = evidence.plan_cleanup(run_dir)
-    assert plan["entries"][0]["deletable"] is True
-    assert plan["entries"][0]["reason"] == "owner_settled"
+    assert plan["entries"][0]["deletable"] is False
+    assert plan["entries"][0]["reason"] == "owner_stale"
+    forced = evidence.plan_cleanup(run_dir, force_stale=True)
+    assert forced["entries"][0]["deletable"] is True
+    assert forced["entries"][0]["reason"] == "owner_stale_forced"
 
 
 def test_settled_record_with_live_writer_is_refused(tmp_path: Path) -> None:
@@ -1197,7 +1310,10 @@ def test_cli_refuses_cleanup_while_worker_is_live(workdir: Path) -> None:
 def test_cli_cleans_after_worker_exits(workdir: Path) -> None:
     """纵向：Worker 退出（引用随之失效）后，同一预览/确认链可以正常清理。"""
     root = workdir / "evidence"
-    record = _settled_with_worker(root, "sweep_done", pid=4242)
+    # 用已退出的子进程 PID：真实探测得到 dead；4242 这类小 PID 在本机会被
+    # OpenProcess 判成 ERROR_ACCESS_DENIED → unknown（保守拒绝），不适合当「已退出」样本。
+    worker_pid = _exited_pid()
+    record = _settled_with_worker(root, "sweep_done", pid=worker_pid)
 
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(evidence, "pid_state", lambda pid: "alive")
@@ -1206,7 +1322,7 @@ def test_cli_cleans_after_worker_exits(workdir: Path) -> None:
         assert json.loads(out)["cleanable_count"] == 0
         assert record.is_dir()
 
-    # Worker 已退出：真实探测（4242 不存在于本机）→ 可清理
+    # Worker 已退出：真实探测（刚结束的子进程）→ 可清理
     preview = evidence.plan_cleanup(record)
     assert preview["entries"][0]["reason"] == "owner_settled"
     code, _, _ = _cli(

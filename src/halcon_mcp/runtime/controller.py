@@ -425,9 +425,7 @@ class RuntimeController:
                 kind=KIND_UNKNOWN, message="未取得 Worker 结果"
             )).as_dict()
         _write_json(run_dir / "run.json", result)
-        evidence.mark_settled(
-            run_dir, worker_pid=_worker_pid_of(result), run_done=True
-        )
+        evidence.mark_run_finished(run_dir, worker_pid=_worker_pid_of(result))
         return result
 
     def run(self, request: RunRequest, *, cancel_event: Any = None) -> dict[str, Any]:
@@ -560,9 +558,7 @@ class RuntimeController:
         result["ok"] = status == STATUS_OK
         result["run_dir"] = str(run_dir)
         _write_json(run_dir / "run.json", result)
-        evidence.mark_settled(
-            run_dir, worker_pid=_worker_pid_of(result), run_done=True
-        )
+        evidence.mark_run_finished(run_dir, worker_pid=_worker_pid_of(result))
         return result
 
     # -- M10：对象检查 ------------------------------------------------------
