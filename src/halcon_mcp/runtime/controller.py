@@ -918,7 +918,9 @@ class RuntimeController:
         run_json = run_dir / "run.json"
         try:
             _write_json(run_json, result)
-        except OSError as exc:
+        except (OSError, ValueError) as exc:
+            # ValueError：结果里混进 NaN/Inf 之类无法 JSON 化的值。两种失败都
+            # 只影响落盘，执行结果仍完整地在回执里（Ticket #10 AC5）。
             result["ok"] = False
             result["error"] = {
                 "code": "evidence_write_failed",
@@ -1335,16 +1337,13 @@ def _write_json(path: Path, payload: dict[str, Any]) -> None:
 
 
 def _run_record_files(run_dir: Path) -> tuple[Path, ...]:
-    """run 目录顶层已有的记录文件（写失败时用于披露「哪些已经写成」）。"""
-    names = ("job.json", "run.json", "shapes.json")
-    try:
-        return tuple(
-            run_dir / name
-            for name in names
-            if (run_dir / name).is_file()
-        )
-    except OSError:
-        return ()
+    """run 目录顶层已完整写成的记录文件。
+
+    ``run.json`` 不在其中：它正是这次写入失败的目标，盘上若有一份也只是
+    **上一次**的旧记录，不能冒充本次运行已写成。
+    """
+    names = ("job.json", "shapes.json")
+    return tuple(run_dir / name for name in names if (run_dir / name).is_file())
 
 
 # ---------------------------------------------------------------------------

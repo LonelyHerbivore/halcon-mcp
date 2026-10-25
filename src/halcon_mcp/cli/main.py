@@ -1561,6 +1561,7 @@ def _explain_cleanup(result: dict[str, Any]) -> None:
         return
     if result.get("failed"):
         result["error"] = {
+            "code": "cleanup_failed",
             "kind": "cleanup_failed",
             "message": "部分或全部选中的记录删除失败；已删除的不会回滚",
             "paths": [item["path"] for item in result["failed"]],
@@ -1568,6 +1569,7 @@ def _explain_cleanup(result: dict[str, Any]) -> None:
         }
     elif not result.get("removed_count"):
         result["error"] = {
+            "code": "cleanup_nothing_removed",
             "kind": "cleanup_nothing_removed",
             "message": "未删除任何记录：全部候选都被保护性拒绝或范围已变化",
             "paths": [item["path"] for item in result.get("skipped") or []],
