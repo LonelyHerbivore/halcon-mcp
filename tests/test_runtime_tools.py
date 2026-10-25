@@ -1766,12 +1766,14 @@ def test_m9_m11_deep_worker_failures_remain_kind_only(tmp_path: Path) -> None:
 
     class _DeepKindOnlyController(_FakeController):
         def run(self, request: Any, *, cancel_event: Any = None) -> dict[str, Any]:
+            # 真实 controller.run 的失败形状是 ``failure``（RuntimeFailure），
+            # 不是 ``error``；这里按实际结构返回，避免用假形状钉住错误契约。
             return {
                 "ok": False,
                 "run_id": "run_x",
                 "status": "failed",
                 "exit_status": 1,
-                "error": {"kind": "program_missing", "message": "深层：程序缺失"},
+                "failure": {"kind": "program_missing", "message": "深层：程序缺失"},
             }
 
         def inspect(self, request: Any, *, cancel_event: Any = None) -> dict[str, Any]:
@@ -1788,8 +1790,9 @@ def test_m9_m11_deep_worker_failures_remain_kind_only(tmp_path: Path) -> None:
 
     executed = _mcp_call(server, "run_hdevelop", {"path": "x.hdev"})
     assert executed["ok"] is False
-    assert executed["error"]["kind"] == "program_missing"
-    assert "code" not in executed["error"], executed["error"]
+    # 执行失败走 ``failure.kind``，不产生 ``error.code``。
+    assert executed["failure"]["kind"] == "program_missing"
+    assert "error" not in executed, executed
 
     inspected = _mcp_call(
         server, "inspect_runtime", {"run_id": "run_x", "object_ref": "run_x:1:Image"}
@@ -2011,3 +2014,54 @@ def test_mcp_compare_unavailable_run_invalid_carries_code_and_kind(tmp_path: Pat
     assert "run_bad" in unavailable, payload["unavailable_runs"]
     error = unavailable["run_bad"]["error"]
     assert error["code"] == error["kind"] == "run_invalid", error
+
+
+def test_mcp_compare_reports_iou_and_center_distance_values(tmp_path: Path) -> None:
+    """公开入口：回执必须给出可核对的 IoU 与中心距离数值。
+
+    父规格 T06 与票据 AC2 要求「说明空间一一对应、IoU/中心距离及归因」。
+    这里断言：matched 条目带真实 iou/center_distance；shifted 条目带超容差的
+    中心距离与仍达阈值的 IoU，而不是只给一个分类标签。
+    """
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    golden = _coin_field_payload()
+    # 第 3 枚右移 4 px：IoU≈0.605（≥0.5），中心距离 4.0（>3.0 容差）→ shifted。
+    predicted = [_payload_from_runs(s["index"], s["runs"]) for s in golden]
+    predicted[2] = _disk_payload(3, golden[2]["row"], golden[2]["column"] + 4)
+
+    runs_dir = tmp_path / "geom" / "runs"
+    _write_public_run(runs_dir, "run_golden", golden)
+    _write_public_run(runs_dir, "run_under_test", predicted)
+    ctx = runtime_tools.RuntimeToolContext(
+        controller=_ShapeController(predicted), runs_dir=runs_dir
+    )
+    payload = _mcp_call(
+        create_server(ctx),
+        "compare_runs",
+        {
+            "run_ids": ["run_golden", "run_under_test"],
+            "golden": {"verified": True, "purpose": "mechanism_test", "shapes": golden},
+            "iou_threshold": 0.5,
+            "center_tolerance": 3.0,
+            "include_overlay": False,
+        },
+    )
+    assert payload["ok"] is True
+    geometry = payload["verdicts"][1]["geometry"]
+
+    # 15 个 matched：每个都带 iou 与 center_distance，且满足双阈值。
+    assert geometry["counts"]["matched"] == 15
+    for match in geometry["matches"]:
+        assert 0.5 <= match["iou"] <= 1.0
+        assert 0.0 <= match["center_distance"] <= 3.0
+    assert geometry["min_iou"] is not None and geometry["min_iou"] >= 0.5
+    assert geometry["mean_iou"] is not None and geometry["mean_iou"] >= 0.5
+
+    # 1 个 shifted：IoU 仍达标，但中心距离确实超过容差。
+    assert geometry["counts"]["shifted"] == 1
+    shifted = geometry["shifted"][0]
+    assert shifted["golden_index"] == 3
+    assert shifted["iou"] >= 0.5
+    assert shifted["center_distance"] > 3.0
+    assert geometry["max_center_distance"] is not None

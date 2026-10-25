@@ -696,12 +696,28 @@ conflict_entries, unverified_entries, errors[], unverified[]}`，按**最坏情�
 - `comparisons[]`：两两 `diff_shapes`（`available=false` 表示缺几何，不是「一致」）。
 - **按侧去重，两侧都完整**：`matched` / `merged` / `split` / `shifted` /
   `false_positive` / `missed` 六个桶合起来，必须让**每一个预测对象**与**每一个
-  Golden 对象**各出现且仅出现一次。一个配对因中心超容差降级为 `shifted` 时，
-  该预测对象不再同时计入 `false_positive`；若预测侧已被更具体的 `split` /
-  `merged` 认领，则该条位移项不再重复计入 `false_positive`，但**它所指的 Golden
-  若未被任何桶认领，仍会补进 `missed`**。`geometry.attribution_note` 写明预测侧
-  去重了几条。Ticket #4 修复前，被 `split` / `merged` 认领的配对会让对应 Golden
-  从所有桶消失（Golden 侧归因遗漏、`error_count` 少记），现已改为按侧独立归因。
+  Golden 对象**各出现且仅出现一次。
+
+  一个配对因中心超容差降级为 `shifted` 时，若它的**任一侧**已被更具体的
+  `split` / `merged` 认领，该条位移项被丢弃（避免同一缺陷重复计数），未被认领的
+  **另一侧**则按下表补齐，两侧因此都完整：
+
+  | 场景 | 丢弃 `shifted` 后 |
+  | --- | --- |
+  | 预测侧被 `split`/`merged` 认领，Golden 侧未被认领 | 该 Golden 补进 `missed` |
+  | Golden 侧被 `split`/`merged` 认领，预测侧未被认领 | 该预测对象补进 `false_positive` |
+  | 两侧都被认领 | 不再补记（两侧各有归属） |
+
+  `geometry.attribution_note` 写明丢弃了几条位移项（文案只给数量，不区分是哪一侧，
+  两侧的实际归属请看 `false_positive` / `missed` 两个桶）。
+
+  Ticket #4 修复前有两个对称缺陷：只按预测侧去重时，被 `split` / `merged` 认领的
+  配对会让对应 Golden 从所有桶消失（Golden 侧归因遗漏、`error_count` 少记）；
+  在低 `iou_threshold` 下同一 Golden 还可能同时出现在 `merged` 与 `shifted` 中
+  （Golden 侧重复）。现已改为两侧独立归因。
+
+  > 明细截断：六个桶的**计数**始终是全量；但明细数组按 `MAX_DIFF_DETAILS=32`
+  > 截断，差异项超过 32 个时只在 `counts` 里看得到总数。
 
 #### `build_golden`
 

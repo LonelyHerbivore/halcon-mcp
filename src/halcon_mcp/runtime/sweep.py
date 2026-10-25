@@ -46,6 +46,7 @@ from halcon_mcp.runtime.experiment_contract import (
     SELECTION_UNVERIFIED,
     SWEEP_SCHEMA_VERSION,
     VERDICT_GEOMETRY_FAILED,
+    VERDICT_NOT_EVALUATED,
     VERDICT_PASS,
     ExperimentError,
     Golden,
@@ -1267,9 +1268,15 @@ def _count_mismatch_note(entry: Mapping[str, Any]) -> str:
         )
     elif verdict == VERDICT_PASS:
         note = "仅披露数量差异；本次判定为 pass，空间一一对应已成立"
-    else:
+    elif verdict == VERDICT_NOT_EVALUATED:
         note = (
             "仅披露数量差异；本次判定为 not_evaluated，"
+            "数量差本身不构成通过或失败"
+        )
+    else:
+        # 兜底分支显式点名：新增 verdict 时不会静默套用 not_evaluated 的文案。
+        note = (
+            f"仅披露数量差异；本次判定为 {verdict or '（未知）'}，"
             "数量差本身不构成通过或失败"
         )
     # 把该 run 的真实判定理由原样带上，避免用一句概括覆盖多种降级原因。

@@ -811,6 +811,7 @@ def diff_shapes(
         index for item in diff.merged for index in item.get("golden_indices") or ()
     }
 
+    # 只保留「两侧都还没被更具体归因认领」的 shifted 条目。
     kept_shifted = [
         item
         for item in diff.shifted
@@ -819,22 +820,23 @@ def diff_shapes(
     ]
     dropped = len(diff.shifted) - len(kept_shifted)
     diff.shifted = kept_shifted
-    shifted_predicted = {item.get("index") for item in kept_shifted}
-    shifted_golden = {item.get("golden_index") for item in kept_shifted}
+    # 保留条目的对象已被 shifted 认领，不再重复进 fp / missed。
+    kept_shifted_predicted = {item.get("index") for item in kept_shifted}
+    kept_shifted_golden = {item.get("golden_index") for item in kept_shifted}
 
     # 预测侧：既没被 split/merged 认领、也没被保留的 shifted 认领 → false_positive。
     diff.false_positives = [
         _shape_brief(shape)
         for shape in leftover_predicted
-        if shape.index not in shifted_predicted
+        if shape.index not in kept_shifted_predicted
     ]
-    # ``leftover_golden`` 此时已排除 matched / split / merged 认领的 Golden；
-    # 仍需排除**保留下来的** shifted 配对所指的 Golden，其余一律计入 missed——
+    # ``leftover_golden`` 已排除 matched / split / merged 认领的 Golden，
+    # 这里再排除**保留的** shifted 配对所指的 Golden，其余一律计入 missed——
     # 包括「预测侧被 split/merged 认领而丢弃 shifted」后无人认领的那些 Golden。
     diff.missed = [
         _shape_brief(shape)
         for shape in leftover_golden
-        if shape.index not in shifted_golden and shape.index not in claimed_golden
+        if shape.index not in kept_shifted_golden
     ]
     if dropped:
         diff.note = (
