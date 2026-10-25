@@ -242,12 +242,25 @@ CLI 增加 `runtime evidence {status,list,clean}`。MCP 侧不新增工具、不
 （Standards 末条 2026-10-25T19:08:01.573Z = 2026-10-26T03:08:01+08:00；
 Spec 末条 2026-10-25T19:08:46.734Z = 2026-10-26T03:08:46+08:00）。
 
+**审查区间写法补核**（`recovery-03/32-review-range-audit.log`）：两段实际均用**三点**
+`git diff <base>...HEAD`——段一 merge-base 为 `33d966c`，段二 merge-base 为 `53b9fad`
+（`53b9fad` 是 `5e6162a` 的第一父，故两点/三点结果等价，段二 patch 就是合并解决 hunk 581 行）。
+派发提示里曾写成两点 `53b9fad..HEAD`，数值结论不受影响；`review-r5/meta.txt` 已补注说明。
+
 | 轴 | 硬违规 | 判断项 | 处置 |
 | --- | --- | --- | --- |
 | Standards | 2 | 9 | **S1** `docs/runtime-mcp-interface.md:636` 误引 `:186` 口径 → 已改（见下）<br>**S2** 新增公开 CLI `runtime evidence status\|list\|clean` 在接口文档无契约 → 已补 §7.1（见下）<br>判断项 9 条：`space_policy`/`_schedule_policy` 中间人、三处原子写未共用、三处剔除 `ok` 重复、`_write_json_atomic` 不清理 `.tmp`、`_artifacts_status` 与 `sweep.space.detail` 同义不同键、CLI `_emit` 中间人、策略构造五处、`_persist_evidence`/`_artifacts_status` 两套分桶、测试散乱空行 |
 | Spec | 0 | 1 | **SP-R5-1** `controller.py` `_owner_write` 疑似跨运行泄漏 → 经缺陷注入证实产品无泄漏（见下），转为回归用例；另有 1 条「报告日志路径与 `recovery-03/` 不符」已于本节与 §4 更新 |
 
 判断项 9 条按既往裁决「判断性重构不展开」保留为观察项，不做大范围重构。
+
+**技能调用方式的如实披露**：r5 两轴按 `code-review` SKILL.md 的「并行子代理」要求，
+用 Agent 工具**前台同时派发**两个 general-purpose 子代理（`standards-review`、`spec-review`），
+两者并行运行、各自回传正文；未使用 background teammates。与 SKILL.md「在**前台**同时发起、
+聚合返回结果」一致。返修确认复用的是**同一对子代理**（SendMessage 续用其上下文）。
+`implement` 与 `tdd` 两个 SKILL.md 均已在真实 `/implement #10` 投入后展开并保留证据
+（§2）。子代理标识与转录文件见 `recovery-03/review-r5/`（`agent-astandards-review-11a4e621…jsonl`、
+`agent-aspec-review-ba615e0bd903246f.jsonl`）。
 
 **返修 S1（文档误引）**：`:636` 原写「沿用分页契约 `:186` 的『种类而非角色名』口径」，
 而 `:186` 只定义「被裁剪的容器名」，没有「种类」概念。改为如实描述：值取自 `:186`
@@ -276,6 +289,28 @@ Spec 末条 2026-10-25T19:08:46.734Z = 2026-10-26T03:08:46+08:00）。
 
 **返修后定向复验**（无真实 HALCON / 无 stdio）：`test_runtime_evidence.py` **64 passed**、
 `ruff` 与 `mypy`（41 files）均 exit 0，日志 `recovery-03/30-fix-light.log`。
+
+### 5.9 返修确认（`5e6162a..b6b7a91`，原 r5 两轴审查者只读复核）
+
+正文：`recovery-03/review-r5/repair-confirmation.txt`
+（Standards 末条 2026-10-25T19:16:37.659Z、Spec 末条 2026-10-25T19:16:37.840Z，
+即 2026-10-26T03:16:37+08:00）。
+
+| 项 | 审查者判定 | 处置 |
+| --- | --- | --- |
+| S1 文档误引 | **已修复**，误引消除 | — |
+| S2 `runtime evidence` 契约 | **部分修复**：字段表与代码不符（`cleanup_fingerprint_changed` 实为 `cleanup_scope_changed`；`kept` 实为 `skipped[]`；`owner_known`/`owner_unknown` 不在 `owner.state` 里，其取值只有 `active`/`settled`；漏列 `cleanup_target_rejected`、`cleanup_failed`） | **已修**（r5-2，见下） |
+| SP-R5-1 泄漏 | **撤回「实现有误」**，确认每次 run/validate 重新赋值；缺陷注入 failed→passed 属预期，新用例是有效回归 | 判定与正文保留 |
+| 报告日志路径 | 已解决（头部、§5.8、§8.1 标明两目录并存） | — |
+| 9 条判断项 | 维持原结论（判断性重构不展开）；多余空行已清除 | 观察项 |
+| 新测试风格 | 与同文件 owner 写失败用例一致，断言独立不重算 | — |
+
+**r5-2 返修**：按 `evidence.py` / `cli/main.py` 的真实取值重写 §7.1 字段表——
+预览字段（`state`/`reason`/`deletable`/`owner.state`/`writer`/`worker`/`manifest`/`fingerprint`）、
+执行回执（`removed`/`removed_count`/`reclaimed_bytes`/`skipped[]`/`failed[]`）、
+三类退出码与 `cleanup_failed`、`cleanup_nothing_removed`、`cleanup_target_rejected` 的对应关系。
+产品源码未改。复验：`test_runtime_evidence.py` 64 passed，`ruff`/`mypy` exit 0
+（`recovery-03/33-final-light-r52.log`）。
 
 ---
 
@@ -376,6 +411,8 @@ Spec 末条 2026-10-25T19:08:46.734Z = 2026-10-26T03:08:46+08:00）。
 | r4 | `1b0f1bd` | 本轮完整两轴，正文经 SendMessage 回传（`review-r4/`） |
 | r6 确认 | `1b0f1bd..37c08a4` | 原两轴审查者对返修 diff 的确认（`review-r4/repair-confirmation.txt`） |
 | **r5（整合轮）** | `5e6162a` | 两段并列审查（`33d966c...HEAD` + `53b9fad...HEAD`），正文存 `recovery-03/review-r5/` |
+| r5-1 返修确认 | `5e6162a..b6b7a91` | 原两轴审查者只读复核（`review-r5/repair-confirmation.txt`） |
+| r5-2 返修 | `b6b7a91` 之后 | 按确认意见更正 §7.1 字段表，产品未改 |
 
 `b210004` 仅新增一个测试用例，不含产品代码改动。
 

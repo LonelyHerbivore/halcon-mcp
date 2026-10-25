@@ -1075,11 +1075,31 @@ halcon-mcp runtime evidence clean --dir <证据根> [--target NAME ...] \
     --fingerprint <preview 返回值> --yes [--force-stale] --json
 ```
 
-| 字段（`--json`） | 含义 |
+`status` 回执：`ok` / `dir` / `min_free_bytes` / `free_bytes` / `total_bytes` / `sufficient`，
+可选 `note`（阈值参数被忽略时的说明，如负数）。余量不足时 `ok=false`、`sufficient=false`，
+并带 `error.kind=disk_space_insufficient` 与 `recovery`（外层 `ok` 不重复进 `error`）。
+
+`list` 与不带 `--yes` 的 `clean` 都返回**预览**（`action="preview"`）：
+
+| 字段 | 含义 |
 | --- | --- |
-| `status`：`ok` / `sufficient` / `free_bytes` / `min_free_bytes` | 阈值与实际余量；不足时 `ok=false` 且 `error.kind=disk_space_insufficient` |
-| `status`/`list` 的 `note` | 阈值参数被忽略时的说明（如负数） |
-| `list`：`entries[].owner` / `.writer` / `.worker` / `.bytes` | 每条记录的所有权与体积判定；判定语义与清理侧共用 `owner_verdict` |
-| `clean`：`preview` / `fingerprint` | 预览到的删除集合与范围指纹；指纹覆盖逐文件全文件 SHA 与 owner 身份 |
-| `clean`：`removed_count` / `reclaimed_bytes` / `kept` | 实际删除数、只计成功删除的字节、因活跃或指纹变化而保留的记录 |
-| `clean` 失败：`error.kind` | `cleanup_nothing_removed`、`cleanup_fingerprint_changed`、`owner_writer_alive`、`owner_worker_alive`、`owner_unknown` 等；失败时退出码 1，参数错误退出码 2 |
+| `entries[].state` / `.reason` / `.deletable` | 该记录能否删除及原因。`state` 取 `cleanable` / `refused`；`reason` 取 `owner_settled`、`owner_stale`、`owner_stale_forced`、`owner_active`、`owner_writer_alive`、`owner_worker_alive`、`owner_unknown`（见 `owner_verdict`） |
+| `entries[].owner.state` | `owner.json` 自身的状态，只有 `active` / `settled`（老记录可能为 `null`） |
+| `entries[].owner.writer` / `.worker` | 写入者与 Worker 的存活判定：`alive` / `dead` / `unknown` |
+| `entries[].files` / `.bytes` / `.manifest` | 该记录的文件数、字节数与逐文件清单（清单用于把确认绑定到具体材料） |
+| `cleanable_count` / `refused_count` / `total_files` / `total_bytes` | 预览范围内的汇总 |
+| `fingerprint` | 范围指纹，覆盖逐文件全文件 SHA 与 owner 身份；确认时必须回传同一值 |
+
+带 `--yes` 的 `clean` 返回执行回执（`action="cleanup"`）：
+
+| 字段 | 含义 |
+| --- | --- |
+| `removed` / `removed_count` | 实际删除的路径与其数量 |
+| `reclaimed_bytes` | **只统计真正删除成功**的字节 |
+| `skipped[]`（`path` / `reason`） | 执行前复核被拒绝的记录；`reason` 与预览同词表，另含 `cleanup_scope_changed`（预览后范围变了） |
+| `failed[]`（`path` / `reason`） | 删除时抛错（占用/权限）的记录，保留不删 |
+
+退出码：`status` 余量充足 0、不足 1；`list` 正常 0；`clean` 全部删除成功 0，
+**部分或全部未删成返回 1**，并在 JSON 里补 `error.kind`：
+`cleanup_failed`（有 `failed[]`）、`cleanup_nothing_removed`（无删除，候选全被拒或范围已变换）。
+目标不合法（不在允许根下、不是目录等）返回 2，`error.kind=cleanup_target_rejected`。
