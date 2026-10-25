@@ -577,3 +577,25 @@ def test_compare_keeps_run_alignment_when_a_run_is_missing(tmp_path: Path) -> No
     assert by_index[1]["run_id"] == "run_a"
     assert by_index[3]["run_id"] == "run_c"
     assert [item["rank"] for item in ranking] == [1, 2]
+
+
+def test_compare_with_leading_missing_run_keeps_request_positions(tmp_path: Path) -> None:
+    """协调者反例：缺失 run 位于首位时，best_index 必须指向请求序号而非压缩序号。"""
+    runs_dir = tmp_path / "runs"
+    _write_run(runs_dir, "run_ok", areas=[1500, 1500, 1500, 1500])
+    request = sweep_mod.CompareRequest(
+        run_ids=("run_missing", "run_ok"),
+        objectives=parse_objectives(
+            [{"metric": "count", "direction": "maximize", "threshold": None}]
+        ),
+    )
+    result = sweep_mod.compare_runs(_PlanController({}), request, runs_dir=runs_dir)
+
+    selection = result["selection"]
+    assert selection["stable_index"] == ["run_missing", "run_ok"]
+    assert selection["stable_index"][selection["best_index"] - 1] == selection["best_run_id"]
+    assert selection["best_index"] == 2
+    assert selection["best_run_id"] == "run_ok"
+    assert [item["index"] for item in selection["ranking"]] == [2]
+    # 无阈值时 constraints 为空（阈值才是约束，目标本身不产生约束）。
+    assert selection["constraints"] == []
