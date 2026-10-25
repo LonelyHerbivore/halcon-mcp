@@ -40,17 +40,20 @@
 
 证据：`tmp/local-loop/ticket-04/00-skills-and-env.txt`、`tmp/local-loop/ticket-04/review/00-fixed-point.txt`。
 
-### 2.1 双轴审查执行说明（两轮，均据实披露）
+### 2.1 双轴审查执行说明（三轮，均据实披露）
 
-**第一轮（未取得回传）**：Standards 与 Spec 两个 subagent 于 2026-10-25T15:52:08+08:00 同条消息并行发出（`standards-reviewer@session-19f8cb76`、`spec-reviewer@session-19f8cb76`），冻结 HEAD `6576000`。两者约 9 分钟后 idle，但**报告正文未回传到主会话**。本 Worker 当时以「独立通读 + 补充验证」替代，并在报告中标为自审。**该轮未取得双轴结论，不得作为双轴审查证据**（协调者 `msg_2cec5ca7fbd1` 已就此设门禁，正式 ask 后裁决为 B：重新执行）。
+**调用方式的真实情况（更正）**：本 harness 的 `Agent` 工具收到调用后即以 **background** 方式启动 subagent，**没有前台阻塞返回模式**。因此三轮的实际流程都是：① 同一条消息内并行发出两个 Agent 调用；② subagent 完成后主会话通过 `SendMessage` 索要正文；③ subagent 回传，主会话逐字留档。第二轮报告曾写「前台返回」，与实际工具行为不符，此处更正。
 
-**第二轮（取得真实回传，构成本票审查证据）**：按裁决 B，在同一 Claude 会话内重新执行 code-review：
+**第一轮（未取得回传）**：Standards 与 Spec 两个 subagent 于 2026-10-25T15:52:08+08:00 同条消息并行发出（`standards-reviewer@session-19f8cb76`、`spec-reviewer@session-19f8cb76`），冻结 HEAD `6576000`。两者约 9 分钟后 idle，但主会话**未索要、也未收到**正文。本 Worker 当时以「独立通读 + 补充验证」替代，并在报告中标为自审。**该轮未取得双轴结论，不得作为双轴审查证据**（协调者 `msg_2cec5ca7fbd1` 已就此设门禁，正式 ask 后裁决为 B：重新执行）。
 
-- 固定点 `12aa48dec63ca6f63253005c1e20f2642961c023`，冻结 HEAD `a6f4eb8da6aa01664002087784037fbeefbf8b91`，覆盖本票完整 diff（`review/11-round2-diff-full.patch`，1289 行）。
-- 严格按 SKILL.md 第 4 步：两个独立上下文 subagent 在**同一条消息内并行发出**、前台返回（`review/12-round2-launch.txt`）。
-- 两轴报告正文已提取留档：`review/13-std-r2-report.txt`、`review/14-spec-r2-report.txt`（从各自独立上下文的转录提取，未改写）。
+**第二轮（取得真实回传）**：按裁决 B 重新执行 code-review：
 
-**留档限制（如实披露）**：尝试把 subagent 原始 `.jsonl` 会话日志复制进仓库时被安全策略拒绝（Sensitive-Source Provenance：会话日志来源与目标路径未获用户明示授权）。因此仓库内只保留**已提取的报告正文文本**，不复制原始会话日志；原始日志仍保留在 Claude Code 本地会话目录，未删除、未改动（`review/15-round2-archive.txt`）。
+- 固定点 `12aa48dec63ca6f63253005c1e20f2642961c023`，冻结 HEAD `a6f4eb8da6aa01664002087784037fbeefbf8b91`，完整 diff `review/11-round2-diff-full.patch`（1289 行）。
+- 两个独立上下文 subagent 同条消息并行发出（`review/12-round2-launch.txt`），正文经 `SendMessage` 回传并留档：`review/13-std-r2-report.txt`、`review/14-spec-r2-report.txt`。
+
+**第三轮（取得真实回传）**：固定点同上，冻结 HEAD `4a094ca`，完整 diff `r3/review/01-diff-full.patch`（1564 行），启动记录 `r3/review/12-round3-launch.txt`，两轴正文 `r3/review/13-std-r3-report.txt`、`r3/review/14-spec-r3-report.txt`。
+
+**留档限制（如实披露）**：尝试把 subagent 原始 `.jsonl` 会话日志复制进仓库时被安全策略拒绝（Sensitive-Source Provenance：会话日志来源与目标路径未获用户明示授权）。因此仓库内只保留**已提取的报告正文文本**，不复制原始会话日志；原始日志仍保留在 Claude Code 本地会话目录，未删除、未改动（`review/15-round2-archive.txt`、`r3/review/15-round3-archive.txt`）。
 
 ### 2.2 审查用独立验证（自审轮补充，保留）
 
@@ -186,14 +189,24 @@ diff.missed = [
 
 `attribution_note` 只给丢弃数量，不区分侧别（两侧实际归属见 `false_positive` / `missed`）。
 
-**TDD 证据（RED → GREEN，原始输出保留）**：
+**TDD 证据（原始 TDD 与事后基线对照，严格区分）**：
 
-| 切片 | RED 证据 | GREEN 证据 |
+| 类别 | 切片 | RED 证据 | GREEN 证据 |
+| --- | --- | --- | --- |
+| **原始 TDD**（先写测试、再改产品） | S1 sweep 入口 | `r1/s1-red.txt`：`assert [2] == [1, 2]`，Golden#1 从所有桶消失 | `r1/s1-green.txt`：1 passed |
+| **事后基线对照**（补充回归证据，**不冒充原始 TDD**） | S2b compare 入口 | `r1/s2b-red-against-base.txt`：`assert 0 == 1`（missed 少记） | `r1/s2b-green.txt`：1 passed |
+
+S2b 的 RED 是**在修复完成后**把 `experiment_contract.py` 单文件 stash 回 base 版本取得（`r1/s2-backup.txt` 记录修复版 sha256 `cd3de05c…`，`git stash pop` 后校验指纹一致），因此单列为「事后基线对照」。
+
+逐项归类（不合并、不美化）：
+
+| 缺陷 | RED 取得方式 | 类别 |
 | --- | --- | --- |
-| S1 sweep 入口 | `r1/s1-red.txt`：`assert [2] == [1, 2]`，Golden#1 从所有桶消失 | `r1/s1-green.txt`：1 passed |
-| S2b compare 入口 | `r1/s2b-red-against-base.txt`：`assert 0 == 1`（missed 少记） | `r1/s2b-green.txt`：1 passed |
-
-RED 采用**单文件 stash 到 base 版本**的方式取得（`r1/s2-backup.txt` 记录修复版 sha256 `cd3de05c…`，`git stash pop` 后校验指纹一致），未用事后基线重放冒充。
+| S1（N1 sweep 入口） | 先写测试，直接运行到失败 | **原始 TDD** |
+| S2b（N1 compare 入口） | 修复后 stash 回 base 再跑 | 事后基线对照 |
+| N1-b（低 IoU 重复） | 先写测试，直接运行到失败（`r2/low-iou-red.log`） | 原始 TDD |
+| N4（明细截断） | 先写测试，直接运行到失败（`r3/red-detail-limit.log`） | 原始 TDD |
+| N5（对象上限） | **首版断言**先跑失败（`r3/red-object-limit.log`，`assert payload["ok"] is False` 失败）；按既有「部分 run 不可用」设计改写断言后，为取得**最终断言**的 RED 又把 `sweep.py` stash 回 `4a094ca`（`r3/red-object-limit-final.log`） | 首版原始 TDD + 最终断言为事后基线对照 |
 
 ### 3.2 N3：`count_mismatches[].note` 与实际判定矛盾
 
@@ -265,7 +278,8 @@ if len(shapes) > MAX_SHAPES:
 
 | 阶段 | 命令 | 退出码 | 结果 |
 | --- | --- | --- | --- |
-| RED | `.venv/Scripts/python.exe -m pytest tests/test_runtime_tools.py::test_mcp_compare_rejects_run_geometry_beyond_object_limit -q` | 1 | `assert payload["summary"]["missing_runs"] == 1` 失败，`0 == 1`（`r3/red-object-limit-final.log`；该 RED 是把 `sweep.py` 单文件 stash 回 `4a094ca` 取得，`git stash pop` 后校验指纹一致） |
+| RED（首版断言，原始） | `.venv/Scripts/python.exe -m pytest tests/test_runtime_tools.py::test_mcp_compare_rejects_run_geometry_beyond_object_limit -q` | 1 | `assert payload["ok"] is False` 失败，`True is False`（`r3/red-object-limit.log`）——实现前取得 |
+| RED（最终断言，事后基线对照） | 同上（`sweep.py` 单文件 stash 回 `4a094ca`） | 1 | `assert payload["summary"]["missing_runs"] == 1` 失败，`0 == 1`（`r3/red-object-limit-final.log`；`git stash pop` 后校验一致） |
 | GREEN | 同上 | 0 | 1 passed（`r3/green-object-limit.log`） |
 | 定向复验 | `tests/test_runtime_tools.py` + `tests/test_runtime_experiment.py` | 0 | 143 passed（`r3/tools-exp-r3.log`） |
 
@@ -414,7 +428,7 @@ halcon test/test img.png       e18532cfa51c8bcb96902dd037860df20e76c666390cdb357
 | `review/15-round2-archive.txt` | 留档说明与安全策略限制 |
 | `r3/pytest-full-r3.log`、`r3/pytest-full-r3b.log` | 第三轮全量（763 / **764 passed**） |
 | `r3/red-detail-limit.log`、`r3/green-detail-limit.log`、`r3/green-detail-limit2.log` | N4 公开 RED/GREEN（33 项明细） |
-| `r3/red-object-limit-final.log`、`r3/green-object-limit.log` | N5 公开 RED/GREEN（预测侧对象上限） |
+| `r3/red-object-limit.log`、`r3/red-object-limit-final.log`、`r3/green-object-limit.log` | N5 公开 RED（首版断言 + 最终断言）与 GREEN |
 | `r3/probe-object-limit.py`、`r3/probe-object-limit.log` | 600 对象全量回显实证（67,529 字节） |
 | `r3/tools-exp-r3.log`、`r3/tools-tests-r3.log` | 定向复验（143 / 70 passed） |
 | `r3/ruff-r3.log`、`r3/ruff-final.log`、`r3/mypy-r3.log`、`r3/mypy-final.log` | 第三轮静态检查 |
@@ -428,6 +442,8 @@ halcon test/test img.png       e18532cfa51c8bcb96902dd037860df20e76c666390cdb357
 | `r3/mcp_stdio_ticket04.py` | 第三轮 stdio 脚本副本（r1 脚本未改动） |
 | `r3/review/00-head-at-review.txt`、`r3/review/01-diff-full.patch`、`r3/review/02-commits.txt` | 第三轮审查固定点、完整 diff（1564 行）、提交列表 |
 | `r3/review/12-round3-launch.txt` | 第三轮双轴并行启动记录 |
+| `r3/review/13-std-r3-report.txt`、`r3/review/14-spec-r3-report.txt` | **第三轮两轴报告正文（真实回传）** |
+| `r3/review/15-round3-archive.txt` | 第三轮留档说明与调用方式更正 |
 | `r3/check-final.txt`、`r3/check-ack1.json`、`r3/check-ack2.json` | 正式 check 与 ACK 证据 |
 
 **日志管道说明**：早期 `r1/s1-*.txt`、`r1/s3-red.txt`、`r1/pytest-full.txt` 等使用 `pytest ... | tail -N | tee`，仅保存末尾。协调者 `msg_1f348f09b25c` 指出后，后续改为 `pytest ... > 日志 2>&1` 完整保存并单独记录退出码。旧截断日志原样保留，未覆盖；r2 全部为完整日志。
