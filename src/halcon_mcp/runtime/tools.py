@@ -190,6 +190,26 @@ class RuntimeToolContext:
     disabled_reason: str | None = None
     lock: threading.Lock = field(default_factory=threading.Lock)
 
+    def space_policy(self) -> Any:
+        """本次调用使用的空间策略（Ticket #10）：环境变量覆盖默认 256 MiB。"""
+        from halcon_mcp.runtime import evidence
+
+        return evidence.policy_from_env()
+
+    def space_refusal(self) -> dict[str, Any] | None:
+        """启动 Worker / 建 run 目录**之前**的余量检查；不足时返回结构化错误。
+
+        与其余工具一致使用 ``ok=false`` + ``error{code,kind,message,...}`` 形状，
+        调用方不必为「磁盘拒绝」单独写分支。
+        """
+        from halcon_mcp.runtime import evidence
+
+        shortage = evidence.check_space(self.runs_dir, self.space_policy())
+        if shortage is None:
+            return None
+        error = {key: value for key, value in shortage.items() if key != "ok"}
+        return {"ok": False, "error": error}
+
     @property
     def enabled(self) -> bool:
         return self.controller is not None
@@ -225,6 +245,9 @@ def validate_hdevelop(
         )
     except (ContractError, ValueError, TypeError) as exc:
         return _error("invalid_argument", str(exc))
+    shortage = ctx.space_refusal()
+    if shortage is not None:
+        return shortage
     assert ctx.controller is not None
     with ctx.lock:
         try:
@@ -286,6 +309,9 @@ def run_hdevelop(
         )
     except (ContractError, ValueError, TypeError) as exc:
         return _error("invalid_argument", str(exc))
+    shortage = ctx.space_refusal()
+    if shortage is not None:
+        return shortage
     assert ctx.controller is not None
     with ctx.lock:
         try:

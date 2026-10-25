@@ -37,6 +37,7 @@ from datetime import UTC
 from pathlib import Path
 from typing import Any
 
+from halcon_mcp.runtime import evidence
 from halcon_mcp.runtime.contract import (
     DEFAULT_TIMEOUT_SECONDS,
     INPUT_SOURCE_DECLARED,
@@ -302,6 +303,8 @@ class RuntimeController:
         # M11：view_id → 创建它的 Worker epoch。Worker 重启后 epoch 变化，
         # 凭这个映射才能把失效原因说成 worker_restarted，而不是含糊的 not_in_worker。
         self._view_epochs: dict[str, str] = {}
+        # Ticket #10：最近一次 ``mark_active`` 的结果，供运行回执披露写失败。
+        self._owner_write: dict[str, Any] = {"written": True}
 
     # -- 生命周期 ----------------------------------------------------------
 
@@ -423,7 +426,8 @@ class RuntimeController:
             result["failure"] = (outcome.get("failure") or RuntimeFailure(
                 kind=KIND_UNKNOWN, message="未取得 Worker 结果"
             )).as_dict()
-        _write_json(run_dir / "run.json", result)
+        self._finish_run_record(run_dir, result)
+        self._attach_owner_note(result)
         return result
 
     def run(self, request: RunRequest, *, cancel_event: Any = None) -> dict[str, Any]:
@@ -566,7 +570,8 @@ class RuntimeController:
         }
         result["ok"] = status == STATUS_OK
         result["run_dir"] = str(run_dir)
-        _write_json(run_dir / "run.json", result)
+        self._finish_run_record(run_dir, result)
+        self._attach_owner_note(result)
         return result
 
     # -- M10：对象检查 ------------------------------------------------------
@@ -894,7 +899,64 @@ class RuntimeController:
     def _prepare_run_dir(self, run_id: str) -> Path:
         run_dir = self.config.resolved_runs_dir() / run_id
         run_dir.mkdir(parents=True, exist_ok=False)
+        # Ticket #10：先声明所有权再派发作业，写入中的记录不能被清理。
+        # 写失败不阻断执行（所有权是清理保护、不是运行前提），但要在回执里
+        # 如实披露：清理侧会按「owner 未知」保守拒绝这份记录。
+        self._owner_write = evidence.mark_active(run_dir, run_id=run_id)
         return run_dir
+
+    def _attach_owner_note(self, result: dict[str, Any]) -> None:
+        """所有权标记写失败时，把披露块挂到运行回执上（成功时不写任何字段）。"""
+        write = self._owner_write
+        if write.get("written") or "owner" in result:
+            return
+        result["owner"] = {
+            "written": False,
+            "error": write.get("error"),
+            "note": (
+                "owner.json 未能写出：证据仍然保留，但清理侧无法确认所有权，"
+                "会保守拒绝自动清理（需人工核对后处理）"
+            ),
+        }
+
+    def _finish_run_record(self, run_dir: Path, result: dict[str, Any]) -> None:
+        """落盘 ``run.json`` 并收尾所有权；写失败不抛出，如实写进回执。
+
+        已取得的运行结果必须留在回执里（Ticket #10 AC5）：磁盘写满时抛异常会
+        把整次实验结果一起丢掉。写失败时明确列出已写成/缺失的文件与恢复方式，
+        并提示残留记录是 ``active``，清理需要显式 ``--force-stale``。
+        """
+        run_json = run_dir / "run.json"
+        try:
+            _write_json(run_json, result)
+        except (OSError, ValueError) as exc:
+            # ValueError：结果里混进 NaN/Inf 之类无法 JSON 化的值。两种失败都
+            # 只影响落盘，执行结果仍完整地在回执里（Ticket #10 AC5）。
+            result["ok"] = False
+            result["error"] = {
+                "code": "evidence_write_failed",
+                "kind": "evidence_write_failed",
+                "message": f"运行记录 run.json 写入失败: {type(exc).__name__}: {exc}",
+                "written": [str(path) for path in _run_record_files(run_dir)],
+                "missing": [str(run_json)],
+                "recovery": (
+                    "本次运行结果仍在本回执里；释放磁盘空间后可据 run_id 重跑，"
+                    "或人工整理该 run 目录。目录所有权标记停留在 active，"
+                    "清理时需显式 --force-stale 并逐条核对"
+                ),
+                "run_dir": str(run_dir),
+            }
+            return
+        result["run_json"] = str(run_json)
+        write = evidence.mark_run_finished(
+            run_dir, worker_pid=evidence.worker_pid_from(result)
+        )
+        if not write.get("written"):
+            result["owner"] = {
+                "written": False,
+                "error": write.get("error"),
+                "note": "运行已结束，但所有者/Worker 身份未能落盘；清理侧会保守拒绝",
+            }
 
     def _inspect_dir(self, run_id: str, job_id: str) -> Path:
         """检查作业的临时目录：放在原 run 目录下，且与 run.json 不冲突。"""
@@ -1271,12 +1333,28 @@ def _now() -> str:
 
 def _write_json(path: Path, payload: dict[str, Any]) -> None:
     temporary = path.with_suffix(".json.tmp")
-    temporary.write_text(
-        json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
-        encoding="utf-8",
-        newline="\n",
-    )
-    os.replace(temporary, path)
+    try:
+        temporary.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        os.replace(temporary, path)
+    except OSError:
+        # 写了一半的 .tmp 不是记录，留着只会让下次排查误以为有份完整副本。
+        with contextlib.suppress(OSError):
+            temporary.unlink()
+        raise
+
+
+def _run_record_files(run_dir: Path) -> tuple[Path, ...]:
+    """run 目录顶层已完整写成的记录文件。
+
+    ``run.json`` 不在其中：它正是这次写入失败的目标，盘上若有一份也只是
+    **上一次**的旧记录，不能冒充本次运行已写成。
+    """
+    names = ("job.json", "shapes.json")
+    return tuple(run_dir / name for name in names if (run_dir / name).is_file())
 
 
 # ---------------------------------------------------------------------------
