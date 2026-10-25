@@ -794,6 +794,56 @@ def test_derived_artifact_failure_is_summarized_at_top_level(
     assert payload["entries"][0]["overlay"]["error"]
 
 
+def test_truncated_shapes_is_summarized_at_top_level(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """shapes.json 写到一半失败：几何仍参与判定，顶层汇总把它记为 truncated。"""
+    from halcon_mcp.runtime import tools as runtime_tools
+    from tests.test_runtime_experiment import _FakeController
+
+    script = workdir / "coin.hdev"
+    script.write_text("* fake source\n", encoding="utf-8")
+    monkeypatch.setenv("HALCON_MCP_MIN_FREE_BYTES", "0")
+
+    class _RealRunDirController(_FakeController):
+        def run(self, request: object, *, cancel_event: object = None) -> dict[str, object]:
+            result = super().run(request, cancel_event=cancel_event)
+            run_dir = workdir / "runs" / str(result["run_id"])
+            run_dir.mkdir(parents=True, exist_ok=True)
+            result["run_dir"] = str(run_dir)
+            return result
+
+    real_write_text = Path.write_text
+
+    def _boom(self: Path, *a: object, **kw: object) -> int:  # type: ignore[override]
+        if self.name == "shapes.json":
+            raise OSError(28, "No space left on device")
+        return real_write_text(self, *a, **kw)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(Path, "write_text", _boom)
+    ctx = runtime_tools.RuntimeToolContext(
+        controller=_RealRunDirController(_shapes_plan()), runs_dir=workdir / "runs"
+    )
+    payload = runtime_tools.sweep_parameters(
+        ctx,
+        str(script),
+        {"DynOffset": {"values": [5]}},
+        evidence_dir=str(workdir / "evidence"),
+        include_overlay=False,
+    )
+
+    entry = payload["entries"][0]
+    # 几何来自 Worker，仍参与判定；只是没能落盘。
+    assert entry["shapes_count"] == 16
+    assert entry["shapes_path"] == ""
+    assert entry["shapes_save_error"]
+    assert entry["count"] == 16
+    status = payload["evidence"]["artifacts_status"]
+    assert status["complete"] is False
+    assert [item["artifact"] for item in status["truncated"]] == ["shapes.json"]
+    assert "shapes.json 未能写出" in str(status["truncated"][0]["error"])
+
+
 def test_artifacts_status_counts_written_and_truncated() -> None:
     """汇总函数按 shapes.json / overlay 的实际落盘结果分桶。"""
     from halcon_mcp.runtime.sweep import _artifacts_status
