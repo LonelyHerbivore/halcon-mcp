@@ -327,10 +327,16 @@ def test_procedure_sweep_public_diagnostics_for_expired_reference(
     assert expired["status"] == "expired"
     assert expired["reason"] == "released"
 
+    # 同一 Worker 上的第二个 run：旧引用仍是 released，新引用可用。
     second = _sweep_once(ctx, library, tmp_path)
     assert second["ok"] is True
     second_run = second["entries"][0]["run_id"]
+    still_released = runtime_tools.inspect_runtime(ctx, run_id, object_ref="Coins")
+    assert still_released["reason"] == "released"
+    assert runtime_tools.inspect_runtime(ctx, second_run, object_ref="Coins").get("ok") is True
     runtime._kill()
+    # Worker 真的重建后，新旧引用都必须变成 worker_restarted（而非笼统失败）。
+    assert runtime.ensure_worker() is not None
     restarted = runtime_tools.inspect_runtime(ctx, second_run, object_ref="Coins")
     assert restarted["ok"] is False
     assert restarted["status"] == "expired"

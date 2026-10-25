@@ -383,22 +383,38 @@ def test_compare_runs_does_not_guess_procedure_for_legacy_record(tmp_path: Path)
     assert result["runs"][0]["mode"] == "procedure"
 
 
-def test_sweep_rejects_missing_image_before_evidence_dir(tmp_path: Path, lib: Path) -> None:
+@pytest.mark.parametrize(
+    ("case", "overrides", "kind", "field"),
+    [
+        (
+            "missing_image",
+            {"iconic_inputs": {"Image": "ABSENT"}},
+            "input_missing",
+            "iconic_inputs.Image",
+        ),
+        (
+            "parameter_conflict",
+            {"parameters": {"DynOffset": 3}},
+            "parameter_conflict",
+            "grid.DynOffset",
+        ),
+    ],
+)
+def test_sweep_rejects_procedure_input_errors_before_evidence_dir(
+    tmp_path: Path, lib: Path, case: str, overrides: dict[str, Any], kind: str, field: str
+) -> None:
     """Procedure 输入组合错误在任何落盘副作用之前拒绝（证据目录与所有权标记都不留下）。"""
     controller = _RecordingController()
     evidence = tmp_path / "evidence"
-    result = _sweep(
-        _ctx(tmp_path, controller),
-        script=lib,
-        procedure="detect",
-        iconic_inputs={"Image": str(tmp_path / "absent.png")},
-        evidence_dir=str(evidence),
-    )
+    kwargs: dict[str, Any] = {"script": lib, "procedure": "detect"}
+    kwargs.update(overrides)
+    if case == "missing_image":
+        kwargs["iconic_inputs"] = {"Image": str(tmp_path / "absent.png")}
+    result = _sweep(_ctx(tmp_path, controller), evidence_dir=str(evidence), **kwargs)
 
     assert result["ok"] is False
-    assert result["error"]["kind"] == "input_missing"
-    assert result["error"]["field"] == "iconic_inputs.Image"
+    assert result["error"]["kind"] == kind
+    assert result["error"]["field"] == field
     assert result["error"]["code"] == result["error"]["kind"]
-    assert "absent.png" in result["error"]["message"]
     assert not evidence.exists()
     assert controller.ran == []

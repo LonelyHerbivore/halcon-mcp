@@ -231,9 +231,16 @@
 | 固定 `parameters` 与 `grid` 重名 | `code=kind=parameter_conflict`，`field=grid.Offset`，不产生候选 | 修 §2.9 `parameters` 行「grid 重名会覆盖」的自相矛盾表述 |
 | 缺图前是否留下副作用 | 原先 `run_sweep` 先建证据目录/写所有权标记再校验，失败会留下空目录 | `sweep_parameters` 在取锁与建目录前先调 `validate_procedure_inputs`；`run_sweep` 内保留二次校验；新增纯单测守住 |
 
-产品代码只做这一处前置校验调整，错误码/字段与既有契约不变。本轮命令与结果：
+产品代码只做这一处前置校验调整，错误码/字段与既有契约不变。按协调者要求另对本段增量做了
+只读复核（单 Claude 内置双轴同一方式，`model=opus` 子代理，未运行测试）：结论为既有五个错误码的
+`code/kind/field` 与改动前一致、锁外前置校验无竞态且失败不占锁/不建目录/不启动 Worker、main 与
+`run_hdevelop` 行为不变；两条判断性意见已处置——受拒用例改为参数化覆盖 `missing_image` 与
+`parameter_conflict` 的「不遗留证据目录」，引用失效用例补「同 Worker 新引用可用、`ensure_worker()`
+确实重建后再核 `worker_restarted`」。纯请求侧另记录了各预检错误的 `code/field` 矩阵
+（`tmp/local-loop/ticket-06/real-halcon/precheck-matrix.json`，含本树 `tools.__file__`）。
+本轮命令与结果：
 `tests/test_runtime_procedure_sweep.py tests/test_runtime_procedure_sweep_halcon.py`
-= 16 passed（含真实 HALCON 5 项，运行槽为本票既有定向授权）；`test_runtime_procedure_sweep.py
+= 16 passed（含真实 HALCON 5 项，运行槽为本票既有定向授权；补强后的引用失效用例属待槽清单，尚未运行）；`test_runtime_procedure_sweep.py
 test_runtime_experiment.py test_runtime_tools.py` = 205 passed；ruff/mypy 通过。
 旧日志 `run-public-final2.log` 的 5 passed 及其 SHA 仍对应当时提交，保留原文，不回改。
 
