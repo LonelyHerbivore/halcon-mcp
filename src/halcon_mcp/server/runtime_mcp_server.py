@@ -401,6 +401,12 @@ def create_server(
             "非法映射、类型不符、维度不一致与空结果分别给出结构化诊断。"
             "sample_limit 可调逐对象采样上限（默认 128）：裁剪写进 budget，"
             "判定降级为 unverified，不会把取回的那部分当完整结果。"
+            "Procedure 输入（Ticket #6）：procedure 显式指定被调过程（.hdvp 省略时取"
+            "文件 stem），parameters 是每个候选都送进 Procedure 的固定控制输入，"
+            "iconic_inputs 是固定的图标输入 {名称: 本机图像路径}；grid 在此基础上逐"
+            "候选覆盖同名控制输入，候选真正送出的值见 entries[].effective_parameters。"
+            "parameters 与 grid 同名、procedure 模式再传 base_constants、或对 main "
+            "程序传 parameters/iconic_inputs 都会在执行前返回结构化错误。"
         )
     )
     def sweep_parameters(
@@ -425,6 +431,9 @@ def create_server(
         include_overlay: bool = True,
         input_paths: list[str] | None = None,
         image_path: str | None = None,
+        procedure: str | None = None,
+        parameters: dict[str, int | float | str | bool] | None = None,
+        iconic_inputs: dict[str, str] | None = None,
     ) -> str:
         return runtime_tools.dumps_tool(
             runtime_tools.sweep_parameters(
@@ -450,6 +459,9 @@ def create_server(
                 include_overlay=include_overlay,
                 input_paths=input_paths,
                 image_path=image_path,
+                procedure=procedure,
+                parameters=parameters,
+                iconic_inputs=iconic_inputs,
             )
         )
 

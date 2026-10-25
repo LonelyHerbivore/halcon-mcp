@@ -660,6 +660,10 @@ def sweep_parameters(
     include_overlay: bool = True,
     input_paths: list[str] | None = None,
     image_path: str | None = None,
+    *,
+    procedure: str | None = None,
+    parameters: Mapping[str, Any] | None = None,
+    iconic_inputs: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """M12：受限网格搜索参数，用真实运行指标 + 独立 Golden 判优。
 
@@ -750,6 +754,9 @@ def sweep_parameters(
         include_overlay=bool(include_overlay),
         input_paths=tuple(Path(path).expanduser() for path in (input_paths or ())),
         image_path=Path(image_path).expanduser() if image_path else None,
+        procedure=procedure or None,
+        parameters=dict(parameters or {}),
+        iconic_inputs={name: Path(value) for name, value in (iconic_inputs or {}).items()},
     )
     if request.golden_path is not None and not request.golden_path.is_file():
         return _error(
@@ -762,7 +769,7 @@ def sweep_parameters(
         except ContractError as exc:
             return _error(exc.kind, str(exc))
         except ExperimentError as exc:
-            # 输出映射的结构化诊断在编排深处才可能抛出（例如落盘映射非法）。
+            # 输出映射 / Procedure 输入组合的结构化诊断在编排深处才可能抛出。
             return _error_from_exception(exc)
         except ValueError as exc:
             # golden_path 的文件在 run_sweep 里才被读入，因此字段级诊断必须同样
