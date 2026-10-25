@@ -520,3 +520,24 @@ def test_precision_and_coverage_are_disclosed_separately(tmp_path: Path) -> None
     assert coverage["note"] == "未运行的候选（预算/提前结束）不进入排序；裁剪事实见 budget 与 stop_reason"
     assert set(coverage) == set(sweep["selection"]["objective_coverage"])
     assert compare_selection["precision"]["affected_by_ranking"] is False
+
+
+def test_two_entries_agree_on_area_precision() -> None:
+    """同一批已落盘测量，两入口对 area_* 给出同一目标值。
+
+    sweep 取条目里的 area_*（与 run.json 同源于同一舍入），compare 从原始
+    ``areas`` 复算；两者必须逐位相等，不能一个用展示值、一个用原始值。
+    """
+    from halcon_mcp.runtime.sweep import _compare_metric_reader, _sweep_metric_reader
+
+    raw_areas = [1000.0, 2000.0, 3000.0]
+    entry = {
+        "area_min": min(raw_areas),
+        "area_max": max(raw_areas),
+        "area_mean": round(sum(raw_areas) / len(raw_areas), 3),
+    }
+    compare_record = {"areas": raw_areas, "area_mean": entry["area_mean"]}
+    compare_read = _compare_metric_reader(compare_record, {"geometry": {}})
+
+    for metric in ("area_min", "area_max", "area_mean"):
+        assert _sweep_metric_reader(entry, None)(metric)[0] == compare_read(metric)[0], metric
