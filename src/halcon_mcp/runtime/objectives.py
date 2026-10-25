@@ -19,8 +19,8 @@ from dataclasses import dataclass
 from typing import Any
 
 # 白名单（协调者裁决）：只收已有直接测量/评价字段，派生指标（area_count、
-# 中心均值等）暂缓。metric 是精确的 snake_case 规范名，大小写不敏感匹配后
-# 回显规范化名。
+# 中心均值等）暂缓。metric 与 direction 必须逐字等于规范名（原裁决曾写「大小写
+# 不敏感匹配」，协调者复核后收紧为精确匹配，以精确匹配为准）。
 MEASURED_METRICS = ("count", "area_min", "area_max", "area_mean")
 GOLDEN_METRICS = (
     "matched",
