@@ -1,0 +1,87 @@
+# 票据 #7 开发报告：显式评价目标与候选排序
+
+- 日期：2026-10-26（+08:00）
+- Issue：[#7 显式评价目标与候选排序](https://github.com/LonelyHerbivore/halcon-mcp/issues/7)，父规格 #1，T03
+- 开发前 base_sha：`33d966c6b3e7a838d5b1ef72455d040dc774ba58`
+- 工作树：`D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/local-loop-ticket-07`
+- 依据：ADR-0004（通用实验契约）、ADR-0005（Golden 身份与审核）、`docs/specs/halcon-mcp-local-development-loop.md` T03
+
+## 1. 交付概要
+
+`sweep_parameters` 与 `compare_runs` 新增请求字段 `objectives`（有序数组），每项
+`{metric, direction, threshold}`。回执与落盘证据新增 `selection.objectives`、
+`selection.ranking`、`selection.ranking_basis`、`selection.constraints`，以及
+`compare_runs` 的 `selection.stable_index` / `best_run_id`。省略 `objectives` 的旧请求
+保持既有 `rank_key` 排序，键、值、顺序不变（`objectives.mode=legacy`）。
+
+产品改动文件：
+
+| 文件 | 改动 |
+| --- | --- |
+| `src/halcon_mcp/runtime/objectives.py`（新增） | 指标白名单、声明校验、逐目标求值与分类、字典序排序、回执块构造 |
+| `src/halcon_mcp/runtime/sweep.py` | 两个 Request 增加 `objectives`；声明时按目标排序选 `best`；回执/落盘新增目标与排序块；compare 按输入 run 顺序给稳定序号 |
+| `src/halcon_mcp/runtime/tools.py` | 两个工具入口解析并校验 `objectives`，非法声明结构化拒绝 |
+| `src/halcon_mcp/server/runtime_mcp_server.py` | 两个 MCP 工具签名与描述新增 `objectives` |
+| `tests/test_runtime_objectives.py`（新增） | 纯逻辑公开边界回归 |
+
+## 2. 契约（协调者裁决后）
+
+1. 指标白名单（14 项，精确 snake_case，不做大小写归一）：`count`、`area_min`、
+   `area_max`、`area_mean`、`matched`、`error_count`、`min_iou`、`mean_iou`、
+   `max_center_distance`、`missed`、`merged`、`split`、`shifted`、`false_positive`。
+   未知指标 → `invalid_request` + 顶层 `allowed_metrics`（与 `inspect_runtime` 既有形状一致）。
+2. 每项目标三字段均**必须显式出现**；`threshold` 为有限数字或显式 `null`；
+   布尔、数字字符串、NaN/Inf、超出 float 范围的整数一律按声明错误拒绝。
+3. 阈值语义：`maximize` 为 `value >= threshold`，`minimize` 为 `value <= threshold`（含相等）；
+   `threshold: null` 时 `met=null`。阈值只产出 `constraints` 结果，**不参与排序**。
+4. 排序：按 `objectives` 顺序逐项比较（字典序），全部相等按 `candidate_index` 升序；
+   `compare_runs` 的稳定序号按调用方 `run_ids` 顺序显式给出。
+5. 无效候选：任一已声明目标无效即整条候选无效，排在全部有效候选之后、彼此按序号；
+   全无效时 `best=null` 并给出 `best_note`。分类为 `missing` / `wrong_type` /
+   `non_finite` / `non_applicable` / `run_failed`，原值以 JSON 安全形状留存。
+6. 排名、约束与 Golden 正式精度分别披露：`selection.objective_precision_note` 明确
+   「排序领先不构成正式空间精度结论」，正式精度仍由 `evaluate_against_golden` 与
+   ADR-0005 决定，`summary.acceptance` 不变。
+7. 预算裁剪：未运行候选不进入排序，`selection.objective_coverage` 与既有
+   `budget` / `stop_reason` 一并披露。
+
+## 3. 验收标准对照
+
+| AC | 结论 | 证据 |
+| --- | --- | --- |
+| AC1 指标、目标 schema、多指标优先顺序、并列规则、兼容策略；请求明确指标/方向/阈值 | PASS（接口）；真实链路待槽 | `tests/test_runtime_objectives.py` 16 项；旧请求 legacy 用例 |
+| AC2 公开 sweep/compare 返回真实测量、参数、输出映射、目标、约束与可复查排序依据 | 部分 PASS | 纯逻辑路径覆盖排序与落盘；真实 HALCON 见 AC5 |
+| AC3 缺失/类型/非有限/不适用/运行失败准确诊断并保留历史 | PASS（纯逻辑） | 分类用例 + `red-06` 溢出反例 |
+| AC4 约束失败、排序领先与正式精度分别披露 | PASS | `constraints` / `objective_precision_note` / `summary.acceptance` |
+| AC5 多指标/并列/阈值边界/异常候选经真实 HALCON 核验测量来源，确定性排序证据 | UNVERIFIED | 纯单元确定性用例已过；真实 HALCON 等待重负载槽 |
+| AC6 新 A 开发、新 B 独立验收、中文报告、基线与本地提交 | 部分 | 本报告、检查点提交；独立 B 验收由协调者安排；人工 Golden 仍待用户 |
+
+## 4. TDD 与证据
+
+| 切片 | 首次 RED | GREEN |
+| --- | --- | --- |
+| 1 目标排序与 legacy 兼容 | `tmp/local-loop/ticket-07/red-01.log` | `green-01.log` |
+| 2 声明校验与阈值边界 | `green-02.log` 前的 `KeyError: allowed_metrics` 运行 | `green-02.log` |
+| 3 无效候选、并列、compare 一致 | `red-03b.log` / 诊断输出 | `green-03.log` |
+| 4 工具 schema、compare 入口、非有限 | 终端输出（`TypeError: objectives`、schema 断言） | `green-04.log` |
+| 5 协调者复核反例（超大整数、三字段、规范 metric） | `red-06-overflow.log`、`red-06.log` | `green-06.log` |
+| 确定性补充 | —（协调者裁决后补充） | `green-05-determinism.log` |
+
+纯逻辑回归：`tests/test_runtime_experiment.py` + `tests/test_runtime_tools.py` 通过；
+`ruff check src tests` 全绿；`mypy` 改动源文件无问题。
+
+## 5. 偏差与风险
+
+1. **裁决更新**：首次裁决写「metric 大小写不敏感匹配」，协调者复核后按「精确
+   snake_case」落实，实现以精确匹配为准；该差异在本报告显式记录。
+2. `tools.py` 与 `runtime_mcp_server.py` 在基线为 CRLF，当前提交为 LF；两文件实质
+   改动仅 31 行与 11 行，其余为换行符归一。整合时若需要保留 CRLF 请协调者决定。
+3. 一次测试演示数据在**工作树根**生成 `shapes.json`，已删除；`/tmp/patch1.py` 为一次
+   项目外临时脚本，未再使用，原件按协调者要求保留。
+4. 真实 HALCON、完整 stdio、全量 pytest、`check.sh` 未在本树运行，等待重负载槽；
+   M12 人工 Golden 与正式精度结论仍为 UNVERIFIED。
+
+## 6. 建议后续
+
+- 重负载槽放行后补真实 HALCON 的目标定向用例（测量来源与确定性）与 Runtime MCP 完整 stdio 回归。
+- 整合后由主根统一运行全量 pytest 与 `check.sh`。
