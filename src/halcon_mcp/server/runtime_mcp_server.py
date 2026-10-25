@@ -16,19 +16,130 @@ v0.2 计划 §0 的权限分离要求，也让「未启用执行时旧知识 MCP
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
+import functools
+import inspect
 import sys
+import threading
+import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any, get_type_hints
 
+import anyio
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.context import Context
 
 from halcon_mcp import __version__
 from halcon_mcp.runtime import tools as runtime_tools
+from halcon_mcp.runtime.cancellation import (
+    CANCEL_DETECTION_MAX_MS,
+    CLEANUP_MAX_SECONDS,
+    CLEANUP_MAX_SWEEP_SECONDS,
+    DISCONNECT_DETECT_POLL_SECONDS,
+    DISCONNECT_DETECTION_MAX_SECONDS,
+    NO_CONTEXT,
+    SOURCE_CLIENT_CANCEL,
+    SOURCE_DISCONNECT,
+    CancellationSignal,
+    ExperimentRecord,
+    ExperimentRegistry,
+    PeerCancellationWatch,
+    WatchChannel,
+    new_connection_id,
+    new_service_kennung,
+    peer_cancel_event,
+    remember_session,
+)
 from halcon_mcp.runtime.controller import RuntimeController, RuntimeWorkerConfig
 from halcon_mcp.runtime.experiment_contract import GOLDEN_PURPOSE_CANDIDATE
 
 SERVER_NAME = "halcon-runtime"
+
+
+class ActiveExperiment:
+    """一个正在执行的实验与它的取消信号（Ticket #8）。
+
+    ``cancel()`` 可以从**任意线程**调用：MCP 请求投递线程、断连监听线程，或
+    后续 #9 的截止计时器。重复调用只保留第一次的来源。
+    """
+
+    def __init__(
+        self,
+        *,
+        connection_id: str,
+        registry: ExperimentRegistry,
+        kind: str,
+        label: str = "",
+        evidence_dir: str | None = None,
+    ) -> None:
+        self.connection_id = connection_id
+        self.kind = kind
+        self.label = label
+        self.evidence_dir = evidence_dir
+        self.signal = CancellationSignal()
+        experiment_id = registry.begin(
+            connection_id=connection_id,
+            experiment_id=new_experiment_id(),
+            kind=kind,
+            label=label,
+            evidence_dir=evidence_dir,
+        ).experiment_id
+        self.experiment_id = experiment_id
+        self._registry = registry
+        self._lock = threading.Lock()
+        self._pid_seen = False
+        self.worker_pid: int | None = None
+
+    def cancel(self, *, source: str, reason: str | None = None) -> None:
+        self.signal.set(source=source, reason=reason)
+
+    @property
+    def cancelled(self) -> bool:
+        return self.signal.is_set()
+
+    def observe(self, controller: Any) -> None:
+        """把 Worker PID / run_id 写进归属表，让调用方能核对进程树。
+
+        在工具调用期间轮询：Worker 懒启动，实验开始时可能还没有 PID。PID 一变
+        （取消/断连回收后重启）就跟着更新——调用方核对的是**这一次**运行的树。
+        """
+        worker = getattr(controller, "_worker", None)
+        pid = getattr(getattr(worker, "proc", None), "pid", None)
+        if not isinstance(pid, int):
+            return
+        self._pid_seen = True
+        self.worker_pid = pid
+        self._registry.update(self.experiment_id, worker_pid=pid)
+
+
+def _begin_cleanup(registry: ExperimentRegistry, experiment_id: str) -> None:
+    registry.merge_cleanup(experiment_id, started=True, started_at=_now())
+
+
+def _finish_cleanup(
+    registry: ExperimentRegistry, experiment_id: str, evidence: dict[str, Any]
+) -> None:
+    registry.merge_cleanup(
+        experiment_id,
+        finished=True,
+        finished_at=_now(),
+        tree_stopped=bool(evidence.get("tree_stopped")),
+        detail=evidence,
+    )
+
+
+def _now() -> str:
+    from datetime import UTC, datetime
+
+    return datetime.now(UTC).isoformat(timespec="milliseconds")
+
+
+def new_experiment_id() -> str:
+    import uuid
+
+    return f"exp_{uuid.uuid4().hex[:12]}"
 
 INSTRUCTIONS = (
     "本服务在本机真实执行 HALCON 24.11 HDevelop 脚本（HDevEngine），并返回控制变量、"
@@ -47,7 +158,38 @@ INSTRUCTIONS = (
     "（reviewer / reviewed_at / method / annotation_sha256）时结论为 UNVERIFIED，"
     "机制测试用途只验证判定逻辑，不构成人工精度验收。\n"
     "脚本必须位于授权工作目录内；执行有超时上限，超时/取消会强制结束 Worker 进程树。"
+    "MCP 客户端取消（notifications/cancelled）会停止当前执行、结束整棵 Worker 进程树"
+    "并保留已完成结果；客户端断连会停止本连接发起的实验并留证（只清理本连接）。"
+    "get_experiment_status 可查本连接实验的归属、Worker PID、终态与中断原因。"
+    f"时延上限：取消检测 {CANCEL_DETECTION_MAX_MS} ms，断连检测"
+    f" {DISCONNECT_DETECTION_MAX_SECONDS:.0f} s，清理 {CLEANUP_MAX_SECONDS:.0f} s。"
 )
+
+_EXPERIMENT_TOOLS = (
+    "sweep_parameters",
+    "compare_runs",
+    "build_golden",
+    "release_runtime_objects",
+)
+_RUN_TOOLS = (
+    "validate_hdevelop",
+    "run_hdevelop",
+    "inspect_runtime",
+    "open_view",
+    "update_view",
+    "capture_view",
+)
+# 会在 Worker 里执行、因而必须响应取消的工具。
+_WATCH_TOOLS = (
+    "validate_hdevelop",
+    "run_hdevelop",
+    "inspect_runtime",
+    "release_runtime_objects",
+    "sweep_parameters",
+    "compare_runs",
+    "build_golden",
+)
+_WATCH_PARAM = "halcon_cancel_channel"
 
 
 def _log(message: str) -> None:
@@ -88,6 +230,10 @@ def build_context(
 
 def create_server(
     ctx: runtime_tools.RuntimeToolContext | None = None,
+    *,
+    connection_id: str | None = None,
+    registry: ExperimentRegistry | None = None,
+    service_kennung: str | None = None,
 ) -> MCPServer:
     context = ctx or build_context()
     server = MCPServer(
@@ -95,8 +241,32 @@ def create_server(
         version=__version__,
         instructions=INSTRUCTIONS,
     )
+    ownership = _Ownership(
+        connection_id=connection_id or new_connection_id(),
+        registry=registry or ExperimentRegistry(),
+        service_kennung=service_kennung or new_service_kennung(),
+        controller=context.controller,
+    )
+    # 入口（``serve``）需要拿到连接级归属来启动断连监听；挂在 server 上而不是
+    # 让入口自己重建一份，保证「工具调用记账的」与「断连清理的」是同一个对象。
+    # 挂在 MCPServer 上的私有协作对象。用 Any 视图赋值，避免静态检查把动态属性
+    # 当成「不存在」（第三方类的属性扩展，不属于本模块可静态描述的契约）。
+    _dynamic(server, "_halcon_ownership", ownership)
+    _install_eof_watcher(server, ownership)
+    watch = PeerCancellationWatch()
+    tool = server.tool
 
-    @server.tool(
+    def tool_with_watch(**kwargs: Any) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
+        """只给会执行/取消的工具挂「取消事件绑定」解析器；其余工具原样注册。"""
+        base = tool(**kwargs)
+
+        def decorator(fn: Callable[..., Any]) -> Callable[..., Any]:
+            base(_inject_watch(fn, watch) if fn.__name__ in _WATCH_TOOLS else fn)
+            return fn
+
+        return decorator
+
+    @tool_with_watch(
         description=(
             "只加载一个 .hdev/.hdvp，由 HALCON 判定格式与语法，**不执行任何语句**。"
             "返回 run_id、退出码、HALCON 版本、脚本 SHA-256、procedure 列表；"
@@ -108,14 +278,24 @@ def create_server(
         path: str,
         procedure: str | None = None,
         timeout_seconds: float | None = None,
+        ctx: Context | None = NO_CONTEXT,
     ) -> str:
         return runtime_tools.dumps_tool(
-            runtime_tools.validate_hdevelop(
-                context, path, procedure=procedure, timeout_seconds=timeout_seconds
+            ownership.execute(
+                ctx,
+                tool="validate_hdevelop",
+                label=path,
+                call=lambda signal: runtime_tools.validate_hdevelop(
+                    context,
+                    path,
+                    procedure=procedure,
+                    timeout_seconds=timeout_seconds,
+                    cancel_event=signal,
+                ),
             )
         )
 
-    @server.tool(
+    @tool_with_watch(
         description=(
             "真实执行 HDevelop 脚本，返回 run_id、exit_status、HALCON 版本、"
             "输入/脚本 SHA-256、错误位置、耗时和指定变量的数值摘要。"
@@ -143,26 +323,33 @@ def create_server(
         offset: int = 0,
         mode: str = "summary",
         timeout_seconds: float | None = None,
+        ctx: Context | None = NO_CONTEXT,
     ) -> str:
         return runtime_tools.dumps_tool(
-            runtime_tools.run_hdevelop(
-                context,
-                path,
-                procedure=procedure,
-                parameters=parameters,
-                iconic_inputs=iconic_inputs,
-                constants=constants,
-                outputs=outputs,
-                limit=limit,
-                offset=offset,
-                mode=mode,
-                timeout_seconds=timeout_seconds,
-                capture_iconic=capture_iconic,
-                capture_control=capture_control,
+            ownership.execute(
+                ctx,
+                tool="run_hdevelop",
+                label=path,
+                call=lambda signal: runtime_tools.run_hdevelop(
+                    context,
+                    path,
+                    procedure=procedure,
+                    parameters=parameters,
+                    iconic_inputs=iconic_inputs,
+                    constants=constants,
+                    outputs=outputs,
+                    limit=limit,
+                    offset=offset,
+                    mode=mode,
+                    timeout_seconds=timeout_seconds,
+                    capture_iconic=capture_iconic,
+                    capture_control=capture_control,
+                    cancel_event=signal,
+                ),
             )
         )
 
-    @server.tool(
+    @tool_with_watch(
         description=(
             "读取某次 run_hdevelop 已采集的变量（**不重新执行** HALCON）。"
             "names 为空时返回该 run 的全部已采集变量；limit/offset/mode=items 可翻页。"
@@ -187,7 +374,7 @@ def create_server(
             )
         )
 
-    @server.tool(
+    @tool_with_watch(
         description=(
             "M10 统一对象检查：按 run_id + object_ref 返回 HTuple / Image / Region / XLD "
             "的合法属性。不适用指标不会编造结果，而是返回 allowed_metrics。"
@@ -220,9 +407,14 @@ def create_server(
         max_bytes: int = 131072,
         time_budget_ms: float = 5000.0,
         timeout_seconds: float | None = None,
+        ctx: Context | None = NO_CONTEXT,
     ) -> str:
         return runtime_tools.dumps_tool(
-            runtime_tools.inspect_runtime(
+            ownership.execute(
+                ctx,
+                tool="inspect_runtime",
+                label=run_id,
+                call=lambda signal: runtime_tools.inspect_runtime(
                 context,
                 run_id,
                 object_ref=object_ref,
@@ -242,24 +434,34 @@ def create_server(
                 max_bytes=max_bytes,
                 time_budget_ms=time_budget_ms,
                 timeout_seconds=timeout_seconds,
+                ),
             )
         )
 
-    @server.tool(
+    @tool_with_watch(
         description=(
             "释放某个 run 在 Worker 里保存的对象引用（run_id 省略时释放全部）。"
             "释放后该 run 的 inspect_runtime 返回 object_expired(released)。"
             "用于长会话中主动控制 Worker 内存，不影响已落盘的运行记录。"
         )
     )
-    def release_runtime_objects(run_id: str | None = None) -> str:
+    def release_runtime_objects(
+        run_id: str | None = None, ctx: Context | None = NO_CONTEXT
+    ) -> str:
         return runtime_tools.dumps_tool(
-            runtime_tools.release_runtime_objects(context, run_id)
+            ownership.execute(
+                ctx,
+                tool="release_runtime_objects",
+                label=run_id or "all",
+                call=lambda signal: runtime_tools.release_runtime_objects(
+                    context, run_id, cancel_event=signal
+                ),
+            )
         )
 
     # -- M11 Agent Viewport -------------------------------------------------
 
-    @server.tool(
+    @tool_with_watch(
         description=(
             "M11 打开一个持久视图（view_id），绑定图像文件（image_path）或已捕获的 "
             "Image 对象（image_ref，需 run_hdevelop 的 capture_iconic）。"
@@ -297,7 +499,7 @@ def create_server(
             )
         )
 
-    @server.tool(
+    @tool_with_watch(
         description=(
             "M11 调整已有视图：center(row,column)、pan(row,column，单位=显示像素)、"
             "zoom（绝对倍率）或 zoom_factor（相对倍率）、"
@@ -344,7 +546,7 @@ def create_server(
             )
         )
 
-    @server.tool(
+    @tool_with_watch(
         description=(
             "M11 输出当前视图的图像：mode=display 给当前 zoom/pan 的呈现图，"
             "mode=native_roi 给原采样网格的无损裁剪（可给 roi=[row1,column1,row2,column2] "
@@ -378,7 +580,7 @@ def create_server(
 
     # -- M12 Experiment Engine ---------------------------------------------
 
-    @server.tool(
+    @tool_with_watch(
         description=(
             "M12 受限网格搜索：对候选参数组合逐个真实执行 HDevelop 脚本，"
             "记录每次运行的版本/输入图 SHA-256/参数/数量/面积/中心/状态，"
@@ -422,34 +624,42 @@ def create_server(
         include_overlay: bool = True,
         input_paths: list[str] | None = None,
         image_path: str | None = None,
+        ctx: Context | None = NO_CONTEXT,
     ) -> str:
         return runtime_tools.dumps_tool(
-            runtime_tools.sweep_parameters(
-                context,
-                script,
-                grid,
-                base_constants=base_constants,
-                outputs=outputs,
-                output_mapping=output_mapping,
-                object_name=object_name,
-                image_name=image_name,
-                golden=golden,
-                golden_path=golden_path,
-                max_runs=max_runs,
-                max_seconds=max_seconds,
-                timeout_seconds=timeout_seconds,
-                stop_on_pass=stop_on_pass,
-                iou_threshold=iou_threshold,
-                center_tolerance=center_tolerance,
-                name=name,
+            ownership.execute(
+                ctx,
+                tool="sweep_parameters",
+                label=script,
                 evidence_dir=evidence_dir,
-                include_overlay=include_overlay,
-                input_paths=input_paths,
-                image_path=image_path,
+                call=lambda signal: runtime_tools.sweep_parameters(
+                    context,
+                    script,
+                    grid,
+                    base_constants=base_constants,
+                    outputs=outputs,
+                    output_mapping=output_mapping,
+                    object_name=object_name,
+                    image_name=image_name,
+                    golden=golden,
+                    golden_path=golden_path,
+                    max_runs=max_runs,
+                    max_seconds=max_seconds,
+                    timeout_seconds=timeout_seconds,
+                    stop_on_pass=stop_on_pass,
+                    iou_threshold=iou_threshold,
+                    center_tolerance=center_tolerance,
+                    name=name,
+                    evidence_dir=evidence_dir,
+                    include_overlay=include_overlay,
+                    input_paths=input_paths,
+                    image_path=image_path,
+                    cancel_event=signal,
+                ),
             )
         )
 
-    @server.tool(
+    @tool_with_watch(
         description=(
             "M12 比较多个 run 的分割结果：数量、面积、中心差异 + 与独立 Golden 的"
             "空间一一对应（IoU/中心距离）+ **差异归因**（合并/拆分/位移/假阳性/漏检）。"
@@ -490,7 +700,7 @@ def create_server(
             )
         )
 
-    @server.tool(
+    @tool_with_watch(
         description=(
             "M12 用**独立于被测脚本**的管线（median 背景 + 动态阈值 + area 筛选）"
             "从图像生成候选 Golden（16 枚硬币的中心/轮廓/游程）。"
@@ -535,7 +745,769 @@ def create_server(
             )
         )
 
+    # -- Ticket #8：取消、断连与归属 -----------------------------------------
+
+    @tool_with_watch(
+        description=(
+            "Ticket #8：本连接（connection_id）发起的实验及其归属、执行状态、"
+            "Worker PID、终态与中断原因。用于核对「取消/断连后资源是否收回、"
+            "历史是否留存」。只读本地记录，不启动 Worker。"
+            "status：running（执行中）/ cancelled（客户端取消）/ disconnected"
+            "（连接断开）/ ok、failed 等执行终态；stop.kind 给出中断来源；"
+            "cleanup 记录进程树清理是否开始与确认结束。"
+        )
+    )
+    def get_experiment_status(include_history: bool = True) -> str:
+        return runtime_tools.dumps_tool(ownership.status(include_history=include_history))
+
     return server
+
+
+def _inject_watch(fn: Callable[..., Any], watch: PeerCancellationWatch) -> Callable[..., Any]:
+    """在工具签名末尾加一个「解析器」参数：每次调用时在请求作用域绑定取消事件。
+
+    参数用 ``Annotated[object, Resolve(resolver)]``：SDK 在调用线程上运行
+    ``resolver(ctx)``，值不进协议 Schema；函数体用 ``*args, **kwargs`` 接收，
+    可以忽略它。
+    """
+    from mcp.server.mcpserver.resolve import Resolve
+
+    channel = WatchChannel()
+
+    def resolver(ctx: Context) -> object:
+        PeerCancellationWatch.bind(channel, remember_session(ctx))
+        return channel
+
+    hints = dict(get_type_hints(fn, include_extras=True))
+    hints[_WATCH_PARAM] = Annotated[object, Resolve(resolver)]
+
+    def wrapper(*args: Any, **kwargs: Any) -> Any:
+        kwargs.pop(_WATCH_PARAM, None)
+        return fn(*args, **kwargs)
+
+    functools.update_wrapper(wrapper, fn)
+    wrapper.__signature__ = inspect.signature(fn).replace(  # type: ignore[attr-defined]
+        parameters=[
+            *inspect.signature(fn).parameters.values(),
+            inspect.Parameter(
+                _WATCH_PARAM,
+                inspect.Parameter.KEYWORD_ONLY,
+                annotation=Annotated[object, Resolve(resolver)],
+            ),
+        ]
+    )
+    wrapper.__annotations__ = hints
+    # 工具体登记在途实验：实验进行中到达的 notifications/cancelled 直接置位
+    # 它的信号；工具之外到达的按线程留存，由下一次调用认领（宿主中断空等请求
+    # 时就是这种情况）。
+    wrapper._halcon_watch = channel  # type: ignore[attr-defined]
+    return wrapper
+
+
+class _Ownership:
+    """连接级归属与取消编排（Ticket #8）。
+
+    职责边界：
+
+    - **归属**：每个工具调用登记一条实验记录，写明属于哪个连接、何时开始；
+    - **取消**：把 MCP 的 ``notifications/cancelled`` 桥接成 ``CancellationSignal``，
+      让正在阻塞等待 Worker 的工具收到取消；
+    - **断连**：stdio 读到 EOF（连接结束）时，停止本连接仍在运行的实验并清理
+      Worker 进程树，**只**清理本连接的记录；
+    - **清理证据**：``cleanup`` 块记录「开始/结束、进程树是否确认停止、PID」。
+
+    HDevEngine 会话是进程级单例，执行必须串行，因此同一时刻至多一个实验在跑；
+    取消的那一个会结束整棵 Worker 树，下一次调用自动拉起新 Worker。
+    """
+
+    def __init__(
+        self,
+        *,
+        connection_id: str,
+        registry: ExperimentRegistry,
+        service_kennung: str | None,
+        controller: Any,
+    ) -> None:
+        self.connection_id = connection_id
+        self.registry = registry
+        self.service_kennung = service_kennung
+        self._controller = controller
+        self._closed = False
+        # stdio 读循环结束 = 客户端断连。入口 ``serve()`` 在 finally 里置位，
+        # 监听线程据此启动清理（不用 ``loop.is_running()``：跨线程观察不可靠）。
+        self._eof_event = threading.Event()
+        self._lock = threading.Lock()
+        self._active: ActiveExperiment | None = None
+        self._peer_event: Any = None
+
+    # -- 查询 --------------------------------------------------------------
+
+    def status(self, *, include_history: bool) -> dict[str, Any]:
+        """本连接的归属与终态；``include_history`` 时附带本地历史（只读）。
+
+        「本连接」的判断不能放松：清理与取消只针对本连接（Issue #8 AC3）。
+        但断连重连后，用户需要能读到**之前**留下的历史，因此 ``include_history``
+        返回归属表里的全部记录（含其它连接），每条形如 :class:`ExperimentRecord`
+        并带 ``connection_id``，调用方据此区分「我这次」与「历史」。
+        """
+        records = self.registry.all()
+        own = [
+            record
+            for record in records
+            if record.connection_id == self.connection_id
+            and (include_history or record.status == "running")
+        ]
+        history = (
+            [record.as_dict() for record in records if record.connection_id != self.connection_id]
+            if include_history
+            else []
+        )
+        return {
+            "ok": True,
+            "connection_id": self.connection_id,
+            "service_kennung": self.service_kennung,
+            "server_pid": _pid(),
+            "active_experiment": None if self._active is None else self._active.experiment_id,
+            "worker_pid": self._live_worker_pid(),
+            "worker_epoch": self._live_worker_epoch(),
+            "connection_closed": self._closed,
+            # 历史是否真的落盘：写失败时回执不能暗示「已保存」。
+            "history_persisted": self.registry.path is not None
+            and self.registry.last_write_error is None,
+            "history_write_error": self.registry.last_write_error,
+            "history_path": None if self.registry.path is None else str(self.registry.path),
+            "latency_bounds": {
+                "cancel_detection_max_ms": CANCEL_DETECTION_MAX_MS,
+                "disconnect_detection_max_seconds": DISCONNECT_DETECTION_MAX_SECONDS,
+                "cleanup_max_seconds": CLEANUP_MAX_SECONDS,
+            },
+            "experiments": [record.as_dict() for record in own],
+            # 其它连接（含断连前）留下的历史：只读，供重连后回看。
+            "history": history,
+        }
+
+    def records(self) -> list[ExperimentRecord]:
+        return self.registry.all()
+
+    def _live_worker_pid(self) -> int | None:
+        """当前 Worker 的 PID（只读句柄；未启动或已退出时为 ``None``）。
+
+        取消/断连证据的核对点：调用方在取消前记下这个 PID，清理后复核它已不存在。
+        """
+        worker = getattr(self._controller, "_worker", None)
+        proc = getattr(worker, "proc", None)
+        pid = getattr(proc, "pid", None)
+        if not isinstance(pid, int) or getattr(proc, "poll", lambda: 1)() is not None:
+            return None
+        return pid
+
+    def _live_worker_epoch(self) -> str | None:
+        """当前 Worker 的 epoch：重启后变化，用于向调用方说明旧引用为何失效。"""
+        worker = getattr(self._controller, "_worker", None)
+        epoch = getattr(worker, "epoch", None)
+        return epoch if isinstance(epoch, str) else None
+
+    @property
+    def closed(self) -> bool:
+        return self._closed
+
+    # -- 实验生命周期 ------------------------------------------------------
+
+    def execute(self, ctx: Any, *, tool: str, label: str = "",
+                evidence_dir: str | None = None,
+                call: Callable[[CancellationSignal], dict[str, Any]]) -> dict[str, Any]:
+        """登记一次实验、执行 ``call``、落终态，并把结果交给调用方。
+
+        为什么不能用 ````with`` 上下文管理器：SDK 的请求级取消会把同步工具所在
+        线程的等待直接取消，Python 无法从外部中断线程。取消命中时控制器会先完成
+        清理并写出证据，但工具线程可能已经不再继续。因此取消路径由**服务端的
+        取消监听线程**执行 ``call``：它持有同一条归属记录、同一个取消信号，
+        清理结束后立即 ``settle`` 并唤醒等待方——中断原因、进程树退出证据与
+        已取得的结果都不会因为线程被取消而丢失。
+        """
+        active = ActiveExperiment(
+            connection_id=self.connection_id,
+            registry=self.registry,
+            kind=_kind_of(tool),
+            label=label or tool,
+            evidence_dir=evidence_dir,
+        )
+        with self._lock:
+            if self._closed:
+                # 连接已结束：不再受理新实验（用户重连后显式发起）。
+                self.registry.finish(
+                    active.experiment_id,
+                    status="disconnected",
+                    stop={"kind": "disconnect", "reason": "连接已结束，未开始执行"},
+                )
+                # 归属表里不能留下一条永远 running 的记录。
+                self.registry.update(active.experiment_id, status="rejected")
+                raise RuntimeError("连接已结束：请重新连接后再发起实验")
+            self._active = active
+        peer = peer_cancel_event(ctx)
+        if peer is not None:
+            active.signal.attach_peer(peer)
+        channel = getattr(ctx, "_halcon_watch", None)
+        runner = _CallRunner(active, self, call)
+        active.signal.on_set(lambda _source: runner.cancel())
+        # 从这里开始，中断会导致清理：先登记「清理已开始」，与真实清理证据合并。
+        started = time.monotonic()
+        settled = False
+        result: dict[str, Any] | None = None
+        stop_probe = threading.Event()
+        # Ticket #8：实验一开始就持续登记 Worker PID —— 归属表在**运行中**可读，
+        # 调用方（或断连清理）才有依据核对「哪棵进程树属于这次实验」。
+        self._start_probe(active, stop_probe)
+        try:
+            with self._track(channel, active.signal):
+                result = call(active.signal)
+        except _CallInterrupted:
+            # 一个 ``call`` 全程持有 ``ctx.lock``：无论取消线程是否接手，这里都是
+            # 本次实验**唯一**的收尾点。取消线程只负责「在等待被中断后把真实结果
+            # 取回来」，不写终态——两份写手会让终态与证据取决于线程调度。
+            with self._lock:
+                if self._active is active:
+                    self._active = None
+            if runner.replayed:
+                result = runner.wait()
+                self._settle(active, fallback_status="ok", result=result)
+            else:
+                # 发起请求的那一端已经不在了（例如断连），不会再有人接这个回执。
+                # 控制器这一路径上已完成清理；结果记进归属表，由取消信号决定终态。
+                self.settle_active(active, None)
+                result = None
+            settled = True
+        except BaseException:
+            with self._lock:
+                if self._active is active:
+                    self._active = None
+            self._settle(active, fallback_status="failed")
+            raise
+        finally:
+            stop_probe.set()
+            if not settled:
+                with self._lock:
+                    if self._active is active:
+                        self._active = None
+                self._settle(active, fallback_status="ok", result=result)
+            self.registry.merge_cleanup(
+                active.experiment_id, elapsed_seconds=round(time.monotonic() - started, 3)
+            )
+        return result if result is not None else {}
+
+    def _start_probe(self, active: ActiveExperiment, stop: threading.Event) -> None:
+        """后台轮询 Worker PID；顺带观察断连（事件循环已退出且连接未清理）。"""
+
+        def probe() -> None:
+            while not stop.wait(DISCONNECT_DETECT_POLL_SECONDS):
+                active.observe(self._controller)
+
+        threading.Thread(
+            target=probe, name="halcon-runtime-probe", daemon=True
+        ).start()
+
+    @staticmethod
+    def _track(channel: Any, signal: CancellationSignal) -> Any:
+        """工具执行期间登记在途实验；没有取消通道时是无副作用的空上下文。"""
+        if channel is None:
+            return contextlib.nullcontext()
+        return PeerCancellationWatch.tracking(channel, signal)
+
+    def track_replay(self, active: ActiveExperiment) -> None:
+        """取消线程回放 ``call`` 时登记位置（不写终态）。"""
+        self.registry.merge_cleanup(active.experiment_id, replay=True)
+
+    def settle_active(
+        self, active: ActiveExperiment, result: dict[str, Any] | None
+    ) -> ExperimentRecord | None:
+        """取消线程完成清理后写终态（它持有真实结果）。
+
+        清理动作本身写进记录的 ``cleanup`` 块（``client_cancel`` / ``disconnect``）；
+        写终态的条件是记录仍在 running/cleaning/disconnected —— 断连路径可能已经
+        先把它标成 disconnected，但「中断原因 + 结果」此时才算真正确定。
+        """
+        with self._lock:
+            if self._active is active:
+                self._active = None
+        snapshot = active.signal.snapshot()
+        kind = _stop_kind(snapshot.get("source"))
+        evidence = self._cleanup_evidence(active)
+        self.registry.merge_cleanup(
+            active.experiment_id,
+            finished=True,
+            finished_at=_now(),
+            tree_stopped=bool(evidence.get("tree_stopped")),
+            reason=kind,
+            detail=evidence,
+        )
+        return self._settle(active, fallback_status="cancelled", result=result, cancelled_path=True)
+
+    def _cleanup_evidence(self, active: ActiveExperiment) -> dict[str, Any]:
+        """记录「本实验被取消后，Worker 进程树是否确认退出」。
+
+        优先级：归属记录里**已落盘**的 PID 最可信（它是这次实验运行当时记下的
+        那棵树），其次探针内存值，最后才是控制器刚结束的 PID——后者可能是取消
+        之后换上的新树，与本实验无关。
+        """
+        record = self.registry.get(active.experiment_id)
+        pid = (
+            getattr(record, "worker_pid", None)
+            or active.worker_pid
+            or getattr(self._controller, "last_worker_pid", None)
+        )
+        return {"worker_pid": pid, "tree_stopped": _tree_stopped(pid)}
+
+    def _settle(
+        self,
+        active: ActiveExperiment,
+        *,
+        fallback_status: str,
+        result: dict[str, Any] | None = None,
+        only_if_running: bool = True,
+        cancelled_path: bool = False,
+    ) -> ExperimentRecord | None:
+        """把记录落成终态；取消过就记 cancelled 与中断来源，否则记本次结果。
+
+        结果摘要（run_id / status / 证据目录）一并落表：中断后调用方仍能回指
+        「已取得的结果在哪里」，不必依赖丢失的响应。
+        """
+        summary = _result_summary(result) if result is not None else None
+        record = self.registry.get(active.experiment_id)
+        if record is None:
+            return record
+        if active.cancelled:
+            # 中断后仍要留下「进程树是否退出」与「已取得的结果」：清理证据在这里
+            # 一次性写全（取消记录可能已由断连路径标成 disconnected）。
+            evidence = self._cleanup_evidence(active)
+            self.registry.merge_cleanup(
+                active.experiment_id,
+                finished=True,
+                finished_at=_now(),
+                tree_stopped=bool(evidence.get("tree_stopped")),
+                reason=_stop_kind(active.signal.snapshot().get("source")),
+                detail=evidence,
+            )
+        # 取消线程拥有取消路径的终态：它已经有结果就直接写，不再依赖「cleaning」
+        # 状态判断（那条记录可能已被断连标成 disconnected）。
+        allowed: tuple[str, ...] = (
+            ("running", "cleaning", "disconnected") if cancelled_path
+            else ("running", "cleaning")
+        )
+        if record.status not in allowed:
+            return record
+        if active.cancelled:
+            snapshot = active.signal.snapshot()
+            self.registry.update(active.experiment_id, **({"result": summary} if summary else {}))
+            return self.registry.finish(
+                active.experiment_id,
+                status="cancelled",
+                stop={
+                    "kind": _stop_kind(snapshot.get("source")),
+                    "reason": snapshot.get("reason"),
+                },
+            )
+        fields: dict[str, Any] = {"status": fallback_status}
+        if summary:
+            fields["result"] = summary
+            run_id = summary.get("run_id")
+            if isinstance(run_id, str):
+                fields["run_id"] = run_id
+        self.registry.update(active.experiment_id, **fields)
+        return self.registry.finish(active.experiment_id, status=fallback_status)
+
+    def observe_worker(self) -> None:
+        active = self._active
+        if active is not None:
+            active.observe(self._controller)
+
+    # -- 取消与断连 --------------------------------------------------------
+
+    def cancel_all(self, *, source: str, reason: str) -> list[ExperimentRecord]:
+        """请求取消本连接正在运行的实验（请求处理线程 / 断连监听均可调用）。"""
+        with self._lock:
+            actives = [self._active] if self._active is not None else []
+        for active in actives:
+            active.cancel(source=source, reason=reason)
+            _begin_cleanup(self.registry, active.experiment_id)
+        return [record for record in (self.registry.get(a.experiment_id) for a in actives) if record]
+
+    def connection_closed(self) -> dict[str, Any]:
+        """连接结束：标 disconnected、取消仍在运行的实验、回收 Worker 进程树。
+
+        顺序很重要：先对在跑的实验发取消 **并等它收尾写回证据**，再标
+        disconnected 并关闭 Worker。反过来做会让实验记录停在 ``cleaning``，
+        调用方永远看不到「已有结果 + 中断原因」的终态。
+        """
+        self._closed = True
+        # 断连时 Worker 可能刚刚拉起、PID 探针还没轮询到：必须在**发起取消之前**
+        # 把当前 PID 回填进缺 PID 的本连接记录。取消会结束那棵树并在下次调用时
+        # 拉起新进程，晚一步就只能拿到换过之后的 PID。
+        self._backfill_worker_pid()
+        cancelled = self.cancel_all(
+            source=SOURCE_DISCONNECT, reason="MCP 客户端连接已断开"
+        )
+        reconciled = self._wait_for_idle()
+        marked = self.registry.mark_disconnected(self.connection_id)
+        for record in marked:
+            _begin_cleanup(self.registry, record.experiment_id)
+        evidence = self.cleanup()
+        payload = {
+            "connection_id": self.connection_id,
+            "marked_disconnected": [record.experiment_id for record in marked],
+            "cancelled": sorted({record.experiment_id for record in cancelled}),
+            "reconciled": reconciled,
+            "cleanup": evidence,
+        }
+        _log(f"连接结束：{payload}")
+        return payload
+
+    def _backfill_worker_pid(self) -> None:
+        """在回收进程树前，把当前 Worker PID 回填进缺 PID 的本连接记录。
+
+        探针按 ``DISCONNECT_DETECT_POLL_SECONDS`` 轮询，短实验可能在第一次
+        采样前就结束了；断连清理是最后一个能读到存活 PID 的时刻。
+        """
+        pid = self._live_worker_pid() or getattr(self._controller, "last_worker_pid", None)
+        if pid is None:
+            return
+        for record in self.registry.all():
+            if record.connection_id == self.connection_id and record.worker_pid is None:
+                self.registry.update(record.experiment_id, worker_pid=pid)
+
+    def _wait_for_idle(self, timeout: float = CLEANUP_MAX_SWEEP_SECONDS) -> bool:
+        """等本连接的在跑实验收尾；返回是否在时限内等到。"""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            with self._lock:
+                active = self._active
+            if active is None:
+                return True
+            time.sleep(DISCONNECT_DETECT_POLL_SECONDS)
+        return False
+
+    def cleanup(self) -> dict[str, Any]:
+        """回收 Worker；结果写进本连接被清理记录的 ``cleanup`` 块。"""
+        controller = self._controller
+        # 归属表：Worker 存活时先取 PID（close 之后句柄就被丢弃了），用于核对
+        # 「整棵进程树确实退出」。
+        pid = self._live_worker_pid() or getattr(controller, "last_worker_pid", None)
+        evidence: dict[str, Any] = {"started": True}
+        if pid is not None:
+            evidence["worker_pid"] = pid
+        if controller is None:
+            evidence.update(tree_stopped=True, note="执行未启用，无 Worker")
+        else:
+            started = time.monotonic()
+            try:
+                controller.close()
+                evidence["close"] = "ok"
+            except Exception as exc:  # 清理失败要如实披露，不掩盖
+                evidence["close"] = f"{type(exc).__name__}: {exc}"
+            # 「整棵树退出」必须按**实际 PID** 复核，而不是看控制器还留没留句柄：
+            # close() 一进来就把 ``_worker`` 置空，用它判断会永远得到「已停止」。
+            evidence["tree_stopped"] = _tree_stopped(pid)
+            evidence["elapsed_seconds"] = round(time.monotonic() - started, 3)
+        for record in self.registry.all():
+            if record.connection_id != self.connection_id:
+                continue
+            if record.cleanup is not None and record.cleanup.get("started"):
+                # 每条记录核对**它自己**那棵树的 PID：实验可能在清理前就已被取消
+                # 线程回收，顶层句柄已经没了，但记录里的 PID 才是要复核的对象。
+                per_record = dict(evidence)
+                own_pid = record.worker_pid if record.worker_pid is not None else pid
+                per_record["worker_pid"] = own_pid
+                # 结论必须绑定**同一棵树**：只有记录里已确认退出的 PID 与本次
+                # 复核的 PID 相同，才复用既有 True。PID 换了就是另一棵树（取消后
+                # 重启过），它的 true 不可继承；没有 PID 时保持 unknown。
+                previous_pid = (record.cleanup or {}).get("detail", {}).get("worker_pid") \
+                    if isinstance((record.cleanup or {}).get("detail"), dict) else None
+                previous = (record.cleanup or {}).get("tree_stopped")
+                if own_pid is None:
+                    per_record["tree_stopped"] = None
+                elif previous is True and previous_pid == own_pid:
+                    per_record["tree_stopped"] = True
+                else:
+                    per_record["tree_stopped"] = _tree_stopped(own_pid)
+                _finish_cleanup(self.registry, record.experiment_id, per_record)
+        return evidence
+
+    def watch(self) -> Callable[[], None]:
+        """启动断连监听线程；返回它的 ``stop``。
+
+        断连信号是 **stdio 读循环退出**（客户端关闭管道或进程消失）：``serve()``
+        在 ``server.run("stdio")`` 返回后调用 ``eof_reached()`` 置位，监听线程
+        立即停止本连接的实验并回收 Worker 进程树。同步工具在线程池里执行，事件
+        循环退出不会等它们，因此「检测到断连」与「正在跑的工具线程」互不阻塞。
+        """
+        def runner() -> None:
+            self._eof_event.wait()
+            self.connection_closed()
+
+        thread = threading.Thread(target=runner, name="halcon-runtime-disconnect", daemon=True)
+        thread.start()
+
+        def stop() -> None:
+            # 正常退出时服务已经不再服务任何客户端：监听线程必须**立刻**完成
+            # 清理，不能等它先跑完整的断连流程（那会再等一次在途工具线程）。
+            self._eof_event.set()
+            thread.join(timeout=DISCONNECT_DETECTION_MAX_SECONDS)
+
+        return stop
+
+    def eof_reached(self) -> None:
+        """stdio 读循环已退出（客户端断连）；幂等，可由入口与测试直接调用。"""
+        self._eof_event.set()
+
+    def wrap_read_stream(self, read_stream: Any) -> Any:
+        """把 SDK 的接收流包成「EOF 即断连」的观察者（Ticket #8）。
+
+        只转交事件、不二次消费，所以不会与 SDK 的 ``stdin_reader`` 抢 stdin。
+        """
+        return _EofWatcher(read_stream, self.eof_reached)
+
+
+def _dynamic(target: Any, name: str, value: Any) -> None:
+    """给第三方对象挂动态属性（静态检查看不到这类扩展）。"""
+    setattr(target, name, value)
+
+
+def _dynamic_read(target: Any, name: str) -> Any:
+    """读回 :func:`_dynamic` 挂上的动态属性。"""
+    return getattr(target, name)
+
+
+class _EofWatcher:
+    """在线的 stdio 接收流包装：读到 EOF 的那一刻就报告断连（Ticket #8）。
+
+    为什么需要它：SDK 的 ``stdio_server()`` 把 stdin 读取、stdout 写出放进同一个
+    任务组。客户端关闭 stdin 后，``stdin_reader`` 结束并关闭接收流，但**写出**
+    任务不会因此结束（它只是在等队列），`server.run("stdio")` 也就不会返回。
+    把断连信号挂在 ``server.run`` 之后，等于挂在一个可能永远不触发的钩子上。
+
+    这里只做**旁路观察**：``receive()`` 原样转交底层流，异常/关闭事件交给
+    ``on_eof`` 一次；不消费第二次、不改变消息内容，因此不会与 SDK 的读循环
+    抢 stdin（合同要求：不起第二个 stdin 消费者）。
+
+    对端取消（``notifications/cancelled``）走另一条路径，与本类无关：那条通知
+    是消息**内容**的一部分，由 SDK 分派；这里只看「流没了」。
+    """
+
+    def __init__(self, inner: Any, on_eof: Callable[[], None]) -> None:
+        self._inner = inner
+        self._on_eof = on_eof
+        self._fired = False
+
+    def _fire(self) -> None:
+        if self._fired:
+            return
+        self._fired = True
+        with contextlib.suppress(Exception):  # 断连处理失败不得干扰读循环退出
+            self._on_eof()
+
+    async def receive(self) -> Any:
+        try:
+            item = await self._inner.receive()
+        except anyio.EndOfStream:
+            self._fire()
+            raise
+        except anyio.ClosedResourceError:
+            self._fire()
+            raise
+        except BaseException:
+            # 读循环被取消/异常结束同样意味着连接不再可用。
+            self._fire()
+            raise
+        return item
+
+    def __aiter__(self) -> Any:
+        return self
+
+    async def __anext__(self) -> Any:
+        try:
+            return await self.receive()
+        except (anyio.EndOfStream, anyio.ClosedResourceError, StopAsyncIteration):
+            raise StopAsyncIteration from None
+
+    def close(self) -> None:
+        self._inner.close()
+        self._fire()
+
+    async def aclose(self) -> None:
+        try:
+            await self._inner.aclose()
+        finally:
+            self._fire()
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+
+def _tree_stopped(pid: int | None) -> bool | None:
+    """Worker 顶层 PID 是否已消失；``None`` 表示无 PID 可核对。
+
+    强制结束是异步的：``taskkill /T`` 返回时子进程可能还没被系统回收。这里
+    在清理上限内短轮询，把「进程真的没了」和「我们只是不再持有句柄」区分开。
+    """
+    if pid is None:
+        return None
+    from halcon_mcp.runtime.controller import _pid_alive
+
+    deadline = time.monotonic() + CLEANUP_MAX_SECONDS
+    while time.monotonic() < deadline:
+        if not _pid_alive(pid):
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def _install_eof_watcher(server: MCPServer, ownership: _Ownership) -> None:
+    """让 stdio 传输交给 lowlevel 的接收流带上 EOF 观察者（Ticket #8）。
+
+    SDK 的 ``run_stdio_async`` 内部 ``async with stdio_server()`` 之后把
+    ``read_stream`` / ``write_stream`` 直接传给 lowlevel ``run``。这里只替换
+    **这一个方法**的行为：同样的 ``stdio_server()``、同样的写流，仅把读流包一层
+    观察者。不改 SDK、不另起读循环，因此属于合同允许的「项目内包装接收流」。
+    """
+    original = server.run_stdio_async
+
+    async def run_stdio_async_with_eof() -> None:
+        from mcp.server.stdio import stdio_server
+
+        async with stdio_server() as (read_stream, write_stream):
+            await server._lowlevel_server.run(
+                ownership.wrap_read_stream(read_stream),
+                write_stream,
+                server._lowlevel_server.create_initialization_options(),
+            )
+
+    server.run_stdio_async = run_stdio_async_with_eof  # type: ignore[method-assign]
+    _dynamic(server, "_halcon_original_run_stdio", original)
+
+
+class _CallInterrupted(RuntimeError):
+    """等待方确认取消已完成：放弃在途请求，改用取消线程取得的结果。"""
+
+
+class _CallRunner:
+    """取消路径上重新执行同一个 ``call``，并保管它的结果。
+
+    - 正常路径：工具线程直接执行 ``call``，取消从未发生，成本为零；
+    - 取消路径：监听线程在清理完成后再次调用 ``call``。若这是同一次实验的
+      重复投递（例如 HALCON 超时），工具层会直接返回上一次的取消结果；
+      被外部取消而未跑完的情况则在这里取得真实结果（含 Worker 进程树清理
+      证据与已完成的候选）。
+    """
+
+    def __init__(
+        self, active: ActiveExperiment, ownership: _Ownership, call: Callable[..., Any]
+    ) -> None:
+        self.active = active
+        self.ownership = ownership
+        self.call = call
+        self.updated = threading.Event()
+        self._mutex = threading.Lock()
+        self._result: dict[str, Any] | None = None
+        self._error: BaseException | None = None
+        self._thread: threading.Thread | None = None
+        self._done = False
+        self._started = False
+
+    @property
+    def replayed(self) -> bool:
+        """取消线程是否已经接手这次调用（无论它还在跑还是已经完成）。"""
+        return self._started
+
+    def cancel(self) -> None:
+        with self._mutex:
+            if self._thread is not None or self._done:
+                return
+            self._thread = threading.Thread(
+                target=self._run,
+                name="halcon-runtime-cancel-finish",
+                daemon=True,
+            )
+            self._started = True
+        self._thread.start()
+
+    def _run(self) -> None:
+        try:
+            payload = self.call(self.active.signal)
+        except BaseException as exc:  # 取消路径的失败也要如实交给调用方
+            with self._mutex:
+                self._error = exc
+        else:
+            with self._mutex:
+                self._result = payload
+        finally:
+            self.ownership.track_replay(self.active)
+            with self._mutex:
+                self._done = True
+            self.updated.set()
+
+    def wait_until_done(self, timeout: float) -> None:
+        self.updated.wait(timeout)
+
+    def wait(self) -> dict[str, Any]:
+        self.updated.wait(CLEANUP_MAX_SWEEP_SECONDS)
+        with self._mutex:
+            if self._result is not None:
+                return self._result
+            assert self._error is not None
+            raise self._error
+
+
+def _kind_of(tool: str) -> str:
+    if tool == "sweep_parameters":
+        return "sweep"
+    if tool == "compare_runs":
+        return "compare"
+    if tool == "build_golden":
+        return "golden"
+    if tool == "release_runtime_objects":
+        return "release"
+    return "run"
+
+
+def _result_summary(result: Any) -> dict[str, Any]:
+    """从工具回执里取出「已取得的结果在哪」的最小摘要（可 JSON 序列化）。"""
+    if not isinstance(result, dict):
+        return {}
+    summary: dict[str, Any] = {}
+    for key in ("run_id", "status", "ok", "sweep_id", "count", "candidates_run",
+                "candidates_total", "stopped_early"):
+        if key in result and isinstance(result[key], (str, int, float, bool, type(None))):
+            summary[key] = result[key]
+    # Ticket #8 AC4：取消后「哪些候选没有跑、为什么」必须能在归属记录里读到，
+    # 否则中断发生时只有计数没有续跑依据。
+    not_run = result.get("candidates_not_run")
+    if isinstance(not_run, list):
+        summary["candidates_not_run"] = [
+            {"candidate_index": item.get("candidate_index"),
+             "parameters": item.get("parameters"),
+             "status": item.get("status"),
+             "reason": item.get("reason")}
+            for item in not_run if isinstance(item, dict)
+        ]
+    stop = result.get("stop")
+    if isinstance(stop, dict):
+        summary["stop"] = stop
+    evidence = result.get("evidence")
+    if isinstance(evidence, dict):
+        summary["evidence_dir"] = evidence.get("dir")
+    return summary
+
+
+def _stop_kind(source: Any) -> str:
+    text = str(source or "")
+    if text == SOURCE_DISCONNECT:
+        return "disconnect"
+    return SOURCE_CLIENT_CANCEL if text in ("", "peer") else text
+
+
+def _pid() -> int:
+    import os
+
+    return os.getpid()
 
 
 def _capture_content(payload: dict[str, Any]) -> Any:
@@ -582,9 +1554,21 @@ def serve(
     # （不带 /T）时 Worker 会一直活到当前作业跑完。try/finally 覆盖正常返回与
     # 异常两条路径；close() 本身幂等，失败也不掩盖原始异常。
     controller = ctx.controller
+    # 归属表落在运行记录目录旁边：连接断开后仍可复查「哪个连接、哪个实验、
+    # 清理到哪一步」。读不回来按空表处理，不影响服务启动。
+    registry = ExperimentRegistry(path=ctx.runs_dir.parent / "ownership.json")
+    server = create_server(ctx, registry=registry)
+    # 断连检测：stdio 读到 EOF 时事件循环结束，监听线程随即停止本连接的实验
+    # 并回收 Worker 进程树（上限见 DISCONNECT_DETECTION_MAX_SECONDS）。
+    ownership: _Ownership = _dynamic_read(server, "_halcon_ownership")
+    stop_watch = ownership.watch()
     try:
-        create_server(ctx).run("stdio")
+        server.run("stdio")
     finally:
+        # 兜底：无论 run 因何结束（EOF、异常、被取消），都让监听线程完成清理，
+        # 并等它有界收尾。正常断连时包装流已经提前置位，这里只是幂等重复。
+        ownership.eof_reached()
+        stop_watch()
         close = getattr(controller, "close", None)
         if callable(close):
             try:

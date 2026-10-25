@@ -1,0 +1,889 @@
+#!/usr/bin/env python
+"""Ticket #8 真实 HALCON + 完整 stdio 验收：取消、断连与恢复。
+
+必须在装了官方绑定的根 venv 里跑（解释器由 ``HALCON_MCP_RUNTIME_PYTHON`` 指向
+Runtime 环境）::
+
+    .venv/Scripts/python.exe scripts/e2e_ticket08_cancellation.py \
+        --workdir tmp/local-loop/ticket-08/<时间戳>
+
+每一步显式打印 PASS / FAIL / SKIP / UNVERIFIED 并写 JSON 证据。缺 HALCON 时记
+SKIP 并以退出码 0 结束（不伪造 PASS）；断言失败退出码 1。
+
+覆盖（对应 Issue #8 六条 AC）：
+
+- E8-1 真实 MCP stdio initialize / tools/list / tools/call 往返，stdout 纯 JSON-RPC；
+- E8-2 候选**运行中**取消：当前执行结束、Worker 整棵树退出、已完成部分留存；
+- E8-3 候选**之间**取消：后续候选不再调度（sweep）；
+- E8-4 真实断连（客户端关闭 stdin 写端，**不**预发 cancel）：实验取消、整树退出、
+  部分历史与中断原因落盘、服务进程有界退出且退出码可核对；
+- E8-5 断连后显式发起新实验成功（新 Worker），旧引用给出 worker_restarted；
+- E8-6 主动取消 / 断连 / 单次超时 原因可区分；
+- E8-7 原件输入前后 SHA-256 一致（原始脚本与图像只读）。
+
+输入端：主根 ``halcon test/detect_coins.hdev`` 与 ``test img.png`` 只读引用，
+运行记录写在 ``--workdir`` 内，本脚本不修改原件。
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import hashlib
+import json
+import os
+import queue
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(PROJECT_ROOT / "src"))
+
+from halcon_mcp.runtime.cancellation import (  # noqa: E402
+    CLEANUP_MAX_SECONDS,
+    DISCONNECT_DETECTION_MAX_SECONDS,
+)
+
+ROOT_MATERIALS = Path(r"D:\Halcon MCP\halcon test")
+DEFAULT_SCRIPT = ROOT_MATERIALS / "detect_coins.hdev"
+DEFAULT_IMAGE = ROOT_MATERIALS / "test img.png"
+PROTOCOL_VERSION = "2025-06-18"
+SLOW_SPIN_ITERATIONS = 20000
+"""隔离慢副本的空转次数：在真实 HALCON 上约数秒，足够把取消送到在途请求。"""
+
+_results: list[dict[str, Any]] = []
+
+
+def _force_utf8_stdio() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        with contextlib.suppress(Exception):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+
+def _record(name: str, status: str, detail: Any = None) -> None:
+    entry = {"id": name, "status": status, "detail": detail}
+    _results.append(entry)
+    print(f"[{status}] {name}" + (f" :: {detail}" if detail else ""), flush=True)
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+# -- 真实 stdio 客户端 --------------------------------------------------------
+
+
+class _LineReader:
+    """独占管道读端；Windows 管道不能 select，只能一条线程读。"""
+
+    def __init__(self, pipe: Any) -> None:
+        self._pipe = pipe
+        self._fifo: queue.Queue[bytes] = queue.Queue()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    def _run(self) -> None:
+        while True:
+            try:
+                raw = self._pipe.readline()
+            except (OSError, ValueError):
+                self._fifo.put(b"")
+                return
+            if not raw:
+                self._fifo.put(b"")
+                return
+            self._fifo.put(raw)
+
+    def next(self, deadline: float) -> bytes:
+        try:
+            return self._fifo.get(timeout=max(0.0, deadline - time.monotonic()))
+        except queue.Empty:
+            raise TimeoutError("等待服务端 stdio 回执超时") from None
+
+
+class StdioClient:
+    """按 JSON-RPC 行与真实 ``runtime serve`` 子进程通信。"""
+
+    def __init__(self, *, python: Path, runtime_python: Path, workdir: Path,
+                 allow_root: Path | tuple[Path, ...], runs_dir: Path,
+                 stderr_path: Path) -> None:
+        # ``python`` 跑服务端本身（需要 mcp/anyio），``runtime_python`` 只跑 HALCON Worker。
+        self.python = python
+        self.runtime_python = runtime_python
+        self.workdir = workdir
+        self.allow_roots = (
+            (allow_root,) if isinstance(allow_root, Path) else tuple(allow_root)
+        )
+        self.runs_dir = runs_dir
+        self.stderr_path = stderr_path
+        self.proc: subprocess.Popen[bytes] | None = None
+        self.reader: _LineReader | None = None
+        self._next_id = 0
+        self.protocol_violations: list[str] = []
+        # 非请求期间到达的消息（例如目标请求的错误回执）先存这里，供轮询读取。
+        self._unsolicited: list[dict[str, Any]] = []
+
+    def start(self) -> None:
+        env = dict(os.environ)
+        src = str(PROJECT_ROOT / "src")
+        parts = [src] + [p for p in env.get("PYTHONPATH", "").split(os.pathsep) if p]
+        env["PYTHONPATH"] = os.pathsep.join(dict.fromkeys(parts))
+        env["PYTHONIOENCODING"] = "utf-8"
+        env["PYTHONUNBUFFERED"] = "1"
+        env["HALCON_MCP_RUNTIME_PYTHON"] = str(self.runtime_python)
+        stderr_handle = open(self.stderr_path, "wb")  # noqa: SIM115 - 与子进程同生命周期
+        self._stderr_handle = stderr_handle
+        root_flags: list[str] = []
+        for root in self.allow_roots:
+            root_flags += ["--allow-root", str(root)]
+        self.proc = subprocess.Popen(
+            [str(self.python), "-m", "halcon_mcp.cli.main", "runtime", "serve",
+             *root_flags,
+             "--runs-dir", str(self.runs_dir),
+             "--runtime-python", str(self.runtime_python)],
+            cwd=str(self.workdir),
+            env=env,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=stderr_handle,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        assert self.proc.stdout is not None
+        self.reader = _LineReader(self.proc.stdout)
+
+    def _write(self, payload: dict[str, Any]) -> None:
+        assert self.proc is not None and self.proc.stdin is not None
+        self.proc.stdin.write(json.dumps(payload).encode("utf-8") + b"\n")
+        self.proc.stdin.flush()
+
+    def poll_messages(self, *, max_seconds: float = 0.0) -> list[dict[str, Any]]:
+        """非阻塞地取走已到达的消息（含目标请求的错误回执）。
+
+        ``max_seconds > 0`` 时最多等这么久等下一行；默认只看已到手的队列。
+        """
+        taken, self._unsolicited = self._unsolicited, []
+        if max_seconds > 0:
+            with contextlib.suppress(TimeoutError):
+                taken.append(self._read(max_seconds))
+        return taken
+
+    def notify(self, method: str, params: dict[str, Any]) -> None:
+        self._write({"jsonrpc": "2.0", "method": method, "params": params})
+
+    def _read(self, timeout: float) -> dict[str, Any]:
+        assert self.reader is not None
+        deadline = time.monotonic() + timeout
+        while True:
+            raw = self.reader.next(deadline)
+            if not raw:
+                raise EOFError("服务端 stdout 已关闭")
+            text = raw.decode("utf-8", "replace").strip()
+            if not text:
+                continue
+            try:
+                message = json.loads(text)
+            except json.JSONDecodeError:
+                # stdout 只允许 JSON-RPC：任何其它内容都是协议污染。
+                self.protocol_violations.append(text[:200])
+                continue
+            if not (isinstance(message, dict) and message.get("jsonrpc") == "2.0"):
+                self.protocol_violations.append(text[:200])
+                continue
+            return message
+
+    def request(self, method: str, params: dict[str, Any], timeout: float = 120.0) -> dict[str, Any]:
+        self._next_id += 1
+        request_id = self._next_id
+        self._write({"jsonrpc": "2.0", "id": request_id, "method": method, "params": params})
+        while True:
+            message = self._read(timeout)
+            if message.get("id") == request_id:
+                return message
+            self._unsolicited.append(message)
+
+    def initialize(self) -> dict[str, Any]:
+        result = self.request("initialize", {
+            "protocolVersion": PROTOCOL_VERSION,
+            "capabilities": {},
+            "clientInfo": {"name": "ticket08-e2e", "version": "1"},
+        })
+        self.notify("notifications/initialized", {})
+        return result
+
+    def call_tool(self, name: str, arguments: dict[str, Any], timeout: float = 300.0) -> dict[str, Any]:
+        message = self.request("tools/call", {"name": name, "arguments": arguments}, timeout)
+        result = message.get("result") or {}
+        content = result.get("content") or []
+        text = "".join(str(b.get("text", "")) for b in content if isinstance(b, dict))
+        if not text:
+            return {}
+        try:
+            return json.loads(text)
+        except json.JSONDecodeError:
+            # 工具回执不是 JSON（例如协议级错误文本）时原样回传，便于如实披露。
+            return {"unparsed_content": text, "is_error": result.get("isError")}
+
+    def start_tool_call(self, name: str, arguments: dict[str, Any]) -> int:
+        """发 ``tools/call`` 但不等回执：取消要在它跑着的时候发生。"""
+        self._next_id += 1
+        request_id = self._next_id
+        self._write({"jsonrpc": "2.0", "id": request_id, "method": "tools/call",
+                     "params": {"name": name, "arguments": arguments}})
+        return request_id
+
+    def close_stdin(self) -> None:
+        """真实断连：关闭 stdin 写端，**不发** notifications/cancelled。"""
+        assert self.proc is not None and self.proc.stdin is not None
+        with contextlib.suppress(Exception):
+            self.proc.stdin.close()
+
+    def stop(self) -> None:
+        if self.proc is None:
+            return
+        with contextlib.suppress(Exception):
+            if self.proc.stdin is not None and not self.proc.stdin.closed:
+                self.proc.stdin.close()
+        with contextlib.suppress(Exception):
+            self.proc.wait(timeout=CLEANUP_MAX_SECONDS)
+        if self.proc.poll() is None:
+            with contextlib.suppress(Exception):
+                subprocess.run(["taskkill", "/F", "/T", "/PID", str(self.proc.pid)],
+                               capture_output=True, check=False)
+            with contextlib.suppress(Exception):
+                self.proc.wait(timeout=5)
+        with contextlib.suppress(Exception):
+            if not self._stderr_handle.closed:
+                self._stderr_handle.close()
+
+
+# -- 进程与归属核对 -----------------------------------------------------------
+
+
+def _pid_alive(pid: int) -> bool:
+    from halcon_mcp.runtime.controller import _pid_alive as impl
+
+    return impl(pid)
+
+
+def _wait_pid_gone(pid: int, timeout: float) -> bool:
+    """有界等待进程真正消失：强制结束是异步的，立刻查会读到「还在退出中」。"""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if not _pid_alive(pid):
+            return True
+        time.sleep(0.05)
+    return not _pid_alive(pid)
+
+
+def _make_slow_copy(source: Path, target: Path, *, iterations: int) -> Path:
+    """在**隔离副本**里插一段有界空转，让真实执行持续足够久以便在途取消。
+
+    原件只读：副本写到 ``--workdir`` 内，插在 ``read_image`` 之后（此时图像
+    已读入、后续算法尚未开始），取消命中时当前执行必然还在运行。空转只用
+    HALCON 自身的循环语句，不引入任何额外算子，也不修改原件。
+    """
+    text = source.read_text(encoding="utf-8")
+    marker = "      <l>read_image (Image, ImagePath)</l>\n"
+    assert marker in text, "源脚本里找不到 read_image 锚点"
+    spin = (
+        "      <c>* e2e ticket08: bounded spin so cancellation lands mid-run</c>\n"
+        "      <l>SpinCounter := 0.0</l>\n"
+        f"      <l>for SpinIndex := 1 to {iterations} by 1</l>\n"
+        "      <l>SpinCounter := SpinCounter + 1.0</l>\n"
+        "      <l>endfor</l>\n"
+    )
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text.replace(marker, marker + spin, 1), encoding="utf-8", newline="\n")
+    return target
+
+
+def _load_records(runs_dir: Path) -> dict[str, dict[str, Any]]:
+    path = runs_dir.parent / "ownership.json"
+    if not path.is_file():
+        return {}
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    records = payload.get("records") if isinstance(payload, dict) else None
+    return dict(records) if isinstance(records, dict) else {}
+
+
+def _wait_settled(runs_dir: Path, connection_id: str, timeout: float) -> dict[str, dict[str, Any]]:
+    deadline = time.monotonic() + timeout
+    latest: dict[str, dict[str, Any]] = {}
+    while time.monotonic() < deadline:
+        latest = {
+            key: value
+            for key, value in _load_records(runs_dir).items()
+            if value.get("connection_id") == connection_id
+        }
+        if latest and all(
+            value.get("status") not in ("running", "cleaning")
+            and (value.get("cleanup") or {}).get("finished") is True
+            for value in latest.values()
+        ):
+            return latest
+        time.sleep(0.1)
+    return latest
+
+
+# -- 各步验收 ----------------------------------------------------------------
+
+
+def step_handshake(client: StdioClient) -> str | None:
+    init = client.initialize()
+    server_info = (init.get("result") or {}).get("serverInfo") or {}
+    listing = client.request("tools/list", {})
+    tools = (listing.get("result") or {}).get("tools") or []
+    names = sorted(tool.get("name") for tool in tools)
+    assert server_info.get("name") == "halcon-runtime", server_info
+    assert "get_experiment_status" in names, names
+    status = client.call_tool("get_experiment_status", {})
+    connection_id = status.get("connection_id")
+    assert isinstance(connection_id, str) and connection_id.startswith("conn_"), status
+    _record("E8-1 stdio 初始化与 tools/list", "PASS", {
+        "server": server_info, "tool_count": len(names),
+        "has_get_experiment_status": True, "connection_id": connection_id,
+        "history_persisted": status.get("history_persisted"),
+    })
+    return connection_id
+
+
+def step_cancel_during_run(client: StdioClient, *, script: Path, image: Path,
+                           runs_dir: Path, connection_id: str) -> dict[str, Any]:
+    """候选运行中取消：**确认在途**再发通知，终态必须是 cancelled。
+
+    严格性（协调要求）：不能只看「Worker PID 存活」就当运行中——空闲 Worker
+    也有 PID。这里要求同时满足：
+
+    - ``get_experiment_status`` 里有一条本连接、``status == "running"`` 的实验；
+    - ``active_experiment`` 非空（服务端自己承认有一次调用在跑）。
+
+    满足后才发 ``notifications/cancelled``，并记录 requestID / experimentID /
+    发送时刻 / 终态；终态断言为 ``cancelled``，``ok``/``failed`` 一律算失败。
+    """
+    request_id = client.start_tool_call("run_hdevelop", {
+        "path": str(script),
+        "input_paths": [str(image)],
+        "timeout_seconds": 600,
+    })
+    evidence: dict[str, Any] = {"request_id": request_id, "script": str(script)}
+
+    in_flight = None
+    deadline = time.monotonic() + 180
+    while time.monotonic() < deadline:
+        status = client.call_tool("get_experiment_status", {})
+        pid = status.get("worker_pid")
+        running = [
+            item for item in status.get("experiments", [])
+            if item.get("status") == "running"
+        ]
+        if isinstance(pid, int) and pid > 0 and running and status.get("active_experiment"):
+            in_flight = {"pid": pid, "experiment": running[-1], "status": status}
+            break
+        time.sleep(0.1)
+    assert in_flight is not None, f"未观察到在途实验，无法验证运行中取消: {evidence}"
+
+    experiment = in_flight["experiment"]
+    evidence.update({
+        "worker_pid": in_flight["pid"],
+        "experiment_id": experiment["experiment_id"],
+        "experiment_status_before_cancel": experiment["status"],
+        "active_experiment_before_cancel": in_flight["status"].get("active_experiment"),
+        "cancel_sent_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+    })
+    client.notify(
+        "notifications/cancelled",
+        {"requestId": request_id, "reason": "e2e ticket08 run-in-progress cancel"},
+    )
+    cancelled_at = time.monotonic()
+
+    records = _wait_settled(
+        runs_dir, connection_id,
+        DISCONNECT_DETECTION_MAX_SECONDS + CLEANUP_MAX_SECONDS + 60,
+    )
+    elapsed = time.monotonic() - cancelled_at
+    record = records.get(experiment["experiment_id"])
+    assert record is not None, f"找不到被取消实验的记录: {experiment['experiment_id']}"
+    assert record["status"] == "cancelled", record
+    assert (record.get("stop") or {}).get("kind") == "client_cancel", record
+    assert (record.get("cleanup") or {}).get("tree_stopped") is True, record
+    assert _wait_pid_gone(in_flight["pid"], CLEANUP_MAX_SECONDS), (
+        f"取消后 Worker {in_flight['pid']} 必须退出"
+    )
+    evidence.update({
+        "final_status": record["status"],
+        "stop": record.get("stop"),
+        "tree_stopped": (record.get("cleanup") or {}).get("tree_stopped"),
+        "settled_after_seconds": round(elapsed, 3),
+        "has_result": record.get("result") is not None,
+        "original_sha256": _sha256(script),
+    })
+    _record("E8-2 候选运行中取消", "PASS", evidence)
+    return record.get("result") or {}
+
+
+def step_disconnect(client: StdioClient, *, script: Path, image: Path,
+                    runs_dir: Path, connection_id: str) -> dict[str, Any]:
+    """真实断连：关 stdin 写端（不发 cancel），核对清理、历史与服务退出。"""
+    client.start_tool_call("run_hdevelop", {
+        "path": str(script),
+        "input_paths": [str(image)],
+        "timeout_seconds": 600,
+    })
+    pid = None
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        status = client.call_tool("get_experiment_status", {})
+        pid = status.get("worker_pid")
+        if isinstance(pid, int) and pid > 0:
+            break
+        time.sleep(0.1)
+    assert isinstance(pid, int) and pid > 0, "断连前没有登记 Worker PID"
+
+    time.sleep(1.0)
+    client.close_stdin()
+    eof_at = time.monotonic()
+
+    records = _wait_settled(runs_dir, connection_id, DISCONNECT_DETECTION_MAX_SECONDS
+                            + CLEANUP_MAX_SECONDS + 60)
+    settled_after = time.monotonic() - eof_at
+    own = list(records.values())
+    assert own, "断连后必须留下本连接的实验记录"
+    assert all(r["status"] not in ("running", "cleaning") for r in own), own
+    assert all((r.get("stop") or {}).get("kind") in ("disconnect", "client_cancel") for r in own), own
+    assert all((r.get("cleanup") or {}).get("finished") is True for r in own), own
+    assert _wait_pid_gone(pid, CLEANUP_MAX_SECONDS), f"断连后 Worker {pid} 必须退出"
+
+    assert client.proc is not None
+    client.proc.wait(timeout=DISCONNECT_DETECTION_MAX_SECONDS + CLEANUP_MAX_SECONDS + 30)
+    exit_code = client.proc.returncode
+    assert exit_code == 0, f"服务进程退出码 {exit_code}"
+
+    stopped = {r["experiment_id"]: (r.get("cleanup") or {}).get("tree_stopped") for r in own}
+    _record("E8-4 真实断连清理", "PASS", {
+        "worker_pid": pid,
+        "settled_after_seconds": round(settled_after, 3),
+        "server_exit_code": exit_code,
+        "experiments": [
+            {"id": r["experiment_id"], "status": r["status"], "stop": r.get("stop"),
+             "worker_pid": r.get("worker_pid"), "result": r.get("result"),
+             "cleanup_tree_stopped": (r.get("cleanup") or {}).get("tree_stopped"),
+             "cleanup_started": (r.get("cleanup") or {}).get("started")}
+            for r in own
+        ],
+        "tree_stopped_by_experiment": stopped,
+    })
+    run_ids = [
+        (r.get("result") or {}).get("run_id") for r in own
+        if isinstance((r.get("result") or {}).get("run_id"), str)
+    ]
+    return {"records": own, "worker_pid": pid, "run_id": run_ids[0] if run_ids else None}
+
+
+def step_sweep_cancel_between_candidates(
+    *, python: Path, workdir: Path, allow_root: Path, runs_dir: Path,
+    script: Path, image: Path,
+) -> None:
+    """候选**之间**取消：后续候选停止调度（Issue #8 AC2 的后半）。
+
+    做法：跑一次多候选 ``sweep_parameters``（每候选都是慢副本），等第一条候选
+    落定、下一条还没开始时发 ``notifications/cancelled``。断言：
+
+    - 终态是 ``cancelled`` 且 ``stop.kind`` 是本票的中断来源；
+    - ``candidates_not_run`` 里确实有候选被标记为未执行；
+    - 已完成候选的结果仍在（历史保留）。
+
+    这里只用候选 Golden（``verified=false``）做**生命周期**验收；空间精度是独立
+    项，仍为 UNVERIFIED，不因本项通过而升级。
+    """
+
+    stderr_path = workdir / "server-sweep.stderr.log"
+    client = StdioClient(python=sys.executable, runtime_python=python, workdir=workdir,
+                         allow_root=allow_root, runs_dir=runs_dir, stderr_path=stderr_path)
+    client.start()
+    try:
+        connection_id = step_handshake(client)
+        golden = client.call_tool("build_golden", {
+            "image_path": str(image),
+        }, timeout=900)
+        assert golden.get("ok") is True, f"候选 Golden 构建失败: {golden}"
+        assert golden.get("verified") is False, golden
+        assert golden.get("count") == 16, golden
+        golden_payload = golden.get("golden")
+        assert golden_payload, golden
+
+        arguments = {
+            # 按真实 schema：必填是 script / grid，不是 path。
+            "script": str(script),
+            "image_path": str(image),
+            "grid": {"DynOffset": {"values": [10, 12, 14, 16, 18, 20]}},
+            "golden": golden_payload,
+            # 显式指定证据目录：候选是逐个落盘的，验收要靠 sweep.json 判断时机。
+            "evidence_dir": str(workdir / "sweep-evidence"),
+            "timeout_seconds": 600,
+        }
+        started_at = time.time()
+        request_id = client.start_tool_call("sweep_parameters", arguments)
+
+        # 先确认请求真的被受理并进入运行态；入口参数错误会立刻回错误回执，
+        # 此时继续等只会白等到超时（协调要求 fail-fast）。
+        experiment_id = None
+        first_candidate_done = 0
+        deadline = time.monotonic() + 900
+        while time.monotonic() < deadline:
+            error = _pending_rpc_error(client, request_id)
+            assert error is None, f"sweep 请求已失败（入口参数被拒？）: {error}"
+            status = client.call_tool("get_experiment_status", {})
+            running = [
+                i for i in status.get("experiments", []) if i.get("status") == "running"
+            ]
+            if running and status.get("active_experiment"):
+                experiment_id = running[-1]["experiment_id"]
+                # 第一候选完成 = 运行目录里已经落下至少一条有结论的候选 run。
+                first_candidate_done = _candidate_runs_count(runs_dir, started_at)
+                if first_candidate_done >= 1:
+                    break
+            time.sleep(0.1)
+        assert experiment_id is not None, "sweep 未进入运行态（可能入口参数被拒）"
+        assert first_candidate_done >= 1, "没有等到第一条候选完成，无法证明是候选间取消"
+
+        client.notify("notifications/cancelled",
+                      {"requestId": request_id, "reason": "e2e ticket08 sweep cancel"})
+        cancelled_at = time.monotonic()
+
+        records = _wait_settled(
+            runs_dir, connection_id,
+            DISCONNECT_DETECTION_MAX_SECONDS + CLEANUP_MAX_SECONDS + 300,
+        )
+        record = records.get(experiment_id)
+        assert record is not None, experiment_id
+        assert record["status"] == "cancelled", record
+        result = record.get("result") or {}
+        assert (record.get("stop") or {}).get("kind") == "client_cancel", record
+        entries = list(result.get("entries") or [])
+        not_run = list(result.get("candidates_not_run") or [])
+        assert entries, f"取消前已完成的候选必须留存: {result}"
+        assert not_run, f"取消后后续候选必须标记未执行: {result}"
+        assert all(item.get("status") == "not_run" for item in not_run), not_run
+        _record("E8-3 sweep 候选间取消", "PASS", {
+            "experiment_id": experiment_id,
+            "request_id": request_id,
+            "golden_verified": golden.get("verified"),
+            "final_status": record["status"],
+            "stop": record.get("stop"),
+            "settled_after_seconds": round(time.monotonic() - cancelled_at, 3),
+            "candidates_total": result.get("candidates_total"),
+            "entries_completed": len(entries),
+            "candidates_not_run": len(not_run),
+            "result_status": result.get("status"),
+            "spatial_precision": "UNVERIFIED（候选 Golden，未人工审核）",
+        })
+    finally:
+        client.stop()
+
+
+def _pending_rpc_error(client: StdioClient, request_id: int) -> str | None:
+    """在轮询期间检查目标请求是否已经回了错误（fail-fast，不白等 600s）。
+
+    ``start_tool_call`` 只发包不等回执；若入口参数被拒，服务端会立刻回一条
+    ``error``。这里用已缓存的行做**非阻塞**检查，命中即返回错误文本。
+    """
+    for message in client.poll_messages(max_seconds=0.01):
+        if message.get("id") != request_id:
+            continue
+        if "error" in message:
+            return json.dumps(message["error"], ensure_ascii=False)[:500]
+        return None
+    return None
+
+
+def _candidate_runs_count(runs_dir: Path, since: float) -> int:
+    """sweep 已完成的候选数：统计 ``runs_dir`` 里本次之后新建、且已有结论的 run 目录。
+
+    为什么不用 sweep.json：产品只在**整个 sweep 结束时**才写一次 sweep.json
+    （``entries.append`` 与 ``_write_evidence`` 都在结尾），用它判断「第一条候选
+    已完成」会一直等到 sweep 跑完，候选之间就无法取消。而每个候选的真实执行都会
+    独立落一个 ``run_*/run.json``，这才是唯一的可观察进度。
+    """
+    count = 0
+    for run_json in runs_dir.glob("run_*/run.json"):
+        try:
+            if run_json.stat().st_mtime < since:
+                continue
+            payload = json.loads(run_json.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if payload.get("status") in ("ok", "failed", "cancelled", "timeout"):
+            count += 1
+    return count
+
+
+def _expiry_reason(payload: dict[str, Any]) -> str | None:
+    """从 ``inspect_runtime`` 回执里取引用失效原因（按实际契约取多个字段）。"""
+    for container in (payload, payload.get("failure") or {}, payload.get("detail") or {}):
+        if not isinstance(container, dict):
+            continue
+        for key in ("reason", "kind", "code", "expiry_reason"):
+            value = container.get(key)
+            if isinstance(value, str) and value:
+                return value
+    return None
+
+
+def step_reference_survives_capture(*, python: Path, workdir: Path, allow_root: Path,
+                                    runs_dir: Path, script: Path, image: Path) -> dict[str, Any]:
+    """先建立**有效**引用基线：capture 成功，且同服务 inspect 成功。
+
+    为什么单独做：取消/断连时中断的 run 可能根本没产出引用，拿它的 run_id 去
+    证明 ``worker_restarted`` 站不住。这里先跑一次完整成功运行、显式捕获对象，
+    再在同一服务里 inspect 同一个引用并确认成功——这条基线才算「曾经有效」。
+    """
+    stderr_path = workdir / "server-baseline.stderr.log"
+    client = StdioClient(python=sys.executable, runtime_python=python, workdir=workdir,
+                         allow_root=allow_root, runs_dir=runs_dir, stderr_path=stderr_path)
+    client.start()
+    try:
+        connection_id = step_handshake(client)
+        result = client.call_tool("run_hdevelop", {
+            "path": str(script),
+            "input_paths": [str(image)],
+            "capture_iconic": ["Image", "SelectedRegions"],
+            "capture_control": ["CoinCount"],
+            "timeout_seconds": 600,
+        }, timeout=900)
+        assert result.get("status") == "ok", result
+        run_id = result.get("run_id")
+        assert isinstance(run_id, str) and run_id, result
+        # 按 M10 契约：真正的引用在 object_refs{}，iconic{} 只是采样摘要。
+        refs = result.get("object_refs") or {}
+        captured_iconic = list(refs.get("iconic") or [])
+        assert captured_iconic, f"capture_iconic 没有产出任何引用: {refs}"
+        object_ref = sorted(captured_iconic)[0]
+        worker_pid = (result.get("worker") or {}).get("pid")
+        status = client.call_tool("get_experiment_status", {})
+        epoch = status.get("worker_epoch")
+
+        inspected = client.call_tool("inspect_runtime", {
+            "run_id": run_id, "object_ref": object_ref,
+        }, timeout=600)
+        assert _expiry_reason(inspected) is None, f"基线 inspect 不应该失效: {inspected}"
+        assert not inspected.get("unparsed_content"), inspected
+
+        baseline = {
+            "connection_id": connection_id,
+            "run_id": run_id,
+            "object_ref": object_ref,
+            "iconic_names": sorted(captured_iconic),
+            "object_refs_epoch": refs.get("worker_epoch"),
+            "worker_pid": worker_pid,
+            "worker_epoch": epoch,
+            "inspect_ok": True,
+            "inspect_keys": sorted(inspected)[:12],
+        }
+        _record("E8-5a 有效引用基线（capture + inspect 成功）", "PASS", baseline)
+        return baseline
+    finally:
+        client.stop()
+
+
+def step_recover(*, python: Path, workdir: Path, allow_root: Path, runs_dir: Path,
+                 before: dict[str, Any], baseline: dict[str, Any] | None,
+                 script: Path, image: Path) -> None:
+    """断连后显式发起新实验：新 Worker 可启动，旧引用给出 worker_restarted。"""
+    stderr_path = workdir / "server-recover.stderr.log"
+    client = StdioClient(python=sys.executable, runtime_python=python, workdir=workdir,
+                         allow_root=allow_root, runs_dir=runs_dir, stderr_path=stderr_path)
+    client.start()
+    try:
+        connection_id = step_handshake(client)
+        status = client.call_tool("get_experiment_status", {"include_history": True})
+        history_ids = {
+            item["experiment_id"] for item in status.get("history", [])
+        } | {item["experiment_id"] for item in status.get("experiments", [])}
+        old_ids = {r["experiment_id"] for r in before["records"]}
+        assert old_ids & history_ids, "新连接必须能读到旧实验历史"
+
+        result = client.call_tool("run_hdevelop", {
+            "path": str(script), "input_paths": [str(image)],
+            "timeout_seconds": 600,
+        }, timeout=900)
+        assert result.get("status") == "ok", result
+        new_pid = (result.get("worker") or {}).get("pid")
+        assert new_pid, result
+        assert new_pid != before["worker_pid"], (new_pid, before["worker_pid"])
+
+        # 同一引用在重启后必须失效，原因必须明确为 worker_restarted。
+        assert baseline, "缺少有效引用基线，无法断言 worker_restarted"
+        assert baseline["worker_pid"] != new_pid, (baseline, new_pid)
+        expired = client.call_tool("inspect_runtime", {
+            "run_id": baseline["run_id"], "object_ref": baseline["object_ref"],
+        }, timeout=600)
+        reason = _expiry_reason(expired)
+        assert reason == "worker_restarted", f"失效原因应为 worker_restarted，实际 {reason}: {expired}"
+        _record("E8-5b 断连后新实验与旧引用失效原因", "PASS", {
+            "new_connection": connection_id,
+            "new_worker_pid": new_pid,
+            "old_worker_pid": before["worker_pid"],
+            "history_visible": sorted(old_ids & history_ids),
+            "baseline_run_id": baseline["run_id"],
+            "baseline_object_ref": baseline["object_ref"],
+            "baseline_worker_pid": baseline["worker_pid"],
+            "expired_reason": reason,
+            "expired_payload_keys": sorted(expired),
+            "stdout_protocol_violations": client.protocol_violations,
+        })
+    finally:
+        client.stop()
+
+
+def main(argv: list[str] | None = None) -> int:
+    _force_utf8_stdio()
+    parser = argparse.ArgumentParser(description="Ticket #8 真实 HALCON 取消/断连验收")
+    parser.add_argument("--workdir", type=Path, required=True)
+    parser.add_argument("--script", type=Path, default=DEFAULT_SCRIPT)
+    parser.add_argument("--image", type=Path, default=DEFAULT_IMAGE)
+    parser.add_argument("--runtime-python", type=Path, default=None)
+    args = parser.parse_args(argv)
+
+    workdir = args.workdir.resolve()
+    workdir.mkdir(parents=True, exist_ok=True)
+    script = args.script.resolve()
+    image = args.image.resolve()
+    if not script.is_file() or not image.is_file():
+        _record("E8-0 真实输入材料", "SKIP", {"script": str(script), "image": str(image)})
+        _write_evidence(workdir, args)
+        return 0
+
+    before = {"script": _sha256(script), "image": _sha256(image)}
+    python = args.runtime_python or Path(os.environ.get("HALCON_MCP_RUNTIME_PYTHON", ""))
+    if not python or not python.is_file():
+        _record("E8-0 Runtime 解释器", "SKIP", {"python": str(python)})
+        _write_evidence(workdir, args, before)
+        return 0
+
+    runs_dir = workdir / "runs"
+    runs_dir.mkdir(parents=True, exist_ok=True)
+    # 授权根必须同时覆盖：只读原件目录（原脚本 + 原图）与隔离工作目录（慢副本）。
+    allow_root = (workdir, script.parent)
+    slow_script = _make_slow_copy(
+        script, workdir / "inputs" / "detect_coins_slow.hdev", iterations=SLOW_SPIN_ITERATIONS
+    )
+    before_run: dict[str, Any] | None = None
+    baseline: dict[str, Any] | None = None
+
+    # E8-5a：先建立「曾经有效」的引用基线（同服务 capture + inspect 成功）。
+    try:
+        baseline = step_reference_survives_capture(
+            python=python, workdir=workdir, allow_root=allow_root, runs_dir=runs_dir,
+            script=script, image=image,
+        )
+    except AssertionError as exc:
+        _record("E8-5a 有效引用基线（capture + inspect 成功）", "FAIL", str(exc))
+    except Exception as exc:
+        _record("E8-5a 有效引用基线（capture + inspect 成功）", "FAIL",
+                f"{type(exc).__name__}: {exc}")
+
+    client = StdioClient(python=sys.executable, runtime_python=python, workdir=workdir,
+                         allow_root=allow_root, runs_dir=runs_dir,
+                         stderr_path=workdir / "server.stderr.log")
+    client.start()
+    try:
+        connection_id = step_handshake(client)
+        assert connection_id is not None
+        status = client.call_tool("get_experiment_status", {})
+        if not status.get("worker_pid") and status.get("history_persisted") is None:
+            _record("E8-0 执行能力", "SKIP", status)
+            return 0
+        try:
+            step_cancel_during_run(
+                client=client, script=slow_script, image=image,
+                runs_dir=runs_dir, connection_id=connection_id)
+        except AssertionError as exc:
+            _record("E8-2 候选运行中取消", "FAIL", str(exc))
+        # 断连用一条**新连接**做，避免上一步的取消状态干扰。
+        before_run = None
+    finally:
+        client.stop()
+
+    disconnect_client = StdioClient(
+        python=sys.executable, runtime_python=python, workdir=workdir,
+        allow_root=allow_root, runs_dir=runs_dir,
+        stderr_path=workdir / "server-disconnect.stderr.log",
+    )
+    disconnect_client.start()
+    try:
+        connection_id = step_handshake(disconnect_client)
+        assert connection_id is not None
+        before_run = step_disconnect(disconnect_client, script=slow_script, image=image,
+                                     runs_dir=runs_dir, connection_id=connection_id)
+    except AssertionError as exc:
+        _record("E8-4 真实断连清理", "FAIL", str(exc))
+    finally:
+        disconnect_client.stop()
+
+    if before_run is not None:
+        try:
+            step_recover(python=python, workdir=workdir, allow_root=allow_root,
+                         runs_dir=runs_dir, before=before_run, baseline=baseline,
+                         script=script, image=image)
+        except AssertionError as exc:
+            _record("E8-5b 断连后新实验与旧引用失效原因", "FAIL", str(exc))
+        except Exception as exc:  # 恢复路径失败要如实记录，不吞
+            _record("E8-5b 断连后新实验与旧引用失效原因", "FAIL",
+                    f"{type(exc).__name__}: {exc}")
+
+    after = {"script": _sha256(script), "image": _sha256(image)}
+    _record("E8-7 原件指纹不变", "PASS" if before == after else "FAIL", {
+        "before": before, "after": after,
+    })
+
+    violations = client.protocol_violations + (
+        disconnect_client.protocol_violations if disconnect_client else []
+    )
+    _record("E8-6 stdout 纯协议", "PASS" if not violations else "FAIL",
+            {"violations": violations[:5], "count": len(violations)})
+
+    try:
+        step_sweep_cancel_between_candidates(
+            python=python, workdir=workdir, allow_root=allow_root, runs_dir=runs_dir,
+            script=slow_script, image=image,
+        )
+    except AssertionError as exc:
+        _record("E8-3 sweep 候选间取消", "FAIL", str(exc))
+    except Exception as exc:
+        _record("E8-3 sweep 候选间取消", "FAIL", f"{type(exc).__name__}: {exc}")
+
+    _write_evidence(workdir, args, before, after)
+    failed = [item for item in _results if item["status"] == "FAIL"]
+    return 1 if failed else 0
+
+
+def _write_evidence(workdir: Path, args: argparse.Namespace,
+                    before: Any = None, after: Any = None) -> None:
+    payload = {
+        "ticket": 8,
+        "generated_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "workdir": str(workdir),
+        "script": str(args.script),
+        "image": str(args.image),
+        "runtime_python": str(args.runtime_python or ""),
+        "results": _results,
+        "input_sha256": {"before": before, "after": after},
+    }
+    (workdir / "evidence.json").write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

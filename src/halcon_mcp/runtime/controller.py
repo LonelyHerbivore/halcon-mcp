@@ -229,6 +229,32 @@ def _kill_tree(proc: subprocess.Popen[bytes], *, timeout: float = 10.0) -> dict[
     return evidence
 
 
+def _pid_alive(pid: int) -> bool:
+    """PID 是否仍存活。Windows 用 tasklist（不引入 psutil），POSIX 用 ``os.kill``。"""
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            proc = subprocess.run(
+                ["tasklist", "/FI", f"PID eq {pid}", "/NH"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                check=False,
+                timeout=30,
+            )
+            return str(pid) in proc.stdout
+        return True  # 探测失败时保守地说「可能还活着」，不伪造 pid_dead
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
 def _summarize_stdout(raw: str) -> dict[str, Any]:
     """保留 Worker stdout 的尾部，供诊断；同时标记是否出现非协议内容。"""
     lines = [line for line in raw.splitlines() if line.strip()]
@@ -299,6 +325,9 @@ class RuntimeController:
         self._restarts = 0
         self._on_event = on_event
         self._closed = False
+        # Ticket #8：最后一次被结束的 Worker 顶层 PID。取消/断连清理之后 ``_worker``
+        # 已被丢弃，调用方仍要核对「那棵进程树确实退出」，因此把 PID 留一份。
+        self.last_worker_pid: int | None = None
         # M11：view_id → 创建它的 Worker epoch。Worker 重启后 epoch 变化，
         # 凭这个映射才能把失效原因说成 worker_restarted，而不是含糊的 not_in_worker。
         self._view_epochs: dict[str, str] = {}
@@ -353,6 +382,7 @@ class RuntimeController:
         self._worker = None
         if worker is None:
             return
+        self.last_worker_pid = worker.proc.pid
         if worker.proc.stdin is not None:
             with contextlib.suppress(OSError):
                 worker.proc.stdin.close()
@@ -1040,7 +1070,11 @@ class RuntimeController:
         self._worker = None
         if worker is None:
             return {"pid": None}
+        self.last_worker_pid = worker.proc.pid
         evidence = _kill_tree(worker.proc)
+        # 取消/断连清理要能核对「整棵进程树确实退出」：进程句柄返回码 + PID 存活复核。
+        evidence["tree_stopped"] = worker.proc.poll() is not None and not _pid_alive(worker.proc.pid)
+        evidence["top_pid_alive_after"] = _pid_alive(worker.proc.pid)
         self._restarts += 1
         return evidence
 
@@ -1098,15 +1132,40 @@ def _read_line_with_timeout(
                 set_blocking(fd, True)
 
 
-def _drain_stdout(worker: _WorkerProcess) -> dict[str, Any]:
+DRAIN_STDOUT_MAX_SECONDS = 2.0
+"""进程退出后读尽 stdout 的上限。
+
+Worker 自己退出后，它派生的孙进程可能仍持有 stdout 写端（取消时 `/T` 结束
+整棵树后，残留句柄要等操作系统回收）。此时 ``read()`` 会一直等 EOF，而
+stdout 只是诊断材料——等待必须有界，证据里写明是否读尽。
+"""
+
+
+def _drain_stdout(worker: _WorkerProcess, *, timeout: float = DRAIN_STDOUT_MAX_SECONDS) -> dict[str, Any]:
     """只有在进程**已退出**时才读到 EOF；存活进程读到底会永久阻塞。"""
     if worker.proc.poll() is None:
         return {"available": False, "note": "Worker 仍存活，stdout 未读尽"}
     assert worker.proc.stdout is not None
-    with contextlib.suppress(OSError, ValueError):
-        raw = worker.proc.stdout.read() or b""
-        return _summarize_stdout(raw.decode("utf-8", "replace"))
-    return {}
+    fd = worker.proc.stdout.fileno()
+    set_blocking = getattr(os, "set_blocking", None)
+    if set_blocking is not None:
+        set_blocking(fd, False)
+    chunks = bytearray()
+    deadline = time.monotonic() + timeout
+    try:
+        while time.monotonic() < deadline:
+            try:
+                chunk = worker.proc.stdout.read(4096)
+            except (OSError, ValueError):
+                break
+            if not chunk:
+                break
+            chunks.extend(chunk)
+    finally:
+        if set_blocking is not None:
+            with contextlib.suppress(OSError):
+                set_blocking(fd, True)
+    return _summarize_stdout(bytes(chunks).decode("utf-8", "replace"))
 
 
 def _tail(path: Path, limit: int = 4000) -> str:

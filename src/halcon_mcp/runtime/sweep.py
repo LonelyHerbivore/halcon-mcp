@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import csv
 import io
 import json
@@ -138,6 +139,36 @@ class SweepRequest:
 def _error_payload(kind: str, message: str) -> dict[str, Any]:
     """实验层的结构化错误：``kind`` 与工具层 ``code`` 同值，调用方只需认一个字段。"""
     return {"code": kind, "kind": kind, "message": message}
+
+
+# Ticket #8：中断来源 → 回执里的结构化 stop 块。主动取消、断连与预算必须分开
+# 披露（Issue #8 AC4），不能都写成「提前结束」。
+_STOP_TEXT = {
+    "client_cancel": "调用方取消：已完成的候选保留在证据里",
+    "peer": "MCP 客户端取消：已完成的候选保留在证据里",
+    "disconnect": "客户端断连：已完成的候选保留在证据里",
+}
+
+
+def cancel_stop_block(cancel_event: Any) -> dict[str, Any]:
+    """把取消信号翻译成 ``stop`` 块；来源取信号的首次置位记录。"""
+    snapshot: dict[str, Any] = {}
+    getter = getattr(cancel_event, "snapshot", None)
+    if callable(getter):
+        with contextlib.suppress(Exception):
+            value = getter()
+            if isinstance(value, dict):
+                snapshot = value
+    source = str(snapshot.get("source") or "client_cancel")
+    kind = source if source in _STOP_TEXT else "client_cancel"
+    return {
+        "kind": kind,
+        "reason": _STOP_TEXT[kind],
+        "detail": {
+            "cancel_source": source,
+            "cancel_reason": snapshot.get("reason"),
+        },
+    }
 
 
 def resolve_golden(request: SweepRequest) -> Golden | None:
@@ -384,6 +415,9 @@ def run_sweep(
     unrun: list[dict[str, Any]] = []
     stopped_early = False
     stop_reason: str | None = None
+    # Ticket #8：中断原因要能区分「主动取消 / 断连 / 预算」。``stop`` 是本票新增的
+    # 结构化块；``stop_reason`` 保持原有中文文本，旧消费者不受影响。
+    stop_block: dict[str, Any] | None = None
     best: dict[str, Any] | None = None
 
     for position, parameters in enumerate(candidates):
@@ -391,9 +425,13 @@ def run_sweep(
         if len(entries) >= request.max_runs:
             stopped_early = True
             stop_reason = f"已达到 max_runs={request.max_runs} 的试验预算"
+            stop_block = {"kind": "budget", "reason": stop_reason,
+                          "detail": {"budget": "max_runs", "limit": request.max_runs}}
         elif elapsed >= request.max_seconds:
             stopped_early = True
             stop_reason = f"已达到 max_seconds={request.max_seconds} 的时间预算"
+            stop_block = {"kind": "budget", "reason": stop_reason,
+                          "detail": {"budget": "max_seconds", "limit": request.max_seconds}}
         if stopped_early:
             unrun = [
                 {"candidate_index": index + 1, "parameters": candidate,
@@ -403,7 +441,8 @@ def run_sweep(
             break
         if cancel_event is not None and getattr(cancel_event, "is_set", lambda: False)():
             stopped_early = True
-            stop_reason = "调用方取消：已完成的候选保留在证据里"
+            stop_block = cancel_stop_block(cancel_event)
+            stop_reason = stop_block["reason"]
             unrun = [
                 {"candidate_index": index + 1, "parameters": candidate,
                  "status": "not_run", "reason": stop_reason}
@@ -427,6 +466,11 @@ def run_sweep(
                 f"候选 {entry['candidate_index']} 已通过独立 Golden 的空间判定；"
                 "按 stop_on_pass 提前结束"
             )
+            stop_block = {
+                "kind": "passed",
+                "reason": stop_reason,
+                "detail": {"candidate_index": entry.get("candidate_index")},
+            }
             unrun = [
                 {"candidate_index": index + 1, "parameters": candidate,
                  "status": "not_run", "reason": stop_reason}
@@ -460,6 +504,8 @@ def run_sweep(
         "candidates_not_run": unrun,
         "stopped_early": stopped_early,
         "stop_reason": stop_reason,
+        # Ticket #8 AC4：主动取消 / 断连 / 预算 / 通过 分别可读；未中断时为 null。
+        "stop": stop_block,
         "budget": {
             "max_runs": request.max_runs,
             "max_seconds": request.max_seconds,

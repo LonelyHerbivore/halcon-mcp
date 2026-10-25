@@ -209,8 +209,15 @@ def validate_hdevelop(
     path: str,
     procedure: str | None = None,
     timeout_seconds: float | None = None,
+    *,
+    cancel_event: Any = None,
 ) -> dict[str, Any]:
-    """只加载 HDevelop 文件，返回结构/语法结论，**不执行**任何语句。"""
+    """只加载 HDevelop 文件，返回结构/语法结论，**不执行**任何语句。
+
+    ``cancel_event``（Ticket #8）：MCP 客户端发 ``notifications/cancelled`` 时
+    服务端把它桥接成取消信号；控制器在等待 Worker 的轮询里检查它，命中即结束
+    整棵进程树并返回 ``cancelled``。
+    """
     if not ctx.enabled:
         return ctx.disabled()
     if not (path or "").strip():
@@ -226,7 +233,7 @@ def validate_hdevelop(
     assert ctx.controller is not None
     with ctx.lock:
         try:
-            return ctx.controller.validate(request)
+            return ctx.controller.validate(request, cancel_event=cancel_event)
         except ContractError as exc:
             return _error("invalid_argument", str(exc))
 
@@ -246,6 +253,7 @@ def run_hdevelop(
     *,
     capture_iconic: list[str] | None = None,
     capture_control: list[str] | None = None,
+    cancel_event: Any = None,
 ) -> dict[str, Any]:
     """真实执行 HDevelop 脚本并采集变量。
 
@@ -287,7 +295,7 @@ def run_hdevelop(
     assert ctx.controller is not None
     with ctx.lock:
         try:
-            result = ctx.controller.run(request)
+            result = ctx.controller.run(request, cancel_event=cancel_event)
         except ContractError as exc:
             return _error("invalid_argument", str(exc))
     # 参数被忽略时必须显式提示：Agent 常以为 "传了就会生效"。
@@ -657,6 +665,7 @@ def sweep_parameters(
     include_overlay: bool = True,
     input_paths: list[str] | None = None,
     image_path: str | None = None,
+    cancel_event: Any = None,
 ) -> dict[str, Any]:
     """M12：受限网格搜索参数，用真实运行指标 + 独立 Golden 判优。
 
@@ -723,7 +732,7 @@ def sweep_parameters(
         )
     with ctx.lock:
         try:
-            return run_sweep(sweep_controller, request)
+            return run_sweep(sweep_controller, request, cancel_event=cancel_event)
         except ContractError as exc:
             return _error(exc.kind, str(exc))
         except ExperimentError as exc:
@@ -1019,6 +1028,8 @@ def _verification_note(golden: Golden) -> str:
 def release_runtime_objects(
     ctx: RuntimeToolContext,
     run_id: str | None = None,
+    *,
+    cancel_event: Any = None,
 ) -> dict[str, Any]:
     """释放 Worker 里的对象引用（run_id 为空释放全部）。"""
     if not ctx.enabled:
@@ -1026,7 +1037,7 @@ def release_runtime_objects(
     assert ctx.controller is not None
     with ctx.lock:
         try:
-            return ctx.controller.release_objects((run_id or "").strip())
+            return ctx.controller.release_objects((run_id or "").strip(), cancel_event=cancel_event)
         except ContractError as exc:
             return _error("invalid_argument", str(exc))
 
