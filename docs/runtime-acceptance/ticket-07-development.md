@@ -77,12 +77,23 @@
    大小写不敏感匹配」；协调者复核消息 `msg_3f8d3ee8a50e` 将其收紧为「精确
    snake_case」，并明确以该轮为更新裁决。实现、模块注释、MCP 工具描述与公开
    测试均按精确匹配；原始裁决记录保持原样未回改。
-2. `tools.py` 与 `runtime_mcp_server.py` 在基线为 CRLF，当前提交为 LF；两文件实质
-   改动仅 31 行与 11 行，其余为换行符归一。整合时若需要保留 CRLF 请协调者决定。
+2. 换行符：基线全部为 LF（字节核对）。开发期为 `tools.py`、`runtime_mcp_server.py`、
+   `sweep.py` 引入过 CRLF 并一度被 ruff format 整体改写；审查发现后已全部归一为
+   LF，实质改动回落到 `sweep.py` 新增 326 行 / 删除 3 行、`tools.py` 新增 31 行、
+   `runtime_mcp_server.py` 新增 12 行。
 3. 一次测试演示数据在**工作树根**生成 `shapes.json`，已删除；`/tmp/patch1.py` 为一次
-   项目外临时脚本，未再使用，原件按协调者要求保留。
+   项目外临时脚本（解析为 `C:\Users\asus\AppData\Local\Temp\patch1.py`），未再使用，
+   原件按协调者要求保留、未进一步清理项目外目录。
 4. 真实 HALCON、完整 stdio、全量 pytest、`check.sh` 未在本树运行，等待重负载槽；
    M12 人工 Golden 与正式精度结论仍为 UNVERIFIED。
+5. 审查两轮：第 1 轮两轴共 29 条（Standards 15、Spec 14），逐条复核见
+   `tmp/local-loop/ticket-07/review-round-01-20261026.md`，两轴末条完整正文落盘为
+   `review-standards-transcript-last.txt` 与 `review-spec-transcript-last.txt`。第 2 轮
+   为返修核对与整合基线增量（a7c33f3..HEAD），见 `review-fix-round-02.txt` 与
+   `review-round-02-a7c33f3.md`；其中「正式精度未在 selection 结构化披露」与
+   「compare 覆盖块重复实现」两条已返修为共用 `_coverage_block`，并新增
+   `selection.precision`。
+6. 多个目标同时非法时按顺序只报第一条（`objectives[i]`），调用方需逐条修正。
 
 ## 6. 建议后续
 
