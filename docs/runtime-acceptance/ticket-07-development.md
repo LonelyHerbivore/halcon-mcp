@@ -56,7 +56,7 @@
 
 | AC | 结论 | 证据 |
 | --- | --- | --- |
-| AC1 指标、目标 schema、多指标优先顺序、并列规则、兼容策略；请求明确指标/方向/阈值 | PASS | `tests/test_runtime_objectives.py` 25 项（含重复 run_id 与 legacy 口径）；旧请求 legacy 用例 |
+| AC1 指标、目标 schema、多指标优先顺序、并列规则、兼容策略；请求明确指标/方向/阈值 | PASS | `tests/test_runtime_objectives.py` 26 项（含重复 run_id、legacy 口径与无 Golden 文案）；旧请求 legacy 用例 |
 | AC2 公开 sweep/compare 返回真实测量、参数、输出映射、目标、约束与可复查排序依据 | PASS（定向） | 纯逻辑路径 + 真实 HALCON 用例 `t7` + 完整 stdio `test_runtime_objectives_stdio.py` 逐项核对排名值与条目测量 |
 | AC3 缺失/类型/非有限/不适用/运行失败准确诊断并保留历史 | PASS | 分类用例 + `red-06` 溢出反例；stdio 侧非法声明结构化拒绝且不产生运行 |
 | AC4 约束失败、排序领先与正式精度分别披露 | PASS | `selection.constraints` / `selection.precision`（两入口同形）/ `objective_precision_note` |
@@ -91,8 +91,9 @@
    测试均按精确匹配；原始裁决记录保持原样未回改。
 2. 换行符：基线全部为 LF（字节核对）。开发期为 `tools.py`、`runtime_mcp_server.py`、
    `sweep.py` 引入过 CRLF 并一度被 ruff format 整体改写；审查发现后已全部归一为
-   LF，实质改动回落到 `sweep.py` 新增 326 行 / 删除 3 行、`tools.py` 新增 31 行、
-   `runtime_mcp_server.py` 新增 12 行。
+   LF。`b250b02` 至 `a145521` 期间 `sweep.py` 与 objectives 测试再次以 CRLF 入索引，
+   已在 `0b1307f` 归一；相对整合基线 `a7c33f3` 现为 `sweep.py` +395/−6、`tools.py`
+   新增 31 行、`runtime_mcp_server.py` 新增 12 行、`objectives.py` 新增 433 行。
 3. 测试期间曾在**工作树根**出现未跟踪的 `shapes.json`（受控控制器 `run_dir=None`
    时 `Path("")` 解析为 CWD 的副作用）。来源已定位并在 `b250b02` 修复：无真实运行
    目录时不再落盘，并补 `test_sweep_does_not_write_shapes_json_into_cwd` 防止复发。
