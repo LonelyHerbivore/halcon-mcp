@@ -277,7 +277,7 @@ R3 的 `strict=request.mapping_declared` 实现正确**，产品无需修改。
   上限改为逐条披露（`budget.recorded_limits`，逐 run 的 `runs[].recorded_sample_limit` 保留）。
   该改动属回执字段，只做了受影响回归（262 passed）与静态检查，**未重跑真实 HALCON / stdio**；
   上一轮真实运行验证的裁剪事实（`truncated=true`、`trimmed_outputs` 128/140）在新字段集下语义不变；
-  `budget.trimmed` 的取值由角色名改为种类 `["sample_items"]`，该取值由单测覆盖，未在真实运行中产出过。
+  `budget.trimmed` 的取值由角色名改为种类 `["sample_items"]`。
 - 证据目录名里的 `0210` 只是标签，实际 `generated_at` 为 01:55（见 `03-stdio-evidence.json`）；定向补证目录名与 `generated_at`（02:08）一致。
 - 环境与原件：`final-loadslot-20261026T0210/00-env.txt`（时间戳、HEAD、两解释器版本、PYTHONPATH、cwd）、`09-slot-return.txt`。
 
@@ -418,6 +418,17 @@ R3 的 `strict=request.mapping_declared` 实现正确**，产品无需修改。
 余 4 条文档数字/措辞项已按最小修法处理（`budget.trimmed` 取值说明、stdio 往返口径、
 `budget.trimmed` 变更披露、处置表对照）。两轴的非阻塞建议（`sample_items` 补进分页枚举、
 未裁剪否定断言、定向补证表注记时间线）按裁决**不再扩面**，如实留在两份正文里。
+
+**最小真实 stdio：以最终产品读历史 runs**（`stdio-compare-20261026T023335/`，生成于
+2026-10-26T02:33:51+0800，产品 `89bd08e`，协调者按「轻量限定授权」批准）
+
+- 真实 JSON-RPC 子进程（`halcon_mcp.cli.main runtime serve`），只调 `compare_runs` 读
+  `stdio-acceptance-final-20261026T0210/runs` 里既有的裁剪 run（140 对象）与完整 run（16 对象）；
+  **不产生新 run、不启动 HALCON Worker**；历史目录 `run.json` 指纹前后一致。
+- 2 次请求-响应对（1 次 `tools/call`），stdout 全部为 JSON-RPC，rc=0，11 项断言全 PASS。
+- 回执形状：`budget.recorded_limits=[128,128]`（与 `runs[].recorded_sample_limit` 同序）、
+  `budget.trimmed=["sample_items"]`、`budget.truncated=true`、逐角色 `returned/available=128/140`，
+  `budget` 里**无** `sample_limit` 键；完整 run `output_truncation={}`、`count=16`。
 
 ---
 
