@@ -36,12 +36,17 @@ pytest.importorskip("halcon")
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 # 硬币原图与检测程序被 .gitignore 排除（`*.hdev`、原始素材），因此新工作树里没有
-# 这份素材；只读沿用主根的同一份文件（本票契约：主根材料只读）。可用
+# 这份素材；只读沿用开发机主根的同一份文件（本票契约：主根材料只读）。可用
 # ``HALCON_MCP_COIN_ASSETS`` 显式覆盖。
 _ASSETS = Path(
     os.environ.get("HALCON_MCP_COIN_ASSETS", "D:/Halcon MCP/halcon test")
 )
 COIN_IMAGE = _ASSETS / "test img.png"
+
+pytestmark = pytest.mark.skipif(
+    not COIN_IMAGE.is_file(),
+    reason="缺少硬币原图（设置 HALCON_MCP_COIN_ASSETS 指向含 test img.png 的目录）",
+)
 EXPECTED_COUNT = 16
 PROCEDURE_NAME = "proc_sweep_coins"
 # 自定义命名：引擎只认四个角色，变量名由调用方声明（Ticket #5 / 本票贯穿验证）。
@@ -254,3 +259,76 @@ def test_procedure_sweep_diagnoses_bad_inputs_and_load_failures(
     )
     assert missing_proc["status"] != contract.STATUS_OK
     assert missing_proc["failure"], missing_proc
+
+
+# ---------------------------------------------------------------------------
+# 公开边界：单次运行与实验工具上的结构化诊断（协调者裁决：不以异常存在笼统通过）
+# ---------------------------------------------------------------------------
+
+
+def test_procedure_sweep_public_diagnostics_for_missing_image(
+    runtime: controller.RuntimeController, tmp_path: Path
+) -> None:
+    # 路径不存在：构造请求时就按字段拒绝，明确 code/kind/field，且不启动 Worker。
+    absent = tmp_path / "absent.png"
+    with pytest.raises(contract.ContractError) as missing_file:
+        RunRequest(
+            script=_procedure_library(tmp_path / "procs"),
+            parameters={"Offset": 5, "MinArea": 900},
+            iconic_inputs={"Image": absent},
+            outputs=("FoundCount",),
+            sample=SampleSpec(limit=8, mode="items"),
+        )
+    assert missing_file.value.kind == "input_missing"
+    assert missing_file.value.field == "iconic_inputs.Image"
+    assert str(absent) in str(missing_file.value)
+
+
+def test_procedure_sweep_public_diagnostics_for_missing_iconic_param(
+    runtime: controller.RuntimeController, tmp_path: Path
+) -> None:
+    """Procedure 声明了 Image 输入却没给：调用在执行阶段失败，并保留流程位置。"""
+    result = runtime_tools.run_hdevelop(
+        _ctx(runtime),
+        str(_procedure_library(tmp_path / "procs")),
+        procedure="proc_sweep_coins",
+        parameters={"Offset": 5, "MinArea": 900},
+        outputs=["FoundCount"],
+    )
+    assert result["ok"] is False
+    failure = result["failure"]
+    assert failure["kind"] not in ("", contract.KIND_UNKNOWN)
+    assert failure["error_code"] is not None
+    assert failure["procedure"]
+
+
+def test_procedure_sweep_public_diagnostics_for_bad_types_and_dimension(
+    tmp_path: Path,
+) -> None:
+    library = _procedure_library(tmp_path / "procs")
+    # 维度错误：Offset 给数组 → 执行前的结构化拒绝（ContractError 在 RunRequest 构造时）。
+    with pytest.raises(contract.ContractError) as bad_dim:
+        RunRequest(
+            script=library,
+            parameters={"Offset": [1, 2], "MinArea": 900},
+            iconic_inputs={"Image": COIN_IMAGE},
+            outputs=("FoundCount",),
+            sample=SampleSpec(limit=8, mode="items"),
+        )
+    assert "Offset" in str(bad_dim.value) and "list" in str(bad_dim.value)
+
+
+def test_procedure_sweep_public_diagnostics_for_missing_procedure(
+    runtime: controller.RuntimeController, tmp_path: Path
+) -> None:
+    ctx = _ctx(runtime)
+    result = runtime_tools.run_hdevelop(
+        ctx,
+        str(_procedure_library(tmp_path / "procs")),
+        procedure="no_such_procedure",
+        parameters={"Offset": 5, "MinArea": 900},
+        iconic_inputs={"Image": str(COIN_IMAGE)},
+        outputs=["FoundCount"],
+    )
+    assert result["ok"] is False
+    assert result["failure"]["kind"] not in ("", contract.KIND_UNKNOWN)

@@ -158,6 +158,15 @@ def _error_from_exception(exc: Exception, *, fallback: str = "invalid_argument")
     payload = _error(getattr(exc, "kind", fallback), str(exc))
     error = payload["error"]
     details = vars(exc)
+    # ``ContractError`` 的既有默认 ``invalid_request`` 在工具层统一成
+    # ``invalid_argument``（M9 起的公开口径）；只有更具体的 kind（如 ``input_missing``）
+    # 原样透出，不被兜底值吞掉。
+    error["kind"] = str(exc.kind) if isinstance(exc, ContractError) else str(
+        getattr(exc, "kind", fallback)
+    )
+    error["code"] = (
+        "invalid_argument" if error["kind"] == "invalid_request" else error["kind"]
+    )
     field = details.get("field")
     if field is not None:
         error["field"] = field
@@ -224,7 +233,7 @@ def validate_hdevelop(
             timeout_seconds=float(timeout_seconds or DEFAULT_TIMEOUT_SECONDS),
         )
     except (ContractError, ValueError, TypeError) as exc:
-        return _error("invalid_argument", str(exc))
+        return _error_from_exception(exc, fallback="invalid_argument")
     assert ctx.controller is not None
     with ctx.lock:
         try:
@@ -285,7 +294,7 @@ def run_hdevelop(
             capture_control=tuple(capture_control or ()),
         )
     except (ContractError, ValueError, TypeError) as exc:
-        return _error("invalid_argument", str(exc))
+        return _error_from_exception(exc, fallback="invalid_argument")
     assert ctx.controller is not None
     with ctx.lock:
         try:
@@ -767,7 +776,7 @@ def sweep_parameters(
         try:
             return run_sweep(sweep_controller, request)
         except ContractError as exc:
-            return _error(exc.kind, str(exc))
+            return _error_from_exception(exc)
         except ExperimentError as exc:
             # 输出映射 / Procedure 输入组合的结构化诊断在编排深处才可能抛出。
             return _error_from_exception(exc)
