@@ -450,7 +450,7 @@ R3 的 `strict=request.mapping_declared` 实现正确**，产品无需修改。
 | `d37d1ba` | R2 报告：环境恢复后真实 HALCON 全量 21 passed | 1 |
 | `123c4e7` | R3 返修：裁剪后评价状态、Worker 错误原文与可配置采样上限 | 11 |
 | `efdcafd` | R4 恢复轮：公开入口缺 count 回归测试（3+2 用例）+ 报告纠偏 | 3（+443/−9） |
-| （R4 审查处置提交） | R4 双轴审查处置：compare `budget.sample_limit` 按实际记录、M10 同名 `trimmed`、`ExperimentError` 收窄、文档纠偏 | 见最终提交 |
+| `68685f6` | R4 双轴审查处置：compare `budget.sample_limit` 按实际记录、M10 同名 `trimmed`、`ExperimentError` 收窄、文档纠偏 | 6（+213/−54） |
 
 固定基线 `18c83e81` 到 HEAD 的完整差异中，另含两笔 #4 会话的独立提交
 （`bfad964`、`73576c8`），非本票改动，审查时已明确分离。
