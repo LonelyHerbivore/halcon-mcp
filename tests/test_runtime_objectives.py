@@ -541,3 +541,16 @@ def test_two_entries_agree_on_area_precision() -> None:
 
     for metric in ("area_min", "area_max", "area_mean"):
         assert _sweep_metric_reader(entry, None)(metric)[0] == compare_read(metric)[0], metric
+
+
+def test_sweep_does_not_write_shapes_json_into_cwd(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    """无真实 run_dir 时候选不得把 shapes.json 写到当前工作目录。"""
+    workdir = tmp_path / "cwd"
+    workdir.mkdir()
+    monkeypatch.chdir(workdir)
+    result = _sweep(tmp_path, [{"metric": "count", "direction": "maximize", "threshold": None}])
+
+    assert result["ok"] is True
+    assert not (workdir / "shapes.json").exists()

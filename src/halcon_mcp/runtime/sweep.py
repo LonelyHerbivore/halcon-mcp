@@ -356,7 +356,9 @@ def _entry_from_run(
         "identity": identity.as_dict(),
         "input_images": observed_inputs(inputs),
         "source_unchanged": result.get("source_unchanged"),
-        "run_dir": result.get("run_dir"),
+        # 没有真实运行目录时保持 None：``Path("")`` 会解析成 CWD，下游把
+        # shapes.json 写进当前目录的副作用正是这样来的。
+        "run_dir": result.get("run_dir") or None,
         "failure": (result.get("failure") or {}).get("kind") if result.get("failure") else None,
         # Ticket #5 AC2：每条候选都披露**本次实际用的映射**，历史落盘同样带。
         "output_mapping": request.output_mapping.as_dict(),
@@ -960,9 +962,12 @@ def _extract_shapes(
         return None
     raw_shapes = list(payload.get("shapes") or ())
     shapes = shapes_from_payload(raw_shapes)
-    run_dir = Path(str(entry.get("run_dir") or ""))
+    raw_run_dir = str(entry.get("run_dir") or "")
+    run_dir = Path(raw_run_dir)
     saved = ""
-    if run_dir.is_dir():
+    # 空 run_dir 表示受控控制器/单元测试没有真实运行目录：Path("") 会解析成 CWD，
+    # 落盘会把 shapes.json 写到工作树根，这里必须显式排除。
+    if raw_run_dir and run_dir.is_dir():
         path = run_dir / "shapes.json"
         try:
             path.write_text(
