@@ -680,9 +680,19 @@ conflict_entries, unverified_entries, errors[], unverified[]}`，按**最坏情�
 - `count_mismatches[]`：**数量与 Golden 不同**的 run（含 `count` / `golden_count` /
   `count_delta` / `verdict` / `note`）。这条字段只负责披露「确实比较过、差了几个」，
   避免被误读成「没比」；数量差**本身不构成判定**。`note` 按该 run 的**实际
-  `verdict`** 生成，三种形态分别说明：`geometry_failed`（已按空间归因升级）、
-  `pass`（空间一一对应成立）、`not_evaluated`（Golden 未标记 `verified` 或审核证据
-  不足）。Ticket #4 前该文案是硬编码的，在已审核 Golden 下会与判定自相矛盾；
+  `verdict`** 生成，并**原样附上该 run 自己的判定理由**（`判定理由：<reason>`）：
+
+  | `verdict` | `note` 的判定部分 |
+  | --- | --- |
+  | `geometry_failed` | 已按空间归因升级为 `geometry_failed`，数量差只是同一事实的另一种呈现 |
+  | `pass` | 判定为 `pass`，空间一一对应已成立 |
+  | `not_evaluated` | 判定为 `not_evaluated`，数量差本身不构成通过或失败；真实降级原因见所附 `reason` |
+
+  `not_evaluated` 有七种来源——无检测结果、无 Golden、无 Region 几何、Golden 未标记
+  `verified`、审核证据不完整、`purpose=candidate`、图像身份缺失或冲突。文案**不概括
+  这些来源**，而是直接复用该 run 的 `reason`，因此「身份缺失」「候选用途」「无几何」
+  等情形都不会被误写成「Golden 未审核」。Ticket #4 前该文案是硬编码的一句
+  「Golden 未审核时判定不升级」，在已审核 Golden 下与判定自相矛盾；
 - `comparisons[]`：两两 `diff_shapes`（`available=false` 表示缺几何，不是「一致」）。
 - **按侧去重，两侧都完整**：`matched` / `merged` / `split` / `shifted` /
   `false_positive` / `missed` 六个桶合起来，必须让**每一个预测对象**与**每一个
