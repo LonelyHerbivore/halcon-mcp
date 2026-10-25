@@ -487,3 +487,36 @@ def test_metric_must_be_exact_snake_case(tmp_path: Path) -> None:
         assert payload["ok"] is False, bad
         assert payload["error"]["field"] == "objectives[0].metric"
         assert "count" in payload["allowed_metrics"]
+
+
+def test_precision_and_coverage_are_disclosed_separately(tmp_path: Path) -> None:
+    """AC4：排名、约束与正式精度分别披露；两入口覆盖块同形同口径。"""
+    sweep = _sweep(
+        tmp_path,
+        [{"metric": "count", "direction": "maximize", "threshold": 2}],
+    )
+    selection = sweep["selection"]
+    assert selection["precision"]["acceptance"] == "exploration"
+    assert selection["precision"]["affected_by_ranking"] is False
+    assert selection["objective_coverage"]["candidates_total"] == 3
+    assert selection["objective_coverage"]["candidates_not_run"] == 0
+    assert selection["objective_precision_note"]
+
+    runs_dir = tmp_path / "runs"
+    _write_run(runs_dir, "run_small", areas=[900, 900])
+    _write_run(runs_dir, "run_large", areas=[1500, 1500, 1500])
+    request = sweep_mod.CompareRequest(
+        run_ids=("run_small", "missing_run", "run_large"),
+        objectives=parse_objectives(
+            [{"metric": "area_mean", "direction": "minimize", "threshold": None}]
+        ),
+    )
+    compare = sweep_mod.compare_runs(_PlanController({}), request, runs_dir=runs_dir)
+    compare_selection = compare["selection"]
+    assert compare_selection["stable_index"] == ["run_small", "missing_run", "run_large"]
+    assert compare_selection["stable_index_status"] == ["loaded", "unavailable", "loaded"]
+    coverage = compare_selection["objective_coverage"]
+    assert coverage["candidates_total"] == 3 and coverage["candidates_not_run"] == 1
+    assert coverage["note"] == "未运行的候选（预算/提前结束）不进入排序；裁剪事实见 budget 与 stop_reason"
+    assert set(coverage) == set(sweep["selection"]["objective_coverage"])
+    assert compare_selection["precision"]["affected_by_ranking"] is False

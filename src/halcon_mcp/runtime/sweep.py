@@ -633,6 +633,14 @@ def run_sweep(
             "note": summary["selection_note"],
             # Ticket #7：目标、排序依据与约束结果与 basis/acceptance 并列披露。
             "objectives": objectives_block(request.objectives),
+            # Ticket #7 AC4：排名、约束与**正式空间精度**三者分别披露。精度结论
+            # 仍只由 acceptances 与 ADR-0005 决定，排序不会改写它。
+            "precision": {
+                "acceptance": summary["acceptance"],
+                "basis": summary["selection_basis"],
+                "note": summary["selection_note"],
+                "affected_by_ranking": False,
+            },
             **_objective_selection_block(
                 request,
                 ordered,
@@ -1210,7 +1218,7 @@ def _objective_selection_block(
         ordered,
         best=best_evaluation,
         tie_break="candidate_index 升序",
-        ranking_basis=RANKING_BASIS_SWEEP,
+        ranking_basis=ranking_basis("candidate_index 升序"),
     )
     if best_evaluation is None:
         ranking["best_note"] = "所有已运行候选在至少一个已声明目标上无效，没有可排序的最优候选"
@@ -1218,34 +1226,39 @@ def _objective_selection_block(
         **ranking,
         "constraints": _constraint_block(ordered, request.objectives),
         "objective_coverage": _coverage_block(
-            request, golden=golden, candidates_total=candidates_total, candidates_run=candidates_run
+            request,
+            golden_available=golden is not None,
+            candidates_total=candidates_total,
+            candidates_run=candidates_run,
         ),
         "objective_precision_note": _OBJECTIVE_PRECISION_NOTE,
     }
 
 
-RANKING_BASIS_SWEEP = (
-    "按 objectives 声明顺序逐项比较目标值（maximize 取大、minimize 取小），"
-    "前一项相等才比较下一项；全部相等时按 candidate_index 升序。"
-    "阈值只产出 constraints 结果，不改变排序。"
-)
+def ranking_basis(tie_break: str) -> str:
+    """两入口共用的排序规则说明；只有「全部相等时」的兜底下标不同。"""
+    return (
+        "按 objectives 声明顺序逐项比较目标值（maximize 取大、minimize 取小），"
+        f"前一项相等才比较下一项；全部相等时按{tie_break}。"
+        "阈值只产出 constraints 结果，不改变排序。"
+    )
 
 
 def _coverage_block(
     request: SweepRequest | CompareRequest,
     *,
-    golden: Golden | None,
+    golden_available: bool,
     candidates_total: int,
     candidates_run: int,
 ) -> dict[str, Any]:
-    """预算裁剪与指标可适用性：未运行候选不进入排序，必须显式报告。"""
+    """预算裁剪与指标可适用性：未运行候选不进入排序，必须显式报告（两入口共用）。"""
     unrun = candidates_total - candidates_run
     return {
         "declared": len(request.objectives),
         "golden_metrics": sorted(
             {o.metric for o in request.objectives if o.metric in GOLDEN_METRICS}
         ),
-        "golden_available": golden is not None,
+        "golden_available": golden_available,
         "candidates_total": candidates_total,
         "candidates_run": candidates_run,
         "candidates_not_run": unrun,
@@ -1876,6 +1889,9 @@ def _compare_selection_block(
     verdicts: Sequence[Mapping[str, Any]],
     *,
     missing: Sequence[Mapping[str, Any]] = (),
+    golden_basis: str = SELECTION_EXPLORATION,
+    golden_acceptance: str = ACCEPTANCE_EXPLORATION,
+    golden_note: str = "",
 ) -> dict[str, Any]:
     """compare 的 ``selection``：目标、排序、约束、覆盖，与 sweep 同形同口径。"""
     # 稳定序号取调用方请求顺序（含无法加载的 run），不只取成功加载的那几个。
@@ -1892,6 +1908,13 @@ def _compare_selection_block(
         ],
         "stable_index_basis": "按调用方传入的 run_ids 顺序（无法加载的 run 同样占位并标注）",
         "objective_precision_note": _OBJECTIVE_PRECISION_NOTE,
+        # 与 sweep 同形：正式空间精度的结论不被排序改写。
+        "precision": {
+            "acceptance": golden_acceptance,
+            "basis": golden_basis,
+            "note": golden_note,
+            "affected_by_ranking": False,
+        },
         "best_index": None,
         "best_run_id": None,
         "valid_count": 0,
@@ -1914,11 +1937,7 @@ def _compare_selection_block(
         ordered,
         best=best,
         tie_break="调用方 run_ids 顺序",
-        ranking_basis=(
-            "按 objectives 声明顺序逐项比较各 run 的目标值（maximize 取大、minimize 取小），"
-            "前一项相等才比较下一项；全部相等时按调用方 run_ids 顺序。"
-            "阈值只产出 constraints 结果，不改变排序。"
-        ),
+        ranking_basis=ranking_basis("调用方 run_ids 顺序"),
     )
     best_position = None if best is None else best.index
     base.update(ranking)
@@ -1926,22 +1945,13 @@ def _compare_selection_block(
         None if best_position is None else str(loaded[best_position - 1]["run_id"])
     )
     base["constraints"] = _constraint_block(ordered, request.objectives)
-    base["objective_coverage"] = {
-        "declared": len(request.objectives),
-        "golden_metrics": sorted(
-            {o.metric for o in request.objectives if o.metric in GOLDEN_METRICS}
-        ),
-        "golden_available": any(verdict.get("geometry") for verdict in verdicts),
-        "candidates_total": len(request.run_ids),
-        "candidates_run": len(loaded),
-        # 无法加载的 run 不进入排序：与 sweep 的「预算未运行」同口径单列。
-        "candidates_not_run": len(request.run_ids) - len(loaded),
-        "note": (
-            "无法加载的 run 不进入排序；原因见 unavailable_runs"
-            if len(loaded) < len(request.run_ids)
-            else "全部 run 均已加载"
-        ),
-    }
+    # 无法加载的 run 不进入排序：与 sweep 的「预算未运行」同一实现、同一口径。
+    base["objective_coverage"] = _coverage_block(
+        request,
+        golden_available=any(verdict.get("geometry") for verdict in verdicts),
+        candidates_total=len(request.run_ids),
+        candidates_run=len(loaded),
+    )
     if best is None:
         base["best_note"] = "所有 run 在至少一个已声明目标上无效，没有可排序的最优 run"
     return base
@@ -2160,7 +2170,15 @@ def compare_runs(
         "count_mismatches": count_mismatches,
         # Ticket #7：与 sweep_parameters 同一份目标契约与排序依据；稳定序号按
         # **调用方传入的 run_ids 顺序**给出，不可加载的 run 同样占位并标注。
-        "selection": _compare_selection_block(request, loaded, verdicts, missing=missing),
+        "selection": _compare_selection_block(
+            request,
+            loaded,
+            verdicts,
+            missing=missing,
+            golden_basis=golden_basis,
+            golden_acceptance=golden_acceptance,
+            golden_note=golden_note,
+        ),
         "summary": summary,
         "note": (
             "比较基于原始 Region 几何（游程），不是渲染图；"
