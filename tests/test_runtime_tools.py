@@ -3078,10 +3078,10 @@ def test_mcp_compare_count_vs_array_contract_uses_same_rule(tmp_path: Path) -> N
 
 
 def test_mcp_compare_budget_sample_limit_reflects_recorded_runs(tmp_path: Path) -> None:
-    """返修（R4 审查）：``compare_runs`` 的 ``budget.sample_limit`` 必须按实际记录披露。
+    """返修（R4 审查）：``compare_runs`` 的采样上限必须按各 run 的实际记录披露。
 
-    历史 run 各自的采样上限可以不同；回执写死常量会让调用方以为用的就是那一档。
-    没有裁剪时也照实给出上限，不留空。
+    历史 run 各自的采样上限可以不同；回执写死常量、或只报其中一档，都会让调用方
+    以为用的是那一档。没有裁剪时也照实给出上限，不留空。
     """
     from halcon_mcp.server.runtime_mcp_server import create_server
 
@@ -3095,34 +3095,14 @@ def test_mcp_compare_budget_sample_limit_reflects_recorded_runs(tmp_path: Path) 
     )
     assert payload["ok"] is True, payload
     budget = payload["budget"]
-    # 两个历史 run 的上限不同：按「最紧的那档」披露，而不是写死常量。
-    assert budget["sample_limit"] == 8
+    # 两个历史 run 的上限不同：逐条披露，不用某一档冒充「本次生效的上限」。
+    assert "sample_limit" not in budget
+    assert budget["recorded_limits"] == [8, 256]
     assert [run["recorded_sample_limit"] for run in payload["runs"]] == [8, 256]
     # 兼容键保留：旧调用方仍能按 truncated / trimmed_outputs 读。
     assert budget["truncated"] is False
     assert budget["trimmed"] == []
     assert budget["trimmed_outputs"] == {}
-
-
-def test_mcp_sweep_budget_lists_trimmed_roles_under_m10_name(tmp_path: Path) -> None:
-    """M10 同名键：被裁剪时 ``budget.trimmed`` 列出角色，未裁剪时为 ``[]``。"""
-    from halcon_mcp.server.runtime_mcp_server import create_server
-
-    controller = _VariableController(_truncated_variables(200, 128), {})
-    ctx = runtime_tools.RuntimeToolContext(controller=controller, runs_dir=tmp_path / "runs")
-    payload = _mcp_call(
-        create_server(ctx),
-        "sweep_parameters",
-        {
-            "script": str(tmp_path / "many.hdev"),
-            "grid": {"DynOffset": {"values": [5]}},
-            "evidence_dir": str(tmp_path / "sweep"),
-            "include_overlay": False,
-        },
-    )
-    assert payload["ok"] is True, payload
-    assert sorted(payload["budget"]["trimmed"]) == ["areas", "columns", "rows"]
-    assert payload["budget"]["truncated"] is True
 
 
 def test_mcp_sweep_programming_error_is_not_reported_as_mapping_invalid(
@@ -3162,6 +3142,14 @@ def test_mcp_sweep_programming_error_is_not_reported_as_mapping_invalid(
             },
         )
     assert "output_mapping_invalid" not in str(raised.value)
+    # 正面锁住「缺陷原样冒泡」：直接调工具层，异常类型必须仍是原始缺陷。
+    with pytest.raises(AttributeError, match="内部缺陷"):
+        runtime_tools.sweep_parameters(
+            ctx,
+            str(tmp_path / "x.hdev"),
+            {"DynOffset": {"values": [5]}},
+            output_mapping={"count": "A", "areas": "B", "rows": "C", "columns": "D"},
+        )
 
 
 def _truncated_variables(count: int, returned: int) -> dict[str, Any]:
@@ -3410,14 +3398,75 @@ def test_mcp_compare_discloses_sample_truncation_from_persisted_run(
     big = payload["runs"][0]
     assert big["output_diagnostic"]["kind"] == "output_truncated"
     assert set(big["output_truncation"]) == {"areas", "rows", "columns"}
-    # budget 与 sweep 同形：上限 + 裁剪角色 + 实际/应有长度。
+    # budget 与 sweep 同形：裁剪种类 + 逐角色上限与实际/应有长度。
     budget = payload["budget"]
-    assert budget["sample_limit"] == 128
+    assert budget["recorded_limits"] == [128, None]
+    assert budget["trimmed"] == ["sample_items"]
     assert budget["truncated"] is True
     assert budget["trimmed_outputs"]["areas"]["returned"] == 128
     assert budget["trimmed_outputs"]["areas"]["available"] == 200
     # 没被裁剪的 run 贡献空表，budget 取最坏情况。
     assert payload["runs"][1]["output_truncation"] == {}
+
+
+def test_mcp_never_reports_min_recorded_limit_as_the_applied_limit(
+    tmp_path: Path,
+) -> None:
+    """历史 run 的采样上限各不相同。
+
+    回执不得把本批里**最紧**的那档写成「本次生效的上限」：128 那档根本没裁剪，
+    却会因此被读成「被裁剪到 200 项」。旧记录没有 ``sample`` 时给 ``null`` ，
+    不拿常量冒充实际值。
+    """
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    shapes = _grid_shapes()
+    runs_dir = tmp_path / "varied" / "runs"
+    _write_public_run(runs_dir, "run_128", shapes, sample_limit=128)
+    _write_public_run(runs_dir, "run_200", shapes, sample_limit=200)
+    _write_public_run(runs_dir, "run_legacy", shapes)
+    ctx = runtime_tools.RuntimeToolContext(
+        controller=_ShapeController(shapes), runs_dir=runs_dir
+    )
+    payload = _mcp_call(
+        create_server(ctx),
+        "compare_runs",
+        {"run_ids": ["run_128", "run_200", "run_legacy"], "include_overlay": False},
+    )
+    assert payload["ok"] is True, payload
+    budget = payload["budget"]
+    assert "sample_limit" not in budget, budget
+    assert budget["recorded_limits"] == [128, 200, None], budget
+    limits = [run["recorded_sample_limit"] for run in payload["runs"]]
+    assert limits == [128, 200, None]
+
+
+def test_mcp_budget_trimmed_names_the_sample_kind_not_roles(tmp_path: Path) -> None:
+    """``budget.trimmed`` 与既有分页契约同名，取值必须是裁剪**种类**。
+
+    接口文档把它定义成「被裁剪的容器名」，调用方会拿它判定分页容器；实验侧却
+    写角色名，同一个字段名跨工具含义不同。角色明细留在 ``trimmed_outputs``。
+    """
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    variables = _truncated_variables(200, 128)
+    controller = _VariableController(variables, {})
+    ctx = runtime_tools.RuntimeToolContext(controller=controller, runs_dir=tmp_path / "runs")
+    payload = _mcp_call(
+        create_server(ctx),
+        "sweep_parameters",
+        {
+            "script": str(tmp_path / "many.hdev"),
+            "grid": {"DynOffset": {"values": [5]}},
+            "evidence_dir": str(tmp_path / "sweep"),
+            "include_overlay": False,
+        },
+    )
+    assert payload["ok"] is True, payload
+    budget = payload["budget"]
+    assert budget["trimmed"] == ["sample_items"], budget
+    assert budget["truncated"] is True
+    assert set(budget["trimmed_outputs"]) == {"areas", "rows", "columns"}
 
 
 def test_mcp_compare_respects_declared_mapping_when_count_missing(
