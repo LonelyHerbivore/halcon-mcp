@@ -920,3 +920,152 @@ def test_t02_missing_custom_variable_is_diagnosed_on_real_halcon(
     assert "no ctrl variable with name='NoSuchVariable'" in diagnostic["message"]
     # 没有 count 就不能声称比较过几何。
     assert entry["verdict"] == "not_evaluated"
+
+
+def _write_no_count_script(workdir: Path, name: str = "no_count") -> Path:
+    """真实 HALCON 隔离副本：只做 ``area_center``，**不**做 ``count_obj``。
+
+    基线 ``sweep.py`` 的实时路径对这类脚本用数组长度推导 count
+    （``if count is None and areas: count = len(areas)``）。这是 #5 之前就存在的
+    行为，协调者要求用真实 HALCON 证明它没有被映射改造破坏。
+    """
+    statements = [line.format(image=COIN_IMAGE.as_posix()) for line in _PIPELINE]
+    statements.append("area_center (SelectedRegions, Area, Row, Column)")
+    script = workdir / f"{name}.hdev"
+    script.write_text(
+        render_program(statements=tuple(statements)), encoding="utf-8", newline="\n"
+    )
+    return script
+
+
+def test_t02_legacy_no_count_script_still_derives_on_real_halcon(
+    runtime: controller.RuntimeController,
+    workdir: Path,
+) -> None:
+    """返修（协调者-1）：真实 HALCON 上，未声明映射的旧脚本仍能推导 count。
+
+    脚本里没有 ``count_obj``，因此 ``CoinCount`` 读不到。基线用面积长度推导，
+    这条链路必须在真实 HALCON 上继续成立，且推导来源如实披露。
+    """
+    script = _write_no_count_script(workdir)
+    script_sha_before = _sha(script)
+    image_sha_before = _sha(COIN_IMAGE)
+
+    result = runtime_tools.sweep_parameters(
+        _ctx(runtime),
+        str(script),
+        {"DynOffset": {"values": [5]}},
+        evidence_dir=str(workdir / "sweep_no_count"),
+        include_overlay=False,
+    )
+    assert result["ok"] is True, result.get("error")
+    entry = result["entries"][0]
+    assert entry["status"] == contract.STATUS_OK
+    # 1) 旧行为：count 由真实面积数组长度推导（本图 16 枚）。
+    assert entry["count"] == EXPECTED_COUNT, entry.get("output_diagnostic")
+    assert entry["count_derived"] is True
+    assert entry["output_diagnostic"] is None
+    assert entry["area_mean"] is not None
+    assert len(entry["centers"]) == EXPECTED_COUNT
+    # 2) 落盘证据同样带推导标记。
+    record = json.loads((Path(entry["run_dir"]) / "run.json").read_text(encoding="utf-8"))
+    assert "CoinCount" not in record["variables"]
+    assert len(record["variables"]["Area"]["items"]) == EXPECTED_COUNT
+    # 3) AC4：原程序与原图字节不变。
+    assert _sha(script) == script_sha_before
+    assert _sha(COIN_IMAGE) == image_sha_before
+    assert result["source_integrity"]["unchanged"] is True
+
+
+def test_t02_explicit_mapping_on_no_count_script_is_diagnosed_on_real_halcon(
+    runtime: controller.RuntimeController,
+    workdir: Path,
+) -> None:
+    """返修（协调者-1）：显式声明映射后，同一脚本的缺 count 必须报诊断。
+
+    兼容不能靠「一律推导」：调用方声明的映射必须被真实执行验证。
+    """
+    script = _write_no_count_script(workdir, name="no_count_explicit")
+    result = runtime_tools.sweep_parameters(
+        _ctx(runtime),
+        str(script),
+        {"DynOffset": {"values": [5]}},
+        output_mapping=_CUSTOM_MAPPING,
+        evidence_dir=str(workdir / "sweep_no_count_explicit"),
+        include_overlay=False,
+    )
+    assert result["ok"] is True, result.get("error")
+    entry = result["entries"][0]
+    assert entry["count"] is None
+    assert entry["count_derived"] is False
+    assert entry["output_diagnostic"]["kind"] == "output_variable_missing"
+    assert entry["output_diagnostic"]["field"] == "output_mapping.count"
+
+
+def test_t02_ac4_original_script_with_base_constants_stays_byte_identical(
+    runtime: controller.RuntimeController,
+    workdir: Path,
+) -> None:
+    """返修（协调者-2 / AC4）：**原程序** + 非空 ``base_constants`` + grid。
+
+    协调者指出既有测试只覆盖隔离改名副本；AC4 要求的是「主程序常量实验保持隔离
+    副本，原程序和原图执行前后 SHA-256 一致」。这里直接对用户原件
+    ``halcon test/detect_coins.hdev`` 跑常量实验，核对：
+
+    1. 原程序与原图字节在整轮前后完全一致；
+    2. 回执 ``source_integrity.unchanged`` 为真，且 before/after 指纹相等；
+    3. 常量**确实在隔离副本生效**——``constants_applied`` 记录新字面量，
+       ``executed_script`` 指向副本而非原件；
+    4. 隔离副本的字节确实与原件不同（证明改写真的发生了，而不是空转）。
+    """
+    source_before = _sha(COIN_SCRIPT)
+    image_before = _sha(COIN_IMAGE)
+
+    result = runtime_tools.sweep_parameters(
+        _ctx(runtime),
+        str(COIN_SCRIPT),
+        # grid 与 base_constants 同时非空：两层常量都要在副本里生效。
+        {"DynOffset": {"values": [5, 4]}},
+        base_constants={"MeanMaskSize": 51},
+        # 显式声明输入图，原图指纹才会进 ``source_integrity``（与 T12-4 同口径）。
+        input_paths=[str(COIN_IMAGE)],
+        evidence_dir=str(workdir / "sweep_ac4_original"),
+        include_overlay=False,
+        max_runs=2,
+        stop_on_pass=False,
+    )
+    assert result["ok"] is True, result.get("error")
+
+    # 1) 原件字节不变（整轮之后）。
+    assert _sha(COIN_SCRIPT) == source_before
+    assert _sha(COIN_IMAGE) == image_before
+
+    # 2) 回执的 source_integrity 覆盖原件与原图，前后指纹相等。
+    integrity = result["source_integrity"]
+    assert integrity["unchanged"] is True
+    assert integrity["before"] == integrity["after"]
+    assert integrity["before"][str(COIN_SCRIPT.resolve())] == source_before
+    assert integrity["before"][str(COIN_IMAGE.resolve())] == image_before
+
+    # 3) 常量在隔离副本生效：每个候选都记录了 applied 与副本路径。
+    for entry in result["entries"]:
+        assert entry["status"] == contract.STATUS_OK, entry.get("failure_message")
+        applied = entry["constants_applied"]
+        assert "MeanMaskSize" in applied, applied
+        assert "DynOffset" in applied, applied
+        # 4) 每个候选的 run.json 里原件指纹不变，副本指纹确实不同。
+        record = json.loads(
+            (Path(entry["run_dir"]) / "run.json").read_text(encoding="utf-8")
+        )
+        assert record["source_unchanged"] is True
+        assert record["script_sha256"] == source_before
+        assert record["executed_script_sha256"] != source_before
+        # 隔离副本落在 run 目录里、与原件不同路径且内容不同（改写真的发生）。
+        executed = Path(record["executed_script"])
+        assert executed.is_file(), record["executed_script"]
+        assert executed.resolve() != COIN_SCRIPT.resolve()
+        assert _sha(executed) != source_before
+        assert record["isolated_copy"] is True
+
+    # 5) 两轮之后原件仍是原样（防止「跑完才改回去」的假象）。
+    assert _sha(COIN_SCRIPT) == source_before

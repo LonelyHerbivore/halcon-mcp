@@ -583,7 +583,8 @@ conflict_entries, unverified_entries, errors[], unverified[]}`，按**最坏情�
 - 四个角色必须**全部显式给出**，名字必须是合法 HALCON 标识符且**互不相同**
   （同一变量无法兼任两个角色）。
 - 省略 `output_mapping` 时沿用硬币案例配置 `CoinCount/Area/Row/Column`——
-  这是**案例配置**，不再写死在引擎里；旧请求行为一字未变。
+  这是**案例配置**，不再写死在引擎里。省略还意味着走 #5 之前的**旧路径**：
+  `count` 变量缺失时由逐对象数组长度推导（见下「缺 count 的两种语义」）。
 - `areas`/`rows`/`columns` 三个**非空**数组长度必须一致，且等于 `count`。
   空数组表示「该角色本次没有值」，与长度不一致是两件事。
 - 映射随 `run.json` 的 `request.output_mapping` 落盘，`compare_runs` 用**同一套**
@@ -602,9 +603,33 @@ HALCON 可能正常跑完，只是评价输入不成立：
 | `output_variable_type_mismatch` | `count` 非整数标量，或数组含非数值项 | `output_mapping.<变量名>` |
 | `output_variable_length_mismatch` | 非空数组长度不等，或与 `count` 不等 | `output_mapping` 或 `output_mapping.<count 变量名>` |
 | `output_empty` | `count` 为 0 且三个数组全空 | `output_mapping` |
+| `output_truncated` | 逐对象数组被采样上限裁剪（对象多于 `limit`） | `output_mapping` |
 
 `output_mapping_invalid` 在**启动 Worker 之前**拒绝（不产生证据目录）；
-其余四类在运行之后落在条目上，运行状态与历史照常保留。
+其余五类在运行之后落在条目上，运行状态与历史照常保留。
+
+**缺 `count` 的两种语义**（兼容 #5 之前的旧请求）：
+
+- **调用方没声明 `output_mapping`**：走旧路径。`count` 变量读不到但逐对象数组
+  有值时，用数组长度推导对象个数，并在条目/`runs[]` 的 `count_derived=true`
+  上如实披露——这是 #5 之前就有的行为。
+- **调用方显式声明了映射**：走严格路径。缺 `count` 即报
+  `output_variable_missing`，不拿数组长度顶替——刚声明的映射必须被真实执行验证。
+
+**采样裁剪（AGENTS.md M10）**：实验引擎用 `SampleSpec(limit=128)` 采集逐对象
+数组。对象多于上限时数组被裁剪而 `count` 仍是真实值，这属于预算裁剪，必须
+写进 `budget`：
+
+| 字段 | 含义 |
+| --- | --- |
+| `budget.sample_limit` | 本次实验使用的逐对象采样上限（当前 128） |
+| `budget.truncated` | 本轮是否有任何角色被裁剪（恒存在，无裁剪为 `false`） |
+| `budget.trimmed_outputs.<role>.limit` / `.returned` / `.available` | 该角色的上限 / 实际取回项数 / 应有的真实项数 |
+
+多候选时按**最坏情况**汇总（`returned` 最小、`available` 最大）。
+`entries[]` / `runs[]` 另有逐条的 `output_truncation`；被裁剪的运行
+`centers_complete=false`，评价状态不会被标成「中心齐全」。`compare_runs`
+的 `budget` 与 `sweep_parameters` 同形。
 
 | 输入 | 类型 | 默认 | 说明 |
 |---|---|---|---|

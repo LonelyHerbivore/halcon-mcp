@@ -697,6 +697,9 @@ def sweep_parameters(
         grid=dict(grid or {}),
         base_constants=dict(base_constants or {}),
         output_mapping=mapping_value,
+        # 是否显式声明映射决定缺 count 时的语义：没声明走旧路径（推导），
+        # 声明了必须被真实执行验证。见 ``read_output_values(strict=...)``。
+        mapping_declared=output_mapping is not None,
         outputs=tuple(outputs or ()),
         object_name=object_name,
         image_name=image_name,

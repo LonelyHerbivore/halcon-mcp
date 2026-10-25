@@ -2783,3 +2783,332 @@ def test_run_request_rejects_duplicate_output_mapping_names() -> None:
         )
     with pytest.raises(ContractError, match="未知角色"):
         RunRequest(script=Path("coin.hdev"), output_mapping={"centre": "X"})
+
+
+def test_mcp_sweep_legacy_request_without_count_still_derives_from_areas(
+    tmp_path: Path,
+) -> None:
+    """返修（协调者-1）：旧请求语义必须保留——未声明映射时 count 缺失由面积推导。
+
+    基线 ``sweep.py`` 的实时路径有 ``if count is None and areas: count = len(areas)``。
+    只采集 ``Area/Row/Column``（脚本没做 ``count_obj``）的旧脚本因此一直可用。
+    引入映射后不能把这种旧请求变成硬失败：**调用方没声明映射**就等于走旧路径，
+    推导结果必须在条目上如实披露（``derived_count``），而不是悄悄顶替。
+    """
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    # 旧脚本只赋值 Area/Row/Column，没有 CoinCount。
+    variables = {
+        "Area": _var_payload("Area", [121, 122, 123]),
+        "Row": _var_payload("Row", [60.0, 61.0, 62.0]),
+        "Column": _var_payload("Column", [60.0, 61.0, 62.0]),
+    }
+    controller = _VariableController(variables, {"CoinCount": "no ctrl variable"})
+    ctx = runtime_tools.RuntimeToolContext(controller=controller, runs_dir=tmp_path / "runs")
+    payload = _mcp_call(
+        create_server(ctx),
+        "sweep_parameters",
+        {
+            "script": str(tmp_path / "legacy.hdev"),
+            "grid": {"DynOffset": {"values": [5]}},
+            "evidence_dir": str(tmp_path / "sweep"),
+            "include_overlay": False,
+        },
+    )
+    assert payload["ok"] is True, payload
+    entry = payload["entries"][0]
+    # 1) 旧行为保留：count 由面积长度推导，条目可用。
+    assert entry["count"] == 3
+    assert entry["area_mean"] == 122.0
+    # 2) 推导来源如实披露，调用方知道这个 3 不是 HALCON 报的。
+    assert entry["count_derived"] is True
+    assert entry["output_diagnostic"] is None
+    # 3) 落盘证据同样带推导标记（历史可复核）。
+    stored = json.loads(
+        (Path(payload["evidence"]["dir"]) / "sweep.json").read_text(encoding="utf-8")
+    )
+    assert stored["entries"][0]["count_derived"] is True
+
+
+def test_mcp_sweep_explicit_mapping_still_rejects_missing_count(tmp_path: Path) -> None:
+    """返修（协调者-1）：显式声明映射时，缺 count 必须仍是准确诊断。
+
+    旧请求兼容不能靠「一律推导」实现：调用方刚声明的映射必须被真实执行验证，
+    缺 ``count`` 就报 ``output_variable_missing``，不能拿数组长度顶替。
+    """
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    mapping = {
+        "count": "BlobCount",
+        "areas": "BlobArea",
+        "rows": "BlobRow",
+        "columns": "BlobColumn",
+    }
+    variables = {
+        "BlobArea": _var_payload("BlobArea", [121, 122, 123]),
+        "BlobRow": _var_payload("BlobRow", [60.0, 61.0, 62.0]),
+        "BlobColumn": _var_payload("BlobColumn", [60.0, 61.0, 62.0]),
+    }
+    controller = _VariableController(variables, {"BlobCount": "no ctrl variable"})
+    ctx = runtime_tools.RuntimeToolContext(controller=controller, runs_dir=tmp_path / "runs")
+    payload = _mcp_call(
+        create_server(ctx),
+        "sweep_parameters",
+        {
+            "script": str(tmp_path / "blobs.hdev"),
+            "grid": {"DynOffset": {"values": [5]}},
+            "output_mapping": mapping,
+            "evidence_dir": str(tmp_path / "sweep"),
+            "include_overlay": False,
+        },
+    )
+    assert payload["ok"] is True, payload
+    entry = payload["entries"][0]
+    assert entry["output_diagnostic"]["kind"] == "output_variable_missing"
+    assert entry["output_diagnostic"]["field"] == "output_mapping.count"
+    assert entry["count"] is None
+    assert entry["count_derived"] is False
+
+
+@pytest.mark.parametrize(
+    ("variables", "expected_kind", "expected_field", "why"),
+    [
+        # count 采集到多项：它不是数组，读第一项等于悄悄丢掉后面的值。
+        (
+            {
+                "BlobCount": _var_payload("BlobCount", [1, 2]),
+                "BlobArea": _var_payload("BlobArea", [10, 20]),
+                "BlobRow": _var_payload("BlobRow", [1.0, 2.0]),
+                "BlobColumn": _var_payload("BlobColumn", [1.0, 2.0]),
+            },
+            "output_variable_type_mismatch",
+            "output_mapping.BlobCount",
+            "count 是标量，多项说明映射指错了变量",
+        ),
+        # 部分逐对象数组为空、其余非空：长度合同不成立，不能只看非空的那几个。
+        (
+            {
+                "BlobCount": _var_payload("BlobCount", [1]),
+                "BlobArea": _var_payload("BlobArea", [10]),
+                "BlobRow": _var_payload("BlobRow", []),
+                "BlobColumn": _var_payload("BlobColumn", [2.0]),
+            },
+            "output_variable_length_mismatch",
+            "output_mapping",
+            "rows 空而 columns 有值：无法建立逐对象一一对应",
+        ),
+    ],
+)
+def test_mcp_sweep_count_scalar_and_array_dimension_contract(
+    tmp_path: Path,
+    variables: dict[str, Any],
+    expected_kind: str,
+    expected_field: str,
+    why: str,
+) -> None:
+    """返修（协调者-4）：count 必须整数标量，逐对象数组必须同维。
+
+    旧实现只读 ``count_items[0]``，于是 ``count=[1,2]`` 被当成 1 静默通过；
+    维度比对又只挑非空数组，于是 ``count=1/areas=[10]/rows=[]/columns=[2]``
+    在「一个空、两个不等」时逃过判定。两种情形都必须结构化诊断。
+    """
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    mapping = {
+        "count": "BlobCount",
+        "areas": "BlobArea",
+        "rows": "BlobRow",
+        "columns": "BlobColumn",
+    }
+    controller = _VariableController(variables, {})
+    ctx = runtime_tools.RuntimeToolContext(controller=controller, runs_dir=tmp_path / "runs")
+    payload = _mcp_call(
+        create_server(ctx),
+        "sweep_parameters",
+        {
+            "script": str(tmp_path / "blobs.hdev"),
+            "grid": {"DynOffset": {"values": [5]}},
+            "output_mapping": mapping,
+            "evidence_dir": str(tmp_path / "sweep"),
+            "include_overlay": False,
+        },
+    )
+    assert payload["ok"] is True, payload
+    diagnostic = payload["entries"][0]["output_diagnostic"]
+    assert diagnostic is not None, why
+    assert diagnostic["kind"] == expected_kind, why
+    assert diagnostic["field"] == expected_field, why
+
+
+def _truncated_variables(count: int, returned: int) -> dict[str, Any]:
+    """模拟 ``SampleSpec(limit=128)`` 采集：数组被裁剪，count 仍是真实值。"""
+    return {
+        "CoinCount": _var_payload("CoinCount", [count]),
+        "Area": {"items": [121] * returned, "length": count,
+                 "returned": returned, "truncated": True},
+        "Row": {"items": [60.0] * returned, "length": count,
+                "returned": returned, "truncated": True},
+        "Column": {"items": [60.0] * returned, "length": count,
+                   "returned": returned, "truncated": True},
+    }
+
+
+def test_mcp_sweep_sample_truncation_is_disclosed_in_budget(tmp_path: Path) -> None:
+    """返修（协调者-3 / AGENTS.md M10）：采样裁剪必须写进 ``budget``。
+
+    实验引擎用 ``SampleSpec(limit=128)`` 采集逐对象数组；对象多于上限时数组被
+    裁剪而 ``count`` 仍是真实值。M10 要求「任何分页/字节/时间预算裁剪都必须写进
+    ``budget``，不得静默截断」——只给一条 ``output_truncated`` 诊断不够：调用方
+    还需要知道**裁剪上限是多少、每个角色实际取回多少**。
+    """
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    controller = _VariableController(_truncated_variables(200, 128), {})
+    ctx = runtime_tools.RuntimeToolContext(controller=controller, runs_dir=tmp_path / "runs")
+    payload = _mcp_call(
+        create_server(ctx),
+        "sweep_parameters",
+        {
+            "script": str(tmp_path / "many.hdev"),
+            "grid": {"DynOffset": {"values": [5]}},
+            "evidence_dir": str(tmp_path / "sweep"),
+            "include_overlay": False,
+        },
+    )
+    assert payload["ok"] is True, payload
+    entry = payload["entries"][0]
+    # 1) 诊断如实：不是长度错误，是「看不全」。
+    assert entry["output_diagnostic"]["kind"] == "output_truncated"
+    assert entry["count"] == 200
+    # 2) M10：裁剪事实进 budget，含上限与实际/应有长度。
+    budget = payload["budget"]
+    assert budget["sample_limit"] == 128
+    assert budget["truncated"] is True
+    trimmed = budget["trimmed_outputs"]
+    assert set(trimmed) == {"areas", "rows", "columns"}
+    for role in ("areas", "rows", "columns"):
+        assert trimmed[role]["returned"] == 128
+        assert trimmed[role]["available"] == 200
+        assert trimmed[role]["limit"] == 128
+    # 3) 落盘证据同样带 budget（历史可复核）。
+    stored = json.loads(
+        (Path(payload["evidence"]["dir"]) / "sweep.json").read_text(encoding="utf-8")
+    )
+    assert stored["budget"]["truncated"] is True
+    assert set(stored["budget"]["trimmed_outputs"]) == {"areas", "rows", "columns"}
+
+
+def test_mcp_sweep_budget_reports_no_truncation_when_complete(tmp_path: Path) -> None:
+    """返修（协调者-3）：没有裁剪时 budget 也必须给出明确否定，而不是缺键。"""
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    variables = {
+        "CoinCount": _var_payload("CoinCount", [3]),
+        "Area": _var_payload("Area", [121, 122, 123]),
+        "Row": _var_payload("Row", [60.0, 61.0, 62.0]),
+        "Column": _var_payload("Column", [60.0, 61.0, 62.0]),
+    }
+    controller = _VariableController(variables, {})
+    ctx = runtime_tools.RuntimeToolContext(controller=controller, runs_dir=tmp_path / "runs")
+    payload = _mcp_call(
+        create_server(ctx),
+        "sweep_parameters",
+        {
+            "script": str(tmp_path / "few.hdev"),
+            "grid": {"DynOffset": {"values": [5]}},
+            "evidence_dir": str(tmp_path / "sweep"),
+            "include_overlay": False,
+        },
+    )
+    assert payload["ok"] is True, payload
+    budget = payload["budget"]
+    assert budget["sample_limit"] == 128
+    assert budget["truncated"] is False
+    assert budget["trimmed_outputs"] == {}
+
+
+def test_mcp_compare_discloses_sample_truncation_from_persisted_run(
+    tmp_path: Path,
+) -> None:
+    """返修（协调者-3）：persisted compare 路径同样披露采样裁剪。
+
+    ``sweep`` 的实时路径与 ``compare`` 的历史路径是两条独立代码路径；M10 要求
+    「任何预算裁剪都必须写进 ``budget``」，两条都必须做到，不能只有一条合规。
+    """
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    runs_dir = tmp_path / "trunc" / "runs"
+    # run_big：count=200 但数组只保存了 128 项（旧 run 已裁剪）。
+    big_dir = runs_dir / "run_big"
+    big_dir.mkdir(parents=True)
+    (big_dir / "run.json").write_text(
+        json.dumps(
+            {
+                "run_id": "run_big",
+                "status": "ok",
+                "exit_status": 0,
+                "script_sha256": "a" * 64,
+                "source_unchanged": True,
+                "inputs": _bound_inputs("e" * 64),
+                "variables": _truncated_variables(200, 128),
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    shapes = _grid_shapes()
+    _write_public_run(runs_dir, "run_small", shapes)
+    ctx = runtime_tools.RuntimeToolContext(
+        controller=_ShapeController(shapes), runs_dir=runs_dir
+    )
+    payload = _mcp_call(
+        create_server(ctx),
+        "compare_runs",
+        {"run_ids": ["run_big", "run_small"], "include_overlay": False},
+    )
+    assert payload["ok"] is True, payload
+    big = payload["runs"][0]
+    assert big["output_diagnostic"]["kind"] == "output_truncated"
+    assert set(big["output_truncation"]) == {"areas", "rows", "columns"}
+    # budget 与 sweep 同形：上限 + 裁剪角色 + 实际/应有长度。
+    budget = payload["budget"]
+    assert budget["sample_limit"] == 128
+    assert budget["truncated"] is True
+    assert budget["trimmed_outputs"]["areas"]["returned"] == 128
+    assert budget["trimmed_outputs"]["areas"]["available"] == 200
+    # 没被裁剪的 run 贡献空表，budget 取最坏情况。
+    assert payload["runs"][1]["output_truncation"] == {}
+
+
+def test_mcp_sweep_truncated_run_does_not_claim_complete_centers(tmp_path: Path) -> None:
+    """返修（协调者-3）：裁剪之后评价状态必须准确——不得声称中心齐全。
+
+    ``count=200`` 但只取回 128 个中心时，``centers_complete`` 必须为 False，
+    否则调用方会以为拿到了全部逐对象结果。判定本身仍由 Region 几何决定，
+    这里只守「披露是否诚实」。
+    """
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    shapes = _grid_shapes()
+    controller = _VariableController(_truncated_variables(200, 128), {})
+    ctx = runtime_tools.RuntimeToolContext(controller=controller, runs_dir=tmp_path / "runs")
+    payload = _mcp_call(
+        create_server(ctx),
+        "sweep_parameters",
+        {
+            "script": str(tmp_path / "many.hdev"),
+            "grid": {"DynOffset": {"values": [5]}},
+            "golden": {"verified": True, "purpose": "mechanism_test", "shapes": shapes},
+            "evidence_dir": str(tmp_path / "sweep"),
+            "include_overlay": False,
+        },
+    )
+    assert payload["ok"] is True, payload
+    entry = payload["entries"][0]
+    assert entry["count"] == 200
+    assert len(entry["centers"]) == 128
+    # 128 != 200：绝不能标成「中心齐全」。
+    assert entry["centers_complete"] is False
+    # 裁剪事实在条目与 budget 两处都在。
+    assert entry["output_diagnostic"]["kind"] == "output_truncated"
+    assert payload["budget"]["truncated"] is True

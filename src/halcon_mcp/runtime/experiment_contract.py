@@ -51,6 +51,9 @@ MAX_SWEEP_RUNS = 64
 DEFAULT_MAX_SECONDS = 120.0
 MAX_SWEEP_SECONDS = 3600.0
 DEFAULT_TIMEOUT_PER_RUN = 30.0
+# 实验引擎采集逐对象数组的采样上限。对象多于它时数组会被裁剪，而 count 仍是
+# 真实值——这个事实必须写进 ``budget``（AGENTS.md M10：不得静默截断）。
+SWEEP_SAMPLE_LIMIT = 128
 
 # 网格展开上限：超过即拒绝，而不是悄悄截断掉用户没看见的候选。
 MAX_GRID_COMBINATIONS = 256
@@ -414,6 +417,35 @@ def _is_truncated(variables: Mapping[str, Any], name: str) -> bool:
     return isinstance(length, int) and isinstance(returned, int) and length > returned
 
 
+def sample_truncation_report(
+    variables: Mapping[str, Any], mapping: OutputMapping
+) -> dict[str, dict[str, int]]:
+    """本次采集中被采样上限裁剪的角色（AGENTS.md M10）。
+
+    只统计**真的被裁剪**的角色：``returned < length`` 或 Worker 标了
+    ``truncated``。每项给出 ``limit`` / ``returned`` / ``available``，调用方
+    据此知道「对象有多少、看全了多少」，不必从诊断文本里猜。
+    """
+    report: dict[str, dict[str, int]] = {}
+    for role in (OUTPUT_ROLE_AREAS, OUTPUT_ROLE_ROWS, OUTPUT_ROLE_COLUMNS):
+        name = mapping.name_for(role)
+        if not _is_truncated(variables, name):
+            continue
+        raw = variables.get(name)
+        payload = raw if isinstance(raw, Mapping) else {}
+        length = payload.get("length")
+        returned = payload.get("returned")
+        available = length if isinstance(length, int) else 0
+        kept = returned if isinstance(returned, int) else 0
+        limit = payload.get("limit")
+        report[role] = {
+            "limit": limit if isinstance(limit, int) else SWEEP_SAMPLE_LIMIT,
+            "returned": kept,
+            "available": available,
+        }
+    return report
+
+
 def read_output_values(
     variables: Mapping[str, Any],
     mapping: OutputMapping,
@@ -481,6 +513,23 @@ def read_output_values(
     row_items = _variable_items(variables, mapping.rows) or []
     column_items = _variable_items(variables, mapping.columns) or []
 
+    # count 是**标量**：采集到多项说明映射指错了变量（例如指向逐对象数组）。
+    # 只读第一项会把后面的值悄悄丢掉，于是「映射错了」被伪装成「一切正常」。
+    if len(count_items) > 1:
+        return OutputValues(
+            mapping=mapping,
+            error=OutputDiagnostic(
+                kind=ERROR_OUTPUT_TYPE_MISMATCH,
+                message=(
+                    f"output_mapping.count 变量 {mapping.count!r} 有 "
+                    f"{len(count_items)} 项；对象个数必须是整数标量，"
+                    "多项说明该变量不是 count（可能指向了逐对象数组）"
+                ),
+                field=f"output_mapping.{mapping.count}",
+                expected="integer scalar",
+                actual=count_items[:5] if len(count_items) > 5 else count_items,
+            ),
+        )
     count = _as_int(count_items[0]) if count_items else None
     if count_items and count is None:
         return OutputValues(
@@ -530,6 +579,28 @@ def read_output_values(
     if count is None and areas:
         count = len(areas)
         derived_count = True
+
+    # ``rows`` / ``columns`` 是 ``area_center`` 的**同一对**输出：要么都有值，
+    # 要么都没值。只给其中一个说明这批结果无法构成坐标——不能因为「非空数组
+    # 长度恰好相等」就放行（``areas=[10]`` + ``columns=[2.0]`` + ``rows=[]``
+    # 会让 ``centers`` 静默变成空元组，评价却看起来成功）。
+    if bool(rows) != bool(columns):
+        return OutputValues(
+            mapping=mapping,
+            count=count,
+            areas=tuple(areas),
+            error=OutputDiagnostic(
+                kind=ERROR_OUTPUT_LENGTH_MISMATCH,
+                message=(
+                    f"逐对象坐标不成对：{mapping.rows}={len(rows)} 项、"
+                    f"{mapping.columns}={len(columns)} 项；"
+                    "row 与 column 必须同时有值，否则无法构成对象中心"
+                ),
+                field="output_mapping",
+                expected="rows 与 columns 同为非空或同为空",
+                actual={OUTPUT_ROLE_ROWS: len(rows), OUTPUT_ROLE_COLUMNS: len(columns)},
+            ),
+        )
 
     # 只比对**非空**数组：空数组表示「这个角色本次没有值」（脚本没赋值、或调用方
     # 只采集了部分角色），与「同一批对象长度不一致」是两件事——后者才是要诊断的
