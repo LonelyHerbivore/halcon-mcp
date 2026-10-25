@@ -633,7 +633,7 @@ HALCON 可能正常跑完，只是评价输入不成立：
 | `budget.recorded_limits` | `compare_runs`：按 `runs[]` 同序给出**每条已落盘记录各自**的采样上限；旧记录没有 `sample.limit` 时为 `null`。compare 不声明「本次生效的上限」——多 run 上限不同，用某一档冒充全体会把没裁剪的 run 读成被裁剪到别的上限。是否被裁剪以 `truncated` 与逐角色 `output_truncation` 判断 |
 | `runs[].recorded_sample_limit` | `compare_runs`：该条历史记录落盘时的采样上限（与上一行同序）；`sweep_parameters` 的 `entries[]` **没有**逐条上限，只有 `output_truncation.<role>.limit` |
 | `budget.truncated` | 本轮是否有任何角色被裁剪（恒存在，无裁剪为 `false`） |
-| `budget.trimmed` | 被裁剪的**种类标签**：本票取值为 `["sample_items"]`（逐对象数组的采样裁剪），无裁剪为 `[]`。它沿用分页契约 `:186` 的「种类而非角色名」口径，但 `sample_items` 是实验侧扩展词 |
+| `budget.trimmed` | 被裁剪的**容器名**（与 `:186` 的 `budget.trimmed` 同一问题、同一形状）：值取自该契约的容器词表（`items` / `objects` / `pixels` / `points` / `contours`）。实验侧的采样裁剪对应逐对象数组，因此本票取值为 `["sample_items"]`——它是容器词表里的 `items` 在**实验侧**的扩展词，不是角色名；无裁剪为 `[]` |
 | `budget.trimmed_outputs.<role>.limit` / `.returned` / `.available` | 该角色的上限 / 实际取回项数 / 应有的真实项数 |
 
 多候选时按**最坏情况**汇总（`returned` 最小、`available` 最大）。
@@ -1053,3 +1053,33 @@ halcon-mcp runtime golden "halcon test/test img.png" --purpose formal_review \
 `runtime run` / `runtime inspect` / `runtime sweep` / `runtime compare` /
 `runtime golden` 成功返回 0、失败返回 1、参数错误返回 2；
 `--json` 结果与 MCP 工具完全一致（同一 `RuntimeController`）。诊断走 stderr。
+
+### 7.1 证据保留管理：`runtime evidence`（Ticket #10 / ADR-0006 T10）
+
+这三个子命令是**本地管理入口**，不新增 MCP 工具、不改任何工具输入。证据默认保存在
+项目内、由调用方给出的 `--dir` 或 home 目录，从不自动删除。
+
+```sh
+# status：当前余量 vs 阈值。阈值默认 256 MiB，可被 --min-free-bytes 或
+# HALCON_MCP_MIN_FREE_BYTES 覆盖；负数被忽略并给出 note。
+halcon-mcp runtime evidence status [--dir <证据根>] [--min-free-bytes N] --json
+
+# list：只读列出记录与所有权判定（owner_known / owner_unknown / owner_writer_alive ...）。
+# --force-stale 只解除「PID 已确认死亡」的 active 记录，不解除未知状态。
+halcon-mcp runtime evidence list --dir <证据根> [--force-stale] --json
+
+# clean：两步。第一次不带 --yes 只返回 preview 与 fingerprint；
+# 确认时回传同一 fingerprint，范围一旦变化即拒绝。
+halcon-mcp runtime evidence clean --dir <证据根> [--target NAME ...] --json
+halcon-mcp runtime evidence clean --dir <证据根> [--target NAME ...] \
+    --fingerprint <preview 返回值> --yes [--force-stale] --json
+```
+
+| 字段（`--json`） | 含义 |
+| --- | --- |
+| `status`：`ok` / `sufficient` / `free_bytes` / `min_free_bytes` | 阈值与实际余量；不足时 `ok=false` 且 `error.kind=disk_space_insufficient` |
+| `status`/`list` 的 `note` | 阈值参数被忽略时的说明（如负数） |
+| `list`：`entries[].owner` / `.writer` / `.worker` / `.bytes` | 每条记录的所有权与体积判定；判定语义与清理侧共用 `owner_verdict` |
+| `clean`：`preview` / `fingerprint` | 预览到的删除集合与范围指纹；指纹覆盖逐文件全文件 SHA 与 owner 身份 |
+| `clean`：`removed_count` / `reclaimed_bytes` / `kept` | 实际删除数、只计成功删除的字节、因活跃或指纹变化而保留的记录 |
+| `clean` 失败：`error.kind` | `cleanup_nothing_removed`、`cleanup_fingerprint_changed`、`owner_writer_alive`、`owner_worker_alive`、`owner_unknown` 等；失败时退出码 1，参数错误退出码 2 |

@@ -10,7 +10,8 @@
 - 报告提交 SHA 见 §8。
 - 报告时间：2026-10-26T01:20+08:00（本机时区 UTC+8；UTC 2026-10-25T17:20Z；
   America/Los_Angeles 2026-10-25T10:20-07:00），末次更新 2026-10-26T01:55+08:00。
-- 证据目录：`tmp/local-loop/ticket-10/`（验证日志集中在 `verify-r3/`）。
+- 证据目录：`tmp/local-loop/ticket-10/`（重负载验证日志在 `verify-r3/`；第三次恢复后的
+  合并、返修与整合轮审查在 `recovery-03/`，两处均原样保留）。
 - **正式人工 Golden 仍为 UNVERIFIED**：本票不涉及精度判定，也不得替代 #11 的人工审核。
 
 ---
@@ -230,6 +231,52 @@ CLI 增加 `runtime evidence {status,list,clean}`。MCP 侧不新增工具、不
 `shapes_path` 为空而 `shapes_save_error` 非空、顶层 `artifacts_status.truncated`
 准确记录，`complete=false`。
 
+### 5.8 整合轮 r5（冻结 `5e6162a`，第三次恢复会话）
+
+合并检查点 `5e6162a`（parents = `53b9fad` + `33d966c`）形成后重跑完整两轴，
+按协调者裁决并列审查**两段**：① `git diff 33d966c...HEAD`（本票整合轮全部增量，9 文件）；
+② `git diff 53b9fad...HEAD`（主根 #5 提交与本票的合并解决 hunk）。
+
+**正文**：`tmp/local-loop/ticket-10/recovery-03/review-r5/code-review-{standards,spec}.txt`，
+从两个子代理转录中带「=== 正文结束 ===」的末条 assistant 文本逐字落盘
+（Standards 末条 2026-10-25T19:08:01.573Z = 2026-10-26T03:08:01+08:00；
+Spec 末条 2026-10-25T19:08:46.734Z = 2026-10-26T03:08:46+08:00）。
+
+| 轴 | 硬违规 | 判断项 | 处置 |
+| --- | --- | --- | --- |
+| Standards | 2 | 9 | **S1** `docs/runtime-mcp-interface.md:636` 误引 `:186` 口径 → 已改（见下）<br>**S2** 新增公开 CLI `runtime evidence status\|list\|clean` 在接口文档无契约 → 已补 §7.1（见下）<br>判断项 9 条：`space_policy`/`_schedule_policy` 中间人、三处原子写未共用、三处剔除 `ok` 重复、`_write_json_atomic` 不清理 `.tmp`、`_artifacts_status` 与 `sweep.space.detail` 同义不同键、CLI `_emit` 中间人、策略构造五处、`_persist_evidence`/`_artifacts_status` 两套分桶、测试散乱空行 |
+| Spec | 0 | 1 | **SP-R5-1** `controller.py` `_owner_write` 疑似跨运行泄漏 → 经缺陷注入证实产品无泄漏（见下），转为回归用例；另有 1 条「报告日志路径与 `recovery-03/` 不符」已于本节与 §4 更新 |
+
+判断项 9 条按既往裁决「判断性重构不展开」保留为观察项，不做大范围重构。
+
+**返修 S1（文档误引）**：`:636` 原写「沿用分页契约 `:186` 的『种类而非角色名』口径」，
+而 `:186` 只定义「被裁剪的容器名」，没有「种类」概念。改为如实描述：值取自 `:186`
+的容器词表，`sample_items` 是 `items` 在实验侧的扩展词，不是角色名。
+
+**返修 S2（公开入口缺契约）**：AGENTS.md 要求接口行为见 `docs/`，而 `runtime evidence`
+只写在本票报告里。已在接口文档新增 **§7.1 证据保留管理**，覆盖三个子命令的参数、
+默认阈值（256 MiB）、`--force-stale` 语义、两步清理指纹流程、`--json` 字段与退出码。
+
+**SP-R5-1 处置（TDD 如实披露）**：
+1. 先写 `test_owner_write_failure_does_not_leak_into_next_run` 作 RED，**前两次误判为 GREEN**：
+   第 1 次因测试模块用 `from ... import evidence` 绑定了本模块别名，`monkeypatch` 未触及
+   controller 内部引用；第 2 次改用 `evidence_mod` 仍未见红。原件
+   `recovery-03/20-red-owner-leak.log`、`21-red-owner-leak.log` 保留，未覆盖。
+2. 改用**缺陷注入**验证用例有效性：把 `_prepare_run_dir` 改成「首次失败后不再重写」
+   （即审查假定的泄漏形态）→ 用例 **1 failed / exit 1**；恢复原文件后 **1 passed / exit 0**
+   （`recovery-03/26-injection-check.log`，`controller.py` SHA-256
+   `37c890ed…8b8443`，与 HEAD 一致）。
+3. 结论：真实代码路径每次 `run`/`validate` 都重新赋值 `self._owner_write`，**不存在跨运行
+   泄漏**；用例作为回归保留，产品未改一行。第 1 次注入脚本因 `Path.read_text(newline=)`
+   抛 `TypeError` 未执行（`25-injection-check.log`），同样保留原样。
+
+**合并解决复核（两轴一致）**：`sweep.py:582` 的 `budget.min_free_bytes`（#10 空间策略）与
+`:1832` 的 `budget.recorded_limits`、`_sample_budget` 的 `trimmed=["sample_items"]`（#5 采样披露）
+并存，互不覆盖；`tools.py:207` 的 `space` 检查对 run/sweep/compare 统一生效。
+
+**返修后定向复验**（无真实 HALCON / 无 stdio）：`test_runtime_evidence.py` **64 passed**、
+`ruff` 与 `mypy`（41 files）均 exit 0，日志 `recovery-03/30-fix-light.log`。
+
 ---
 
 ## 6. 过程偏离与外来变化（如实记录）
@@ -259,6 +306,15 @@ CLI 增加 `runtime evidence {status,list,clean}`。MCP 侧不新增工具、不
    本轮**未获槽**即运行，即使每次仅 7–9 秒也如实记为流程偏离；原日志保留，不重跑、不补审批。
    后续并行轻量仅限纯单元/静态（如单跑 `test_runtime_evidence.py`），真实 HALCON/stdio 需明确授权。
    详见 `verify-r3/72-process-deviation.md`。
+8. **第三次主机卡死与恢复（2026-10-25T18:52Z 后）**：原会话中断在「主根 `33d966c` 预整合」
+   的 MERGE_HEAD 状态（5 文件已 staged、无冲突）。新 Worker 只读承接，未 abort/reset/重放，
+   原样提交为合并检查点 `5e6162a`；合并前 index 与主根留存补丁
+   `tmp/local-loop/recovery-03-ticket10-index.patch` 字节一致（sha256 `c5c37ce1…`）。
+   本轮证据在 `tmp/local-loop/ticket-10/recovery-03/`，历史证据目录 `verify-r3/` 原样保留。
+9. **误写测试文件名导致收集失败**：合并后首次受影响回归把不存在的
+   `tests/test_runtime_sweep.py` 写进命令，pytest 以 exit=4 收集失败；原件保留
+   （`recovery-03/11-merge-affected.log` 首段），改对文件后重跑 351 passed。
+10. **RED 两次未红（已如实记录）**：见 §5.8 SP-R5-1，`20-`、`21-` 原件保留，改用缺陷注入证明用例有效性。
 
 ---
 
@@ -268,10 +324,12 @@ CLI 增加 `runtime evidence {status,list,clean}`。MCP 侧不新增工具、不
 | --- | --- | --- |
 | 冻结 `b213e92` 完整两轴正文 | **已取得** | 见 §5.3，存 `review-r3/` |
 | 最终 HEAD `b210004` 的两轴覆盖 | **已覆盖** | base→`1b0f1bd` 完整两轴 + 原审查者对 `1b0f1bd..37c08a4` 返修确认；`b210004` 仅补测试用例（见 §5.7） |
-| 合入主根后的真正全量 pytest / `check.sh` | **UNVERIFIED** | 受 `.venv` 环境门禁限制，须集成后补齐 |
+| 整合轮 `5e6162a` 两轴 | **已取得并返修** | 见 §5.8，正文存 `recovery-03/review-r5/` |
+| 合入主根后的真正全量 pytest / `check.sh` | **UNVERIFIED** | 协调者已定：主根整合后单次最终全集/环境门；本树无 `.venv`，现在不重复跑 |
 | #8/#9 新增路径的证据留存 | **UNVERIFIED** | 取消/截止/断连的实际链路待整合后复验 |
+| 合并后真实 CLI/stdio 与取消/截止留存定向 | **待统一调度** | 协调者裁决：随主根整合及 #8/#9 到位统一安排；历史真实证据可沿用但须标明 SHA 与覆盖面 |
 | 独立验收 Worker B | **已按当前授权替代** | 改为「单一 Claude Worker + `/implement` 内双轴审查 + Codex 证据验收」 |
-| S6：`sweep` 默认 `evidence_dir = CWD` | **风险接受** | 保留 M7 起的既有契约；启动 cwd 与落点须在报告中写明 |
+| S6：`sweep` 默认 `evidence_dir = CWD` | **风险接受** | 保留 M7 起的既有契约；启动 cwd 与落点须在报告中写明。`runtime evidence` 的 `--dir` 缺省取 home（`status`）或必填（`list`/`clean`），是本地管理入口，不改该既有契约 |
 | 服务退出后 `active` 残留 | **风险接受** | 依赖 `--force-stale` 解除已证明死亡的标记 |
 | 人工 Golden / 精度 | **UNVERIFIED** | 归 #11 |
 
@@ -291,6 +349,9 @@ CLI 增加 `runtime evidence {status,list,clean}`。MCP 侧不新增工具、不
 | `a56876d` | 返修 r4：CLI error 块去除重复 ok、SP3 断言固定判定语义并与无注入基线对比 |
 | `37c08a4` | 返修 r5：SP3 公开回归夹具贴近真实链路 |
 | `b210004` | 返修 r6：补齐 shapes 截断分支端到端用例 |
+| `53b9fad` | 报告：补记未获槽运行真实 HALCON/stdio 套件的流程偏离 |
+| `7e50705` | 预整合检查点：合入主根 tip `23d0c88`（含 #5 产品 `66e345a`） |
+| `5e6162a` | 预整合检查点（第三次恢复）：合入主根固定 tip `33d966c`，parents = `53b9fad` + `33d966c` |
 | 报告提交 | 本文件所在提交，SHA 见 `git log -1 -- docs/runtime-acceptance/ticket-10-development.md` |
 
 ### 8.1 审查冻结点与线性关系
@@ -298,7 +359,14 @@ CLI 增加 `runtime evidence {status,list,clean}`。MCP 侧不新增工具、不
 ```
 687b499 (base)
   └─ 1b682bb → f57d8d2 → 8f5bc28 → 5c1b204 → dafa252 → b213e92 → 1b0f1bd → a56876d → 37c08a4 → b210004
+       → bc94ceb → 7e50705(merge 23d0c88) → 1126cfa → b71b80a → 53b9fad
+  └─ 5e6162a(merge 33d966c) → 整合轮 r5 返修与报告提交
 ```
+
+> `merge-base(687b499, 33d966c) = 687b499`：主根 `33d966c` 是本票 base 的后代，因此
+> `git diff 687b499...HEAD` 会同时包含 #5 的 17 个提交。本报告的 AC 证据一律引用
+> **本票 9 文件**与 `recovery-03/`、`verify-r3/` 目录；`...` 全量 diff 含 #5 文件属预期，
+> 不代表本票改动。
 
 | 审查轮 | 冻结 HEAD | 说明 |
 | --- | --- | --- |
@@ -307,6 +375,7 @@ CLI 增加 `runtime evidence {status,list,clean}`。MCP 侧不新增工具、不
 | r3 | `b213e92` | 本轮完整两轴，正文经转录取得（`review-r3/`） |
 | r4 | `1b0f1bd` | 本轮完整两轴，正文经 SendMessage 回传（`review-r4/`） |
 | r6 确认 | `1b0f1bd..37c08a4` | 原两轴审查者对返修 diff 的确认（`review-r4/repair-confirmation.txt`） |
+| **r5（整合轮）** | `5e6162a` | 两段并列审查（`33d966c...HEAD` + `53b9fad...HEAD`），正文存 `recovery-03/review-r5/` |
 
 `b210004` 仅新增一个测试用例，不含产品代码改动。
 

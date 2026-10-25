@@ -1327,6 +1327,48 @@ def test_run_receipt_discloses_owner_file_write_failure(
     assert plan["entries"][0]["reason"] in ("owner_unknown", "owner_active")
 
 
+def test_owner_write_failure_does_not_leak_into_next_run(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """一次 owner.json 写失败只影响那一次运行；随后正常运行的回执不得再报写入失败。
+
+    实例级状态若跨运行残留，调用方会以为第二次的所有权标记也没写成功，
+    从而误判该记录无法清理——按记录自身的写入结果披露才是真实情况。
+    """
+    from halcon_mcp.runtime import controller as controller_mod
+    from halcon_mcp.writers.hdevelop import render_program, write_source
+
+    _install_fake_worker(workdir, monkeypatch)
+    from halcon_mcp.runtime import evidence as evidence_mod
+
+    real_mark_active = evidence_mod.mark_active
+    calls: list[str] = []
+
+    def _flaky(directory: Path, **kwargs: object) -> dict[str, object]:
+        calls.append(str(directory))
+        if len(calls) == 1:
+            return {"written": False, "error": "PermissionError: locked"}
+        return real_mark_active(directory, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(evidence_mod, "mark_active", _flaky)
+    config = controller_mod.RuntimeWorkerConfig(
+        home=workdir / "home",
+        work_dir=workdir / "work",
+        runs_dir=workdir / "runs",
+    )
+    script = workdir / "scripts" / "ok.hdev"
+    script.parent.mkdir(parents=True, exist_ok=True)
+    write_source(script, render_program(statements=("A := 1",)), overwrite=True)
+
+    with controller_mod.RuntimeController(config) as ctl:
+        first = ctl.run(controller_mod.RunRequest(script=script))
+        second = ctl.run(controller_mod.RunRequest(script=script))
+
+    assert first["owner"]["written"] is False
+    assert "owner" not in second, "第二次的 owner.json 已写成功，不得继承上一次的失败披露"
+    assert (Path(str(second["run_dir"])) / "owner.json").is_file()
+
+
 def test_run_records_worker_pid_in_owner_file(
     workdir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
