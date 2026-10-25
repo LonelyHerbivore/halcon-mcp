@@ -1654,17 +1654,9 @@ def compare_runs(
                 "output_diagnostic": item.get("output_diagnostic"),
                 # Ticket #6：历史运行是怎么执行的（Procedure 固定输入随 run.json 保留）。
                 "mode": item.get("mode"),
-                # 旧记录没写 procedure 时按执行事实补：Procedure 模式 = 被调过程名，
-                # 程序模式 = main；不凭空字段猜。
-                "procedure": item.get("procedure")
-                if item.get("procedure") is not None
-                else (
-                    "main"
-                    if item.get("mode") == "program"
-                    else Path(str(item.get("script") or "")).stem
-                    if item.get("mode") == "procedure"
-                    else None
-                ),
+                # 旧记录没写 procedure 时如实给 null：旧 run 可能显式调了非 stem 的
+                # 过程名，用文件 stem 反推就是编造。compare 不猜执行事实。
+                "procedure": item.get("procedure"),
                 "parameters": item.get("parameters", {}),
                 "iconic_inputs": item.get("iconic_inputs", {}),
                 # 协调者-1/3：count 来源与采样裁剪在 runs[] 上也必须可见。

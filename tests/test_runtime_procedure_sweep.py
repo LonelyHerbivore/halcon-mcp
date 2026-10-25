@@ -10,7 +10,7 @@
    ``applied_iconic_inputs``，``source=iconic_input`` 只来自 Worker 回执；
 4. 既有 main 常量实验与单次运行请求逐字段不变。
 
-真实 HALCON 外部 Procedure 部分在 ``tests/test_runtime_experiment_halcon.py``。
+真实 HALCON 外部 Procedure 部分在 ``tests/test_runtime_procedure_sweep_halcon.py``。
 """
 
 from __future__ import annotations
@@ -342,3 +342,39 @@ def test_runtime_mcp_sweep_schema_exposes_procedure_inputs(tmp_path: Path) -> No
     assert "object" in _kinds(props["parameters"])
     assert "object" in _kinds(props["iconic_inputs"])
     assert props["iconic_inputs"]["anyOf"][0]["additionalProperties"] == {"type": "string"}
+
+
+# ---------------------------------------------------------------------------
+# 返修（review-r1 Spec/Standards）：历史记录不反推执行事实
+# ---------------------------------------------------------------------------
+
+
+def test_compare_runs_does_not_guess_procedure_for_legacy_record(tmp_path: Path) -> None:
+    runs_dir = tmp_path / "runs"
+    for run_id in ("run_a", "run_b"):
+        run_dir = runs_dir / run_id
+        run_dir.mkdir(parents=True)
+        # 旧记录只有执行模式，没有 procedure 字段：可能显式调了非 stem 的过程名。
+        (run_dir / "run.json").write_text(
+            json.dumps(
+                {
+                    "run_id": run_id,
+                    "status": "ok",
+                    "mode": "procedure",
+                    "script": str(tmp_path / "lib.hdvp"),
+                    "variables": {"CoinCount": {"items": [0], "length": 1}},
+                    "inputs": [],
+                }
+            ),
+            encoding="utf-8",
+        )
+        (run_dir / "shapes.json").write_text(
+            json.dumps({"run_id": run_id, "count": 0, "shapes": []}), encoding="utf-8"
+        )
+
+    result = runtime_tools.compare_runs(
+        _ctx(tmp_path, _RecordingController()), ["run_a", "run_b"]
+    )
+
+    assert result["runs"][0]["procedure"] is None
+    assert result["runs"][0]["mode"] == "procedure"

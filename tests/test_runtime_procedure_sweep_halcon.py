@@ -239,8 +239,9 @@ def test_procedure_sweep_public_diagnostics_for_missing_image(
     )
 
     assert result["ok"] is False
-    assert result["error"]["code"] == "input_missing"
-    assert result["error"]["kind"] == "input_missing"
+    # 沿用各入口既有值（code==kind）：本票只新增 field，不改错误形状。
+    assert result["error"]["code"] == "invalid_argument"
+    assert result["error"]["kind"] == "invalid_argument"
     assert result["error"]["field"] == "iconic_inputs.Image"
     assert str(absent) in result["error"]["message"]
     assert not (tmp_path / "evidence").exists()
