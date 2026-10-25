@@ -3,7 +3,8 @@
 - 票据：GitHub Issue #4「空间归因与评价回执修复」（Part of #1），覆盖父规格 K2/K3/K4、T06。
 - 仓库：`LonelyHerbivore/halcon-mcp`，分支 `implement/local-loop-m12`。
 - 固定开发前 base_sha：`12aa48dec63ca6f63253005c1e20f2642961c023`。
-- **最终产品提交：`a6f4eb8da6aa01664002087784037fbeefbf8b91`**（本票最后一个改动产品代码的提交）。
+- **最终产品提交：`a6f4eb8da6aa01664002087784037fbeefbf8b91`**（本票最后一个改动**产品代码**的提交）。
+- **最终交付提交：`7d02bc6`**（第二轮审查返修：代码清理 + 文档 + 测试 + 报告）。
 - 报告时间：2026-10-25T16:50:00+08:00（时区 +0800）。
 - **测试总数：762 passed / 6 skipped**（无 HALCON 绑定环境全量，`r2/pytest-full-r2.log`）。
 - 编排：Orca Run `run_8f655a3db38b`，Task `task_122c25188d77`，Dispatch `ctx_a3ef46be127d`，Worker 终端 `term_d5fa173e-d28d-46ae-a512-312d5e791b35`。
@@ -313,11 +314,11 @@ halcon test/test img.png       e18532cfa51c8bcb96902dd037860df20e76c666390cdb357
 | `8681ce2` | `#4 返修：数量差 note 文档覆盖全部 not_evaluated 来源`（第一轮审查返修） |
 | `64110a1` | `#4 交付：中文开发报告与证据索引` |
 | `a6f4eb8` | `#4 补修：低 IoU 下 Golden 侧重复归因与 run_invalid 字段文档`（协调者反证补修） |
-| 待提交 | 第二轮双轴审查返修（死条件、命名、显式分支、IoU 断言、报告与文档对齐） |
+| `7d02bc6` | `#4 第二轮双轴审查返修`（死条件、命名、显式分支、IoU 断言、报告与文档对齐） |
 
 审查固定点（两轮相同）：`12aa48dec63ca6f63253005c1e20f2642961c023`。
 - 第一轮冻结 HEAD：`6576000dcf4626c86f50d4876e53c796fa0c3da1`（报告未回传）
-- 第二轮冻结 HEAD：`a6f4eb8da6aa01664002087784037fbeefbf8b91`（**取得真实两轴回传**）
+- 第二轮冻结 HEAD：`a6f4eb8da6aa01664002087784037fbeefbf8b91`（**取得真实两轴回传**）；返修提交 `7d02bc6`
 
 ---
 
