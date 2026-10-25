@@ -692,6 +692,11 @@ HALCON 可能正常跑完，只是评价输入不成立：
 名称/类型/过程是否存在等**执行期**错误沿用单次运行的验证链（Worker 回执里的
 `failure.kind` / `error_code` / 位置），本层不另造解释器。
 
+Procedure 运行产出的对象引用在实验**之后**失效（`release_runtime_objects` 或 Worker
+重启）时，`inspect_runtime`（含 MCP 与 stdio）如实给出 `status="expired"` 与
+`reason="released"` / `"worker_restarted"`；`iconic_inputs` 仍只接受路径，本票不新增
+对象引用输入。
+
 #### 实验回执里的空间与证据字段（Ticket #10，预合 `a7c33f3`）
 
 以下字段来自 #10 的证据保留能力，与本票的 Procedure 输入并存、互不覆盖：

@@ -236,3 +236,24 @@
 = 16 passed（含真实 HALCON 5 项，运行槽为本票既有定向授权）；`test_runtime_procedure_sweep.py
 test_runtime_experiment.py test_runtime_tools.py` = 205 passed；ruff/mypy 通过。
 旧日志 `run-public-final2.log` 的 5 passed 及其 SHA 仍对应当时提交，保留原文，不回改。
+
+### 8.2 待槽执行清单（协调者批准「等 #7 归还后通知」，未启动）
+
+命令（均显式本树 `src` 与 Runtime 解释器，超时 300 s/条，失败即停不重试）：
+
+```bash
+cd "D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/local-loop-ticket-06"
+# 1) 现有 5 项真实诊断 + 修正后的缺图/维度 + 新增 released/worker_restarted，同一文件定向回归
+PYTHONPATH="$(cygpath -w "$PWD/src");$(cygpath -w "D:/Halcon MCP/.venv-runtime/Lib/site-packages")" \
+  "D:/Halcon MCP/.venv/Scripts/python.exe" -m pytest tests/test_runtime_procedure_sweep_halcon.py -v -p no:cacheprovider \
+  2>&1 | tee tmp/local-loop/ticket-06/real-halcon/run-final3.log
+# 2) AC2 完整 MCP stdio（独立子进程会话，stdout 纯 JSON-RPC）
+PYTHONPATH="$(cygpath -w "$PWD/src")" "D:/Halcon MCP/.venv/Scripts/python.exe" \
+  tmp/local-loop/ticket-06/stdio/acceptance_stdio.py --out tmp/local-loop/ticket-06/stdio/run \
+  2>&1 | tee tmp/local-loop/ticket-06/stdio/run.log
+```
+
+已就绪但**未运行**的产物：`tests/test_runtime_procedure_sweep_halcon.py::test_procedure_sweep_public_diagnostics_for_expired_reference`
+（公开运行产生 `Coins` 引用 → `release_runtime_objects` → `inspect_runtime` 核 `released`；另一 run 后
+`Worker` 重启核 `worker_restarted`）；`tmp/local-loop/ticket-06/stdio/acceptance_stdio.py`（`py_compile`
+与 ruff 通过）。运行后把最终 SHA 与结果并列在 §8.3，旧 5 passed 日志保持原 SHA 不动。

@@ -300,6 +300,43 @@ def test_procedure_sweep_public_diagnostics_for_bad_types_and_dimension(
     assert "entries" not in wrong_dim
 
 
+def test_procedure_sweep_public_diagnostics_for_expired_reference(
+    runtime: controller.RuntimeController, tmp_path: Path
+) -> None:
+    """Procedure 运行产出对象引用后，该引用释放/Worker 重启后的公开诊断准确，后续候选不启动。
+
+    复用既有对象生命周期契约（``release_runtime_objects`` / Worker 重启），
+    ``iconic_inputs`` 维持路径输入，不新增对象引用输入能力。
+    """
+    library = _procedure_library(tmp_path / "procs")
+    ctx = _ctx(runtime)
+    first = _sweep_once(ctx, library, tmp_path)
+    assert first["ok"] is True, first.get("error")
+    entry = first["entries"][0]
+    assert entry["status"] == contract.STATUS_OK
+    run_id = entry["run_id"]
+
+    # 实验产生的对象引用可用。
+    alive = runtime_tools.inspect_runtime(ctx, run_id, object_ref="Coins")
+    assert alive.get("ok") is True, alive
+
+    released = runtime_tools.release_runtime_objects(ctx, run_id)
+    assert released["ok"] is True, released
+    expired = runtime_tools.inspect_runtime(ctx, run_id, object_ref="Coins")
+    assert expired["ok"] is False
+    assert expired["status"] == "expired"
+    assert expired["reason"] == "released"
+
+    second = _sweep_once(ctx, library, tmp_path)
+    assert second["ok"] is True
+    second_run = second["entries"][0]["run_id"]
+    runtime._kill()
+    restarted = runtime_tools.inspect_runtime(ctx, second_run, object_ref="Coins")
+    assert restarted["ok"] is False
+    assert restarted["status"] == "expired"
+    assert restarted["reason"] == "worker_restarted"
+
+
 def test_procedure_sweep_public_diagnostics_for_missing_procedure(
     runtime: controller.RuntimeController, tmp_path: Path
 ) -> None:
