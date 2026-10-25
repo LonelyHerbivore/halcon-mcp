@@ -401,6 +401,11 @@ def create_server(
             "非法映射、类型不符、维度不一致与空结果分别给出结构化诊断。"
             "sample_limit 可调逐对象采样上限（默认 128）：裁剪写进 budget，"
             "判定降级为 unverified，不会把取回的那部分当完整结果。"
+            "objectives（Ticket #7）显式声明评价目标，有序数组，每项 "
+            "{metric, direction: maximize|minimize, threshold: 数字或 null}；"
+            "排序按声明顺序字典序、最后按候选序号稳定兜底，threshold 只产出约束结果"
+            "不参与排序。可用 metric 见 selection.objectives.allowed_metrics；"
+            "省略时沿用既有排序（objectives.mode=legacy）。"
         )
     )
     def sweep_parameters(
@@ -425,6 +430,7 @@ def create_server(
         include_overlay: bool = True,
         input_paths: list[str] | None = None,
         image_path: str | None = None,
+        objectives: list[dict[str, Any]] | None = None,
     ) -> str:
         return runtime_tools.dumps_tool(
             runtime_tools.sweep_parameters(
@@ -450,6 +456,7 @@ def create_server(
                 include_overlay=include_overlay,
                 input_paths=input_paths,
                 image_path=image_path,
+                objectives=objectives,
             )
         )
 
@@ -464,6 +471,8 @@ def create_server(
             "image_path 与 sweep_parameters 同义：显式声明哪张输入图是 Golden 的"
             "来源原图；多图未声明时身份为 unverified（ambiguous_inputs），身份冲突"
             "时给出 image_identity_conflict 结构化错误。"
+            "objectives（Ticket #7）与 sweep_parameters 同一契约；稳态序号按传入的 "
+            "run_ids 顺序给出（selection.stable_index / best_run_id）。"
         )
     )
     def compare_runs(
@@ -477,6 +486,7 @@ def create_server(
         evidence_dir: str | None = None,
         timeout_seconds: float | None = None,
         image_path: str | None = None,
+        objectives: list[dict[str, Any]] | None = None,
     ) -> str:
         return runtime_tools.dumps_tool(
             runtime_tools.compare_runs(
@@ -491,6 +501,7 @@ def create_server(
                 evidence_dir=evidence_dir,
                 timeout_seconds=timeout_seconds,
                 image_path=image_path,
+                objectives=objectives,
             )
         )
 

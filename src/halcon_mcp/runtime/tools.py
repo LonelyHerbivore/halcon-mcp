@@ -63,6 +63,7 @@ from halcon_mcp.runtime.experiment_contract import (
     ExperimentError,
     parse_output_mapping,
 )
+from halcon_mcp.runtime.objectives import ObjectivesError, parse_objectives
 from halcon_mcp.runtime.sweep import (
     CompareRequest,
     SweepRequest,
@@ -146,6 +147,22 @@ def _error(code: str, message: str, **extra: Any) -> dict[str, Any]:
 
 # 结构化错误里允许出现的字段级诊断键。
 _ERROR_DETAIL_KEYS = ("field", "expected", "actual", "missing_review_fields")
+
+
+def _objectives_error(exc: ObjectivesError) -> dict[str, Any]:
+    """``objectives`` 声明被拒绝的结构化回执（Ticket #7）。
+
+    未知指标时 ``allowed_metrics`` 放在**顶层**，与 ``inspector`` 既有形状一致
+    （见 ``test_inspect_rejects_unknown_region_stat_metric``）。
+    """
+    return _error(
+        exc.kind,
+        str(exc),
+        **exc.extra,
+        field=exc.field,
+        expected=exc.expected,
+        actual=exc.actual,
+    )
 
 
 def _error_from_exception(exc: Exception, *, fallback: str = "invalid_argument") -> dict[str, Any]:
@@ -660,6 +677,7 @@ def sweep_parameters(
     include_overlay: bool = True,
     input_paths: list[str] | None = None,
     image_path: str | None = None,
+    objectives: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """M12：受限网格搜索参数，用真实运行指标 + 独立 Golden 判优。
 
@@ -719,6 +737,12 @@ def sweep_parameters(
         golden_value = parse_inline_golden(golden)
     except Exception as exc:
         return _error_from_exception(exc, fallback="golden_invalid")
+    try:
+        objective_values = parse_objectives(objectives)
+    except ObjectivesError as exc:
+        # Ticket #7：声明非法（未知指标/方向/阈值类型）整单拒绝，附结构化字段与
+        # allowed_metrics；不猜一个默认目标继续跑。
+        return _objectives_error(exc)
     sweep_controller = ctx.controller
     assert sweep_controller is not None
     run_limit = max(1, min(int(max_runs or DEFAULT_MAX_RUNS), MAX_SWEEP_RUNS))
@@ -750,6 +774,7 @@ def sweep_parameters(
         include_overlay=bool(include_overlay),
         input_paths=tuple(Path(path).expanduser() for path in (input_paths or ())),
         image_path=Path(image_path).expanduser() if image_path else None,
+        objectives=objective_values,
     )
     if request.golden_path is not None and not request.golden_path.is_file():
         return _error(
@@ -782,6 +807,7 @@ def compare_runs(
     evidence_dir: str | None = None,
     timeout_seconds: float | None = None,
     image_path: str | None = None,
+    objectives: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """M12：比较多个 run 的分割轮廓与指标，**拒绝「数量正确即通过」**。
 
@@ -803,6 +829,10 @@ def compare_runs(
         golden_value = parse_inline_golden(golden)
     except Exception as exc:
         return _error_from_exception(exc, fallback="golden_invalid")
+    try:
+        compare_objectives = parse_objectives(objectives)
+    except ObjectivesError as exc:
+        return _objectives_error(exc)
     compare_controller = ctx.controller
     assert compare_controller is not None
     request = CompareRequest(
@@ -816,6 +846,7 @@ def compare_runs(
         timeout_seconds=float(timeout_seconds or DEFAULT_TIMEOUT_PER_RUN),
         evidence_dir=Path(evidence_dir).expanduser() if evidence_dir else None,
         image_path=Path(image_path).expanduser() if image_path else None,
+        objectives=compare_objectives,
     )
     if request.golden_path is not None and not request.golden_path.is_file():
         return _error(

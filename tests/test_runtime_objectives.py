@@ -1,0 +1,399 @@
+"""Ticket #7：显式评价目标与候选排序的公开边界回归（首切片）。
+
+先只覆盖两个公开行为：
+
+1. 调用方声明目标后，回执按**目标顺序字典序**选出最优候选，并给出可复查的
+   排序依据与稳定序号；
+2. 未声明目标（旧请求）时，既有 ``selection.best`` 与排序口径一字不变。
+
+真实 HALCON 的测量来源与确定性核验在重负载槽单独运行，这里只用受控
+``_FakeController`` 的纯逻辑路径。
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from halcon_mcp.runtime import experiment_contract as ec
+from halcon_mcp.runtime import sweep as sweep_mod
+from halcon_mcp.runtime.objectives import parse_objectives
+
+
+class _PlanController:
+    """按 ``DynOffset`` 回放预置测量结果的受控控制器（不启动 HALCON）。"""
+
+    def __init__(self, plan: dict[float, dict[str, Any]]) -> None:
+        self.plan = plan
+        self.run_requests: list[Any] = []
+
+    def run(self, request: Any, *, cancel_event: Any = None) -> dict[str, Any]:
+        self.run_requests.append(request)
+        offset = float(request.constants.get("DynOffset", 0))
+        plan = self.plan.get(offset, {})
+        result: dict[str, Any] = {
+            "ok": plan.get("status", "ok") == "ok",
+            "run_id": f"run_{len(self.run_requests)}",
+            "status": plan.get("status", "ok"),
+            "exit_status": plan.get("exit_status", 0),
+            "run_dir": None,
+            "inputs": [],
+            "source_unchanged": True,
+            "object_refs": {"iconic": ["SelectedRegions", "Image"]},
+            "variables": {},
+        }
+        if plan.get("status", "ok") == "ok":
+            areas = list(plan.get("areas", []))
+            result["variables"] = {
+                "CoinCount": {"items": [plan.get("count", len(areas))], "length": 1},
+                "Area": {"items": areas, "length": len(areas)},
+                "Row": {"items": [float(i) for i in range(len(areas))], "length": len(areas)},
+                "Column": {
+                    "items": [float(i) for i in range(len(areas))],
+                    "length": len(areas),
+                },
+            }
+        if plan.get("failure"):
+            result["failure"] = {"kind": plan["failure"], "message": "模拟失败"}
+        return result
+
+    def experiment(
+        self,
+        action: str,
+        payload: dict[str, Any],
+        *,
+        run_id: str,
+        timeout_seconds: float = 30.0,
+        cancel_event: Any = None,
+    ) -> dict[str, Any]:
+        if action == "shapes":
+            return {"ok": True, "count": 0, "shapes": []}
+        return {"ok": False, "error": {"kind": "invalid_request", "message": action}}
+
+
+def _sweep(tmp_path: Path, objectives: list[dict[str, Any]] | None) -> dict[str, Any]:
+    # offset=3: 面积均值 2000（最该被最小化排除）；offset=5: 平均 1000；offset=7: 2200
+    plan = {
+        3.0: {"areas": [2000, 2000, 2000]},
+        5.0: {"areas": [1200, 800]},
+        7.0: {"areas": [2200]},
+    }
+    request = sweep_mod.SweepRequest(
+        script=Path("coin.hdev"),
+        grid={"DynOffset": {"values": [3, 5, 7]}},
+        stop_on_pass=False,
+        evidence_dir=tmp_path,
+        include_overlay=False,
+    )
+    request.objectives = parse_objectives(objectives)
+    return sweep_mod.run_sweep(_PlanController(plan), request)
+
+
+def test_declared_objectives_rank_candidates_in_declared_order(tmp_path: Path) -> None:
+    result = _sweep(
+        tmp_path,
+        [
+            {"metric": "area_mean", "direction": "minimize", "threshold": None},
+            {"metric": "count", "direction": "maximize", "threshold": None},
+        ],
+    )
+
+    assert result["ok"] is True
+    assert result["selection"]["best"]["candidate_index"] == 2
+    ranking = result["selection"]["ranking"]
+    assert [item["index"] for item in ranking] == [2, 1, 3]
+    assert [item["rank"] for item in ranking] == [1, 2, 3]
+    assert result["selection"]["objectives"]["mode"] == "declared"
+    assert result["selection"]["objectives"]["items"][0]["metric"] == "area_mean"
+    stored = json.loads((Path(result["evidence"]["dir"]) / "sweep.json").read_text("utf-8"))
+    assert stored["selection"]["ranking"] == ranking
+
+
+def test_omitted_objectives_keep_legacy_selection(tmp_path: Path) -> None:
+    result = _sweep(tmp_path, None)
+
+    assert result["selection"]["best"]["candidate_index"] == 1
+    assert result["selection"]["objectives"]["mode"] == "legacy"
+    assert result["selection"]["basis"] == "exploration"
+
+
+# ---------------------------------------------------------------------------
+# 切片 2：声明校验（公开工具入口）
+# ---------------------------------------------------------------------------
+
+
+def _tool_ctx(tmp_path: Path) -> Any:
+    from halcon_mcp.runtime import tools as runtime_tools
+
+    return runtime_tools.RuntimeToolContext(
+        controller=_PlanController({}), runs_dir=tmp_path / "runs"
+    )
+
+
+def test_unknown_metric_is_rejected_with_allowed_metrics(tmp_path: Path) -> None:
+    from halcon_mcp.runtime import tools as runtime_tools
+
+    payload = runtime_tools.sweep_parameters(
+        _tool_ctx(tmp_path),
+        str(tmp_path / "coin.hdev"),
+        {"DynOffset": {"values": [5]}},
+        objectives=[{"metric": "area_sum", "direction": "maximize", "threshold": None}],
+        include_overlay=False,
+        evidence_dir=str(tmp_path / "sweep"),
+    )
+
+    assert payload["ok"] is False
+    error = payload["error"]
+    assert error["code"] == "invalid_request"
+    assert error["field"] == "objectives[0].metric"
+    assert "area_mean" in payload["allowed_metrics"]
+    assert "area_sum" not in payload["allowed_metrics"]
+
+
+def test_bad_threshold_types_are_rejected(tmp_path: Path) -> None:
+    from halcon_mcp.runtime import tools as runtime_tools
+
+    for bad in (True, "10", float("nan")):
+        payload = runtime_tools.sweep_parameters(
+            _tool_ctx(tmp_path),
+            str(tmp_path / "coin.hdev"),
+            {"DynOffset": {"values": [5]}},
+            objectives=[{"metric": "count", "direction": "maximize", "threshold": bad}],
+            include_overlay=False,
+            evidence_dir=str(tmp_path / "sweep"),
+        )
+        assert payload["ok"] is False, bad
+        assert payload["error"]["field"] == "objectives[0].threshold"
+        assert "NaN" not in json.dumps(payload)
+
+
+def test_threshold_boundary_is_inclusive_and_does_not_rank(tmp_path: Path) -> None:
+    result = _sweep(
+        tmp_path,
+        [{"metric": "count", "direction": "maximize", "threshold": 3}],
+    )
+
+    ranking = result["selection"]["ranking"]
+    per_metric = {item["index"]: item["per_metric"][0] for item in ranking}
+    assert per_metric[1]["value"] == 3.0 and per_metric[1]["met"] is True
+    assert per_metric[2]["value"] == 2.0 and per_metric[2]["met"] is False
+    # 阈值不参与排序：count 最大者仍排第一，达标与否另列在 constraints
+    assert ranking[0]["index"] == 1
+    constraint = result["selection"]["constraints"][0]
+    assert constraint["satisfied_by"] == [1]
+    assert constraint["violated_by"] == [2, 3]
+
+
+# ---------------------------------------------------------------------------
+# 切片 3：无效候选、稳定并列与 compare_runs 一致契约
+# ---------------------------------------------------------------------------
+
+
+def test_invalid_candidates_rank_after_valid_and_all_invalid_gives_null_best(
+    tmp_path: Path,
+) -> None:
+    plan = {
+        3.0: {"areas": [1000]},
+        5.0: {"areas": []},  # 空结果：area_mean 缺失
+        7.0: {"status": "failed", "failure": "program_syntax"},
+    }
+    result = _run_with_objectives(
+        tmp_path,
+        plan,
+        [3, 5, 7],
+        [{"metric": "area_mean", "direction": "maximize", "threshold": None}],
+    )
+
+    ranking = result["selection"]["ranking"]
+    assert [item["index"] for item in ranking] == [1, 2, 3]
+    assert [item["valid"] for item in ranking] == [True, False, False]
+    reasons = {item["index"]: (item["invalid_reason"] or {}).get("kind") for item in ranking}
+    assert reasons[2] == "missing"
+    assert reasons[3] == "run_failed"
+    assert _best(result) == 1
+
+    empty = _run_with_objectives(
+        tmp_path,
+        {5.0: {"areas": []}, 7.0: {"status": "failed"}},
+        [5, 7],
+        [{"metric": "area_mean", "direction": "maximize", "threshold": None}],
+    )
+    selection = empty["selection"]
+    assert selection["best"] is None
+    assert selection["best_index"] is None
+    assert selection["valid_count"] == 0
+    assert "没有可排序的最优候选" in selection["best_note"]
+
+
+def _run_with_objectives(
+    tmp_path: Path,
+    plan: dict[float, dict[str, Any]],
+    values: list[int],
+    objectives: list[dict[str, Any]],
+) -> dict[str, Any]:
+    request = sweep_mod.SweepRequest(
+        script=Path("coin.hdev"),
+        grid={"DynOffset": {"values": values}},
+        stop_on_pass=False,
+        evidence_dir=tmp_path,
+        include_overlay=False,
+    )
+    request.objectives = parse_objectives(objectives)
+    return sweep_mod.run_sweep(_PlanController(plan), request)
+
+
+def _best(result: dict[str, Any]) -> int:
+    """``selection.best`` 只保证是某个候选条目的副本，这里只取序号。"""
+    return int((result["selection"]["best"] or {}).get("candidate_index") or 0)
+
+
+def test_equal_objective_values_tie_break_on_candidate_index(tmp_path: Path) -> None:
+    result = _sweep(
+        tmp_path,
+        [{"metric": "count", "direction": "maximize", "threshold": None}],
+    )
+
+    ranking = result["selection"]["ranking"]
+    assert [item["index"] for item in ranking][:2] == [1, 2]
+    assert result["selection"]["tie_break"] == "candidate_index 升序"
+
+
+def test_compare_runs_uses_same_objectives_contract(tmp_path: Path) -> None:
+    runs_dir = tmp_path / "runs"
+    _write_run(runs_dir, "run_small", areas=[900, 900])
+    _write_run(runs_dir, "run_large", areas=[1500, 1500, 1500])
+    request = sweep_mod.CompareRequest(
+        run_ids=("run_small", "run_large"),
+        objectives=parse_objectives(
+            [{"metric": "area_mean", "direction": "minimize", "threshold": 1000}]
+        ),
+    )
+    result = sweep_mod.compare_runs(_PlanController({}), request, runs_dir=runs_dir)
+
+    assert result["selection"]["objectives"]["mode"] == "declared"
+    assert result["selection"]["best_index"] == 1
+    assert result["selection"]["stable_index"] == ["run_small", "run_large"]
+    constraint = result["selection"]["constraints"][0]
+    assert constraint["satisfied_by"] == [1]
+    assert constraint["violated_by"] == [2]
+    assert result["summary"]["acceptance"] == result["summary"]["acceptance"]
+
+
+def _square(index: int, row: int, column: int) -> ec.Shape:
+    runs = [[row + offset, column, column + 20] for offset in range(20)]
+    return ec.shape_from_runs(index, runs)
+
+
+def _write_run(runs_dir: Path, run_id: str, *, areas: list[float]) -> None:
+    run_dir = runs_dir / run_id
+    run_dir.mkdir(parents=True, exist_ok=True)
+    shapes = [_square(index, 10 + index * 40, 10) for index in range(len(areas))]
+    (run_dir / "shapes.json").write_text(
+        json.dumps(
+            {
+                "run_id": run_id,
+                "count": len(shapes),
+                "shapes": [shape.as_dict(include_runs=True) for shape in shapes],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    (run_dir / "run.json").write_text(
+        json.dumps(
+            {
+                "run_id": run_id,
+                "status": "ok",
+                "exit_status": 0,
+                "source_unchanged": True,
+                "inputs": [],
+                "variables": {
+                    "CoinCount": {"items": [len(areas)], "length": 1},
+                    "Area": {"items": areas, "length": len(areas)},
+                    "Row": {"items": [0.0] * len(areas), "length": len(areas)},
+                    "Column": {"items": [0.0] * len(areas), "length": len(areas)},
+                },
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+
+# ---------------------------------------------------------------------------
+# 切片 4：compare 的公开工具入口与 Runtime MCP 工具 schema
+# ---------------------------------------------------------------------------
+
+
+def test_compare_tool_accepts_objectives_and_rejects_unknown_metric(tmp_path: Path) -> None:
+    from halcon_mcp.runtime import tools as runtime_tools
+
+    runs_dir = tmp_path / "runs"
+    _write_run(runs_dir, "run_small", areas=[900, 900])
+    _write_run(runs_dir, "run_large", areas=[1500, 1500, 1500])
+    ctx = runtime_tools.RuntimeToolContext(controller=_PlanController({}), runs_dir=runs_dir)
+
+    payload = runtime_tools.compare_runs(
+        ctx,
+        ["run_small", "run_large"],
+        objectives=[{"metric": "area_mean", "direction": "minimize", "threshold": None}],
+    )
+    assert payload["selection"]["best_run_id"] == "run_small"
+    assert payload["selection"]["stable_index"] == ["run_small", "run_large"]
+
+    rejected = runtime_tools.compare_runs(
+        ctx,
+        ["run_small", "run_large"],
+        objectives=[{"metric": "area_sum", "direction": "minimize", "threshold": None}],
+    )
+    assert rejected["ok"] is False
+    assert rejected["error"]["code"] == "invalid_request"
+    assert "area_mean" in rejected["allowed_metrics"]
+
+
+def test_runtime_mcp_tool_schema_exposes_objectives(tmp_path: Path) -> None:
+    import asyncio
+
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    server = create_server(_tool_ctx(tmp_path))
+    schemas = {tool.name: tool.input_schema for tool in asyncio.run(server.list_tools())}
+    for tool_name in ("sweep_parameters", "compare_runs"):
+        assert "objectives" in schemas[tool_name]["properties"], tool_name
+
+
+def test_non_finite_surfaces_are_invalid_and_json_safe(tmp_path: Path) -> None:
+    from halcon_mcp.runtime.objectives import evaluate_candidate
+
+    # 回执侧不会出现 NaN/Inf：回执与落盘都用 allow_nan=False 序列化。这里守住
+    # 落盘路径的 JSON 安全，再用目标求值直接覆盖非有限与类型错误的分类分支。
+    result = _run_with_objectives(
+        tmp_path,
+        {3.0: {"areas": [1000]}, 5.0: {"areas": [1.0]}},
+        [3, 5],
+        [{"metric": "area_max", "direction": "minimize", "threshold": None}],
+    )
+    evidence = Path(result["evidence"]["dir"]) / "sweep.json"
+    stored = json.loads(evidence.read_text("utf-8"), parse_constant=_no_constants)
+    assert stored["selection"]["ranking"]
+
+    objectives = parse_objectives(
+        [{"metric": "area_max", "direction": "minimize", "threshold": None}]
+    )
+    non_finite = evaluate_candidate(1, objectives, lambda metric: (float("inf"), None))
+    assert non_finite.valid is False
+    assert non_finite.invalid_reason["kind"] == "non_finite"
+    assert "inf" in non_finite.invalid_reason["message"]
+    wrong_type = evaluate_candidate(1, objectives, lambda metric: ("12", None))
+    assert wrong_type.invalid_reason["kind"] == "wrong_type"
+    nan_value = evaluate_candidate(1, objectives, lambda metric: (float("nan"), None))
+    assert nan_value.invalid_reason["kind"] == "non_finite"
+    not_applicable = evaluate_candidate(1, objectives, lambda metric: (None, "non_applicable"))
+    assert not_applicable.invalid_reason["kind"] == "non_applicable"
+    missing = evaluate_candidate(1, objectives, lambda metric: (None, None))
+    assert missing.invalid_reason["kind"] == "missing"
+
+
+def _no_constants(token: str) -> Any:
+    raise ValueError(f"落盘证据含非 JSON 常量: {token}")
