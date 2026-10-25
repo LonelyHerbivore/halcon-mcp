@@ -52,11 +52,11 @@ CLI 增加 `runtime evidence {status,list,clean}`。MCP 侧不新增工具、不
 
 ## 2. 技能入口与调用
 
-| 技能 | 实际路径 | 加载方式 |
-| --- | --- | --- |
-| implement | `C:/Users/asus/.claude/skills/implement/SKILL.md` | 协调者经本终端真实 `/implement #10` 投入（frontmatter `disable-model-invocation: true`） |
-| tdd | `C:/Users/asus/.claude/skills/tdd/SKILL.md` | 沿实现会话的纵向 TDD 切片执行 |
-| code-review | `C:/Users/asus/.claude/skills/code-review/SKILL.md` | 两轴并行子代理 |
+| 技能 | 实际路径 | 加载方式 | 入口调用证据 |
+| --- | --- | --- | --- |
+| implement | `C:/Users/asus/.claude/skills/implement/SKILL.md` | 协调者经本终端真实 `/implement #10` 投入（frontmatter `disable-model-invocation: true`） | 有：主会话转录 2026-10-25T19:02:07.086Z `<command-name>/implement</command-name>`、`args=#10` |
+| tdd | `C:/Users/asus/.claude/skills/tdd/SKILL.md` | 沿实现会话的纵向 TDD 切片执行 | 有：`Skill(skill="tdd")` 于 2026-10-25T19:02:11.919Z，返回技能正文 |
+| code-review | `C:/Users/asus/.claude/skills/code-review/SKILL.md` | 两轴审查以 **Agent 工具后台子代理**执行 | **无**：`Skill(code-review)` 未被调用（见 §2.1 与 §5.8 披露） |
 
 ### 2.1 双轴审查执行说明（如实披露）
 
@@ -68,6 +68,12 @@ CLI 增加 `runtime evidence {status,list,clean}`。MCP 侧不新增工具、不
   允许的方式**从子代理转录只读取得**（2026-10-26T01:23:38+08:00），核验确认
   **不存在 API 错误**，正文见 §5.3。
 - 返修后在 `1b0f1bd` 上再次派发两轴并改为主动回传，正文见 §5.4。
+- **整合轮 r5 的真实调用方式（r5-4 更正）**：以 `Agent` 工具派发两个 general-purpose
+  子代理，`run_in_background` **未设置**（默认异步后台），工具返回
+  `Spawned successfully … The agent is now running`。两轴正文从各自转录取末尾
+  「=== 正文结束 ===」的 assistant 文本落盘；返修确认以 `SendMessage` 复用同一对子代理。
+  **未调用 `Skill(code-review)` 入口**，且与 SKILL.md「前台同时发起」的要求存在偏离，
+  两项均如实列在 §5.8 与 §6。
 
 ---
 
@@ -254,13 +260,24 @@ Spec 末条 2026-10-25T19:08:46.734Z = 2026-10-26T03:08:46+08:00）。
 
 判断项 9 条按既往裁决「判断性重构不展开」保留为观察项，不做大范围重构。
 
-**技能调用方式的如实披露**：r5 两轴按 `code-review` SKILL.md 的「并行子代理」要求，
-用 Agent 工具**前台同时派发**两个 general-purpose 子代理（`standards-review`、`spec-review`），
-两者并行运行、各自回传正文；未使用 background teammates。与 SKILL.md「在**前台**同时发起、
-聚合返回结果」一致。返修确认复用的是**同一对子代理**（SendMessage 续用其上下文）。
-`implement` 与 `tdd` 两个 SKILL.md 均已在真实 `/implement #10` 投入后展开并保留证据
-（§2）。子代理标识与转录文件见 `recovery-03/review-r5/`（`agent-astandards-review-11a4e621…jsonl`、
-`agent-aspec-review-ba615e0bd903246f.jsonl`）。
+**技能调用方式的如实披露（r5-4 已按实测更正）**：
+
+- **Agent 实际启动方式＝后台 teammates，不是前台**。主会话转录原始参数为
+  `run_in_background` **未设置**（工具默认即异步），工具返回 `Spawned successfully …
+  The agent is now running`，与协调者终端回读的「2 background agents launched」
+  「2 teammates started」一致。此前正文写的「前台同时派发」**属错误表述，已更正**；
+  证据：`recovery-03/40-agent-skill-evidence.log`（含主会话转录 SHA-256）。
+- **因此对 `code-review` SKILL.md「在**前台**同时发起子代理」的要求存在偏离**，
+  单列于此：实际为后台 spawn → 从各自转录取末尾「=== 正文结束 ===」的 assistant 文本
+  落盘 → 以 `SendMessage` 复用同一对子代理做返修确认。
+- **Skill 入口调用真实情况**：`/implement` 斜杠命令已真实投入
+  （2026-10-25T19:02:07.086Z，`command-name=/implement`、`args=#10`）；
+  `Skill(tdd)` 已真实调用（2026-10-25T19:02:11.919Z，返回「Base directory for this skill:
+  C:\Users\asus\.claude\skills\tdd」）。**`Skill(code-review)` 未被调用**——整合轮直接以
+  Agent 工具派发两轴子代理，未经过技能入口。此为入口缺失，如实承认，不补造前台证据；
+  r5 两轴之后的返修确认同样沿该方式完成。
+- 子代理转录：`agent-astandards-review-11a4e621725298ea.jsonl`、
+  `agent-aspec-review-ba615e0bd903246f.jsonl`（位于主会话 `2fffbbf3-…/subagents/`）。
 
 **返修 S1（文档误引）**：`:636` 原写「沿用分页契约 `:186` 的『种类而非角色名』口径」，
 而 `:186` 只定义「被裁剪的容器名」，没有「种类」概念。改为如实描述：值取自 `:186`
@@ -312,6 +329,21 @@ Spec 末条 2026-10-25T19:08:46.734Z = 2026-10-26T03:08:46+08:00）。
 产品源码未改。复验：`test_runtime_evidence.py` 64 passed，`ruff`/`mypy` exit 0
 （`recovery-03/33-final-light-r52.log`）。
 
+### 5.10 CLI 字段表最终确认（Standards 轴，r5-4）
+
+正文：`recovery-03/review-r5/cli-fields-final-confirmation.txt`
+（末条 2026-10-25T19:29:52.986Z = 2026-10-26T03:29:52+08:00）。
+
+结论：**已最终确认**。上轮 5 点逐条改正——
+`cleanup_scope_changed`（`evidence.py:647`）、`skipped[]`（`:677` 起）、
+`entries[].state` 仅 `cleanable`/`refused` 且 `entries[].owner.state` 仅 `active`/`settled`
+（`:532`）、补列 `cleanup_target_rejected`（`:573`，退出码 2）与 `cleanup_failed`
+（`main.py:1565`）、`list` 示例注释的 `owner_known` 已去除。
+
+同时确认三类回执字段与代码一致：预览回执 9 项（`plan_cleanup`）、
+执行回执 6 项（`execute_cleanup`）、`status` 6 项（`_evidence_status`）。
+`5e6162a..HEAD` 只涉及 3 个文件，无产品改动。
+
 ---
 
 ## 6. 过程偏离与外来变化（如实记录）
@@ -350,6 +382,14 @@ Spec 末条 2026-10-25T19:08:46.734Z = 2026-10-26T03:08:46+08:00）。
    `tests/test_runtime_sweep.py` 写进命令，pytest 以 exit=4 收集失败；原件保留
    （`recovery-03/11-merge-affected.log` 首段），改对文件后重跑 351 passed。
 10. **RED 两次未红（已如实记录）**：见 §5.8 SP-R5-1，`20-`、`21-` 原件保留，改用缺陷注入证明用例有效性。
+11. **双轴子代理以 background 方式启动（技能入口偏离）**：整合轮 r5 以 `Agent` 工具
+    派发两轴子代理时 `run_in_background` 未设置（默认后台异步），与 `code-review`
+    SKILL.md「在**前台**同时发起子代理」的要求不符。此前报告中「前台同时派发」的
+    措辞与实测不符，已于 r5-4 更正为「后台 teammates + 转录取正文 + SendMessage 复核」。
+    证据：`recovery-03/40-agent-skill-evidence.log`（含主会话转录 SHA-256
+    `c2ad6cb2…d2c26b`）。按协调者要求**未仅为措辞重跑审查，也未补造前台证据**。
+12. **`Skill(code-review)` 入口未调用**：整合轮直接以 Agent 工具派发，未经过技能入口；
+    已在该节与 §2 如实承认。`/implement` 与 `Skill(tdd)` 入口均有真实调用记录。
 
 ---
 
@@ -390,6 +430,7 @@ Spec 末条 2026-10-25T19:08:46.734Z = 2026-10-26T03:08:46+08:00）。
 | `b6b7a91` | 整合轮 r5 返修：接口文档补 `runtime evidence` 契约、修正 `trimmed` 引文、owner 泄漏回归用例 |
 | `ad1120c` | r5-2 返修：§7.1 字段表按真实代码取值更正，报告补 §5.9 返修确认 |
 | `47bfb36` | r5-3 返修：`list` 子命令注释中不存在的 `owner_known` 改为真实 `reason` 词表 |
+| r5-4 文档提交 | 更正审查方式为后台 teammates、披露 `Skill(code-review)` 未调用、补 §5.10 字段表最终确认；无产品改动 |
 | 报告提交 | 本文件所在提交，SHA 见 `git log -1 -- docs/runtime-acceptance/ticket-10-development.md` |
 
 ### 8.1 审查冻结点与线性关系
