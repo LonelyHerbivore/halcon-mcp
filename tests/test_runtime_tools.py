@@ -2977,6 +2977,108 @@ def test_mcp_sweep_count_scalar_and_array_dimension_contract(
     assert diagnostic["field"] == expected_field, why
 
 
+@pytest.mark.parametrize(
+    ("variables", "expected_kind", "expected_field", "why"),
+    [
+        # count=1 而三个数组各 2 项：个数与逐对象结果不同维，不能靠「非空数组彼此等长」放行。
+        (
+            {
+                "BlobCount": _var_payload("BlobCount", [1]),
+                "BlobArea": _var_payload("BlobArea", [10, 11]),
+                "BlobRow": _var_payload("BlobRow", [1.0, 2.0]),
+                "BlobColumn": _var_payload("BlobColumn", [1.0, 2.0]),
+            },
+            "output_variable_length_mismatch",
+            "output_mapping.BlobCount",
+            "count=1 而逐对象数组 2 项：个数与数组必须同维",
+        ),
+        # 三个数组全空而 count=2：脚本报告了对象却没有任何逐对象结果。
+        (
+            {
+                "BlobCount": _var_payload("BlobCount", [2]),
+                "BlobArea": _var_payload("BlobArea", []),
+                "BlobRow": _var_payload("BlobRow", []),
+                "BlobColumn": _var_payload("BlobColumn", []),
+            },
+            "output_empty",
+            "output_mapping",
+            "count=2 而逐对象数组全空：空结果必须结构化诊断",
+        ),
+    ],
+)
+def test_mcp_sweep_count_vs_array_contract_without_truncation(
+    tmp_path: Path,
+    variables: dict[str, Any],
+    expected_kind: str,
+    expected_field: str,
+    why: str,
+) -> None:
+    """返修（协调者-R4-4）：未裁剪时 count 与逐对象数组的维度合同必须成立。
+
+    以上两条是协调者点名的边界：它们与「count 多项 / 部分数组为空」是不同分支，
+    必须在公开 ``sweep_parameters`` 回执上得到结构化诊断，而不是静默放行。
+    """
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    mapping = {
+        "count": "BlobCount",
+        "areas": "BlobArea",
+        "rows": "BlobRow",
+        "columns": "BlobColumn",
+    }
+    controller = _VariableController(variables, {})
+    ctx = runtime_tools.RuntimeToolContext(controller=controller, runs_dir=tmp_path / "runs")
+    payload = _mcp_call(
+        create_server(ctx),
+        "sweep_parameters",
+        {
+            "script": str(tmp_path / "blobs.hdev"),
+            "grid": {"DynOffset": {"values": [5]}},
+            "output_mapping": mapping,
+            "evidence_dir": str(tmp_path / "sweep"),
+            "include_overlay": False,
+        },
+    )
+    assert payload["ok"] is True, payload
+    entry = payload["entries"][0]
+    diagnostic = entry["output_diagnostic"]
+    assert diagnostic is not None, why
+    assert diagnostic["kind"] == expected_kind, why
+    assert diagnostic["field"] == expected_field, why
+    assert entry["ok"] is False, why
+
+
+def test_mcp_compare_count_vs_array_contract_uses_same_rule(tmp_path: Path) -> None:
+    """``compare_runs`` 与 ``sweep_parameters`` 同一契约：维度不符的历史 run 同样降级。"""
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    runs_dir = tmp_path / "runs"
+    shapes = [_sha256_text_shape(1), _sha256_text_shape(2)]
+    _write_public_run(runs_dir, "run_good", shapes)
+    _write_public_run(
+        runs_dir,
+        "run_bad",
+        shapes,
+        variables={
+            "CoinCount": _var_payload("CoinCount", [1]),
+            "Area": _var_payload("Area", [10, 11]),
+            "Row": _var_payload("Row", [1.0, 2.0]),
+            "Column": _var_payload("Column", [1.0, 2.0]),
+        },
+    )
+    ctx = runtime_tools.RuntimeToolContext(controller=_FakeController(), runs_dir=runs_dir)
+    payload = _mcp_call(
+        create_server(ctx),
+        "compare_runs",
+        {"run_ids": ["run_good", "run_bad"]},
+    )
+    assert payload["ok"] is True, payload
+    runs = {run["run_id"]: run for run in payload["runs"]}
+    bad = runs["run_bad"]
+    assert bad["output_diagnostic"]["kind"] == "output_variable_length_mismatch"
+    assert bad["output_diagnostic"]["field"] == "output_mapping.CoinCount"
+
+
 def _truncated_variables(count: int, returned: int) -> dict[str, Any]:
     """模拟 ``SampleSpec(limit=128)`` 采集：数组被裁剪，count 仍是真实值。"""
     return {
