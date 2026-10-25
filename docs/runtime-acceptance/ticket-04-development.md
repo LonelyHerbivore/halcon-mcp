@@ -86,7 +86,7 @@ Spec 轴同时确认：**两侧覆盖不变量本身正确**、`_count_mismatch_
 
 | 编号 | 处置 | 复验证据 |
 | --- | --- | --- |
-| S1 / P3 | 报告首部与 §1/§6/§8 全部对齐最终 HEAD `a6f4eb8`、762 passed、四提交 | 本文件 |
+| S1 / P3 | 报告首部与 §1/§6/§8 全部对齐最终产品提交 `a6f4eb8`、交付提交 `7d02bc6`、762 passed、五提交 | 本文件 |
 | S2 / P4 / P6 | 文档改为三行场景表 + 明确 `attribution_note` 只给数量不区分侧；新增 `_trim` 32 项截断披露 | `docs/runtime-mcp-interface.md` |
 | S3 | 删除死条件 `shape.index not in claimed_golden`（`leftover_golden` 已排除） | `r2/tools-tests.log` |
 | S4 | 重命名为 `kept_shifted_predicted` / `kept_shifted_golden` | 同上 |
@@ -107,22 +107,32 @@ Spec 轴同时确认：**两侧覆盖不变量本身正确**、`_count_mismatch_
 
 `diff_shapes` 在去重时**整条丢弃**被 `split`/`merged` 认领的 `shifted` 条目。该条目的 `golden_index` 随之从所有归因桶中消失——「哪几枚 Golden 没对上」漏报，`error_count` 少记。
 
-**修法**：改为**按侧独立归因**。预测侧交给更具体的 `split`/`merged`（不重复计入 `false_positive`）；Golden 侧只要未被任何桶认领，就补进 `missed`。
+**修法**：改为**按侧独立归因**。任一侧已被更具体的 `split`/`merged` 认领即丢弃该 `shifted` 条目，未被认领的另一侧按 §3.4 的表补齐，两侧都恰好一次。最终实现（`experiment_contract.py`）：
 
 ```python
-claimed_golden = {item.get("golden_index") for item in diff.split}
-claimed_golden |= {
-    index for item in diff.merged for index in item.get("golden_indices") or ()
-}
-shifted_golden = {item.get("golden_index") for item in kept_shifted}
+kept_shifted = [
+    item
+    for item in diff.shifted
+    if item.get("index") not in claimed_predicted
+    and item.get("golden_index") not in claimed_golden
+]
+diff.shifted = kept_shifted
+kept_shifted_predicted = {item.get("index") for item in kept_shifted}
+kept_shifted_golden = {item.get("golden_index") for item in kept_shifted}
+
+diff.false_positives = [
+    _shape_brief(shape)
+    for shape in leftover_predicted
+    if shape.index not in kept_shifted_predicted
+]
 diff.missed = [
     _shape_brief(shape)
     for shape in leftover_golden
-    if shape.index not in shifted_golden and shape.index not in claimed_golden
+    if shape.index not in kept_shifted_golden
 ]
 ```
 
-`attribution_note` 同步改为说明「预测侧去重、Golden 侧仍计入 missed」。
+`attribution_note` 只给丢弃数量，不区分侧别（两侧实际归属见 `false_positive` / `missed`）。
 
 **TDD 证据（RED → GREEN，原始输出保留）**：
 
@@ -359,5 +369,5 @@ halcon test/test img.png       e18532cfa51c8bcb96902dd037860df20e76c666390cdb357
 | 真实 HALCON 24.11.1.0 回归 | **PASS**（32/0/0/1） |
 | 公开 MCP stdio → Runtime → HALCON | **PASS**（18/0） |
 | 全量测试 / ruff / mypy | **PASS**（762 passed） |
-| 内置双轴 code-review（第二轮） | **PASS**（真实回传，9 项发现全部处置） |
+| 内置双轴 code-review（第二轮） | **PASS**（真实回传，11 项发现全部处置） |
 | 独立人工 Golden 审核 | **UNVERIFIED** |
