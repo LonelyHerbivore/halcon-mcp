@@ -94,12 +94,25 @@ class Objective:
         }
 
 
+def _finite(raw: Any) -> float | None:
+    """把数值压成有限 float；超出 float 范围（含 ``10**400``）时返回 ``None``。
+
+    直接 ``float(raw)`` 对超大整数会抛 ``OverflowError``——那是未分类的崩溃，
+    不是结构化诊断。这里先按 float 范围判断，再转换。
+    """
+    try:
+        value = float(raw)
+    except OverflowError:
+        return None
+    return value if math.isfinite(value) else None
+
+
 def _json_safe(value: Any) -> Any:
-    """把原值压成 JSON 安全形状：NaN/Inf 只留诊断文本，不写进严格 JSON。"""
+    """把原值压成 JSON 安全形状：NaN/Inf/超大整数只留诊断文本，不写进严格 JSON。"""
     if isinstance(value, bool) or value is None or isinstance(value, str):
         return value
     if isinstance(value, (int, float)):
-        return value if math.isfinite(float(value)) else None
+        return value if _finite(value) is not None else None
     return {"type": type(value).__name__, "repr": repr(value)[:120]}
 
 
@@ -113,7 +126,7 @@ def _norm_metric(raw: Any, index: int) -> str:
             actual=_json_safe(raw),
             allowed_metrics=list(ALLOWED_METRICS),
         )
-    metric = raw.strip().lower()
+    metric = raw
     if metric not in ALLOWED_METRICS:
         raise ObjectivesError(
             ERROR_INVALID,
@@ -127,7 +140,7 @@ def _norm_metric(raw: Any, index: int) -> str:
 
 
 def _norm_direction(raw: Any, index: int, metric: str) -> str:
-    if not isinstance(raw, str) or raw.strip().lower() not in ALLOWED_DIRECTIONS:
+    if not isinstance(raw, str) or raw not in ALLOWED_DIRECTIONS:
         raise ObjectivesError(
             ERROR_INVALID,
             f"objectives[{index}].direction 必须是 maximize 或 minimize",
@@ -135,7 +148,7 @@ def _norm_direction(raw: Any, index: int, metric: str) -> str:
             expected=list(ALLOWED_DIRECTIONS),
             actual=_json_safe(raw),
         )
-    return raw.strip().lower()
+    return raw
 
 
 def _norm_threshold(raw: Any, index: int) -> float | None:
@@ -151,8 +164,8 @@ def _norm_threshold(raw: Any, index: int) -> float | None:
             expected="finite number or null",
             actual=_json_safe(raw),
         )
-    value = float(raw)
-    if not math.isfinite(value):
+    value = _finite(raw)
+    if value is None:
         raise ObjectivesError(
             ERROR_INVALID,
             f"objectives[{index}].threshold 必须是有限数字",
@@ -161,6 +174,19 @@ def _norm_threshold(raw: Any, index: int) -> float | None:
             actual=_json_safe(raw),
         )
     return value
+
+
+def _explicit_threshold(item: Mapping[str, Any], index: int) -> Any:
+    """三字段契约：``threshold`` 必须**显式出现**；省略与显式 ``null`` 不等价。"""
+    if "threshold" not in item:
+        raise ObjectivesError(
+            ERROR_INVALID,
+            f"objectives[{index}] 缺少 threshold（无阈值约束请显式写 null）",
+            field=f"objectives[{index}].threshold",
+            expected="finite number or null",
+            actual=None,
+        )
+    return item["threshold"]
 
 
 def parse_objectives(raw: Any) -> tuple[Objective, ...]:
@@ -216,7 +242,7 @@ def parse_objectives(raw: Any) -> tuple[Objective, ...]:
             Objective(
                 metric=metric,
                 direction=_norm_direction(item["direction"], index, metric),
-                threshold=_norm_threshold(item.get("threshold"), index),
+                threshold=_norm_threshold(_explicit_threshold(item, index), index),
             )
         )
     return tuple(parsed)
@@ -235,9 +261,9 @@ def _measure(raw: Any, kind: str | None) -> tuple[str, float | None, Any]:
         return KIND_MISSING, None, None
     if isinstance(raw, bool) or not isinstance(raw, (int, float)):
         return KIND_WRONG_TYPE, None, _json_safe(raw)
-    value = float(raw)
-    if not math.isfinite(value):
-        return KIND_NON_FINITE, None, str(raw)
+    value = _finite(raw)
+    if value is None:
+        return KIND_NON_FINITE, None, repr(raw)
     return KIND_VALUE, value, None
 
 

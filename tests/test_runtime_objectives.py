@@ -416,3 +416,74 @@ def test_ranking_is_deterministic_across_runs(tmp_path: Path) -> None:
     for key in ("ranking", "constraints", "best_index", "valid_count", "tie_break"):
         assert first["selection"][key] == second["selection"][key], key
     assert [item["index"] for item in first["selection"]["ranking"]] == [2, 1, 3]
+
+
+# ---------------------------------------------------------------------------
+# 切片 5：协调者复核的反例（超大整数、显式三字段、规范 metric）
+# ---------------------------------------------------------------------------
+
+_HUGE = 10**400
+
+
+def test_huge_integer_threshold_is_structured_rejection(tmp_path: Path) -> None:
+    from halcon_mcp.runtime import tools as runtime_tools
+
+    payload = runtime_tools.sweep_parameters(
+        _tool_ctx(tmp_path),
+        str(tmp_path / "coin.hdev"),
+        {"DynOffset": {"values": [5]}},
+        objectives=[{"metric": "count", "direction": "maximize", "threshold": _HUGE}],
+        include_overlay=False,
+        evidence_dir=str(tmp_path / "sweep"),
+    )
+
+    assert payload["ok"] is False
+    assert payload["error"]["code"] == "invalid_request"
+    assert payload["error"]["field"] == "objectives[0].threshold"
+
+
+def test_huge_integer_measurement_is_invalid_candidate(tmp_path: Path) -> None:
+    from halcon_mcp.runtime.objectives import evaluate_candidate
+
+    objectives = parse_objectives(
+        [{"metric": "count", "direction": "maximize", "threshold": None}]
+    )
+    evaluation = evaluate_candidate(1, objectives, lambda metric: (_HUGE, None))
+
+    assert evaluation.valid is False
+    assert evaluation.invalid_reason["kind"] == "non_finite"
+    json.dumps(evaluation.invalid_reason, allow_nan=False)
+
+
+def test_objective_requires_explicit_threshold_key(tmp_path: Path) -> None:
+    from halcon_mcp.runtime import tools as runtime_tools
+
+    payload = runtime_tools.sweep_parameters(
+        _tool_ctx(tmp_path),
+        str(tmp_path / "coin.hdev"),
+        {"DynOffset": {"values": [5]}},
+        objectives=[{"metric": "count", "direction": "maximize"}],
+        include_overlay=False,
+        evidence_dir=str(tmp_path / "sweep"),
+    )
+
+    assert payload["ok"] is False
+    assert payload["error"]["code"] == "invalid_request"
+    assert payload["error"]["field"] == "objectives[0].threshold"
+
+
+def test_metric_must_be_exact_snake_case(tmp_path: Path) -> None:
+    from halcon_mcp.runtime import tools as runtime_tools
+
+    for bad in ("Count", " area_mean", "Area_Mean"):
+        payload = runtime_tools.sweep_parameters(
+            _tool_ctx(tmp_path),
+            str(tmp_path / "coin.hdev"),
+            {"DynOffset": {"values": [5]}},
+            objectives=[{"metric": bad, "direction": "maximize", "threshold": None}],
+            include_overlay=False,
+            evidence_dir=str(tmp_path / "sweep"),
+        )
+        assert payload["ok"] is False, bad
+        assert payload["error"]["field"] == "objectives[0].metric"
+        assert "count" in payload["allowed_metrics"]
