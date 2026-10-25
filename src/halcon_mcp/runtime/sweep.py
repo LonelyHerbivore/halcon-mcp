@@ -1893,6 +1893,7 @@ def _compare_selection_block(
     loaded: Sequence[Mapping[str, Any]],
     verdicts: Sequence[Mapping[str, Any]],
     *,
+    legacy_best: Mapping[str, Any] | None = None,
     missing: Sequence[Mapping[str, Any]] = (),
     golden_basis: str = SELECTION_EXPLORATION,
     golden_acceptance: str = ACCEPTANCE_EXPLORATION,
@@ -1926,12 +1927,26 @@ def _compare_selection_block(
         "invalid_count": 0,
     }
     if not request.objectives:
+        # 旧请求：排序口径仍是 ``rank_key``，best 由调用方按同一批运行算出后传入。
+        # 这里只披露（口径与按键），不改写，也不冒充目标排序。
+        base["legacy"] = {
+            "basis": "rank_key",
+            "best_index": None,
+            "best": None if legacy_best is None else dict(legacy_best),
+            "note": "未声明 objectives：排序沿用既有 rank_key 口径，不产生目标排序",
+        }
         return base
     # 评价序号取**调用方 run_ids 的下标**，不是成功加载序列的下标：中间某个 run
     # 无法加载时，若用紧凑下标，排名里的 index 会与 stable_index 错位一位。
-    positions = {run_id: position for position, run_id in enumerate(stable_index, start=1)}
+    # 同一 run_id 允许重复，因此按**每次出现的顺序**依次对位，不用 run_id→单一下标
+    # 字典（重复 ID 会互相覆盖，两个条目都落到最后一次出现的下标）。
+    request_positions = iter(
+        position
+        for position in range(1, len(stable_index) + 1)
+        if stable_index[position - 1] in loaded_ids
+    )
     indexed = [
-        (positions[str(item.get("run_id"))], item, verdict)
+        (next(request_positions), item, verdict)
         for item, verdict in zip(loaded, verdicts, strict=True)
     ]
     run_id_by_position = {position: str(item.get("run_id")) for position, item, _ in indexed}
@@ -2140,6 +2155,19 @@ def compare_runs(
     }
     identity_summary = summarize_identities(verdicts)
     conflict_error = identity_conflict_error(identity_summary)
+    # 未声明 objectives 时 selection.legacy 要披露既有 rank_key 口径选出的最优 run：
+    # 只取 rank_key 读取的字段（items 在前、verdict 覆盖），序号按输入位置。
+    legacy_candidates = [
+        {
+            "candidate_index": position,
+            "run_id": verdict.get("run_id"),
+            "status": item.get("status"),
+            "geometry": verdict.get("geometry"),
+        }
+        for position, (item, verdict) in enumerate(
+            zip(loaded, verdicts, strict=True), start=1
+        )
+    ]
     payload: dict[str, Any] = {
         "ok": conflict_error is None,
         "status": "ok",
@@ -2189,6 +2217,8 @@ def compare_runs(
             request,
             loaded,
             verdicts,
+            # 未声明目标时沿用既有 rank_key 口径选出的最优 run（既有键值不变）。
+            legacy_best=None if request.objectives else select_best(legacy_candidates),
             missing=missing,
             golden_basis=golden_basis,
             golden_acceptance=golden_acceptance,

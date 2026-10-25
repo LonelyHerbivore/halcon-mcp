@@ -599,3 +599,77 @@ def test_compare_with_leading_missing_run_keeps_request_positions(tmp_path: Path
     assert [item["index"] for item in selection["ranking"]] == [2]
     # 无阈值时 constraints 为空（阈值才是约束，目标本身不产生约束）。
     assert selection["constraints"] == []
+
+
+def test_compare_maps_duplicate_run_ids_by_occurrence(tmp_path: Path) -> None:
+    """协调者复现：同一 run_id 出现两次，序号按每次出现的位置，不能互相覆盖。"""
+    runs_dir = tmp_path / "runs"
+    _write_run(runs_dir, "same", areas=[1500, 1500])
+    request = sweep_mod.CompareRequest(
+        run_ids=("same", "same"),
+        objectives=parse_objectives(
+            [{"metric": "count", "direction": "maximize", "threshold": None}]
+        ),
+    )
+    result = sweep_mod.compare_runs(_PlanController({}), request, runs_dir=runs_dir)
+
+    selection = result["selection"]
+    ranking = selection["ranking"]
+    assert [item["index"] for item in ranking] == [1, 2]
+    assert [item["rank"] for item in ranking] == [1, 2]
+    assert [item["run_id"] for item in ranking] == ["same", "same"]
+    # 两项测量完全相同：并列时取请求中的第一次出现。
+    assert selection["best_index"] == 1
+    assert selection["best_run_id"] == "same"
+
+
+def test_compare_duplicate_run_ids_with_gap_keep_positions(tmp_path: Path) -> None:
+    """重复 run_id 与缺失 run 同时出现：序号仍按每次出现的位置，不被合并。"""
+    runs_dir = tmp_path / "runs"
+    _write_run(runs_dir, "same", areas=[1200, 1200, 1200])
+    _write_run(runs_dir, "other", areas=[800, 800])
+    request = sweep_mod.CompareRequest(
+        run_ids=("same", "run_missing", "same", "other"),
+        objectives=parse_objectives(
+            [{"metric": "count", "direction": "minimize", "threshold": None}]
+        ),
+    )
+    result = sweep_mod.compare_runs(_PlanController({}), request, runs_dir=runs_dir)
+
+    selection = result["selection"]
+    ranking = selection["ranking"]
+    # run_missing 占位 2，两次 same 分别占 1 与 3；count 升序排序。
+    assert [item["index"] for item in ranking] == [4, 1, 3]
+    assert [item["run_id"] for item in ranking] == ["other", "same", "same"]
+    assert [item["rank"] for item in ranking] == [1, 2, 3]
+    # 两次 same 测量并列：按请求中的出现位置（1 在 3 前）决定先后。
+    assert selection["best_index"] == 4
+    assert selection["best_run_id"] == "other"
+    assert selection["stable_index"] == ["same", "run_missing", "same", "other"]
+    assert selection["stable_index_status"] == [
+        "loaded",
+        "unavailable",
+        "loaded",
+        "loaded",
+    ]
+
+
+def test_compare_tool_keeps_duplicate_run_ids_by_occurrence(tmp_path: Path) -> None:
+    """公开入口：tools.compare_runs 保留重复 ID，序号按每次出现映射。"""
+    from halcon_mcp.runtime import tools as runtime_tools
+
+    runs_dir = tmp_path / "runs"
+    _write_run(runs_dir, "same", areas=[1500, 1500])
+    ctx = runtime_tools.RuntimeToolContext(controller=_PlanController({}), runs_dir=runs_dir)
+    result = runtime_tools.compare_runs(
+        ctx,
+        ["same", "same"],
+        objectives=[{"metric": "count", "direction": "maximize", "threshold": None}],
+    )
+
+    assert result["ok"] is True, result.get("error")
+    selection = result["selection"]
+    assert [item["index"] for item in selection["ranking"]] == [1, 2]
+    assert [item["run_id"] for item in selection["ranking"]] == ["same", "same"]
+    assert selection["best_index"] == 1
+    assert selection["best_run_id"] == "same"
