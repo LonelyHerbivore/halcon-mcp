@@ -1064,7 +1064,9 @@ halcon-mcp runtime golden "halcon test/test img.png" --purpose formal_review \
 # HALCON_MCP_MIN_FREE_BYTES 覆盖；负数被忽略并给出 note。
 halcon-mcp runtime evidence status [--dir <证据根>] [--min-free-bytes N] --json
 
-# list：只读列出记录与所有权判定（owner_known / owner_unknown / owner_writer_alive ...）。
+# list：只读列出记录与所有权判定（reason 取 cleanable 侧的 owner_settled /
+# owner_stale / owner_stale_forced，或 refused 侧的 owner_active / owner_writer_alive /
+# owner_worker_alive / owner_unknown）。
 # --force-stale 只解除「PID 已确认死亡」的 active 记录，不解除未知状态。
 halcon-mcp runtime evidence list --dir <证据根> [--force-stale] --json
 
