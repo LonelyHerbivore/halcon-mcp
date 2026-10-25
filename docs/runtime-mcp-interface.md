@@ -723,6 +723,14 @@ conflict_entries, unverified_entries, errors[], unverified[]}`，按**最坏情�
   > 对象上限内始终成立。Ticket #4 前明细按 `MAX_DIFF_DETAILS=32` 静默截断
   > （33 枚 Golden 对 1 个预测时 `missed` 只回显 index 1..32，第 33 枚在任何桶
   > 里都看不到），现已取消该上限。
+  >
+  > 上限的三处落点：Golden 侧 `golden_from_dict` 校验后抛 `golden_invalid`；
+  > 预测侧实时抽取由 `experiment.extract_shapes` 抛 `too_many_objects`；
+  > **`compare_runs` 读取落盘 `shapes.json` 时由 `_load_run_geometry` 同样校验**
+  > （超限 run 进 `unavailable_runs[]`，`error.code == error.kind ==
+  > "too_many_objects"`，其余 run 继续比较）。第三处是本票补上的：`shapes.json`
+  > 由外部写入，`shapes_from_payload` 不做数量校验，此前超限 run 会被原样接受
+  > 并全量回显。
 
 #### `build_golden`
 

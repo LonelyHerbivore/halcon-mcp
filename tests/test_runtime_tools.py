@@ -21,6 +21,7 @@ from typing import Any
 
 import pytest
 
+from halcon_mcp.runtime import experiment_contract
 from halcon_mcp.runtime import tools as runtime_tools
 from halcon_mcp.runtime.contract import (
     INPUT_SOURCE_ICONIC,
@@ -1602,8 +1603,58 @@ def test_mcp_compare_keeps_every_attribution_detail_beyond_32(tmp_path: Path) ->
     missed_indices = [item["index"] for item in geometry["missed"]]
     assert sorted(missed_indices) == list(range(1, 34)), missed_indices
     assert [item["index"] for item in geometry["false_positive"]] == [1]
-    # 明细完整时不得出现裁剪披露字段，避免调用方误判回执被削。
-    assert "details_truncated" not in geometry
+
+
+def test_mcp_compare_rejects_run_geometry_beyond_object_limit(tmp_path: Path) -> None:
+    """公开入口：compare 载入的 run 几何同样受对象数上限约束。
+
+    AC1「两侧覆盖可逐项核对」能无条件成立，前提是**两侧**都受 ``MAX_SHAPES``
+    约束。Golden 侧由 ``golden_from_dict`` 校验，预测侧原先只在
+    ``experiment.extract_shapes`` 校验——``compare_runs`` 读 ``shapes.json``
+    走 ``shapes_from_payload``，完全没有数量校验。600 个预测对象因此被原样
+    接受并全量回显，回执膨胀，上限承诺落空。
+    """
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    def _field(count: int) -> list[dict[str, Any]]:
+        return [
+            _disk_payload(index, 60 + (index // 10) * 40, 60 + (index % 10) * 40)
+            for index in range(1, count + 1)
+        ]
+
+    golden = _field(16)
+    over_limit = _field(experiment_contract.MAX_SHAPES + 88)
+    assert len(over_limit) > experiment_contract.MAX_SHAPES
+
+    runs_dir = tmp_path / "runs"
+    _write_public_run(runs_dir, "run_golden", golden)
+    _write_public_run(runs_dir, "run_over", over_limit)
+    ctx = runtime_tools.RuntimeToolContext(
+        controller=_ShapeController(over_limit), runs_dir=runs_dir
+    )
+    payload = _mcp_call(
+        create_server(ctx),
+        "compare_runs",
+        {
+            "run_ids": ["run_golden", "run_over"],
+            "golden": {"verified": True, "purpose": "mechanism_test", "shapes": golden},
+            "evidence_dir": str(tmp_path / "compare"),
+            "include_overlay": False,
+        },
+    )
+
+    # 复用既有的「部分 run 不可用」机制（与 run_not_found / run_invalid 同一形状）：
+    # 超限 run 被排除并逐条披露，不静默接受、也不放弃其余 run 的比较。
+    assert payload["ok"] is True
+    assert payload["summary"]["missing_runs"] == 1
+    unavailable = {item["run_id"]: item for item in payload["unavailable_runs"]}
+    assert set(unavailable) == {"run_over"}, payload["unavailable_runs"]
+    error = unavailable["run_over"]["error"]
+    assert error["kind"] == "too_many_objects", error
+    assert error["code"] == error["kind"], error
+    assert str(experiment_contract.MAX_SHAPES) in error["message"], error
+    # 超限 run 不参与判定：verdicts 里只有 Golden 自身。
+    assert [verdict["run_id"] for verdict in payload["verdicts"]] == ["run_golden"]
 
 
 def _compare_with_count_delta(

@@ -68,9 +68,10 @@ MAX_SHAPES = 512
 MAX_SHAPE_RUNS = 20000
 # 归因桶的每一项都归属某一侧的对象，所以单桶条目数不会超过单侧对象数：
 # matches / shifted ≤ min(预测, Golden)，merged / false_positive ≤ 预测数，
-# split / missed ≤ Golden 数。两侧各自受 ``MAX_SHAPES`` 约束（Golden 侧在此文件
-# 校验，预测侧在 ``experiment.extract_shapes`` 校验），因此六个桶可以原样
-# 全量回显，「逐项可核对」（Ticket #4 AC1）在对象上限内始终成立，无需分页。
+# split / missed ≤ Golden 数。两侧各自受 ``MAX_SHAPES`` 约束——Golden 侧在此文件
+# 的 ``golden_from_dict`` 校验，预测侧在 ``experiment.extract_shapes``（实时抽取）
+# 与 ``sweep._load_run_geometry``（读取落盘 shapes.json）各校验一次——因此六个桶
+# 可以原样全量回显，「逐项可核对」（Ticket #4 AC1）在对象上限内始终成立，无需分页。
 
 # 差异类别（返回值里的键名固定，便于 Agent 机读）。
 DIFF_MATCHED = "matched"
@@ -649,8 +650,9 @@ class GeometryDiff:
         if self.note:
             payload["attribution_note"] = self.note
         if detail:
-            # 六个桶全部原样回显，不做裁剪：每桶条目数受 ``MAX_SHAPES`` 约束，
-            # 「逐项可核对」（Ticket #4 AC1）因此在对象上限内无条件成立。
+            # 六个桶全部原样回显，不做裁剪：每桶条目数不超过单侧对象数，而两侧
+            # 都受 ``MAX_SHAPES`` 约束（见文件头说明），「逐项可核对」
+            # （Ticket #4 AC1）因此在对象上限内成立。
             payload["matches"] = [match.as_dict() for match in self.matches]
             for key, items in (
                 (DIFF_MERGED, self.merged),

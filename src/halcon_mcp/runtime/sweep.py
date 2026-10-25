@@ -41,6 +41,7 @@ from halcon_mcp.runtime.experiment_contract import (
     IDENTITY_MATCHED,
     IDENTITY_NOT_APPLICABLE,
     IDENTITY_UNVERIFIED,
+    MAX_SHAPES,
     SELECTION_EXPLORATION,
     SELECTION_GOLDEN,
     SELECTION_UNVERIFIED,
@@ -1525,6 +1526,19 @@ def _load_run_geometry(
         if live.get("ok"):
             shapes = shapes_from_payload(live.get("shapes") or ())
             source = "worker_live"
+    # 与 Golden 侧同一条上限：AC1「两侧覆盖可逐项核对」成立的前提是两侧对象数
+    # 都有界。shapes.json 由外部写入，shapes_from_payload 不做数量校验，这里补上
+    # ——否则超限 run 会被原样接受并全量回显。
+    if len(shapes) > MAX_SHAPES:
+        return {
+            "ok": False,
+            "run_id": run_id,
+            "error": _error_payload(
+                "too_many_objects",
+                f"run {run_id} 有 {len(shapes)} 个对象，超过单次评估上限 {MAX_SHAPES}；"
+                "请先缩小检测范围或调整脚本参数",
+            ),
+        }
     variables = record.get("variables") or {}
     count = _first_int(variables.get("CoinCount"))
     areas = _int_list(variables.get("Area"))
