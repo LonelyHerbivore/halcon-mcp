@@ -33,7 +33,13 @@ from halcon_mcp.runtime import contract, controller
 from halcon_mcp.runtime import experiment_contract as ec
 from halcon_mcp.runtime import tools as runtime_tools
 from halcon_mcp.runtime.contract import RunRequest, SampleSpec
-from halcon_mcp.writers.hdevelop import render_program
+from halcon_mcp.writers.hdevelop import (
+    BodyItem,
+    Parameter,
+    ProcedureSpec,
+    render_procedure,
+    render_program,
+)
 
 pytest.importorskip("halcon")
 
@@ -619,3 +625,172 @@ def test_t12_4_shapes_geometry_is_lossless_vs_halcon(
         assert abs(shape.column - float(column)) <= 1e-6
     # 用 RLE 重建的 Region 与 HALCON 输出的面积必须完全一致
     assert sum(shape.area for shape in shapes) == sum(int(value) for value in halcon_areas)
+
+
+# ---------------------------------------------------------------------------
+# AC5：真实 HALCON 验证「记录的身份确实对应运行输入」
+# ---------------------------------------------------------------------------
+
+
+def _coin_procedure(assets: Path, name: str = "coin_identity") -> Path:
+    """生成一个真实 Procedure：图标输入 Image + 控制输入 Offset → 16 枚。
+
+    与 M9 的 ``m9_coin_stats`` 同一套算子，但输出名用 ``compare_runs`` 认识的
+    ``CoinCount`` / ``Area`` / ``Row`` / ``Column``，便于走公开评价链路。
+    """
+    spec = ProcedureSpec(
+        name=name,
+        parameters=(
+            Parameter("Image", "iconic", "in"),
+            Parameter("Offset", "ctrl", "in"),
+            # Coins 必须是**图标输出**参数，否则 Region 只活在 Procedure 内部，
+            # compare_runs 取不到几何（只能看到 Image）。
+            Parameter("Coins", "iconic", "out"),
+            Parameter("CoinCount", "ctrl", "out"),
+            Parameter("Area", "ctrl", "out"),
+            Parameter("Row", "ctrl", "out"),
+            Parameter("Column", "ctrl", "out"),
+        ),
+        body=(
+            BodyItem("comment", "AC5：真实 HALCON 身份核验用的 Procedure"),
+            BodyItem("statement", "mean_image (Image, MeanImage, 51, 51)"),
+            BodyItem(
+                "statement",
+                "dyn_threshold (Image, MeanImage, RegionDyn, Offset, 'dark')",
+            ),
+            BodyItem("statement", "closing_circle (RegionDyn, RegionClosed, 2.0)"),
+            BodyItem("statement", "fill_up (RegionClosed, RegionFilled)"),
+            BodyItem("statement", "opening_circle (RegionFilled, RegionOpened, 1.0)"),
+            BodyItem("statement", "connection (RegionOpened, ConnectedRegions)"),
+            BodyItem(
+                "statement",
+                "select_shape (ConnectedRegions, Coins, 'area', 'and', 900, 1800)",
+            ),
+            BodyItem("statement", "count_obj (Coins, CoinCount)"),
+            BodyItem("statement", "area_center (Coins, Area, Row, Column)"),
+            BodyItem("statement", "return ()"),
+        ),
+    )
+    library = assets / f"{name}.hdvp"
+    library.write_text(render_procedure(spec), encoding="utf-8", newline="\n")
+    return library
+
+
+def _run_coin_procedure(
+    runtime: controller.RuntimeController, library: Path, *, offset: float = 5
+) -> dict[str, Any]:
+    result = runtime.run(
+        RunRequest(
+            script=library,
+            parameters={"Offset": offset},
+            iconic_inputs={"Image": COIN_IMAGE},
+            outputs=("CoinCount", "Area", "Row", "Column"),
+            sample=SampleSpec(limit=64, mode="items"),
+            capture_iconic=("Coins", "Image"),
+        )
+    )
+    assert result["status"] == contract.STATUS_OK, result.get("failure")
+    return result
+
+
+def test_ac5_recorded_identity_is_the_actual_run_input(
+    runtime: controller.RuntimeController, tmp_path: Path
+) -> None:
+    """AC5：真实 HALCON 运行时，记录为 ``iconic_input`` 的指纹确实是被读取的那张图。
+
+    这条用例只信任三样**外部事实**：原图文件的磁盘 SHA-256、Worker 回执里的
+    ``applied_iconic_inputs``、以及执行前后两次独立采样。只要 ``inputs[]`` 里的
+    指纹与磁盘不符，就说明身份记录背离了运行输入。
+    """
+    disk_sha = _sha(COIN_IMAGE)
+    library = _coin_procedure(tmp_path)
+    result = _run_coin_procedure(runtime, library)
+
+    inputs = result["inputs"]
+    assert inputs, "真实运行必须记录输入清单"
+    image_entry = next(
+        item for item in inputs if Path(str(item["path"])).name == COIN_IMAGE.name
+    )
+    assert image_entry["source"] == contract.INPUT_SOURCE_ICONIC
+    assert image_entry["sha256"] == disk_sha
+    assert image_entry["sha256_before"] == disk_sha
+    assert not image_entry.get("content_changed")
+    # 请求的图标参数确实被 Worker 加载（不是「请求了但被忽略」）
+    assert result["applied_iconic_inputs"] == {"Image": str(COIN_IMAGE.resolve())}
+    assert result["variables"]["CoinCount"]["items"] == [EXPECTED_COUNT]
+
+
+def test_ac5_compare_runs_matches_golden_from_the_same_real_image(
+    runtime: controller.RuntimeController, tmp_path: Path
+) -> None:
+    """AC5：用真实 HALCON 运行 + 独立 Golden，走公开 ``compare_runs`` 判 matched。
+
+    反转验证：把 Golden 的来源原图指纹改掉，同一批 run 必须从 ``matched`` 变成
+    ``conflict``；这说明 matched 来自真实指纹比较，不是恒真。
+    """
+    library = _coin_procedure(tmp_path, name="coin_identity_compare")
+    _run_coin_procedure(runtime, library)
+    _run_coin_procedure(runtime, library, offset=5)
+
+    runs_dir = runtime.config.resolved_runs_dir()
+    run_ids = sorted(
+        path.name for path in runs_dir.iterdir() if (path / "run.json").is_file()
+    )[-2:]
+    assert len(run_ids) == 2
+
+    golden_payload = runtime.experiment(
+        "golden",
+        {
+            "image_path": str(COIN_IMAGE),
+            "background_mask": 41,
+            "offset": 4,
+            "min_area": 1300,
+            "max_area": 2100,
+        },
+        run_id="",
+    )
+    assert golden_payload["ok"], golden_payload
+    golden = ec.Golden(
+        shapes=tuple(ec.shapes_from_payload(golden_payload["shapes"])),
+        source_image_sha256=golden_payload["image_sha256"],
+        method=golden_payload["method"],
+        note=golden_payload["pipeline"],
+        verified=True,
+        verified_by="tests/test_runtime_experiment_halcon.py（AC5 机制验证）",
+        purpose=ec.GOLDEN_PURPOSE_MECHANISM,
+    )
+    ctx = _ctx(runtime)
+    matched = runtime_tools.compare_runs(
+        ctx,
+        run_ids,
+        golden=golden.as_dict(include_runs=True),
+        image_path=str(COIN_IMAGE),
+        # Procedure 的输出对象名是 Coins；默认的 SelectedRegions 在本次 run 里不存在。
+        object_name="Coins",
+    )
+    assert matched["identity"]["status"] == ec.IDENTITY_MATCHED, matched.get("error")
+    assert matched["ok"] is True
+    for verdict in matched["verdicts"]:
+        assert verdict["identity"]["status"] == ec.IDENTITY_MATCHED
+        assert verdict["identity"]["actual_sha256"] == _sha(COIN_IMAGE)
+
+    wrong_sha = "0" * 64
+    rejected = runtime_tools.compare_runs(
+        ctx,
+        run_ids,
+        golden=ec.Golden(
+            shapes=golden.shapes,
+            source_image_sha256=wrong_sha,
+            method=golden.method,
+            verified=True,
+            verified_by="AC5 反转对照",
+            purpose=ec.GOLDEN_PURPOSE_MECHANISM,
+        ).as_dict(include_runs=True),
+        image_path=str(COIN_IMAGE),
+        object_name="Coins",
+    )
+    assert rejected["identity"]["status"] == ec.IDENTITY_CONFLICT
+    assert rejected["ok"] is False
+    assert rejected["error"]["code"] == ec.ERROR_IMAGE_IDENTITY_CONFLICT
+    # 拒绝但不丢历史：两个 run 的判定仍在回执里
+    assert len(rejected["verdicts"]) == 2

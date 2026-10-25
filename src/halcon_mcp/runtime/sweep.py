@@ -171,18 +171,30 @@ def golden_evidence(
     }
 
 
+def _single_input_sha(observed: Sequence[Mapping[str, Any]]) -> str:
+    """观测输入里**唯一**那张图的指纹；多于一张时返回空串（不拿第一张冒充）。
+
+    ``_resolved_image_sha`` 的兜底段与 ``_load_run_geometry`` 都走这一份口径，
+    避免两处各写一遍「len == 1 才取」。
+    """
+    return str(observed[0]["sha256"]) if len(observed) == 1 else ""
+
+
 def _resolved_image_sha(
     identity: ImageIdentity, inputs: Sequence[Mapping[str, Any]]
 ) -> str:
     """身份映射出的「本次运行原图指纹」；映射不到时退回唯一输入（再退回空串）。
 
-    ``entry.image_sha256`` 是 #2 起的公开字段，语义是「这次运行的原图指纹」。
-    #3 让它跟随显式映射的结果，而不是永远取 ``inputs[0]``。
+    ``entry.image_sha256`` 是 #2 起的公开字段，语义是「这次运行的原图指纹」：
+
+    - **单图**：与 #2 完全一致——就是那张唯一输入图的指纹；
+    - **多图且显式映射成功**：给出被映射到的那一张（只有 ``matched`` / 显式路径
+      命中才有 ``actual_sha256``），因此比 #2 的「多图一律空串」多一个可用值；
+    - **多图无法映射**：仍为空串，绝不拿第一张冒充。
     """
     if identity.actual_sha256:
         return identity.actual_sha256
-    observed = observed_inputs(inputs)
-    return observed[0]["sha256"] if len(observed) == 1 else ""
+    return _single_input_sha(observed_inputs(inputs))
 
 
 def summarize_identities(entries: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
@@ -191,25 +203,24 @@ def summarize_identities(entries: Sequence[Mapping[str, Any]]) -> dict[str, Any]
     汇总只按「最坏情况」走，绝不比条目层更宽松：冲突 > 未验证 > 匹配。同时把
     每个冲突的结构化错误、每个未验证的具体原因收进列表，调用方不必逐条翻。
     """
-    statuses = [
-        str((entry.get("identity") or {}).get("status") or "")
+    # 先把每条身份块规整成一份，避免同一份 dict 被反复 (entry.get(...) or {}) 取四次。
+    blocks = [
+        (entry, identity)
         for entry in entries
+        if (identity := entry.get("identity")) is not None
     ]
-    checked = [entry for entry in entries if entry.get("identity")]
-    conflicts = [
-        (entry.get("identity") or {})["error"]
-        for entry in checked
-        if (entry.get("identity") or {}).get("error")
-    ]
+    statuses = [str(identity.get("status") or "") for _, identity in blocks]
+    conflicts = [identity["error"] for _, identity in blocks if identity.get("error")]
     unverified = [
         {
             "candidate_index": entry.get("candidate_index"),
-            "reason_kind": (entry.get("identity") or {}).get("reason_kind"),
-            "candidates": (entry.get("identity") or {}).get("candidates"),
+            "reason_kind": identity.get("reason_kind"),
+            "candidates": identity.get("candidates"),
         }
-        for entry in checked
-        if (entry.get("identity") or {}).get("status") == IDENTITY_UNVERIFIED
+        for entry, identity in blocks
+        if identity.get("status") == IDENTITY_UNVERIFIED
     ]
+    checked = [entry for entry, _ in blocks]
     if IDENTITY_CONFLICT in statuses:
         status = IDENTITY_CONFLICT
     elif IDENTITY_UNVERIFIED in statuses:
@@ -443,8 +454,12 @@ def run_sweep(
     source_hashes_after = _hash_paths(
         [request.script, *request.input_paths, *([request.image_path] if request.image_path else [])]
     )
+    # Ticket #3 裁决：身份冲突要让回执明确拒绝（ok=false + 结构化 error），
+    # 同时保留全部 entries / identity / 落盘证据，不靠抛错丢历史。
+    identity_summary = summarize_identities(entries)
+    conflict_error = identity_conflict_error(identity_summary)
     payload: dict[str, Any] = {
-        "ok": True,
+        "ok": conflict_error is None,
         "schema_version": SWEEP_SCHEMA_VERSION,
         "sweep_id": sweep_id,
         "status": "ok",
@@ -475,7 +490,7 @@ def run_sweep(
         "golden_source": golden_provenance(request.golden_path),
         "golden_evidence": golden_evidence(request.golden_path, golden),
         # Ticket #3：整批身份汇总（最坏情况）与逐条块（entries[].identity）。
-        "identity": summarize_identities(entries),
+        "identity": identity_summary,
         "image_path": str(request.image_path) if request.image_path else None,
         "entries": entries,
         "evidence": {
@@ -509,6 +524,8 @@ def run_sweep(
         },
         "finished_at": _now(),
     }
+    if conflict_error is not None:
+        payload["error"] = conflict_error
     _write_evidence(evidence_dir, payload)
     payload["evidence"]["csv_sha256"] = _file_sha(evidence_dir / "sweep.csv")
     payload["evidence"]["json_sha256"] = _file_sha(evidence_dir / "sweep.json")
@@ -859,12 +876,12 @@ def _evidence_artifacts(
             "sha256": _file_sha(request.script),
         }
     ]
-    seen_paths: set[str] = {str(request.script)}
+    seen_paths: set[str] = {_evidence_key(str(request.script))}
     for item in request.input_paths:
         key = str(item)
-        if key in seen_paths:
+        if _evidence_key(key) in seen_paths:
             continue
-        seen_paths.add(key)
+        seen_paths.add(_evidence_key(key))
         originals.append(
             {
                 "role": "declared_input",
@@ -874,46 +891,50 @@ def _evidence_artifacts(
             }
         )
     source_image = request.image_path
-    # 运行里实际观测到的指纹可作兜底：证据可能在不含原图的机器上复算（例如 CI），
-    # 此时磁盘哈希取不到，仍应保留「本次运行认作原图的那份指纹」。
-    observed_shas = {
-        str(item.get("path") or ""): item.get("sha256")
-        for entry in entries
-        for item in (entry.get("input_images") or ())
-        if item.get("path")
-    }
-    # 来源也要跟着 evidence 走：仅 declared 的「原图」不能让人误读成已被读取。
-    observed_sources = {
-        str(item.get("path") or ""): item.get("source")
-        for entry in entries
-        for item in (entry.get("input_images") or ())
-        if item.get("path")
-    }
+    # 运行里实际观测到的指纹/来源可作兜底：证据可能在不含原图的机器上复算
+    # （例如 CI），此时磁盘哈希取不到，仍应保留「本次运行认作原图的那份指纹」。
+    # 索引按归一化路径建：``request.image_path`` 只 expanduser，``input_images``
+    # 里是 Worker 解析过的绝对路径，直接比字符串会全部匹配不上。
+    observed = _observed_index(entries)
     if source_image is not None:
         key = str(source_image)
         disk_sha = _file_sha(source_image)
-        if key not in seen_paths:
-            seen_paths.add(key)
+        seen = observed.get(_evidence_key(key)) or {}
+        if _evidence_key(key) not in seen_paths:
+            seen_paths.add(_evidence_key(key))
             originals.append(
                 {
                     "role": "source_image",
                     "path": key,
-                    "sha256": disk_sha or observed_shas.get(key),
+                    "sha256": disk_sha or seen.get("sha256"),
                     "sha256_source": "disk" if disk_sha else "run_inputs",
-                    "source": observed_sources.get(key) or INPUT_SOURCE_DECLARED,
+                    "source": seen.get("source") or INPUT_SOURCE_DECLARED,
                 }
             )
         else:
+            # 该路径已被 input_paths / run_inputs 登记过：升级成 source_image 的同时
+            # 必须回填真实的指纹与来源，否则「已读取的原图」会保留 declared 标签。
             for original in originals:
-                if original["path"] == key:
-                    original["role"] = "source_image"
+                if _evidence_key(original["path"]) != _evidence_key(key):
+                    continue
+                original["role"] = "source_image"
+                if disk_sha:
+                    original["sha256"] = disk_sha
+                    original["sha256_source"] = "disk"
+                elif original.get("sha256"):
+                    original["sha256_source"] = "run_inputs"
+                if seen.get("sha256") and not original.get("sha256"):
+                    original["sha256"] = seen["sha256"]
+                    original["sha256_source"] = "run_inputs"
+                if seen.get("source"):
+                    original["source"] = seen["source"]
     # 运行实际读入的每个输入（含脚本字面量发现项）：一律按原图角色登记。
     for entry in entries:
         for observation in entry.get("input_images") or ():
             key = str(observation.get("path") or "")
-            if not key or key in seen_paths:
+            if not key or _evidence_key(key) in seen_paths:
                 continue
-            seen_paths.add(key)
+            seen_paths.add(_evidence_key(key))
             originals.append(
                 {
                     "role": "run_input",
@@ -924,8 +945,8 @@ def _evidence_artifacts(
             )
     if golden is not None and golden.source_image_path:
         key = golden.source_image_path
-        if key not in seen_paths:
-            seen_paths.add(key)
+        if _evidence_key(key) not in seen_paths:
+            seen_paths.add(_evidence_key(key))
             originals.append(
                 {
                     "role": "golden_source_image",
@@ -964,15 +985,169 @@ def _evidence_artifacts(
         {"role": "sweep_csv", "path": str(evidence_dir / "sweep.csv")},
     ]
     for entry in entries:
-        if entry.get("shapes_path"):
-            derived.append(
+        if not entry.get("shapes_path"):
+            continue
+        derived.append(
+            {
+                "role": "shapes_json",
+                "candidate_index": entry.get("candidate_index"),
+                "path": str(entry["shapes_path"]),
+            }
+        )
+    return {"originals": originals, "display": display, "derived": derived}
+
+
+def _evidence_key(value: str) -> str:
+    """证据清单里比较路径用的键（归一化，不要求文件存在）。"""
+    import os
+
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    try:
+        return os.path.normcase(os.path.normpath(os.path.abspath(os.path.expanduser(text))))
+    except OSError:
+        return os.path.normcase(text)
+
+
+def _observed_index(
+    entries: Sequence[Mapping[str, Any]],
+) -> dict[str, dict[str, Any]]:
+    """把全部 ``input_images`` 观测项按归一化路径汇总成一份索引。
+
+    同一路径可能在多个候选里出现（来源相同），保留第一条即可；这份索引专供
+    证据清单做「磁盘哈希缺失时的兜底指纹」与来源披露，不参与身份判定。
+    """
+    index: dict[str, dict[str, Any]] = {}
+    for entry in entries:
+        for item in entry.get("input_images") or ():
+            key = _evidence_key(str(item.get("path") or ""))
+            if not key or key in index:
+                continue
+            index[key] = {
+                "sha256": item.get("sha256"),
+                "source": item.get("source"),
+            }
+    return index
+
+
+def _compare_evidence_artifacts(
+    request: CompareRequest,
+    loaded: Sequence[Mapping[str, Any]],
+    *,
+    golden: Golden | None,
+    compare_path: Path | None = None,
+) -> dict[str, Any]:
+    """``compare_runs`` 的证据分类（Ticket #3 AC4，与 sweep 同一口径）。
+
+    compare 不执行脚本、也不产叠加图，因此 ``display`` 为空；``originals`` 记录
+    「本次比较用到的只读输入」（显式声明的来源原图、各 run 的输入图、Golden
+    文件）；``derived`` 只登记**确实存在**的产物：落盘回执（给出 ``evidence_dir``
+    时才有）与各 run 磁盘上的 ``shapes.json``（``worker_live`` 几何没有磁盘文件，
+    不虚构路径）。
+    """
+    originals: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    if request.image_path is not None:
+        key = str(request.image_path)
+        seen.add(_evidence_key(key))
+        originals.append(
+            {
+                "role": "source_image",
+                "path": key,
+                "sha256": _file_sha(request.image_path),
+                "sha256_source": "disk",
+                "source": INPUT_SOURCE_DECLARED,
+            }
+        )
+    for item in loaded:
+        for raw in item.get("input_images") or ():
+            key = _evidence_key(str(raw.get("path") or ""))
+            if not key or key in seen:
+                continue
+            seen.add(key)
+            originals.append(
                 {
-                    "role": "shapes_json",
-                    "candidate_index": entry.get("candidate_index"),
-                    "path": str(entry["shapes_path"]),
+                    "role": "run_input",
+                    "path": str(raw.get("path") or ""),
+                    "sha256": raw.get("sha256"),
+                    "source": raw.get("source"),
                 }
             )
-    return {"originals": originals, "display": display, "derived": derived}
+    if golden is not None and golden.source_image_path:
+        key = golden.source_image_path
+        if _evidence_key(key) not in seen:
+            seen.add(_evidence_key(key))
+            originals.append(
+                {
+                    "role": "golden_source_image",
+                    "path": key,
+                    "sha256": golden.source_image_sha256,
+                }
+            )
+    if request.golden_path is not None:
+        originals.append(
+            {
+                "role": "golden_file",
+                "path": str(request.golden_path),
+                "sha256": _file_sha(request.golden_path),
+            }
+        )
+    derived: list[dict[str, Any]] = []
+    if compare_path is not None:
+        derived.append(
+            {
+                "role": "compare_json",
+                "path": str(compare_path),
+                "sha256": _file_sha(compare_path),
+            }
+        )
+    for item in loaded:
+        # 只登记磁盘上真的存在的那份；worker_live 抽取的几何没有落盘文件。
+        if str(item.get("geometry_source") or "") != "shapes.json":
+            continue
+        shapes_path = Path(str(item.get("run_dir") or "")) / "shapes.json"
+        if not shapes_path.is_file():
+            continue
+        derived.append(
+            {
+                "role": "shapes_json",
+                "run_id": item.get("run_id"),
+                "path": str(shapes_path),
+                "sha256": _file_sha(shapes_path),
+            }
+        )
+    return {"originals": originals, "display": [], "derived": derived}
+
+
+def identity_conflict_error(identity: Mapping[str, Any]) -> dict[str, Any] | None:
+    """整批身份冲突时的顶层错误块（Ticket #3 AC3 / ADR-0005 决策 4）。
+
+    裁决：冲突必须让回执**明确拒绝**，与同票的 ``golden_source_replaced``
+    保持同一套 ``ok=false`` 语义；但拒绝**不倒掉历史**——``entries`` /
+    ``verdicts``、``identity`` 与落盘证据照常返回，调用方能看见到底哪一条冲突。
+    """
+    status = str(identity.get("status") or "")
+    if status != IDENTITY_CONFLICT:
+        return None
+    errors = list(identity.get("errors") or ())
+    first = errors[0] if errors else {}
+    return {
+        "code": str(first.get("code") or "image_identity_conflict"),
+        "kind": str(first.get("kind") or first.get("code") or "image_identity_conflict"),
+        "message": (
+            "本次运行的原图与 Golden 声明的来源原图不一致：几何可能碰巧匹配，"
+            f"但这不是同一张图的精度结论。共 {len(errors)} 条冲突，"
+            "详见 identity.errors / entries[].identity 与落盘证据。"
+        ),
+        "field": first.get("field"),
+        "expected": first.get("expected"),
+        "actual": first.get("actual"),
+        "expected_path": first.get("expected_path"),
+        "actual_path": first.get("actual_path"),
+        "conflict_entries": len(errors),
+        "errors": errors,
+    }
 
 
 def _evidence_dir(request: SweepRequest, sweep_id: str) -> Path:
@@ -1173,8 +1348,10 @@ def compare_runs(
             1 for entry in verdicts if entry.get("verdict") == "not_evaluated"
         ),
     }
+    identity_summary = summarize_identities(verdicts)
+    conflict_error = identity_conflict_error(identity_summary)
     payload: dict[str, Any] = {
-        "ok": True,
+        "ok": conflict_error is None,
         "status": "ok",
         "schema_version": SWEEP_SCHEMA_VERSION,
         "object_name": request.object_name,
@@ -1198,7 +1375,7 @@ def compare_runs(
         "golden_source": golden_provenance(request.golden_path),
         "golden_evidence": golden_evidence(request.golden_path, golden),
         # Ticket #3：sweep 与 compare 用同一套身份汇总（最坏情况）。
-        "identity": summarize_identities(verdicts),
+        "identity": identity_summary,
         "image_path": str(request.image_path) if request.image_path else None,
         "verdicts": verdicts,
         "comparisons": comparisons,
@@ -1211,16 +1388,32 @@ def compare_runs(
         ),
         "finished_at": _now(),
     }
+    if conflict_error is not None:
+        payload["error"] = conflict_error
+    compare_path: Path | None = None
     if request.evidence_dir is not None:
         out = Path(request.evidence_dir).expanduser().resolve()
         out.mkdir(parents=True, exist_ok=True)
-        path = out / f"compare_{_sweep_id('compare').split('_', 2)[-1]}.json"
-        path.write_text(
+        compare_path = out / f"compare_{_sweep_id('compare').split('_', 2)[-1]}.json"
+        payload["evidence"] = {"path": str(compare_path)}
+    # AC4：compare 也要把「原图 / 显示图 / 派生材料」分开登记。放在落盘之后计算，
+    # ``derived`` 才能写出真实的 compare 文件路径（而不是占位符）。
+    payload["artifacts"] = _compare_evidence_artifacts(
+        request, loaded, golden=golden, compare_path=compare_path
+    )
+    if compare_path is not None:
+        compare_path.write_text(
             json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
             encoding="utf-8",
             newline="\n",
         )
-        payload["evidence"] = {"path": str(path), "sha256": _file_sha(path)}
+        digest = _file_sha(compare_path)
+        payload["evidence"]["sha256"] = digest
+        # 文件是在 artifacts 之后才写出来的，这一条指纹要回填；磁盘上的 JSON 与
+        # 内存回执因此完全同构（写完后不再改动 payload）。
+        for item in payload["artifacts"]["derived"]:
+            if item.get("role") == "compare_json":
+                item["sha256"] = digest
     return payload
 
 
@@ -1283,10 +1476,12 @@ def _load_run_geometry(
     # Ticket #3：这里不擅自选「第一张图」，只把观测项交出去，由 compare_runs
     # 依据显式 image_path 做统一映射（sweep 用同一套规则）。
     observed = observed_inputs(inputs)
-    image_sha = observed[0]["sha256"] if len(observed) == 1 else ""
+    # 与 sweep 的 ``entry.image_sha256`` 复用同一份「唯一输入才给指纹」口径。
+    image_sha = _single_input_sha(observed)
     return {
         "ok": True,
         "run_id": run_id,
+        "run_dir": str(run_dir),
         "status": record.get("status"),
         "count": count,
         "areas": areas,

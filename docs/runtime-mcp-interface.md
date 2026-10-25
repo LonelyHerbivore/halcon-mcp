@@ -469,7 +469,7 @@ Golden 的 schema 为 **v2**（v1 文件仍可读）。新增/强化的字段：
 |---|---|---|
 | `matched` | **有执行绑定证据**的输入与 Golden `source_image_sha256` 相同（忽略大小写） | 可能给出 `precision` |
 | `unverified` | 缺执行绑定证据、任一侧缺 SHA-256、多图未显式映射、或声明的原图没出现在本次运行输入里 | 降级 `acceptance=unverified` |
-| `conflict` | 存在执行绑定证据，且与 Golden/声明不一致 | 降级 `acceptance=unverified`，并给出结构化 `identity_conflict` 错误块 |
+| `conflict` | 存在执行绑定证据，且与 Golden/声明不一致 | 降级 `acceptance=unverified`，并给出结构化 `image_identity_conflict` 错误块 |
 | `not_applicable` | 根本没做身份核验（无 Golden / Golden 未 verified / 无检测结果 / 候选用途） | 与原结论无关 |
 
 **Ticket #3 的身份映射规则（显式优先，绝不猜）**：
@@ -534,7 +534,7 @@ Golden 的 schema 为 **v2**（v1 文件仍可读）。新增/强化的字段：
 }
 ```
 
-`unverified` 时用 `reason_kind` 区分六种补救办法：`no_expected_sha256`（Golden 未记录
+`unverified` 时用 `reason_kind` 区分八种补救办法：`no_expected_sha256`（Golden 未记录
 来源原图）/ `no_input_image`（本次运行没有输入指纹）/ `ambiguous_inputs`（多图未映射，
 `candidates` 给出候选）/ `declared_input_not_observed`（声明的图没出现在输入清单里）/
 `declared_not_bound`（声明过但只有 `declared` 证据）/ `input_not_bound`（有观测项但
@@ -545,6 +545,13 @@ Golden 的 schema 为 **v2**（v1 文件仍可读）。新增/强化的字段：
 `sweep`/`compare` 顶层另有 `identity` 汇总块：`{status, checked_entries,
 conflict_entries, unverified_entries, errors[], unverified[]}`，按**最坏情况**汇总
 （冲突 > 未验证 > 匹配），不会比条目层更宽松。
+
+**冲突即拒绝（ADR-0005 决策 4）**：整批身份汇总为 `conflict` 时，顶层
+`ok=false` 并给出结构化 `error`（`code` = `kind` = `image_identity_conflict`，
+带 `field` / `expected` / `actual` / `expected_path` / `actual_path` 与
+`conflict_entries`），与 `golden_source_replaced` 共用同一套「明确拒绝」语义。
+拒绝**不倒掉历史**：`entries` / `verdicts`、`identity`、`artifacts` 与落盘证据
+照常返回，磁盘回执与内存回执同构，调用方仍能查到究竟是哪一条冲突。
 
 **同路径内容替换**：Golden 记录 `source_image_path` 时，`sweep_parameters` /
 `compare_runs` 在评价前核对磁盘当前内容的 SHA-256；与 `source_image_sha256` 不符
@@ -594,7 +601,10 @@ conflict_entries, unverified_entries, errors[], unverified[]}`，按**最坏情�
   （见上节 `declared_not_bound` / `input_not_bound`）；条目另带
   `sha256_before`（执行前指纹）与 `content_changed`（执行期间内容是否被改写）；
 - `golden`：`{count, purpose, verified, verified_by, method, source_image_sha256,
-  note, review, missing_review_fields}`——用途、审核证据与缺项一次说清；
+  source_image_path, annotation_sha256, review_record, note, review,
+  missing_review_fields}`——用途、审核证据与缺项一次说清；`source_image_path` /
+  `annotation_sha256` / `review_record` 是 **Ticket #3** 追加的证据定位字段
+  （来源原图路径、实际标注指纹、审核记录位置）；
 - `golden_source`：`{path, sha256}` 或 `null`——本次实际读取的 Golden 文件及其
   字节指纹（内联 Golden 为 `null`），便于复查时定位到确切版本；
 - `selection`：`basis` 为 `golden`（有审核依据）、`unverified`（声明 true 但证据
@@ -623,8 +633,10 @@ conflict_entries, unverified_entries, errors[], unverified[]}`，按**最坏情�
   `shapes.json`）；
 - `identity`：整批身份汇总（见上）；
 - `image_path`：本次显式声明的来源原图路径（未声明为 `null`）；
-- `evidence`：`sweep.json` / `sweep.csv`（25 固定列，utf-8-sig；Ticket #3 新增
-  `acceptance` 与 `image_identity` 两列）/ `images/` 路径与文件指纹。
+- `evidence`：`sweep.json` / `sweep.csv`（25 固定列，utf-8-sig）；Ticket #3 的
+  `acceptance` 与 `image_identity` 两列**追加在末尾**，既有列的相对次序与位置
+  不变，按列序号或固定前缀读 CSV 的消费方不受影响；叠加图路径与文件指纹统一由
+  `artifacts.display` 给出，不再作为 `sweep.csv` 的列。
 
 #### `compare_runs`
 
@@ -645,7 +657,11 @@ conflict_entries, unverified_entries, errors[], unverified[]}`，按**最坏情�
 
 - `golden`：与 `sweep_parameters` 同结构的证据块（用途 / 审核证据 / 缺项）；
 - `golden_source` / `golden_evidence`：与 `sweep_parameters` 完全相同的两块；
-- `identity`：整批身份汇总（与 sweep 同一套规则、同一汇总口径）；
+- `identity`：整批身份汇总（与 sweep 同一套规则、同一汇总口径）；身份冲突时顶层
+  `ok=false` + `image_identity_conflict`，与 `sweep_parameters` 完全一致；
+- `artifacts`：与 `sweep_parameters` 同结构的 `{originals[], display[], derived[]}`
+  三分类（compare 不产叠加图，`display` 为空；`originals` 记录声明的来源原图、
+  各 run 的输入图与 Golden 文件，`derived` 记录落盘回执与 `shapes.json`）；
 - `runs[]`：每个 run 的 `run_id` / `status` / `count` / `geometry_source` /
   `image_sha256` / `script_sha256`（保留运行标识与原图指纹）；
 - `verdicts[]`：每个 run 的 `verdict` / `acceptance` / `image_identity` /

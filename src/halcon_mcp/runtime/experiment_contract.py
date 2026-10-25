@@ -1286,6 +1286,12 @@ def resolve_image_identity(
         )
     ).strip()
     observed = observed_inputs(input_images)
+    # 两个集合必须分开：
+    # - ``iconic`` 是**实际被加载**的图标输入（Worker 回执确认），哪怕它在执行期间
+    #   被改写或缺少执行前指纹——它仍然是一次真实输入，构成多图歧义；
+    # - ``binding`` 是其中**稳定性也成立**的那部分，只有它才支撑 matched/conflict。
+    # 只按 ``binding`` 数个数会把「A 稳定 + B 不稳定」误判成「只有一个输入」。
+    iconic = [item for item in observed if _input_source(item) == INPUT_SOURCE_ICONIC]
     binding = [item for item in observed if _binds_execution(item)]
 
     def _unverified(
@@ -1309,13 +1315,28 @@ def resolve_image_identity(
             expected_path=expected_path,
             reason_kind=IDENTITY_REASON_NO_INPUT,
         )
-    if any(item.get("content_changed") is True for item in observed):
+    def _identity_candidates() -> list[Mapping[str, Any]]:
+        """本次身份判定真正依赖的那些观测项（与它无关的输入不参与降级）。
+
+        声明了原图时，答案只能来自「声明路径上的那一项」，其它输入（包括同样被
+        加载但稳定性未证的）不参与降级，只在候选清单里如实披露；未声明原图时，
+        有图标输入就只认它们（**含不稳定的那些**——它们同样构成多图歧义），
+        没有图标输入才退回全部观测项。
+        """
+        if not expected_path:
+            return list(iconic) if iconic else list(observed)
+        target = _normalized_path(expected_path)
+        return [
+            item for item in observed if _normalized_path(str(item["path"])) == target
+        ]
+
+    if any(item.get("content_changed") is True for item in _identity_candidates()):
         # 执行期间内容变了：事前/事后两份指纹都留下，但无法断定执行时读的是哪一份。
         return _unverified(IDENTITY_REASON_CONTENT_CHANGED)
     if not binding:
-        # 没有任何执行绑定：声明/静态/旧记录都只够披露，不够判同图或冲突。
-        if any(_input_source(item) == INPUT_SOURCE_ICONIC for item in observed):
-            # 声称是图标输入，但缺执行前指纹或前后不一致：稳定性没有证据，不能放行。
+        # 没有任何「稳定」的执行绑定：声明/静态/旧记录都只够披露，不够判同图或冲突。
+        if iconic:
+            # 确实加载过图标输入，但稳定性没有证据：不能放行，也不能说没加载。
             return _unverified(IDENTITY_REASON_STABILITY_UNPROVEN)
         if expected_path:
             target = _normalized_path(expected_path)
@@ -1343,23 +1364,44 @@ def resolve_image_identity(
         return _unverified(IDENTITY_REASON_INPUT_NOT_BOUND)
     if expected_path:
         target = _normalized_path(expected_path)
+        # 声明路径上的那一项若是**实际加载**的图标输入，只是稳定性没证据：
+        # 要报「稳定性未证」，不能报成「声明的图没被执行」（那是相反的指控）。
+        declared_iconic = next(
+            (item for item in iconic if _normalized_path(item["path"]) == target), None
+        )
+        if declared_iconic is not None and not _binds_execution(declared_iconic):
+            return _unverified(IDENTITY_REASON_STABILITY_UNPROVEN)
         actual = next(
             (item for item in binding if _normalized_path(item["path"]) == target), None
         )
         if actual is None:
+            # 未声明路径却存在多个实际加载的图标输入：多图歧义优先于「换成别的图」
+            # 的指控——除非确实只有一个加载项，那时才是真的换图。
+            if len(iconic) > 1:
+                return _unverified(IDENTITY_REASON_AMBIGUOUS, candidates=iconic)
             return _path_conflict(
                 expected_path=expected_path,
-                actual=binding[0],
+                actual=iconic[0] if iconic else binding[0],
                 message=(
                     f"声明的来源原图 {expected_path} 没有被加载进本次执行，"
-                    f"实际加载的是 {binding[0]['path']}：声明与执行输入不符，"
+                    f"实际加载的是 {(iconic or binding)[0]['path']}：声明与执行输入不符，"
                     "不能按声明的原图继续评价。"
                 ),
             )
+    elif any(not _binds_execution(item) for item in iconic):
+        # 有图标输入但其中至少一条稳定性没通过：先报「稳定性未证」——它比
+        # 「多图歧义」更具体，调用方需要先补执行前指纹才能继续。
+        return _unverified(IDENTITY_REASON_STABILITY_UNPROVEN)
+    elif len(iconic) > 1:
+        # 全部稳定、却有多个实际加载的图标输入：这是纯多图歧义。
+        return _unverified(IDENTITY_REASON_AMBIGUOUS, candidates=iconic)
     elif len(binding) == 1:
         actual = binding[0]
-    else:
+    elif len(binding) > 1:
         return _unverified(IDENTITY_REASON_AMBIGUOUS, candidates=binding)
+    else:
+        # 只有一个实际加载项，但它的稳定性没通过：说清楚是哪一种缺证据。
+        return _unverified(IDENTITY_REASON_STABILITY_UNPROVEN)
 
     actual_sha = str(actual["sha256"]).strip().lower()
     if actual_sha == expected_sha:
@@ -1977,12 +2019,14 @@ CSV_COLUMNS = (
     "mean_iou",
     "max_center_distance",
     "verdict",
-    "acceptance",
-    "image_identity",
     "image_sha256",
     "source_unchanged",
     "overlay_path",
     "run_dir",
+    # Ticket #3：新列只追加在末尾，既有列的相对次序与位置保持不变，
+    # 按列序号/固定前缀读取 CSV 的消费方不受影响。
+    "acceptance",
+    "image_identity",
 )
 
 

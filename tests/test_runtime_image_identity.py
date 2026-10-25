@@ -55,6 +55,27 @@ SHA_B = "b" * 64
 SHA_C = "c" * 64
 
 
+def _canonical_annotation_json(shapes: list[ec.Shape]) -> str:
+    """独立实现的「实际标注」规范化文本（对齐 ADR-0005 决策 3 的字段口径）。
+
+    刻意不调用 ``ec.annotation_fingerprint``：期望值要来自独立来源，否则被测
+    算法出错时断言会同义反复地通过。
+    """
+    canonical = [
+        {
+            "index": shape.index,
+            "area": shape.area,
+            "row": round(shape.row, 6),
+            "column": round(shape.column, 6),
+            "bbox": list(shape.bbox),
+            "runs": [list(run) for run in shape.runs] if shape.runs is not None else None,
+            "reduced": shape.reduced,
+        }
+        for shape in sorted(shapes, key=lambda item: item.index)
+    ]
+    return json.dumps(canonical, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
 def _formal_golden(**overrides: Any) -> ec.Golden:
     shapes = tuple(_field())
     payload: dict[str, Any] = {
@@ -603,8 +624,11 @@ def test_sweep_golden_evidence_includes_annotation_and_review_locator(
     assert source["path"] == str(golden_path.resolve())
     assert source["sha256"]
     evidence = result["golden_evidence"]
-    assert evidence["annotation_sha256"] == ec.annotation_fingerprint(tuple(shapes))
-    assert evidence["review_annotation_sha256"] == ec.annotation_fingerprint(tuple(shapes))
+    # 独立算出的期望值：按「几何事实 → 规范化 JSON → SHA-256」手算一次，
+    # 不复用被测函数 annotation_fingerprint，否则算法错了也照样通过。
+    expected = hashlib.sha256(_canonical_annotation_json(shapes).encode("utf-8")).hexdigest()
+    assert evidence["annotation_sha256"] == expected
+    assert evidence["review_annotation_sha256"] == expected
     assert evidence["review_record"] == "tmp/local-loop/ticket-03/review.json"
     assert evidence["source_image_path"] is None
     assert evidence["source_image_sha256"] == SHA_A
@@ -648,7 +672,9 @@ def test_mcp_sweep_accepts_image_path_and_reports_conflict(tmp_path: Path) -> No
             "include_overlay": False,
         },
     )
-    assert payload["ok"] is True
+    assert payload["ok"] is False
+    assert payload["error"]["code"] == "image_identity_conflict"
+    assert payload["error"]["kind"] == "image_identity_conflict"
     assert payload["identity"]["status"] == ec.IDENTITY_CONFLICT
     assert payload["identity"]["errors"][0]["code"] == "image_identity_conflict"
     entry_identity = payload["entries"][0]["identity"]
@@ -1068,3 +1094,415 @@ def test_hash_inputs_keeps_per_file_source(tmp_path: Path) -> None:
     by_name = {Path(item["path"]).name: item["source"] for item in entries}
     assert by_name == {"declared.png": "declared", "literal.png": "static"}
 
+
+
+def test_unrelated_declared_input_changed_does_not_poison_stable_binding() -> None:
+    """只有**本次要判定的候选**在运行期变化才降级；无关 declared 输入变化不牵连。"""
+    stable = _bound("c:/data/source.png", SHA_A)
+    collateral = {
+        **_input("c:/data/sidecar.txt", SHA_C),
+        "source": runtime_contract.INPUT_SOURCE_DECLARED,
+        "sha256_before": SHA_B,
+        "content_changed": True,
+    }
+    identity = ec.resolve_image_identity(
+        golden=_formal_golden(),
+        input_images=(stable, collateral),
+        source_image_path="c:/data/source.png",
+    )
+    assert identity.status == ec.IDENTITY_MATCHED
+    assert identity.actual_sha256 == SHA_A
+    assert identity.error is None
+
+
+def test_compare_runs_reports_conflict_as_explicit_error(tmp_path: Path) -> None:
+    """compare 的冲突同样要 ok=false + 结构化 error，且保留 verdicts 与证据。"""
+    runs_dir = tmp_path / "runs"
+    shapes = _field()
+    for run_id in ("run_a", "run_b"):
+        run_dir = runs_dir / run_id
+        run_dir.mkdir(parents=True, exist_ok=True)
+        (run_dir / "run.json").write_text(
+            json.dumps(
+                {
+                    "run_id": run_id,
+                    "status": "ok",
+                    "exit_status": 0,
+                    "script_sha256": SHA_C,
+                    "source_unchanged": True,
+                    "inputs": [_bound("other.png", SHA_B)],
+                    "variables": {
+                        "CoinCount": {"items": [16], "length": 1},
+                        "Area": {"items": [s.area for s in shapes], "length": 16},
+                        "Row": {"items": [s.row for s in shapes], "length": 16},
+                        "Column": {"items": [s.column for s in shapes], "length": 16},
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        (run_dir / "shapes.json").write_text(
+            json.dumps(
+                {
+                    "run_id": run_id,
+                    "count": 16,
+                    "shapes": [s.as_dict(include_runs=True) for s in shapes],
+                }
+            ),
+            encoding="utf-8",
+        )
+    result = sweep_mod.compare_runs(
+        _IdentityController(shapes, []),
+        sweep_mod.CompareRequest(run_ids=("run_a", "run_b"), golden=_formal_golden()),
+        runs_dir=runs_dir,
+    )
+    assert result["ok"] is False
+    assert result["error"]["code"] == "image_identity_conflict"
+    # 拒绝但不丢历史：verdicts / identity 仍在
+    assert len(result["verdicts"]) == 2
+    assert result["identity"]["status"] == ec.IDENTITY_CONFLICT
+
+
+def test_compare_runs_ships_artifacts_split(tmp_path: Path) -> None:
+    """AC4：compare 落盘证据同样区分原图 / 显示图 / 派生材料。"""
+    runs_dir = tmp_path / "runs"
+    shapes = _field()
+    for run_id in ("run_a", "run_b"):
+        run_dir = runs_dir / run_id
+        run_dir.mkdir(parents=True, exist_ok=True)
+        (run_dir / "run.json").write_text(
+            json.dumps(
+                {
+                    "run_id": run_id,
+                    "status": "ok",
+                    "exit_status": 0,
+                    "script_sha256": SHA_C,
+                    "source_unchanged": True,
+                    "inputs": [_bound("source.png", SHA_A)],
+                    "variables": {
+                        "CoinCount": {"items": [16], "length": 1},
+                        "Area": {"items": [s.area for s in shapes], "length": 16},
+                        "Row": {"items": [s.row for s in shapes], "length": 16},
+                        "Column": {"items": [s.column for s in shapes], "length": 16},
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        (run_dir / "shapes.json").write_text(
+            json.dumps(
+                {
+                    "run_id": run_id,
+                    "count": 16,
+                    "shapes": [s.as_dict(include_runs=True) for s in shapes],
+                }
+            ),
+            encoding="utf-8",
+        )
+    evidence_dir = tmp_path / "compare-evidence"
+    result = sweep_mod.compare_runs(
+        _IdentityController(shapes, []),
+        sweep_mod.CompareRequest(
+            run_ids=("run_a", "run_b"),
+            golden=_formal_golden(),
+            image_path=tmp_path / "source.png",
+            evidence_dir=evidence_dir,
+        ),
+        runs_dir=runs_dir,
+    )
+    artifacts = result["artifacts"]
+    assert artifacts["display"] == []
+    roles = {item["role"] for item in artifacts["originals"]}
+    assert "source_image" in roles
+    run_inputs = [item for item in artifacts["originals"] if item["role"] == "run_input"]
+    assert run_inputs and run_inputs[0]["sha256"] == SHA_A
+    assert run_inputs[0]["source"] == runtime_contract.INPUT_SOURCE_ICONIC
+    derived_roles = {item["role"] for item in artifacts["derived"]}
+    assert "compare_json" in derived_roles
+    stored = json.loads(Path(result["evidence"]["path"]).read_text(encoding="utf-8"))
+    assert stored["artifacts"]["originals"] == artifacts["originals"]
+
+
+def test_evidence_source_image_matches_resolved_run_input_path(tmp_path: Path) -> None:
+    """证据里的 ``source_image`` 必须认得出「同一文件的另一种写法」。
+
+    真实运行时 ``input_images[].path`` 是 Worker ``resolve()`` 过的绝对路径，
+    而 ``image_path`` 参数只做 ``expanduser()``；两者字符串不同却是同一个文件。
+    匹配不上就会退化成 ``sha256=None`` + ``source=declared``，把已读取的原图
+    误标成「只是声明」。
+    """
+    source = tmp_path / "source.png"
+    source.write_bytes(b"image-bytes")
+    absolute = str(source.resolve())
+    shapes = _field()
+    controller = _IdentityController(
+        shapes, [_bound(absolute, SHA_A)], runs_dir=tmp_path / "runs"
+    )
+    result = sweep_mod.run_sweep(
+        controller,
+        sweep_mod.SweepRequest(
+            script=Path("coin.hdev"),
+            grid={"DynOffset": {"values": [5]}},
+            golden=_formal_golden(),
+            # 故意用未 resolve 的形态传进来
+            image_path=Path(str(source)),
+            evidence_dir=tmp_path / "evidence",
+            include_overlay=False,
+        ),
+    )
+    originals = {item["role"]: item for item in result["artifacts"]["originals"]}
+    # 磁盘上有这个文件，指纹按磁盘取（与运行记录里的观测项同值）
+    assert originals["source_image"]["sha256"] == hashlib.sha256(b"image-bytes").hexdigest()
+    assert originals["source_image"]["sha256_source"] == "disk"
+    # 来源跟随运行记录（图标输入），而不是被降级成 declared
+    assert originals["source_image"]["source"] == runtime_contract.INPUT_SOURCE_ICONIC
+    # 同一路径不得在 originals 里出现两次
+    paths = [item["path"] for item in result["artifacts"]["originals"]]
+    assert len(paths) == len({str(Path(p).resolve()) for p in paths})
+
+
+def test_mcp_sweep_matched_same_image_reaches_precision(tmp_path: Path) -> None:
+    """公开 MCP 的正向路径：同图 + 绑定证据 → matched，且可给出 precision。
+
+    其余公开用例覆盖 conflict / declared / ambiguous / replaced，这里补上
+    「同图确实能通过」的一条，避免整套测试只证明「什么都过不了」。
+    """
+    from halcon_mcp.runtime import tools as runtime_tools
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    image = tmp_path / "source.png"
+    image.write_bytes(b"image-bytes")
+    actual = hashlib.sha256(b"image-bytes").hexdigest()
+    shapes = _field()
+    ctx = runtime_tools.RuntimeToolContext(
+        controller=_IdentityController(
+            shapes, [_bound(str(image.resolve()), actual)], runs_dir=tmp_path / "runs"
+        ),
+        runs_dir=tmp_path / "runs",
+    )
+    payload = _mcp_call(
+        create_server(ctx),
+        "sweep_parameters",
+        {
+            "script": str(tmp_path / "coin.hdev"),
+            "grid": {"DynOffset": {"values": [5]}},
+            "golden": _formal_golden(source_image_sha256=actual).as_dict(
+                include_runs=True
+            ),
+            "image_path": str(image),
+            "evidence_dir": str(tmp_path / "sweep"),
+            "include_overlay": False,
+        },
+    )
+    assert payload["ok"] is True
+    assert payload["identity"]["status"] == ec.IDENTITY_MATCHED
+    assert payload["identity"]["conflict_entries"] == 0
+    entry = payload["entries"][0]
+    assert entry["identity"]["status"] == ec.IDENTITY_MATCHED
+    assert entry["identity"]["actual_sha256"] == actual
+    assert entry["acceptance"] == ec.ACCEPTANCE_PRECISION
+    assert payload["selection"]["acceptance"] == ec.ACCEPTANCE_PRECISION
+
+
+def test_two_iconic_inputs_where_one_is_unstable_stays_unverified() -> None:
+    """A 稳定 + B 也是 iconic 但执行期间被改写：无映射时必须 UNVERIFIED。
+
+    ``binding`` 只收「稳定」的项，若据此判断「只有一个绑定输入」就会把 A 当成
+    唯一输入并 matched，而实际这次执行有两条图标输入、其中一条读的是哪份内容
+    无法事后断定——这正是多图歧义，不能被稳定性过滤悄悄抹掉。
+    """
+    stable_a = _bound("c:/data/a.png", SHA_A)
+    unstable_b = {
+        **_bound("c:/data/b.png", SHA_B),
+        "sha256_before": SHA_C,
+        "content_changed": True,
+    }
+    identity = ec.resolve_image_identity(
+        golden=_formal_golden(), input_images=(stable_a, unstable_b)
+    )
+    assert identity.status == ec.IDENTITY_UNVERIFIED
+    assert identity.actual_sha256 == ""
+    assert identity.reason_kind in {
+        ec.IDENTITY_REASON_AMBIGUOUS,
+        ec.IDENTITY_REASON_CONTENT_CHANGED,
+        ec.IDENTITY_REASON_STABILITY_UNPROVEN,
+    }
+
+
+def test_two_iconic_inputs_where_one_lacks_before_fingerprint_stays_unverified() -> None:
+    """A 稳定 + B 是 iconic 但缺执行前指纹：同样不得判成单图 matched。"""
+    stable_a = _bound("c:/data/a.png", SHA_A)
+    no_before_b = {
+        **_input("c:/data/b.png", SHA_B),
+        "source": runtime_contract.INPUT_SOURCE_ICONIC,
+    }
+    identity = ec.resolve_image_identity(
+        golden=_formal_golden(), input_images=(stable_a, no_before_b)
+    )
+    assert identity.status == ec.IDENTITY_UNVERIFIED
+    assert identity.reason_kind == ec.IDENTITY_REASON_STABILITY_UNPROVEN
+
+
+def test_explicit_mapping_to_stable_input_matches_despite_unstable_other() -> None:
+    """显式映射到稳定的 A 时允许 matched；B 的不稳定只如实披露，不牵连结论。"""
+    stable_a = _bound("c:/data/a.png", SHA_A)
+    unstable_b = {
+        **_bound("c:/data/b.png", SHA_B),
+        "sha256_before": SHA_C,
+        "content_changed": True,
+    }
+    identity = ec.resolve_image_identity(
+        golden=_formal_golden(),
+        input_images=(stable_a, unstable_b),
+        source_image_path="c:/data/a.png",
+    )
+    assert identity.status == ec.IDENTITY_MATCHED
+    assert identity.actual_sha256 == SHA_A
+
+
+def test_explicit_mapping_to_unstable_iconic_reports_stability_not_absence() -> None:
+    """显式映射到 B，而 B 是 iconic 但缺前指纹：披露稳定性未证，不说 B 没加载。"""
+    stable_a = _bound("c:/data/a.png", SHA_A)
+    no_before_b = {
+        **_input("c:/data/b.png", SHA_A),
+        "source": runtime_contract.INPUT_SOURCE_ICONIC,
+    }
+    identity = ec.resolve_image_identity(
+        golden=_formal_golden(),
+        input_images=(stable_a, no_before_b),
+        source_image_path="c:/data/b.png",
+    )
+    assert identity.status == ec.IDENTITY_UNVERIFIED
+    assert identity.reason_kind == ec.IDENTITY_REASON_STABILITY_UNPROVEN
+    # 绝不能报成「声明的图没被执行」——B 确实被加载了，只是稳定性没证据
+    assert identity.error is None
+
+
+def test_compare_artifacts_point_to_the_file_actually_written(tmp_path: Path) -> None:
+    """derived 里的 compare 路径必须是真正写出来的那份，且与回执一致。"""
+    runs_dir = tmp_path / "runs"
+    shapes = _field()
+    for run_id in ("run_a", "run_b"):
+        run_dir = runs_dir / run_id
+        run_dir.mkdir(parents=True, exist_ok=True)
+        (run_dir / "run.json").write_text(
+            json.dumps(
+                {
+                    "run_id": run_id,
+                    "status": "ok",
+                    "exit_status": 0,
+                    "script_sha256": SHA_C,
+                    "source_unchanged": True,
+                    "inputs": [_bound("source.png", SHA_A)],
+                    "variables": {
+                        "CoinCount": {"items": [16], "length": 1},
+                        "Area": {"items": [s.area for s in shapes], "length": 16},
+                        "Row": {"items": [s.row for s in shapes], "length": 16},
+                        "Column": {"items": [s.column for s in shapes], "length": 16},
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+        (run_dir / "shapes.json").write_text(
+            json.dumps(
+                {
+                    "run_id": run_id,
+                    "count": 16,
+                    "shapes": [s.as_dict(include_runs=True) for s in shapes],
+                }
+            ),
+            encoding="utf-8",
+        )
+    result = sweep_mod.compare_runs(
+        _IdentityController(shapes, []),
+        sweep_mod.CompareRequest(
+            run_ids=("run_a", "run_b"),
+            golden=_formal_golden(),
+            image_path=tmp_path / "source.png",
+            evidence_dir=tmp_path / "evidence",
+        ),
+        runs_dir=runs_dir,
+    )
+    derived = {item["role"]: item for item in result["artifacts"]["derived"]}
+    written = result["evidence"]["path"]
+    assert derived["compare_json"]["path"] == written
+    assert Path(written).is_file()
+    assert derived["compare_json"]["sha256"] == hashlib.sha256(
+        Path(written).read_bytes()
+    ).hexdigest()
+    # shapes.json 确实来自磁盘，登记路径必须存在
+    assert Path(derived["shapes_json"]["path"]).is_file()
+
+
+def test_compare_artifacts_omit_derived_when_nothing_is_written(tmp_path: Path) -> None:
+    """没有 evidence_dir 时不产出 compare 文件，derived 里也不能凭空出现路径。"""
+    runs_dir = tmp_path / "runs"
+    shapes = _field()
+    for run_id in ("run_a", "run_b"):
+        run_dir = runs_dir / run_id
+        run_dir.mkdir(parents=True, exist_ok=True)
+        (run_dir / "run.json").write_text(
+            json.dumps(
+                {
+                    "run_id": run_id,
+                    "status": "ok",
+                    "exit_status": 0,
+                    "script_sha256": SHA_C,
+                    "source_unchanged": True,
+                    "inputs": [_bound("source.png", SHA_A)],
+                    "variables": {
+                        "CoinCount": {"items": [16], "length": 1},
+                        "Area": {"items": [s.area for s in shapes], "length": 16},
+                        "Row": {"items": [s.row for s in shapes], "length": 16},
+                        "Column": {"items": [s.column for s in shapes], "length": 16},
+                    },
+                }
+            ),
+            encoding="utf-8",
+        )
+    result = sweep_mod.compare_runs(
+        _IdentityController(shapes, []),
+        sweep_mod.CompareRequest(
+            run_ids=("run_a", "run_b"),
+            golden=_formal_golden(),
+            image_path=tmp_path / "source.png",
+        ),
+        runs_dir=runs_dir,
+    )
+    roles = {item["role"] for item in result["artifacts"]["derived"]}
+    assert "compare_json" not in roles
+    assert "shapes_json" not in roles
+    assert "evidence" not in result
+
+
+def test_evidence_source_image_backfills_when_also_declared(tmp_path: Path) -> None:
+    """image_path 同时出现在 input_paths 时，去重分支也要回填真实来源与指纹。"""
+    source = tmp_path / "source.png"
+    source.write_bytes(b"image-bytes")
+    actual = hashlib.sha256(b"image-bytes").hexdigest()
+    shapes = _field()
+    controller = _IdentityController(
+        shapes, [_bound(str(source.resolve()), actual)], runs_dir=tmp_path / "runs"
+    )
+    result = sweep_mod.run_sweep(
+        controller,
+        sweep_mod.SweepRequest(
+            script=Path("coin.hdev"),
+            grid={"DynOffset": {"values": [5]}},
+            golden=_formal_golden(source_image_sha256=actual),
+            image_path=source,
+            input_paths=(source,),
+            evidence_dir=tmp_path / "evidence",
+            include_overlay=False,
+        ),
+    )
+    source_entries = [
+        item for item in result["artifacts"]["originals"] if item["role"] == "source_image"
+    ]
+    assert len(source_entries) == 1
+    entry = source_entries[0]
+    assert entry["sha256"] == actual
+    assert entry["sha256_source"] == "disk"
+    # 运行确实读过它，就不能只留 declared
+    assert entry["source"] == runtime_contract.INPUT_SOURCE_ICONIC

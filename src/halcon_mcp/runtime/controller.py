@@ -67,6 +67,7 @@ from halcon_mcp.runtime.contract import (
     new_run_id,
     resolve_object_ref,
     rewrite_constants,
+    snapshot_hashes,
 )
 
 DEFAULT_HALCON_BIN = Path(
@@ -441,13 +442,9 @@ class RuntimeController:
         # Ticket #3 / P1：输入指纹必须在**执行前**采样。执行后再取哈希会把
         # 「运行期间同一路径被换成另一张图」误记成实际执行的输入（回执里的路径写
         # 的是 A，事后读到的却是 B 的内容）。执行后再采一次只用于核对稳定性。
-        input_paths_before = _candidate_input_paths(request, script_text, script.parent)
-        inputs_before = {
-            str(Path(item["path"])): item
-            for item in hash_inputs(
-                [(path, INPUT_SOURCE_DECLARED) for path in input_paths_before]
-            )
-        }
+        inputs_before = snapshot_hashes(
+            _candidate_input_paths(request, script_text, script.parent)
+        )
 
         job = {
             "job_id": run_id,

@@ -542,7 +542,6 @@ def rewrite_constants(
 INPUT_SOURCE_STATIC = "static"
 INPUT_SOURCE_ICONIC = "iconic_input"
 INPUT_SOURCE_DECLARED = "declared"
-INPUT_SOURCES = (INPUT_SOURCE_STATIC, INPUT_SOURCE_ICONIC, INPUT_SOURCE_DECLARED)
 
 
 def discover_input_paths(script_text: str, base_dir: Path) -> tuple[Path, ...]:
@@ -587,6 +586,33 @@ def _source_rank(source: str) -> int:
     if source == INPUT_SOURCE_STATIC:
         return 2
     return 1
+
+
+def snapshot_hashes(paths: Iterable[Path]) -> dict[str, dict[str, Any]]:
+    """执行**前**的输入指纹快照，按 ``str(Path)`` 建索引（Ticket #3 / P1）。
+
+    这份快照只用于事后核对「同一路径内容是否在运行期间被换掉」，**不带来源**：
+    来源是执行后才知道的事实（Worker 回执才说明哪个图标参数真的被加载），
+    在执行前给它贴任何 ``INPUT_SOURCE_*`` 标签都会让记录看起来像已经确认过。
+    """
+    snapshot: dict[str, dict[str, Any]] = {}
+    for path in paths:
+        resolved = Path(path).expanduser()
+        key = str(resolved)
+        if key in snapshot:
+            continue
+        entry: dict[str, Any] = {
+            "path": key,
+            "exists": resolved.is_file(),
+        }
+        if entry["exists"]:
+            try:
+                entry["sha256"] = file_sha256(resolved)
+                entry["bytes"] = resolved.stat().st_size
+            except OSError as exc:
+                entry["error"] = f"{type(exc).__name__}: {exc}"
+        snapshot[key] = entry
+    return snapshot
 
 
 def hash_inputs(
@@ -1668,7 +1694,6 @@ __all__ = [
     "MAX_INSPECT_BYTES",
     "MAX_INSPECT_LIMIT",
     "MIN_INSPECT_BYTES",
-    "INPUT_SOURCES",
     "INPUT_SOURCE_DECLARED",
     "INPUT_SOURCE_ICONIC",
     "INPUT_SOURCE_STATIC",
@@ -1736,6 +1761,7 @@ __all__ = [
     "payload_bytes",
     "resolve_object_ref",
     "rewrite_constants",
+    "snapshot_hashes",
     "split_object_ref",
     "stat_metric_sources",
     "summarize_values",
