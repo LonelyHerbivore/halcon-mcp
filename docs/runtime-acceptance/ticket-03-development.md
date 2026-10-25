@@ -3,10 +3,14 @@
 - 票据：`docs/tickets/halcon-runtime-local-loop/02-image-identity.md`（#3，父票 #1）
 - 分支：`implement/local-loop-m12`
 - 固定基线（base_sha）：`b0180ed9dadf38c54c62728e2b40b20fba23b50e`
-- 交付 HEAD：`e43838d`（返修提交；前序检查点 `6af377d`、`49baf26`）
-- 报告时间：2026-10-25T06:23Z（UTC）／2026-10-25T14:23+08:00（本地）
+- 交付 HEAD（最终产品）：`2f729ea`（补修；前序 `747994e` 报告、`e43838d` 返修、`6af377d`、`49baf26`）
+- 报告时间：2026-10-25T06:46Z（UTC）／2026-10-25T14:46+08:00（本地）
 - 执行环境：Windows 11 Pro 10.0.22631，HALCON 24.11.1.0（HDevelop），Python 3.12
 - 授权边界：原图、原脚本、官方资源全程只读；未执行 Setup、未安装软件、未修改系统环境/ACL、未 push、未 Release
+- 交付编排：一个 Claude Code 会话（`e01fd1f1-a2b2-4809-910b-d9bd532f9562`）内串行承接三个 Dispatch——
+  原开发 `task_31d1bc7f2ddc` / `ctx_251b68df0f1b`、补修 `task_a9c406305abd` / `ctx_76e85d835903`、
+  本次报告补齐 `task_c5389cfe7559` / `ctx_155fcd06b1fb`。同一会话复用而非另起 Worker，
+  因此全部证据共享同一份转录与同一工作树。
 
 ## 1. 结论摘要
 
@@ -14,12 +18,15 @@
 |---|---|---|
 | AC1 单图/多图身份映射、SHA-256 绑定实际执行输入、声明冲突、同路径替换 | PASS | §4.1、§5 |
 | AC2 异图明确冲突 / 身份缺失 UNVERIFIED / 同图继续评价 | PASS | §4.2、§5 |
-| AC3 sweep 与 compare 一致核验，保留运行标识/原图指纹/标注指纹/审核记录/证据定位 | PASS | §4.3、§5 |
-| AC4 原件只读、执行前后指纹核对、原图/显示图/派生材料区分 | PASS | §4.4、§6 |
-| AC5 公开 MCP 覆盖同图/异图/缺失/替换/多图 + 真实 HALCON 验证身份对应运行输入 | PASS | §4.5、§5 |
+| AC3 sweep 与 compare 一致核验，保留运行标识/原图指纹/标注指纹/审核记录/证据定位 | PASS | §4.3、§4.6、§5 |
+| AC4 原件只读、执行前后指纹核对、原图/显示图/派生材料区分 | PASS | §4.4、§4.6、§5 |
+| AC5 公开 MCP 覆盖同图/异图/缺失/替换/多图 + 真实 HALCON 验证身份对应运行输入 | PASS | §4.5、§4.6、§5 |
 | AC6 独立 B 验收 | 由用户授权改为「同会话双轴并行审查」 | §3 |
 
-全量测试：无 HALCON 绑定 730 passed / 6 skipped；带绑定 784 passed。`scripts/check.sh` 退出码 0。
+（AC3–AC5 的最终证据包含 §4.6 补修轮次，见 §8 的最终结论表。）
+
+全量测试（最终产品 `2f729ea`）：带 HALCON 绑定 **794 passed**；`scripts/check.sh` **ALL CHECKS PASSED**（退出码 0）；
+身份测试文件 `tests/test_runtime_image_identity.py` **66 passed**。无绑定基线 730 passed / 6 skipped 来自 `e43838d` 检查点。
 
 ## 2. 交付内容
 
@@ -30,6 +37,8 @@
 | `49baf26` | 图像身份映射与 Golden 证据链：显式映射、冲突错误、替换检测 |
 | `6af377d` | P1 输入来源分级：执行绑定证据收敛为 `iconic_input` + 稳定指纹 |
 | `e43838d` | 审查返修：冲突即拒绝、compare 证据分类、真实 HALCON 身份覆盖 |
+| `747994e` | 交付报告（本文件首次落盘） |
+| `2f729ea` | **最终产品**：compare 摘要一致性、来源回填与公开多图回归 |
 
 ### 2.2 代码改动面
 
@@ -42,7 +51,7 @@
 
 ### 2.3 测试
 
-- `tests/test_runtime_image_identity.py`：56 个用例（映射、冲突、替换、sweep/compare、Golden 证据、公开 MCP、来源分级、时序、多图不稳定）。
+- `tests/test_runtime_image_identity.py`：**66 个用例**（映射、冲突、替换、sweep/compare、Golden 证据、公开 MCP、来源分级、时序、多图不稳定、compare 摘要一致性、来源回填、公开 compare 多图回归）。
 - `tests/test_runtime_experiment_halcon.py`：新增 2 个真实 HALCON 身份用例（AC5）。
 - `tests/test_runtime_experiment.py`、`tests/test_runtime_tools.py`、`tests/test_runtime_controller.py`：随契约变化同步。
 
@@ -55,15 +64,36 @@
 | Standards | `standards-review` | `session-e01fd1f1` | 2026-10-25T00:45:31.525Z | `tmp/local-loop/ticket-03/review-standards-r1.md` |
 | Spec（首次） | `spec-review` | `session-e01fd1f1` | 2026-10-25T00:52:24.156Z | 429 失败，`review-spec-r1-failed.md` |
 | Spec（重跑，逐字正文） | `spec-review-r2` | `session-f39e1ef9` | 2026-10-25T03:13:36.103Z | `tmp/local-loop/ticket-03/review-spec-r2-sendmessage-verbatim.md` |
-| Spec（重跑，末轮摘要） | `spec-review-r2` | `session-f39e1ef9` | 2026-10-25T03:14:14.607Z | `tmp/local-loop/ticket-03/review-spec-r2-final-assistant-summary.md` |
+| Spec（重跑，末轮摘要，原件） | `spec-review-r2` | `session-f39e1ef9` | 2026-10-25T03:14:14.607Z | `tmp/local-loop/ticket-03/review-spec-r2.md` |
+| Spec（重跑，末轮摘要，另存副本） | 同上 | 同上 | 同上 | `tmp/local-loop/ticket-03/review-spec-r2-final-assistant-summary.md` |
 
 Spec 轴原文的准确定位：转录 `agent-aspec-review-r2-efb00d1c7cdfe469.jsonl` 第 154 行（1-based），
 工具调用 `SendMessage`，call id `call_00_0nASEXajqnNzMWfOlybE9650`，
 记录 timestamp `2026-10-25T03:13:36.103Z`（UTC）／`2026-10-25T11:13:36+08:00`（本地）。
-该行是**真正发出的正文**；`review-spec-r2-final-assistant-summary.md` 是同一子代理结束轮次的
-assistant 摘要，两者结论一致但措辞不同，已分别命名，未覆盖任何旧证据。
+该行是**真正发出的正文**。`review-spec-r2.md` 仍是原文件名、原内容（末轮 assistant 摘要），
+`review-spec-r2-final-assistant-summary.md` 是同一内容的**另存副本**，副本首部注明了它与
+verbatim 正文的区别。三者结论一致、措辞不同；旧证据未被覆盖或删除。
 
-`Skill(code-review)` 的真实调用来源（协调者只读定位）：`C:/Users/asus/.claude/projects/D--Halcon-MCP/e01fd1f1-a2b2-4809-910b-d9bd532f9562.jsonl:4470-4473`，`call_00_ET_gAqQXwu6Jy458QM9Nzaf3154`，2026-10-25T00:42:20.629Z，`success=true` / `Launching skill: code-review`。
+### 3.1 Skills 实际调用来源
+
+同一转录 `C:/Users/asus/.claude/projects/D--Halcon-MCP/e01fd1f1-a2b2-4809-910b-d9bd532f9562.jsonl`
+（会话 `e01fd1f1-a2b2-4809-910b-d9bd532f9562`）中的 `Skill` 工具调用，逐条核对：
+
+| Skill | 转录行 | call id | 时间（UTC） | 结果 |
+|---|---|---|---|---|
+| `implement` | 1850 | `call_00_Y4XLM4yvXJanLblDhcGK6836` | 2026-10-24T23:20:33.582Z | **被拒绝**（见下） |
+| `tdd` | 1854 | `call_00_n7NaCQXNgOAzy6W43DT24456` | 2026-10-24T23:20:38.348Z | `Launching skill: tdd`（1856 行，`is_error` 为空） |
+| `code-review` | 4470 | `call_00_ET_gAqQXwu6Jy458QM9Nzaf3154` | 2026-10-25T00:42:20.629Z | `Launching skill: code-review`（4472 行，`success=true`） |
+
+`implement` 的拒绝原文（转录 1851 行，`is_error=true`）：
+
+```
+<tool_use_error>Skill implement cannot be used with Skill tool due to disable-model-invocation. Ask the user to run /implement themselves — it cannot be invoked via the Skill tool. Do not replicate this skill's workflow by other means — it is reserved for explicit user invocation.</tool_use_error>
+```
+
+即：`implement` **没有**经由 Skill 工具展开；本票的 `/implement #3` 由用户自行触发（该 Skill 被标记
+`disable-model-invocation`，保留给显式用户调用）。因此本报告只声称 `tdd` 与 `code-review` 两个
+Skill 实际展开，`implement` 的工作流按用户显式调用执行，不虚构为模型侧 Skill 调用。
 
 Spec 轴首次执行失败原文：
 
@@ -121,17 +151,6 @@ API Error: Request rejected (429) · All credentials for model Cline-deepseek-v4
 | 显式映射到不稳定 B | UNVERIFIED（`input_stability_unproven`），不报 conflict | PASS |
 | 无关 declared 输入运行期变化 | 仍 matched | PASS |
 
-### 4.6 同会话补修（本轮 Dispatch）
-
-原 Dispatch 结算后，协调者指出四项未落实，本轮补齐：
-
-| # | 问题 | 处置 |
-|---|---|---|
-| 1 | `compare_json` 自身摘要：磁盘 `null`、内存 `digest`，旁注却称「完全同构」 | 写盘后不再改写 `artifacts`；文件项摘要保持 `null` 并写明「见 `evidence.sha256`」；外部摘要字段 `evidence.sha256` 保留既有惯例；测试显式排除该字段后逐字段比对磁盘与内存 |
-| 2 | `_compare_evidence_artifacts` 的 `source_image` 写死 `declared`/`disk`，`seen` 预占后跳过同路径 run iconic 观测 | 先建 run 观测索引；执行指纹与执行来源优先，磁盘当前摘要如需保留改用独立字段 `disk_sha256` 并加 `note`；sweep 与 compare 均通过公开 MCP handler 验证 |
-| 3 | 多图回归只调内部 `ec.resolve_image_identity`，报告却称公开入口 | 新增 7 条公开 `compare_runs` handler 用例（B 的四种不稳定形态 + 显式映射 A/B + 无关 declared 变化） |
-| 4 | `review-spec-r2.md` 是末轮 assistant 摘要，却标称逐字原始回传 | 从转录第 154 行提取真实 `SendMessage` 正文另存 `review-spec-r2-sendmessage-verbatim.md`（call id、UTC/本地时间齐备）；旧文件改名 `review-spec-r2-final-assistant-summary.md` 并写清性质，未覆盖任何旧证据 |
-
 ### 4.5 Smell 处置
 
 | # | 处置 |
@@ -146,9 +165,40 @@ API Error: Request rejected (429) · All credentials for model Cline-deepseek-v4
 | J7 身份逻辑散落四处 | 本票不改：contract 打标、experiment_contract 解释、sweep 汇总是有意分层 |
 | J8 CLI `--image` vs `--input` | 本票不改：`--image` 已在文档与 stdio 证据中固定，改名属接口变更 |
 
+### 4.6 同会话补修（`task_a9c406305abd` / `ctx_76e85d835903`）
+
+原 Dispatch 结算后，协调者指出四项未落实，该轮补齐：
+
+| # | 问题 | 处置 |
+|---|---|---|
+| 1 | `compare_json` 自身摘要：磁盘 `null`、内存 `digest`，旁注却称「完全同构」 | 写盘后不再改写 `artifacts`；文件项摘要保持 `null` 并写明「见 `evidence.sha256`」；外部摘要字段 `evidence.sha256` 保留既有惯例；测试显式排除该字段后逐字段比对磁盘与内存 |
+| 2 | `_compare_evidence_artifacts` 的 `source_image` 写死 `declared`/`disk`，`seen` 预占后跳过同路径 run iconic 观测 | 先建 run 观测索引；执行指纹与执行来源优先，磁盘当前摘要如需保留改用独立字段 `disk_sha256` 并加 `note`；sweep 与 compare 均通过公开 MCP handler 验证 |
+| 3 | 多图回归只调内部 `ec.resolve_image_identity`，报告却称公开入口 | 新增 7 条公开 `compare_runs` handler 用例（B 的四种不稳定形态 + 显式映射 A/B + 无关 declared 变化） |
+| 4 | `review-spec-r2.md` 是末轮 assistant 摘要，却标称逐字原始回传 | 从转录第 154 行提取真实 `SendMessage` 正文另存 `review-spec-r2-sendmessage-verbatim.md`（call id、UTC/本地时间齐备）；原文件 `review-spec-r2.md` 保持原名原内容，另存副本 `review-spec-r2-final-assistant-summary.md` 并在副本首部写清性质，未覆盖或删除任何旧证据 |
+
 ## 5. 证据与命令
 
 所有日志保留完整输出与真实退出码（`set -o pipefail` + `PIPESTATUS`），逐轮使用新路径。
+
+### 5.1 最终产品的实际执行命令
+
+以下命令与本会话真实工具记录一一对应；退出码取自日志末行与工具返回的 `EXIT=` 行。
+
+| 用途 | 实际命令 | 日志 | 退出码 |
+|---|---|---|---|
+| 带绑定全量 | `PYTHONPATH=".venv-runtime/Lib/site-packages" .venv/Scripts/python.exe -m pytest tests/ -q -p no:cacheprovider --basetemp=.cache/pytest-basetemp/r40` | `green-31-full-with-binding.txt` | `EXIT=0`，794 passed |
+| 静态：ruff | `.venv/Scripts/python.exe -m ruff check src tests` | 工具返回 `All checks passed!` | `RUFF_EXIT=0` |
+| 静态：mypy | `.venv/Scripts/python.exe -m mypy src` | 工具返回 `Success: no issues found in 40 source files` | `MYPY_EXIT=0` |
+| 仓库检查 | `PYTHONPATH=".venv-runtime/Lib/site-packages" bash scripts/check.sh` | `check-sh-r4.txt` | `EXIT=0`，`ALL CHECKS PASSED` |
+| stdio 身份验收 | `PYTHONIOENCODING=utf-8 .venv/Scripts/python.exe tmp/local-loop/ticket-03/mcp_stdio_identity.py --workdir tmp/local-loop/ticket-03/stdio-r7 --runtime-python .venv-runtime/Scripts/python.exe` | `stdio-r7.txt` | `EXIT=0`，`PASS 16 / FAIL 0 / SKIP 0` |
+| 真实 HALCON 身份复验 | `PYTHONPATH=".venv-runtime/Lib/site-packages" .venv/Scripts/python.exe -m pytest tests/test_runtime_experiment_halcon.py -q -p no:cacheprovider --basetemp=.cache/pytest-basetemp/r41 -k "ac5 or t12_4"` | `green-32-halcon-identity-recheck.txt` | `EXIT=0`，4 passed |
+| 身份测试文件 | `.venv/Scripts/python.exe -m pytest tests/test_runtime_image_identity.py -q -p no:cacheprovider --basetemp=.cache/pytest-basetemp/r42` | 工具返回 66 passed | `PYTEST_EXIT=0` |
+
+说明：`green-31` / `check-sh-r4` / `stdio-r7` / `green-32` 的日志头部记录的是 pytest 或脚本自身的
+输出，`EXIT=` 行由执行时的 `set -o pipefail` + `PIPESTATUS` 在工具返回中给出；`check-sh-r4.txt`
+末尾的 `ALL CHECKS PASSED` 与脚本退出码 0 一致。
+
+### 5.2 各轮日志与结果
 
 | 用途 | 日志 | 结果 |
 |---|---|---|
@@ -207,6 +257,8 @@ API Error: Request rejected (429) · All credentials for model Cline-deepseek-v4
 7. **`_load_run_geometry` 缺 `run_dir`**：compare artifacts 拼 `shapes.json` 路径时暴露，已补该字段。
 8. **提交前与完成前未处理全部消息（如实披露）**：原 Dispatch 在提交 `e43838d` 与发送 `worker_done` 之前，编排邮箱里仍有 `msg_64465413f8e8`、`msg_be10e004c5e5`、`msg_747419c21bd8` 未处理，导致当时报告给出的 AC PASS 结论缺少这几条要求对应的证据。本轮 Dispatch 已补齐 §4.6 的四项并重新验证；本报告 §8 的结论以本轮最终证据为准。
 9. **compare 自身摘要的固定点问题（如实披露）**：`e43838d` 曾在写盘后回填 `artifacts.derived[compare_json].sha256`，使磁盘与内存不一致而旁注声称「完全同构」。本轮改为文件项保持 `null`、外部字段 `evidence.sha256` 回传，避免设计「包含自身摘要」的固定点。
+10. **证据文件名一度改动（如实披露）**：`task_a9c406305abd` 轮次中，曾把 `review-spec-r2.md` 直接改名为 `review-spec-r2-final-assistant-summary.md`，与协调者「旧文件仍保留」的认知不一致。本轮已把原文件名与内容恢复（`review-spec-r2.md`），另存副本保留，并在 §3 中区分「原件」与「副本」。
+11. **`implement` 未经 Skill 工具展开（如实披露）**：本票的 `/implement #3` 由用户显式触发；模型侧的 `Skill(implement)` 调用被 `disable-model-invocation` 拒绝（§3.1 有原文）。报告因此只声称 `tdd` 与 `code-review` 实际展开，不把 implement 的工作流虚构为模型侧 Skill 调用。
 
 ## 7. 遗留风险
 
@@ -214,7 +266,7 @@ API Error: Request rejected (429) · All credentials for model Cline-deepseek-v4
 2. **动态路径无法静态证明**：`ImagePath := '...'` 后 `read_image(Image, ImagePath)` 保持 `unverified`，不引入通用 HDevelop 解释器。
 3. **`hash_inputs` 的 `Path | tuple` 签名**（J6）与去重键三套并存（J5）为已知技术债，本票按最小改动原则未处理。
 4. **AC6 独立 B 未执行**：按用户授权以同会话双轴审查替代，审查者与被审代码同源，独立性弱于全新 B 会话。
-5. **人工审核**：Golden 的**真实人工审核**仍待用户执行。本票证据里出现的审核元数据分两类，不能混为一谈：
+5. **人工审核**：Golden 的**真实人工审核**仍待用户执行。本票证据里出现的审核元数据分三类，不能混为一谈：
    - **契约测试的合成审核元数据**：`tests/` 中 `_formal_golden()` 等构造的 `review={reviewer, reviewed_at, method, annotation_sha256, record}` 与 `purpose=formal_review`，只用于验证「证据齐全时判定链路如何走」，不代表任何人真的逐枚看过；
    - **机制演示**：`stdio-r6.txt` / `stdio-r7.txt` 的 S2 用例以 `purpose=formal_review / verified=True` 写出一份 Golden，同样是验证写入与校验逻辑（用例标题已标「机制演示」），不是精度验收结论；
    - **真实 HALCON 身份用例**：`tests/test_runtime_experiment_halcon.py` 的 AC5 用例使用 `purpose=mechanism_test`，只验证身份判定与 compare 链路。
