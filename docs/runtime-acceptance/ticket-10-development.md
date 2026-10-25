@@ -376,6 +376,34 @@ Spec 末条 2026-10-25T19:08:46.734Z = 2026-10-26T03:08:46+08:00）。
 **结论**：两轴均未提出需改产品源码的缺陷；本轮返修仅 1 处文档措辞。产品源码自
 `b6b7a91` 起零改动。
 
+### 5.12 #6 预合复审反馈：补 #10 独立公开契约小节（r6，文档轮）
+
+#6 预合 r2 的 Standards 轴指出：#10 引入的公开返回字段在接口文档中缺失，主根
+`runtime-mcp-interface.md` 仅在 CLI `status` 处提到 `min_free_bytes`，未覆盖
+`space` / `evidence_write` / `artifacts_status` / `space_refusal`。
+
+按协调者要求，在本树 `a7c33f3` 上仅补 `docs/runtime-mcp-interface.md` 的 **§7.2
+「Ticket #10：空间拒绝与写入失败披露（公开字段）」**，不改 §2.9 及 #6 所在段落：
+
+| 小节 | 内容 |
+| --- | --- |
+| 7.2.1 | 入口差异：`validate_hdevelop`/`run_hdevelop` 在启动 Worker 前检查；`sweep_parameters` 在建目录前与每候选前各查一次；`compare_runs` 不检查 |
+| 7.2.2 | 空间错误对象：`disk_space_insufficient` / `disk_space_unknown` 共用形状（`code`/`kind`/`message`/`path`/`free_bytes`/`total_bytes`/`min_free_bytes`/`recovery`） |
+| 7.2.3 | 空间拒绝回执 `status="rejected"` 全字段，及「不产生证据目录」的关键区别 |
+| 7.2.4 | 正常 sweep 的 `budget.min_free_bytes`、`space`（`policy`/`stopped_for_space`/`detail`）、`evidence.artifacts_status`（`written`/`missing`/`truncated`/`complete`/`recovery`）、`evidence_write`（逐文件分桶与 `recovery`） |
+| 7.2.5 | `evidence_write_failed` 在两个入口的字段差异（sweep 有 `truncated`/`partial`，run 有 `run_dir`），以及 `images_error`/`owner_error`/`settle_error` 不阻断测量 |
+
+**逐字段来源**（均取自真实源码，失败路径未臆测）：
+`tools.py:193-213`（`space_policy`/`space_refusal`）、`tools.py:248`/`:312`（启动前检查）、
+`evidence.py:112-162`（`check_space` 两种错误）、`sweep.py:456-459`（建目录前）、
+`sweep.py:509-527`（候选间停止调度）、`sweep.py:582`（`budget.min_free_bytes`）、
+`sweep.py:589-597`（`space`）、`sweep.py:626`（`artifacts_status` 挂载）、
+`sweep.py:1002-1065`（`_artifacts_status` 返回形状）、`sweep.py:695-735`（`_persist_evidence`）、
+`sweep.py:756-770`（`_write_failure_error`）、`sweep.py:1529-1546`（`_space_refusal`）、
+`controller.py:928-955`（`run.json` 写失败）。
+
+**产品源码未改动**，`src/`、`tests/` 与 `b6b7a91` 零差异；未跑重负载。
+
 ---
 
 ## 6. 过程偏离与外来变化（如实记录）

@@ -1106,3 +1106,106 @@ halcon-mcp runtime evidence clean --dir <证据根> [--target NAME ...] \
 **部分或全部未删成返回 1**，并在 JSON 里补 `error.kind`：
 `cleanup_failed`（有 `failed[]`）、`cleanup_nothing_removed`（无删除，候选全被拒或范围已变换）。
 目标不合法（不在允许根下、不是目录等）返回 2，`error.kind=cleanup_target_rejected`。
+
+### 7.2 Ticket #10：空间拒绝与写入失败披露（公开字段）
+
+本票**不新增 MCP 工具、不新增工具参数**，只在既有公开入口的**返回体**上补齐
+空间与写入失败字段。工具清单与 `tools/list` 输出保持与 #10 之前一致。
+
+#### 7.2.1 入口差异：谁检查、拒绝时返回什么
+
+| 入口 | 检查时机 | 拒绝时回执 |
+| --- | --- | --- |
+| MCP `validate_hdevelop` / `run_hdevelop` | 参数解析通过后、**启动 Worker 之前**（`tools.py` 的 `ctx.space_refusal()`） | `{"ok": false, "error": {...}}`，`error` 即下文 7.2.2 的字段 |
+| MCP `sweep_parameters` | ① **建证据目录之前**；② **每个候选调度之前**再查一次 | ① 整批拒绝，`status="rejected"`（见 7.2.3）；② 只停止后续调度，已完成候选照常留存（见 7.2.4 `space`） |
+| MCP `compare_runs` | 不新建证据，不做空间检查 | — |
+| CLI `runtime evidence status` | 只读检查 | `ok` / `sufficient` / `free_bytes` / `min_free_bytes` 等，见 §7.1 |
+
+#### 7.2.2 空间不足的错误对象（`error`）
+
+`disk_space_insufficient`（余量低于阈值）与 `disk_space_unknown`（取不到余量，
+**保守拒绝**）共用同一形状：
+
+| 字段 | 含义 |
+| --- | --- |
+| `code` / `kind` | `disk_space_insufficient` 或 `disk_space_unknown` |
+| `message` | 人类可读说明，含路径、实际余量与阈值 |
+| `path` | 被检查的**已存在祖先目录**（不存在的路径向上找最近存在者） |
+| `free_bytes` / `total_bytes` | 仅 `disk_space_insufficient` 提供；未知时为缺省 |
+| `min_free_bytes` | 本次生效的阈值 |
+| `recovery` | 恢复方式文案：先预览再确认清理；阈值随入口调整（MCP 只能改 `HALCON_MCP_MIN_FREE_BYTES` 并重启服务，CLI 的 `--min-free-bytes` 只作用于 `runtime evidence status`）；**既有证据保持可读** |
+
+#### 7.2.3 `sweep_parameters` 空间拒绝回执（`status="rejected"`）
+
+与正常 sweep **同形**但不落任何文件，便于调用方用同一条解析路径处理：
+
+| 字段 | 值 |
+| --- | --- |
+| `ok` | `false` |
+| `schema_version` / `sweep_id` | 与正常 sweep 一致 |
+| `status` | `"rejected"` |
+| `candidates_total` / `candidates_run` | 均为 `0` |
+| `candidates_not_run` | `[]`（尚未展开调度） |
+| `stopped_early` | `true` |
+| `stop_reason` | `"磁盘余量不足，未启动任何候选"` |
+| `entries` | `[]` |
+| `evidence` | `{"dir": null, "json": null, "csv": null, "written": false}` |
+| `error` | 7.2.2 的字段 |
+| `note` | `"被拒绝的实验不产生证据目录；既有证据保持可读"` |
+
+**关键区别**：被拒绝的实验**不产生证据目录**——先 `mkdir` 再检查会留下空目录，
+让「被拒绝」看起来像「跑过但没写成」。
+
+#### 7.2.4 正常 sweep 回执里与本票相关的字段
+
+**`budget.min_free_bytes`**：本次使用的空间阈值。用于事后判断为何中途停止调度。
+`compare_runs` 的 `budget` 不含该键（不新建证据，不做空间检查）。
+
+**`space`**：本批的空间状态。
+
+| 字段 | 含义 |
+| --- | --- |
+| `policy` | 生效策略（`min_free_bytes` 与可选 `note`） |
+| `stopped_for_space` | 是否因中途空间不足停止调度 |
+| `detail` | 触发停止时的 7.2.2 错误字段（去掉外层 `ok`）；未触发为 `null` |
+
+中途空间耗尽**只停止调度**：已完成的候选保留在 `entries` 与证据里，后续候选写入
+`candidates_not_run[]`（`status="not_run"`），整批不因此变成失败。
+
+**`evidence.artifacts_status`**：派生产物缺失的整批汇总。逐候选的原错误仍留在
+`entries[]`（`shapes_save_error`、`overlay.error`），这里只回答「哪些材料没落地」。
+
+| 字段 | 含义 |
+| --- | --- |
+| `written` | 已落地的产物清单（如 `"<run_id>:shapes.json"`） |
+| `missing` | 未落地且**未取得**的产物：`run_id` / `artifact` / `error` / `note` |
+| `truncated` | **已取得但没能落盘**的产物：同一组字段；`note` 说明「几何已取得并参与判定，只是没能落盘」 |
+| `complete` | `missing` 与 `truncated` 均为空时为 `true` |
+| `recovery` | 补齐方式：缺失的派生材料可重跑对应候选，或从 `job_path` 另行取回；**几何与判定结果仍有效** |
+
+**`evidence_write`**：`sweep.json` / `sweep.csv` 的写入结果。
+
+| 字段 | 含义 |
+| --- | --- |
+| `complete` | 两个文件都完整写出时为 `true`；`false` 时外层 `ok` 同步置 `false` |
+| `written` / `missing` / `truncated` | 逐个文件分桶：完整写成 / 缺失 / **写了一半**（存在但无法完整解析） |
+| `partial` | `written` 或 `truncated` 非空 |
+| `error` | 失败的异常类型与信息 |
+| `recovery` | 释放空间后重跑同一实验即可补齐；`run_dir` 里已落盘的 shapes/run 记录可离线复算；**缺失与截断文件都不会被伪装成已写出** |
+
+#### 7.2.5 `evidence_write_failed` 错误对象
+
+写入失败时外层 `ok=false` 且 `error.code=error.kind="evidence_write_failed"`。
+两个入口的字段略有差异：
+
+| 入口 | 字段 |
+| --- | --- |
+| `sweep_parameters`（`sweep.json`/`sweep.csv` 写失败） | `message`、`written[]`、`missing[]`、`truncated[]`、`partial`、`recovery` |
+| `run_hdevelop` / `validate_hdevelop`（`run.json` 写失败） | `message`、`written[]`、`missing[]`、`recovery`、`run_dir`；无 `truncated`/`partial` |
+
+两条路径的共同点：**已取得的执行结果仍完整保留在回执里**（抛异常会把整次实验一起丢掉）；
+`run.json` 丢失时目录所有权停留在 `active`，清理需显式 `--force-stale` 并逐条核对。
+
+`evidence.images_error` / `evidence.owner_error` 分别记录叠加图目录建失败与
+`owner.json` 写失败的原因（`null` 表示成功）；`evidence.settle_error` 记录收尾时
+所有权标记未能更新为 `settled` 的原因。三者都**不阻断测量**，只影响清理侧的判定。
