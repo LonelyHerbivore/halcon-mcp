@@ -93,7 +93,8 @@ from halcon_mcp.runtime.objectives import (
 class ExperimentController(Protocol):
     """实验编排依赖的最小控制器接口（便于用假实现做纯逻辑单测）。"""
 
-    def run(self, request: Any, *, cancel_event: Any = None) -> dict[str, Any]: ...
+    def run(self, request: Any, *, cancel_event: Any = None) -> dict[str, Any]:
+        ...
 
     def experiment(
         self,
@@ -103,7 +104,8 @@ class ExperimentController(Protocol):
         run_id: str,
         timeout_seconds: float = DEFAULT_TIMEOUT_PER_RUN,
         cancel_event: Any = None,
-    ) -> dict[str, Any]: ...
+    ) -> dict[str, Any]:
+        ...
 
 
 @dataclass
@@ -150,7 +152,7 @@ class SweepRequest:
     # 就只能落到 unverified，不允许猜第一张。
     image_path: Path | None = None
     # Ticket #7：调用方显式声明的评价目标（有序）。空元组 = 旧请求，排序沿用
-    # ``experiment_contract.rank_key``，回执与落盘标记 objectives.mode=legacy。
+    # ``experiment_contract.select_best``（即 ``rank_key``），历史键值不变。
     objectives: tuple[Objective, ...] = ()
 
     @property
@@ -186,7 +188,9 @@ def golden_provenance(golden_path: Path | None) -> dict[str, Any] | None:
     return {"path": str(path), "sha256": _file_sha(path)}
 
 
-def golden_evidence(golden_path: Path | None, golden: Golden | None) -> dict[str, Any] | None:
+def golden_evidence(
+    golden_path: Path | None, golden: Golden | None
+) -> dict[str, Any] | None:
     """Golden 的完整证据定位（Ticket #3 AC3）。
 
     ``golden_source`` 保持 #2 的 ``{path, sha256}`` 形状不动（既有消费者按这两个键
@@ -196,9 +200,7 @@ def golden_evidence(golden_path: Path | None, golden: Golden | None) -> dict[str
     if golden is None:
         return None
     return {
-        "golden_file": None
-        if golden_path is None
-        else str(Path(golden_path).expanduser().resolve()),
+        "golden_file": None if golden_path is None else str(Path(golden_path).expanduser().resolve()),
         "golden_file_sha256": None if golden_path is None else _file_sha(Path(golden_path)),
         "annotation_sha256": annotation_fingerprint(golden.shapes),
         "review_record": golden.review.record if golden.review is not None else None,
@@ -219,7 +221,9 @@ def _single_input_sha(observed: Sequence[Mapping[str, Any]]) -> str:
     return str(observed[0]["sha256"]) if len(observed) == 1 else ""
 
 
-def _resolved_image_sha(identity: ImageIdentity, inputs: Sequence[Mapping[str, Any]]) -> str:
+def _resolved_image_sha(
+    identity: ImageIdentity, inputs: Sequence[Mapping[str, Any]]
+) -> str:
     """身份映射出的「本次运行原图指纹」；映射不到时退回唯一输入（再退回空串）。
 
     ``entry.image_sha256`` 是 #2 起的公开字段，语义是「这次运行的原图指纹」：
@@ -242,7 +246,9 @@ def summarize_identities(entries: Sequence[Mapping[str, Any]]) -> dict[str, Any]
     """
     # 先把每条身份块规整成一份，避免同一份 dict 被反复 (entry.get(...) or {}) 取四次。
     blocks = [
-        (entry, identity) for entry in entries if (identity := entry.get("identity")) is not None
+        (entry, identity)
+        for entry in entries
+        if (identity := entry.get("identity")) is not None
     ]
     statuses = [str(identity.get("status") or "") for _, identity in blocks]
     conflicts = [identity["error"] for _, identity in blocks if identity.get("error")]
@@ -415,7 +421,9 @@ def _hard_diagnostic(raw: Any) -> OutputDiagnostic | None:
 
 def _metrics_from_entry(entry: Mapping[str, Any], shapes: Sequence[Shape]) -> RunMetrics:
     areas = tuple(int(value) for value in (entry.get("_areas") or ()))
-    centers = tuple((float(pair[0]), float(pair[1])) for pair in (entry.get("centers") or ()))
+    centers = tuple(
+        (float(pair[0]), float(pair[1])) for pair in (entry.get("centers") or ())
+    )
     return RunMetrics(
         status=str(entry.get("status") or ""),
         count=entry.get("count"),
@@ -461,11 +469,7 @@ def run_sweep(
 
     # T12-4：把「运行前后输入图/脚本哈希不变」做成结构性保证，而不是靠肉眼。
     source_hashes_before = _hash_paths(
-        [
-            request.script,
-            *request.input_paths,
-            *([request.image_path] if request.image_path else []),
-        ]
+        [request.script, *request.input_paths, *([request.image_path] if request.image_path else [])]
     )
     entries: list[dict[str, Any]] = []
     unrun: list[dict[str, Any]] = []
@@ -483,12 +487,8 @@ def run_sweep(
             stop_reason = f"已达到 max_seconds={request.max_seconds} 的时间预算"
         if stopped_early:
             unrun = [
-                {
-                    "candidate_index": index + 1,
-                    "parameters": candidate,
-                    "status": "not_run",
-                    "reason": stop_reason,
-                }
+                {"candidate_index": index + 1, "parameters": candidate,
+                 "status": "not_run", "reason": stop_reason}
                 for index, candidate in enumerate(candidates[position:], start=position)
             ]
             break
@@ -496,12 +496,8 @@ def run_sweep(
             stopped_early = True
             stop_reason = "调用方取消：已完成的候选保留在证据里"
             unrun = [
-                {
-                    "candidate_index": index + 1,
-                    "parameters": candidate,
-                    "status": "not_run",
-                    "reason": stop_reason,
-                }
+                {"candidate_index": index + 1, "parameters": candidate,
+                 "status": "not_run", "reason": stop_reason}
                 for index, candidate in enumerate(candidates[position:], start=position)
             ]
             break
@@ -523,16 +519,11 @@ def run_sweep(
                 "按 stop_on_pass 提前结束"
             )
             unrun = [
-                {
-                    "candidate_index": index + 1,
-                    "parameters": candidate,
-                    "status": "not_run",
-                    "reason": stop_reason,
-                }
-                for index, candidate in enumerate(candidates[position + 1 :], start=position + 1)
+                {"candidate_index": index + 1, "parameters": candidate,
+                 "status": "not_run", "reason": stop_reason}
+                for index, candidate in enumerate(candidates[position + 1:], start=position + 1)
             ]
             break
-        best = select_best(entries)
 
     # Ticket #7：声明了 objectives 时，selection.best 由目标排序决定；省略时
     # 走 legacy（与 Ticket #7 之前一字不差：键、值、顺序都保持）。
@@ -554,13 +545,9 @@ def run_sweep(
         best = dict(by_index[best_evaluation.index]) if best_evaluation is not None else None
     else:
         best = select_best(entries)
-    summary = _summarize(entries, golden, best)
+    summary = _summarize(entries, golden, best, request)
     source_hashes_after = _hash_paths(
-        [
-            request.script,
-            *request.input_paths,
-            *([request.image_path] if request.image_path else []),
-        ]
+        [request.script, *request.input_paths, *([request.image_path] if request.image_path else [])]
     )
     # Ticket #3 裁决：身份冲突要让回执明确拒绝（ok=false + 结构化 error），
     # 同时保留全部 entries / identity / 落盘证据，不靠抛错丢历史。
@@ -602,7 +589,6 @@ def run_sweep(
             "objectives": objectives_block(request.objectives),
             **_objective_selection_block(
                 request,
-                entries,
                 ordered,
                 best_evaluation,
                 golden=golden,
@@ -672,9 +658,7 @@ def _run_candidate(
 
     constants = dict(request.base_constants)
     constants.update(parameters)
-    capture = tuple(
-        dict.fromkeys((*request.capture_iconic, request.object_name, request.image_name))
-    )
+    capture = tuple(dict.fromkeys((*request.capture_iconic, request.object_name, request.image_name)))
     try:
         run_request = RunRequest(
             script=request.script,
@@ -766,13 +750,8 @@ def _run_candidate(
 
     if images_dir is not None and shapes and entry.get("status") == "ok":
         overlay = _render_overlay(
-            controller,
-            request,
-            entry,
-            shapes=shapes,
-            verdict=verdict,
-            images_dir=images_dir,
-            cancel_event=cancel_event,
+            controller, request, entry, shapes=shapes, verdict=verdict,
+            images_dir=images_dir, cancel_event=cancel_event,
         )
         if overlay is not None:
             entry["overlay"] = overlay
@@ -838,8 +817,12 @@ def _render_overlay(
         "false_positive_indices": [
             item.get("index") for item in geometry.get("false_positive") or ()
         ],
-        "missed_golden_indices": [item.get("index") for item in geometry.get("missed") or ()],
-        "shifted_predicted_indices": [item.get("index") for item in geometry.get("shifted") or ()],
+        "missed_golden_indices": [
+            item.get("index") for item in geometry.get("missed") or ()
+        ],
+        "shifted_predicted_indices": [
+            item.get("index") for item in geometry.get("shifted") or ()
+        ],
     }
     filename = f"candidate_{int(entry.get('candidate_index') or 0):02d}.png"
     golden_shapes: list[dict[str, Any]] = []
@@ -889,9 +872,7 @@ def _sweep_metric_reader(entry: Mapping[str, Any], golden: Golden | None) -> Any
     def read(metric: str) -> tuple[Any, str | None]:
         if metric in ("count", "area_min", "area_max", "area_mean"):
             return entry.get(metric), None
-        if golden is None:
-            return None, KIND_NON_APPLICABLE
-        if not counts:
+        if golden is None or not counts:
             return None, KIND_NON_APPLICABLE
         if metric in ("matched", "missed", "merged", "split", "shifted", "false_positive"):
             return counts.get(metric), None
@@ -900,6 +881,13 @@ def _sweep_metric_reader(entry: Mapping[str, Any], golden: Golden | None) -> Any
         return geometry.get(metric), None
 
     return read
+
+
+def _metric_of(item: CandidateEvaluation, metric: str) -> Mapping[str, Any] | None:
+    for candidate in item.per_metric:
+        if candidate["metric"] == metric:
+            return candidate
+    return None
 
 
 def _constraint_block(
@@ -943,16 +931,14 @@ def _constraint_block(
     return result
 
 
-def _metric_of(item: CandidateEvaluation, metric: str) -> Mapping[str, Any] | None:
-    for candidate in item.per_metric:
-        if candidate["metric"] == metric:
-            return candidate
-    return None
+_OBJECTIVE_PRECISION_NOTE = (
+    "排序领先只说明按声明目标比较的候选次序，不构成正式空间精度结论；"
+    "正式精度仍以 Golden 身份、人工审核证据与逐对象空间判定为准"
+)
 
 
 def _objective_selection_block(
     request: SweepRequest,
-    entries: Sequence[Mapping[str, Any]],
     ordered: Sequence[CandidateEvaluation],
     best_evaluation: CandidateEvaluation | None,
     *,
@@ -961,7 +947,6 @@ def _objective_selection_block(
     candidates_run: int,
 ) -> dict[str, Any]:
     """``selection`` 里属于 Ticket #7 的部分；legacy 请求只给空排序 + 说明。"""
-    unrun = candidates_total - candidates_run
     if not request.objectives:
         return {
             "ranking": [],
@@ -973,51 +958,71 @@ def _objective_selection_block(
         ordered,
         best=best_evaluation,
         tie_break="candidate_index 升序",
-        ranking_basis=(
-            "按 objectives 声明顺序逐项比较目标值（maximize 取大、minimize 取小），"
-            "前一项相等才比较下一项；全部相等时按 candidate_index 升序。"
-            "阈值只产出 constraints 结果，不改变排序。"
-        ),
+        ranking_basis=RANKING_BASIS_SWEEP,
     )
     if best_evaluation is None:
         ranking["best_note"] = "所有已运行候选在至少一个已声明目标上无效，没有可排序的最优候选"
-    breakdown = {
-        "declared": len(request.objectives),
-        "golden_metrics": sorted(
-            {
-                objective.metric
-                for objective in request.objectives
-                if objective.metric in GOLDEN_METRICS
-            }
-        ),
-        "candidates_total": candidates_total,
-        "candidates_run": candidates_run,
-        "candidates_not_run": unrun,
-        "note": (
-            "未运行的候选（预算/提前结束）不进入排序；有限预算裁剪见 budget 与 stop_reason"
-            if unrun
-            else "全部候选均已运行"
-        ),
-    }
     return {
         **ranking,
         "constraints": _constraint_block(ordered, request.objectives),
-        "objective_coverage": breakdown,
-        "golden_available": golden is not None,
+        "objective_coverage": _coverage_block(
+            request, golden=golden, candidates_total=candidates_total, candidates_run=candidates_run
+        ),
         "objective_precision_note": _OBJECTIVE_PRECISION_NOTE,
     }
 
 
-_OBJECTIVE_PRECISION_NOTE = (
-    "排序领先只说明按声明目标比较的候选次序，不构成正式空间精度结论；"
-    "正式精度仍以 Golden 身份、人工审核证据与逐对象空间判定为准"
+RANKING_BASIS_SWEEP = (
+    "按 objectives 声明顺序逐项比较目标值（maximize 取大、minimize 取小），"
+    "前一项相等才比较下一项；全部相等时按 candidate_index 升序。"
+    "阈值只产出 constraints 结果，不改变排序。"
 )
+
+
+def _coverage_block(
+    request: SweepRequest | CompareRequest,
+    *,
+    golden: Golden | None,
+    candidates_total: int,
+    candidates_run: int,
+) -> dict[str, Any]:
+    """预算裁剪与指标可适用性：未运行候选不进入排序，必须显式报告。"""
+    unrun = candidates_total - candidates_run
+    return {
+        "declared": len(request.objectives),
+        "golden_metrics": sorted(
+            {o.metric for o in request.objectives if o.metric in GOLDEN_METRICS}
+        ),
+        "golden_available": golden is not None,
+        "candidates_total": candidates_total,
+        "candidates_run": candidates_run,
+        "candidates_not_run": unrun,
+        "note": (
+            "未运行的候选（预算/提前结束）不进入排序；裁剪事实见 budget 与 stop_reason"
+            if unrun
+            else "全部候选均已运行"
+        ),
+    }
+
+
+def _objective_summary_note(request: SweepRequest, best: Mapping[str, Any] | None) -> str:
+    """声明 objectives 时，整体说明必须与排序结论一致，不得再声称「不选最优」。"""
+    if not request.objectives:
+        return ""
+    if best is None:
+        return "已按声明 objectives 排序，但没有有效候选可选为最优。"
+    return (
+        "已按声明 objectives 的字典序选出最优候选 "
+        f"（candidate_index={best.get('candidate_index')}）；"
+        "该排名不构成正式空间精度结论。"
+    )
 
 
 def _summarize(
     entries: Sequence[Mapping[str, Any]],
     golden: Golden | None,
     best: Mapping[str, Any] | None,
+    request: SweepRequest | None = None,
 ) -> dict[str, Any]:
     passing = [entry for entry in entries if entry.get("verdict") == "pass"]
     statuses: dict[str, int] = {}
@@ -1027,10 +1032,15 @@ def _summarize(
     basis, acceptance, note = _selection_story(
         golden, [str(entry.get("acceptance") or "") for entry in entries]
     )
+    objective_note = (
+        _objective_summary_note(request, best) if request is not None else ""
+    )
     return {
         "selection_basis": basis,
         "acceptance": acceptance,
         "selection_note": note,
+        # Ticket #7：声明 objectives 时给出与排序结论一致的整体说明（空串 = legacy）。
+        "objective_note": objective_note,
         "runs": len(entries),
         "passing_candidates": len(passing),
         "status_counts": statuses,
@@ -1534,6 +1544,115 @@ class CompareRequest:
     objectives: tuple[Objective, ...] = ()
 
 
+def _compare_metric_reader(item: Mapping[str, Any], verdict: Mapping[str, Any]) -> Any:
+    """compare 侧的同类目标读取器（与 sweep 同口径，数据源是历史 run）。
+
+    ``area_*`` 一律从 ``areas`` 原始值计算：``run.json`` 里的 ``area_mean`` 是
+    落盘时三位小数的展示值，直接拿来排序会让两入口对同一测量给出不同次序。
+    """
+    geometry = verdict.get("geometry") or {}
+    counts = geometry.get("counts") or {}
+    areas = list(item.get("areas") or ())
+
+    def read(metric: str) -> tuple[Any, str | None]:
+        if metric == "count":
+            return item.get("count"), None
+        if metric in ("area_min", "area_max", "area_mean"):
+            if not areas:
+                return None, None
+            if metric == "area_min":
+                return min(areas), None
+            if metric == "area_max":
+                return max(areas), None
+            return sum(areas) / len(areas), None
+        if not counts:
+            return None, KIND_NON_APPLICABLE
+        if metric in ("matched", "missed", "merged", "split", "shifted", "false_positive"):
+            return counts.get(metric), None
+        if metric == "error_count":
+            return geometry.get("error_count"), None
+        return geometry.get(metric), None
+
+    return read
+
+
+def _compare_selection_block(
+    request: CompareRequest,
+    loaded: Sequence[Mapping[str, Any]],
+    verdicts: Sequence[Mapping[str, Any]],
+    *,
+    missing: Sequence[Mapping[str, Any]] = (),
+) -> dict[str, Any]:
+    """compare 的 ``selection``：目标、排序、约束、覆盖，与 sweep 同形同口径。"""
+    # 稳定序号取调用方请求顺序（含无法加载的 run），不只取成功加载的那几个。
+    stable_index = [str(run_id) for run_id in request.run_ids]
+    loaded_ids = {str(item.get("run_id")) for item in loaded}
+    base: dict[str, Any] = {
+        "objectives": objectives_block(request.objectives),
+        "ranking": [],
+        "ranking_basis": None,
+        "constraints": [],
+        "stable_index": stable_index,
+        "stable_index_status": [
+            "loaded" if run_id in loaded_ids else "unavailable" for run_id in stable_index
+        ],
+        "stable_index_basis": "按调用方传入的 run_ids 顺序（无法加载的 run 同样占位并标注）",
+        "objective_precision_note": _OBJECTIVE_PRECISION_NOTE,
+        "best_index": None,
+        "best_run_id": None,
+        "valid_count": 0,
+        "invalid_count": 0,
+    }
+    if not request.objectives:
+        return base
+    ordered, best = rank_candidates(
+        [
+            evaluate_candidate(
+                position,
+                request.objectives,
+                _compare_metric_reader(item, verdict),
+                run_status=str(verdict.get("status") or item.get("status") or ""),
+            )
+            for position, (item, verdict) in enumerate(zip(loaded, verdicts, strict=True), start=1)
+        ]
+    )
+    ranking = ranking_block(
+        ordered,
+        best=best,
+        tie_break="调用方 run_ids 顺序",
+        ranking_basis=(
+            "按 objectives 声明顺序逐项比较各 run 的目标值（maximize 取大、minimize 取小），"
+            "前一项相等才比较下一项；全部相等时按调用方 run_ids 顺序。"
+            "阈值只产出 constraints 结果，不改变排序。"
+        ),
+    )
+    best_position = None if best is None else best.index
+    base.update(ranking)
+    base["best_run_id"] = (
+        None if best_position is None else str(loaded[best_position - 1]["run_id"])
+    )
+    base["constraints"] = _constraint_block(ordered, request.objectives)
+    base["objective_coverage"] = {
+        "declared": len(request.objectives),
+        "golden_metrics": sorted(
+            {o.metric for o in request.objectives if o.metric in GOLDEN_METRICS}
+        ),
+        "golden_available": any(verdict.get("geometry") for verdict in verdicts),
+        "candidates_total": len(request.run_ids),
+        "candidates_run": len(loaded),
+        # 无法加载的 run 不进入排序：与 sweep 的「预算未运行」同口径单列。
+        "candidates_not_run": len(request.run_ids) - len(loaded),
+        "note": (
+            "无法加载的 run 不进入排序；原因见 unavailable_runs"
+            if len(loaded) < len(request.run_ids)
+            else "全部 run 均已加载"
+        ),
+    }
+    if best is None:
+        base["best_note"] = "所有 run 在至少一个已声明目标上无效，没有可排序的最优 run"
+    return base
+
+
 def _count_mismatch_note(entry: Mapping[str, Any]) -> str:
     """按**实际判定**生成数量差说明（Ticket #4 / N3）。
 
@@ -1558,10 +1677,16 @@ def _count_mismatch_note(entry: Mapping[str, Any]) -> str:
             "数量差只是同一事实的另一种呈现"
         )
     elif verdict == VERDICT_NOT_EVALUATED:
-        note = "仅披露数量差异；本次判定为 not_evaluated，数量差本身不构成通过或失败"
+        note = (
+            "仅披露数量差异；本次判定为 not_evaluated，"
+            "数量差本身不构成通过或失败"
+        )
     else:
         # 兜底分支显式点名：新增 verdict 时不会静默套用 not_evaluated 的文案。
-        note = f"仅披露数量差异；本次判定为 {verdict or '（未知）'}，数量差本身不构成通过或失败"
+        note = (
+            f"仅披露数量差异；本次判定为 {verdict or '（未知）'}，"
+            "数量差本身不构成通过或失败"
+        )
     # 把该 run 的真实判定理由原样带上，避免用一句概括覆盖多种降级原因。
     if reason:
         note = f"{note}。判定理由：{reason}"
@@ -1583,10 +1708,8 @@ def compare_runs(
     """
     if len(request.run_ids) < 2:
         raise ExperimentError("compare_runs 至少需要两个 run_id", kind="invalid_request")
-    golden = (
-        request.golden
-        if request.golden is not None
-        else (load_golden(request.golden_path) if request.golden_path is not None else None)
+    golden = request.golden if request.golden is not None else (
+        load_golden(request.golden_path) if request.golden_path is not None else None
     )
     if golden is not None:
         # 与 sweep 同一条门禁：Golden 声明了来源原图就核对磁盘内容未被替换。
@@ -1622,7 +1745,9 @@ def compare_runs(
             status=str(item.get("status") or ""),
             count=item.get("count"),
             areas=tuple(int(value) for value in item.get("areas") or ()),
-            centers=tuple((float(pair[0]), float(pair[1])) for pair in item.get("centers") or ()),
+            centers=tuple(
+                (float(pair[0]), float(pair[1])) for pair in item.get("centers") or ()
+            ),
             shapes=tuple(item.get("shapes") or ()),
             shapes_reduced=any(shape.reduced for shape in item.get("shapes") or ()),
             image_sha256=str(item.get("image_sha256") or ""),
@@ -1690,7 +1815,9 @@ def compare_runs(
         "geometry_failed": sum(
             1 for entry in verdicts if entry.get("verdict") == "geometry_failed"
         ),
-        "not_evaluated": sum(1 for entry in verdicts if entry.get("verdict") == "not_evaluated"),
+        "not_evaluated": sum(
+            1 for entry in verdicts if entry.get("verdict") == "not_evaluated"
+        ),
     }
     identity_summary = summarize_identities(verdicts)
     conflict_error = identity_conflict_error(identity_summary)
@@ -1738,10 +1865,13 @@ def compare_runs(
         "count_only_trap": count_only_trap,
         "count_mismatches": count_mismatches,
         # Ticket #7：与 sweep_parameters 同一份目标契约与排序依据；稳定序号按
-        # **输入 run 顺序**显式给出，不用 run 标签（标签随加载结果重排）。
-        "selection": _compare_selection_block(request, loaded, verdicts),
+        # **调用方传入的 run_ids 顺序**给出，不可加载的 run 同样占位并标注。
+        "selection": _compare_selection_block(request, loaded, verdicts, missing=missing),
         "summary": summary,
-        "note": ("比较基于原始 Region 几何（游程），不是渲染图；数量相同不等于分割正确"),
+        "note": (
+            "比较基于原始 Region 几何（游程），不是渲染图；"
+            "数量相同不等于分割正确"
+        ),
         "finished_at": _now(),
     }
     if conflict_error is not None:
@@ -1770,85 +1900,6 @@ def compare_runs(
         # 相同，不必在写盘后二次改写 payload（那会让两边不一致）。
         payload["evidence"]["sha256"] = _file_sha(compare_path)
     return payload
-
-
-def _compare_metric_reader(item: Mapping[str, Any], verdict: Mapping[str, Any]) -> Any:
-    """compare 侧的同类目标读取器（与 sweep 同口径，只是数据源是历史 run）。"""
-    geometry = verdict.get("geometry") or {}
-    counts = geometry.get("counts") or {}
-    areas = list(item.get("areas") or ())
-
-    def read(metric: str) -> tuple[Any, str | None]:
-        if metric == "count":
-            return item.get("count"), None
-        if metric == "area_mean":
-            return item.get("area_mean"), None
-        if metric in ("area_min", "area_max"):
-            if not areas:
-                return None, None
-            return (min(areas) if metric == "area_min" else max(areas)), None
-        if not counts:
-            return None, KIND_NON_APPLICABLE
-        if metric in ("matched", "missed", "merged", "split", "shifted", "false_positive"):
-            return counts.get(metric), None
-        if metric == "error_count":
-            return geometry.get("error_count"), None
-        return geometry.get(metric), None
-
-    return read
-
-
-def _compare_selection_block(
-    request: CompareRequest,
-    loaded: Sequence[Mapping[str, Any]],
-    verdicts: Sequence[Mapping[str, Any]],
-) -> dict[str, Any]:
-    """compare 的 ``selection``：目标、排序、约束，与 sweep 同形同口径。"""
-    stable_index = [str(item.get("run_id")) for item in loaded]
-    base: dict[str, Any] = {
-        "objectives": objectives_block(request.objectives),
-        "ranking": [],
-        "ranking_basis": None,
-        "constraints": [],
-        "stable_index": stable_index,
-        "stable_index_basis": "按调用方传入的 run_ids 顺序（不可加载的 run 不参与）",
-        "objective_precision_note": _OBJECTIVE_PRECISION_NOTE,
-        "best_index": None,
-        "best_run_id": None,
-        "valid_count": 0,
-        "invalid_count": 0,
-    }
-    if not request.objectives:
-        return base
-    ordered, best = rank_candidates(
-        [
-            evaluate_candidate(
-                position,
-                request.objectives,
-                _compare_metric_reader(item, verdict),
-                run_status=str(verdict.get("status") or item.get("status") or ""),
-            )
-            for position, (item, verdict) in enumerate(zip(loaded, verdicts, strict=True), start=1)
-        ]
-    )
-    ranking = ranking_block(
-        ordered,
-        best=best,
-        tie_break="调用方 run_ids 顺序",
-        ranking_basis=(
-            "按 objectives 声明顺序逐项比较各 run 的目标值（maximize 取大、minimize 取小），"
-            "前一项相等才比较下一项；全部相等时按调用方 run_ids 顺序。"
-            "阈值只产出 constraints 结果，不改变排序。"
-        ),
-    )
-    best_position = None if best is None else best.index
-    base.update(ranking)
-    base["best_run_id"] = None if best_position is None else stable_index[best_position - 1]
-    if best is None:
-        base["best_note"] = "所有 run 在至少一个已声明目标上无效，没有可排序的最优 run"
-    base["constraints"] = _constraint_block(ordered, request.objectives)
-    base["golden_available"] = any(verdict.get("geometry") for verdict in verdicts)
-    return base
 
 
 def _load_run_geometry(

@@ -405,8 +405,8 @@ def create_server(
             "{metric, direction: maximize|minimize, threshold: 数字或 null（必须显式给出，"
             "无阈值写 null）}，三字段均为必填，metric 与 direction 须逐字使用规范名；"
             "排序按声明顺序字典序、最后按候选序号稳定兜底，threshold 只产出约束结果"
-            "不参与排序。可用 metric 见 selection.objectives.allowed_metrics；"
-            "省略时沿用既有排序（objectives.mode=legacy）。"
+            "不参与排序。可用 metric 见 selection.objectives.allowed_metrics（未知指标的回执"
+            "同时在顶层给 allowed_metrics）；省略时沿用既有排序（objectives.mode=legacy）。"
         )
     )
     def sweep_parameters(
@@ -472,7 +472,7 @@ def create_server(
             "image_path 与 sweep_parameters 同义：显式声明哪张输入图是 Golden 的"
             "来源原图；多图未声明时身份为 unverified（ambiguous_inputs），身份冲突"
             "时给出 image_identity_conflict 结构化错误。"
-            "objectives（Ticket #7）与 sweep_parameters 同一契约；稳态序号按传入的 "
+            "objectives（Ticket #7）与 sweep_parameters 同一契约；稳定序号按传入的 "
             "run_ids 顺序给出（selection.stable_index / best_run_id）。"
         )
     )
