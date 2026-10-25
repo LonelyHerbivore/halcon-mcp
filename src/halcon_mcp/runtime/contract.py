@@ -721,6 +721,11 @@ class RunRequest:
     # Ticket #5：输出映射的角色→变量名。``outputs`` 是要采集的变量，映射说明
     # 「哪个变量扮演哪个评价角色」；两者分开，额外采集的变量不影响评价语义。
     output_mapping: Mapping[str, str] = field(default_factory=dict)
+    # 调用方是否**显式声明**了映射。与 ``output_mapping`` 的内容分开存：省略映射
+    # 和「声明了一个空映射」在内容上都是空，但语义相反（前者沿用旧推导，后者非法）。
+    # 只应由从 ``*_run`` 工具入口构造请求的代码置 True；内部合成（如 sweep）按
+    # 实际生效的映射落盘，不在此列。
+    mapping_declared: bool = False
     sample: SampleSpec = field(default_factory=SampleSpec)
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS
     extra_inputs: tuple[Path, ...] = ()
