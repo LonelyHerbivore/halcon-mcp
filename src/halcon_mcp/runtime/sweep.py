@@ -392,6 +392,28 @@ def _entry_from_run(
         ),
         # 只有 Worker 回执 ``applied_iconic_inputs`` 才证明图标输入真的送进了执行。
         "applied_iconic_inputs": dict(result.get("applied_iconic_inputs") or {}),
+        # 失败候选同样保留原因与位置：条目原本只有 kind（``failure``）和 message，
+        # 调用方看不到 error_code / body_line / physical_line。「失败也有历史」
+        # 要求这些诊断在实验表里同样可复查。
+        "failure_detail": (
+            {
+                key: value
+                for key, value in (result.get("failure") or {}).items()
+                if key
+                in (
+                    "kind",
+                    "error_code",
+                    "error_type",
+                    "operator",
+                    "procedure",
+                    "body_line",
+                    "physical_line",
+                    "statement",
+                )
+            }
+            if result.get("failure")
+            else None
+        ),
         "run_id": result.get("run_id"),
         "status": result.get("status"),
         "exit_status": result.get("exit_status"),

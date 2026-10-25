@@ -19,12 +19,12 @@ from __future__ import annotations
 import hashlib
 import os
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from halcon_mcp.runtime import contract, controller
 from halcon_mcp.runtime import tools as runtime_tools
-from halcon_mcp.runtime.contract import RunRequest, SampleSpec
 from halcon_mcp.writers.hdevelop import (
     BodyItem,
     Parameter,
@@ -198,137 +198,124 @@ def test_procedure_sweep_control_and_iconic_inputs_change_measurements(
     assert other_entry["input_images"][0]["sha256"] == _sha(blank)
 
 
-def test_procedure_sweep_diagnoses_bad_inputs_and_load_failures(
-    runtime: controller.RuntimeController, tmp_path: Path
-) -> None:
-    ctx = _ctx(runtime)
-    library = _procedure_library(tmp_path / "procs")
-
-    # 1) 缺图标输入：Procedure 调用时 Worker 报告失败，候选进表并保留。
-    missing = runtime_tools.sweep_parameters(
-        ctx,
-        str(library),
-        {"Offset": {"values": [5]}},
-        parameters={"MinArea": 900},
-        output_mapping=CUSTOM_MAPPING,
-        object_name="Coins",
-        include_overlay=False,
-        evidence_dir=str(tmp_path / "ev-missing"),
-    )
-    # 候选失败照样进表；整批 ``ok`` 按既有语义只反映「是否发生身份冲突」。
-    assert missing["entries"][0]["status"] == contract.STATUS_FAILED
-    assert missing["entries"][0]["failure"]
-    assert missing["candidates_run"] == 1
-
-    # 2) 控制输入类型错误：HALCON 拒绝字符串送到数值参数，诊断留在条目里。
-    wrong_type = runtime_tools.sweep_parameters(
-        ctx,
-        str(library),
-        {"Offset": {"values": [5]}},
-        parameters={"MinArea": "big"},
-        iconic_inputs={"Image": str(COIN_IMAGE)},
-        output_mapping=CUSTOM_MAPPING,
-        object_name="Coins",
-        include_overlay=False,
-        evidence_dir=str(tmp_path / "ev-type"),
-    )
-    assert wrong_type["entries"][0]["status"] == contract.STATUS_FAILED
-    assert wrong_type["entries"][0]["failure"]
-
-    # 3) 维度错误：Offset 传一个数组。文档明确只接受标量，执行前结构化拒绝。
-    with pytest.raises(contract.ContractError) as bad_dim:
-        RunRequest(
-            script=library,
-            parameters={"Offset": [1, 2], "MinArea": 900},
-            iconic_inputs={"Image": COIN_IMAGE},
-            outputs=("FoundCount",),
-            sample=SampleSpec(limit=8, mode="items"),
-        )
-    assert "Offset" in str(bad_dim.value) and "list" in str(bad_dim.value)
-
-    # 4) 过程加载失败：库里没有这个过程名。
-    missing_proc = runtime.run(
-        RunRequest(
-            script=library,
-            procedure="no_such_procedure",
-            parameters={"Offset": 5, "MinArea": 900},
-            iconic_inputs={"Image": COIN_IMAGE},
-            outputs=("FoundCount",),
-            sample=SampleSpec(limit=8, mode="items"),
-        )
-    )
-    assert missing_proc["status"] != contract.STATUS_OK
-    assert missing_proc["failure"], missing_proc
-
-
 # ---------------------------------------------------------------------------
-# 公开边界：单次运行与实验工具上的结构化诊断（协调者裁决：不以异常存在笼统通过）
+# 公开边界：全部经公开 ``sweep_parameters`` 的结构化诊断（协调者裁决：不以异常存在笼统通过）
 # ---------------------------------------------------------------------------
+
+
+def _sweep_once(
+    ctx: runtime_tools.RuntimeToolContext,
+    library: Path,
+    tmp_path: Path,
+    *,
+    grid: dict[str, Any] | None = None,
+    **overrides: Any,
+) -> dict[str, Any]:
+    """公开 ``sweep_parameters`` 请求：单候选，返回完整回执（不吞任何字段）。"""
+    kwargs: dict[str, Any] = {
+        "parameters": {"MinArea": 900},
+        "iconic_inputs": {"Image": str(COIN_IMAGE)},
+        "output_mapping": CUSTOM_MAPPING,
+        "object_name": "Coins",
+        "include_overlay": False,
+        "evidence_dir": str(tmp_path / "evidence"),
+    }
+    kwargs.update(overrides)
+    return runtime_tools.sweep_parameters(
+        ctx, str(library), grid or {"Offset": {"values": [5]}}, **kwargs
+    )
 
 
 def test_procedure_sweep_public_diagnostics_for_missing_image(
     runtime: controller.RuntimeController, tmp_path: Path
 ) -> None:
-    # 路径不存在：构造请求时就按字段拒绝，明确 code/kind/field，且不启动 Worker。
+    """缺输入文件：公开请求返回 ``input_missing`` + 字段定位，且不启动任何候选。"""
     absent = tmp_path / "absent.png"
-    with pytest.raises(contract.ContractError) as missing_file:
-        RunRequest(
-            script=_procedure_library(tmp_path / "procs"),
-            parameters={"Offset": 5, "MinArea": 900},
-            iconic_inputs={"Image": absent},
-            outputs=("FoundCount",),
-            sample=SampleSpec(limit=8, mode="items"),
-        )
-    assert missing_file.value.kind == "input_missing"
-    assert missing_file.value.field == "iconic_inputs.Image"
-    assert str(absent) in str(missing_file.value)
+    result = _sweep_once(
+        _ctx(runtime),
+        _procedure_library(tmp_path / "procs"),
+        tmp_path,
+        iconic_inputs={"Image": str(absent)},
+    )
+
+    assert result["ok"] is False
+    assert result["error"]["code"] == "input_missing"
+    assert result["error"]["kind"] == "input_missing"
+    assert result["error"]["field"] == "iconic_inputs.Image"
+    assert str(absent) in result["error"]["message"]
+    assert not (tmp_path / "evidence").exists()
 
 
 def test_procedure_sweep_public_diagnostics_for_missing_iconic_param(
     runtime: controller.RuntimeController, tmp_path: Path
 ) -> None:
-    """Procedure 声明了 Image 输入却没给：调用在执行阶段失败，并保留流程位置。"""
-    result = runtime_tools.run_hdevelop(
+    """Procedure 声明了 Image 输入却没给：候选失败进表，错误码与流程位置来自真实回执。"""
+    result = _sweep_once(
         _ctx(runtime),
-        str(_procedure_library(tmp_path / "procs")),
-        procedure="proc_sweep_coins",
-        parameters={"Offset": 5, "MinArea": 900},
-        outputs=["FoundCount"],
+        _procedure_library(tmp_path / "procs"),
+        tmp_path,
+        iconic_inputs={},
     )
-    assert result["ok"] is False
-    failure = result["failure"]
-    assert failure["kind"] not in ("", contract.KIND_UNKNOWN)
-    assert failure["error_code"] is not None
-    assert failure["procedure"]
+
+    entry = result["entries"][0]
+    assert entry["status"] == contract.STATUS_FAILED
+    assert entry["failure"] == "input_not_initialized"
+    assert entry["failure_message"].startswith("HDevEngine error #21060")
+    assert "Image" in entry["failure_message"]
+    # 失败候选同样带真实错误码与流程位置（不是只有「失败了」三个字）。
+    detail = entry["failure_detail"]
+    assert detail["kind"] == "input_not_initialized"
+    assert detail["error_code"] == 21060
+    assert detail["body_line"] == 1 and detail["physical_line"] >= 1
+    assert entry["run_id"]
+    assert result["candidates_run"] == 1
 
 
 def test_procedure_sweep_public_diagnostics_for_bad_types_and_dimension(
-    tmp_path: Path,
+    runtime: controller.RuntimeController, tmp_path: Path
 ) -> None:
     library = _procedure_library(tmp_path / "procs")
-    # 维度错误：Offset 给数组 → 执行前的结构化拒绝（ContractError 在 RunRequest 构造时）。
-    with pytest.raises(contract.ContractError) as bad_dim:
-        RunRequest(
-            script=library,
-            parameters={"Offset": [1, 2], "MinArea": 900},
-            iconic_inputs={"Image": COIN_IMAGE},
-            outputs=("FoundCount",),
-            sample=SampleSpec(limit=8, mode="items"),
-        )
-    assert "Offset" in str(bad_dim.value) and "list" in str(bad_dim.value)
+    ctx = _ctx(runtime)
+
+    # 类型错误：字符串送到数值控制输入，HALCON 在调用阶段拒绝，候选进表。
+    wrong_type = _sweep_once(ctx, library, tmp_path, parameters={"MinArea": "big"})
+    type_entry = wrong_type["entries"][0]
+    assert type_entry["status"] == contract.STATUS_FAILED
+    assert type_entry["failure"] == "operator_param"  # HALCON 的参数类型错误
+    assert type_entry["failure_detail"]["error_code"] is not None
+    assert type_entry["run_id"]
+
+    # 维度错误：grid 给出数组，公开请求在执行前按字段拒绝，不产生候选。
+    wrong_dim = _sweep_once(
+        ctx, library, tmp_path, grid={"Offset": {"values": [[1, 2]]}}
+    )
+    assert wrong_dim["ok"] is False
+    assert wrong_dim["error"]["code"] == "invalid_argument"
+    assert "grid[Offset]" in wrong_dim["error"]["message"]
+    assert "entries" not in wrong_dim
 
 
 def test_procedure_sweep_public_diagnostics_for_missing_procedure(
     runtime: controller.RuntimeController, tmp_path: Path
 ) -> None:
-    ctx = _ctx(runtime)
-    result = runtime_tools.run_hdevelop(
-        ctx,
-        str(_procedure_library(tmp_path / "procs")),
+    result = _sweep_once(
+        _ctx(runtime),
+        _procedure_library(tmp_path / "procs"),
+        tmp_path,
         procedure="no_such_procedure",
-        parameters={"Offset": 5, "MinArea": 900},
-        iconic_inputs={"Image": str(COIN_IMAGE)},
-        outputs=["FoundCount"],
     )
-    assert result["ok"] is False
-    assert result["failure"]["kind"] not in ("", contract.KIND_UNKNOWN)
+
+    # 过程加载/调用失败发生在 Worker 里：候选进表并保留真实失败原因与流程位置。
+    # 实测 HALCON 24.11 对未知过程名报参数查找失败（param_not_found），不是崩溃；
+    # 不得把它改写成「产品拒绝」，也不得笼统判「有异常即通过」。
+    assert result["ok"] is True  # 整批 ok 只反映身份冲突，见运行条目
+    entry = result["entries"][0]
+    assert entry["status"] == contract.STATUS_FAILED
+    assert entry["failure"] == "param_not_found"
+    # HALCON 报 #4 且不给 procedure/body 位置：如实为 null，不编造位置。
+    detail = entry["failure_detail"]
+    assert detail["error_code"] == 4
+    assert detail["error_type"] == "HDevEngineError"
+    assert entry["failure_message"].startswith("HDevEngine error #4")
+    assert detail["body_line"] is None and detail["physical_line"] is None
+    assert entry["run_id"]
