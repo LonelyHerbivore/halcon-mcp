@@ -5,7 +5,9 @@
   `D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/local-loop-ticket-10`。
 - 固定开发前 base_sha：`687b49954c4a2726eaafde20aff5fd5377d09fbd`。
 - 冻结验证 HEAD（重负载验证基线）：`b213e92977897517e30857f90b85b58d35c3c275`。
-- 最终产品 HEAD：`b210004`（r3–r6 返修之后；报告提交 SHA 另见 §8）。
+- 本票产品 HEAD（未整合前）：`b210004`（r3–r6 返修之后）。
+- 预整合检查点：`7e50705`（合入主根 tip `23d0c88`，含 #5 产品 `66e345a`；详见 §8.2）。
+- 报告提交 SHA 见 §8。
 - 报告时间：2026-10-26T01:20+08:00（本机时区 UTC+8；UTC 2026-10-25T17:20Z；
   America/Los_Angeles 2026-10-25T10:20-07:00），末次更新 2026-10-26T01:55+08:00。
 - 证据目录：`tmp/local-loop/ticket-10/`（验证日志集中在 `verify-r3/`）。
