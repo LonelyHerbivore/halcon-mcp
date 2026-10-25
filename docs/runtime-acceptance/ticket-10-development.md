@@ -389,6 +389,7 @@ Spec 末条 2026-10-25T19:08:46.734Z = 2026-10-26T03:08:46+08:00）。
 | `5e6162a` | 预整合检查点（第三次恢复）：合入主根固定 tip `33d966c`，parents = `53b9fad` + `33d966c` |
 | `b6b7a91` | 整合轮 r5 返修：接口文档补 `runtime evidence` 契约、修正 `trimmed` 引文、owner 泄漏回归用例 |
 | `ad1120c` | r5-2 返修：§7.1 字段表按真实代码取值更正，报告补 §5.9 返修确认 |
+| `47bfb36` | r5-3 返修：`list` 子命令注释中不存在的 `owner_known` 改为真实 `reason` 词表 |
 | 报告提交 | 本文件所在提交，SHA 见 `git log -1 -- docs/runtime-acceptance/ticket-10-development.md` |
 
 ### 8.1 审查冻结点与线性关系
