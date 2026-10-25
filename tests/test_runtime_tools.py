@@ -1367,36 +1367,34 @@ def _write_public_run(
     shapes: list[dict[str, Any]],
     *,
     variables: dict[str, Any] | None = None,
+    sample_limit: int | None = None,
 ) -> None:
     """按公开历史落盘格式写 run.json + shapes.json（compare_runs 的直接输入）。
 
     ``variables`` 用于构造「变量被裁剪」的历史记录；省略时按 ``shapes`` 生成完整变量。
+    ``sample_limit`` 写进 ``sample``（历史 run 各自的采样上限）。
     """
     run_dir = runs_dir / run_id
     run_dir.mkdir(parents=True, exist_ok=True)
+    record: dict[str, Any] = {
+        "run_id": run_id,
+        "status": "ok",
+        "exit_status": 0,
+        "script_sha256": "a" * 64,
+        "source_unchanged": True,
+        "inputs": _bound_inputs("e" * 64),
+        "variables": variables
+        or {
+            "CoinCount": {"items": [len(shapes)], "length": 1},
+            "Area": {"items": [item["area"] for item in shapes], "length": len(shapes)},
+            "Row": {"items": [item["row"] for item in shapes], "length": len(shapes)},
+            "Column": {"items": [item["column"] for item in shapes], "length": len(shapes)},
+        },
+    }
+    if sample_limit is not None:
+        record["sample"] = {"limit": sample_limit, "offset": 0, "mode": "items"}
     (run_dir / "run.json").write_text(
-        json.dumps(
-            {
-                "run_id": run_id,
-                "status": "ok",
-                "exit_status": 0,
-                "script_sha256": "a" * 64,
-                "source_unchanged": True,
-                "inputs": _bound_inputs("e" * 64),
-                "variables": variables
-                or {
-                    "CoinCount": {"items": [len(shapes)], "length": 1},
-                    "Area": {"items": [item["area"] for item in shapes],
-                             "length": len(shapes)},
-                    "Row": {"items": [item["row"] for item in shapes],
-                            "length": len(shapes)},
-                    "Column": {"items": [item["column"] for item in shapes],
-                               "length": len(shapes)},
-                },
-            },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
+        json.dumps(record, ensure_ascii=False), encoding="utf-8"
     )
     (run_dir / "shapes.json").write_text(
         json.dumps({"run_id": run_id, "count": len(shapes), "shapes": shapes}),
@@ -3079,6 +3077,93 @@ def test_mcp_compare_count_vs_array_contract_uses_same_rule(tmp_path: Path) -> N
     assert bad["output_diagnostic"]["field"] == "output_mapping.CoinCount"
 
 
+def test_mcp_compare_budget_sample_limit_reflects_recorded_runs(tmp_path: Path) -> None:
+    """返修（R4 审查）：``compare_runs`` 的 ``budget.sample_limit`` 必须按实际记录披露。
+
+    历史 run 各自的采样上限可以不同；回执写死常量会让调用方以为用的就是那一档。
+    没有裁剪时也照实给出上限，不留空。
+    """
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    runs_dir = tmp_path / "runs"
+    shapes = [_sha256_text_shape(1), _sha256_text_shape(2)]
+    _write_public_run(runs_dir, "run_tight", shapes, sample_limit=8)
+    _write_public_run(runs_dir, "run_wide", shapes, sample_limit=256)
+    ctx = runtime_tools.RuntimeToolContext(controller=_FakeController(), runs_dir=runs_dir)
+    payload = _mcp_call(
+        create_server(ctx), "compare_runs", {"run_ids": ["run_tight", "run_wide"]}
+    )
+    assert payload["ok"] is True, payload
+    budget = payload["budget"]
+    # 两个历史 run 的上限不同：按「最紧的那档」披露，而不是写死常量。
+    assert budget["sample_limit"] == 8
+    assert [run["recorded_sample_limit"] for run in payload["runs"]] == [8, 256]
+    # 兼容键保留：旧调用方仍能按 truncated / trimmed_outputs 读。
+    assert budget["truncated"] is False
+    assert budget["trimmed"] == []
+    assert budget["trimmed_outputs"] == {}
+
+
+def test_mcp_sweep_budget_lists_trimmed_roles_under_m10_name(tmp_path: Path) -> None:
+    """M10 同名键：被裁剪时 ``budget.trimmed`` 列出角色，未裁剪时为 ``[]``。"""
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    controller = _VariableController(_truncated_variables(200, 128), {})
+    ctx = runtime_tools.RuntimeToolContext(controller=controller, runs_dir=tmp_path / "runs")
+    payload = _mcp_call(
+        create_server(ctx),
+        "sweep_parameters",
+        {
+            "script": str(tmp_path / "many.hdev"),
+            "grid": {"DynOffset": {"values": [5]}},
+            "evidence_dir": str(tmp_path / "sweep"),
+            "include_overlay": False,
+        },
+    )
+    assert payload["ok"] is True, payload
+    assert sorted(payload["budget"]["trimmed"]) == ["areas", "columns", "rows"]
+    assert payload["budget"]["truncated"] is True
+
+
+def test_mcp_sweep_programming_error_is_not_reported_as_mapping_invalid(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """返修（R4 审查）：``parse_output_mapping`` 内的编程错误不得伪装成映射非法。
+
+    收窄为 ``ExperimentError`` 之后，真正的缺陷不会再被包装成
+    ``output_mapping_invalid``。MCP 服务层把未预期异常统一包成
+    ``UnexpectedToolError``，测试按这一层验证「不再伪装」的结果。
+    """
+    from mcp.server.mcpserver.exceptions import UnexpectedToolError
+
+    from halcon_mcp.runtime import tools as tools_mod
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    def broken(_raw: Any, **_kwargs: Any) -> Any:
+        raise AttributeError("内部缺陷")
+
+    monkeypatch.setattr(tools_mod, "parse_output_mapping", broken)
+    ctx = runtime_tools.RuntimeToolContext(
+        controller=_FakeController(), runs_dir=tmp_path / "runs"
+    )
+    with pytest.raises(UnexpectedToolError) as raised:
+        _mcp_call(
+            create_server(ctx),
+            "sweep_parameters",
+            {
+                "script": str(tmp_path / "x.hdev"),
+                "grid": {"DynOffset": {"values": [5]}},
+                "output_mapping": {
+                    "count": "A",
+                    "areas": "B",
+                    "rows": "C",
+                    "columns": "D",
+                },
+            },
+        )
+    assert "output_mapping_invalid" not in str(raised.value)
+
+
 def _truncated_variables(count: int, returned: int) -> dict[str, Any]:
     """模拟 ``SampleSpec(limit=128)`` 采集：数组被裁剪，count 仍是真实值。"""
     return {
@@ -3305,6 +3390,7 @@ def test_mcp_compare_discloses_sample_truncation_from_persisted_run(
                 "source_unchanged": True,
                 "inputs": _bound_inputs("e" * 64),
                 "variables": _truncated_variables(200, 128),
+                "sample": {"limit": 128, "offset": 0, "mode": "items"},
             },
             ensure_ascii=False,
         ),

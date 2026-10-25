@@ -3,10 +3,11 @@
 - 票据：GitHub Issue #5「自定义输出映射的参数实验」（Part of #1），覆盖父规格 R3/K11、T02。
 - 仓库：`LonelyHerbivore/halcon-mcp`，分支 `implement/local-loop-m12`。
 - 固定开发前 base_sha：`18c83e810239be655a1f2dc6a15696518878052c`。
-- **产品代码提交**：见 §8「提交清单」（含 R2 返修轮）。
-- 审查冻结 HEAD：见 §5「审查记录」（两轮审查分别冻结在不同产品检查点）。
-- 报告时间：2026-10-25T21:50:00+08:00（时区 +0800，本机 `date +%z` 实测 +0800）。
-- **测试总数**：见 §6「验证结果」（R1 / R2 两轮分别记录，数值不同属正常）。
+- **产品代码提交**：见 §8「提交清单」（含 R2/R3 返修轮与 R4 恢复轮）。
+- 审查记录：§5.1–5.3 为前几轮（冻结 HEAD `bd9c15c`），§5.4 为 R4（冻结 HEAD `efdcafd`）。
+- 报告时间：2026-10-25T21:50:00+08:00 初版；2026-10-26 R4 恢复轮据审查逐项修订（时区 +0800，
+  本机 `date +%z` 实测 +0800）。
+- **测试总数**：见 §4.2「验证结果」（各轮分别记录，数值不同属正常；以标注的提交与日志为准）。
 - 编排：Orca Run `run_8f655a3db38b`；R1 用 Task `task_d73ed80b5ac8` / Dispatch `ctx_1dd60c1c5d32`，
   R2 用 Task `task_88a099ad2211` / Dispatch `ctx_df72ccaaf402`；Worker 终端同为
   `term_3a64b4aa-75fe-4ef0-a9d6-11aaec1ff6e5`。
@@ -20,10 +21,10 @@
 | AC | 内容 | 状态 | 依据 |
 | --- | --- | --- | --- |
 | AC1 | 输出映射 schema、变量/结果类型、既有请求兼容策略；硬币命名作为案例配置 | **PASS** | 契约层 + 公开 sweep/compare 回归；旧路径 `count_derived` 在真实 HALCON 与 stdio 均验证 |
-| AC2 | 任意合法变量名经公开 MCP 进入执行/采集/评价/历史；回执披露实际映射 | **PASS** | **14 次**真实 stdio 往返（`stdio-acceptance-r4-20261025T222716`）；自定义命名与默认映射分别披露 |
-| AC3 | 缺变量、非法映射、类型不符、维度不一致、空结果的结构化诊断 | **PASS** | 六类诊断各有公开边界测试；`count=[1,2]`、`rows`/`columns` 不成对已覆盖 |
-| AC4 | 隔离副本；原程序与图像执行前后 SHA-256 一致 | **PASS** | 原程序 + `base_constants` + grid 经真实 HALCON 与 stdio 双路验证，前后指纹相等 |
-| AC5 | 新/旧命名接口回归、真实 HALCON、Knowledge 七工具/stdout 纯协议 | **PASS** | 新旧命名回归、stdio 纯协议，以及真实 HALCON 全量 **21 passed（rc=0）**。验证时点与代码版本见下「AC5 证据时点」 |
+| AC2 | 任意合法变量名经公开 MCP 进入执行/采集/评价/历史；回执披露实际映射 | **UNVERIFIED（R4）** | 现有证据为 `123c4e7` 之前的 stdio 记录（`stdio-acceptance-r4-20261025T222716`，**8 个场景 / 14 条 JSON-RPC 记录**）；R4 起无新 stdio，待审批槽位补证 |
+| AC3 | 缺变量、非法映射、类型不符、维度不一致、空结果的结构化诊断 | **PASS** | 六类诊断各有公开边界测试；`count=1` 对 2 项数组、三数组全空对 `count=2`、`rows`/`columns` 不成对均已覆盖 |
+| AC4 | 隔离副本；原程序与图像执行前后 SHA-256 一致 | **UNVERIFIED（R4）** | 最近一次真实 HALCON + stdio 双路验证在 `123c4e7` 之前；R4 的 33/37/38 为无审批运行，不作证据；待审批槽位补证 |
+| AC5 | 新/旧命名接口回归、真实 HALCON、Knowledge 七工具/stdout 纯协议 | **UNVERIFIED（R4）** | R3 之后无审批窗口内的真实 HALCON 全量；最近正式证据止于 `6890e77`/`123c4e7` 前一轮，见下「AC5 证据时点」 |
 | AC6 | 额外合成矩形案例暂缓；中文报告与本地提交 | **PASS** | 未做额外矩形案例；报告与本地提交见 §8 |
 
 **AC5 证据时点（避免与 §7.1 混淆）**
@@ -33,16 +34,20 @@
 | `tdd-r2/11-halcon-full.txt` | `57e17ee` | 2026-10-25 约 20:5x | 21 passed |
 | `tdd-r2/20-halcon-formal-full.json` | `6890e77`（产品代码） | 2026-10-25 约 22:35，环境恢复后 | **21 passed，rc=0** |
 
-`6890e77` 之后**产品代码未再改动**（`d37d1ba` 只改报告），因此第二行就是本轮最终
-产品代码的验证结果。`6890e77` 自己的提交说明写「UNVERIFIED」描述的是**提交那一刻**
+`6890e77` 之后**产品代码未再改动**（`d37d1ba` 只改报告），因此第二行就是 `d37d1ba`
+时点产品代码的验证结果。`6890e77` 自己的提交说明写「UNVERIFIED」描述的是**提交那一刻**
 的状态——随后环境恢复、复跑通过，报告据此更新；§7.1 记录的是故障期，二者不矛盾。
+
+**R3 之后的状态**：`123c4e7` 改了产品代码（裁剪后评价状态、Worker 错误原文、可配置
+采样上限），此后**没有**审批窗口内的真实 HALCON 全量复跑。因此 AC2/AC4/AC5 在 R4
+回读时标 **UNVERIFIED**；待审批槽位补证后更新本节。
 
 ### 1.1 R4 恢复轮（2026-10-26，第二次主机崩溃后的替代会话）
 
 | 项 | 结论 |
 | --- | --- |
-| 产品代码 | **未改动**（R4 轮的全部产品尝试已回退，见 §6.3） |
-| 新增测试 | `tests/test_runtime_tools.py` 3 例、`tests/test_runtime_experiment_halcon.py` 2 例 |
+| 产品代码（`efdcafd`） | **未改动**；R4 轮的第一批产品尝试已回退（§6.2）。`efdcafd` 之后的**审查处置**改了 `sweep.py` / `tools.py` 各一处，见 §5.4 |
+| 新增测试（`efdcafd`，3 文件、+443/−9） | `tests/test_runtime_experiment_halcon.py` **3 例**、`tests/test_runtime_tools.py` **2 个用例**（其中 1 个参数化为 2 个 case，共 3 个 case），另含本报告 |
 | 真实 HALCON | 实验模块 **24 passed**（`33-halcon-module-full.log`，**无审批窗口**，见 §6.4） |
 | 全量 / 静态 / 门禁 | 810 passed / 6 skipped；ruff、mypy、`check.sh` 全绿（同上，**无审批窗口**） |
 | 缺 count 旧请求回归 | 公开入口矩阵：隐式推导 16（`count_derived=true`）、显式缺 count 报 `output_variable_missing`、历史 compare 按声明身份区分（`probe-public.json`） |
@@ -190,14 +195,15 @@ rows / columns）」，变量名由调用方通过 `output_mapping` 显式声明
 | ruff | All checks passed | `ruff.log` |
 | mypy | no issues in 40 source files | `mypy.log` |
 | check.sh（返修后） | **ALL CHECKS PASSED** | `check-sh-r2.log` |
-| check.sh（R4，无审批窗口） | **ALL CHECKS PASSED** | `r4-recovery-20261026T002809/38-check-sh.log`（见 §6.4） |
+| check.sh（R4，无审批窗口） | **ALL CHECKS PASSED**，**不作验收证据** | `r4-recovery-20261026T002809/38-check-sh.log`（见 §6.4） |
+| 轻量回归（R4 审查处置后，`pytest -q` 三文件：tools+experiment+contract） | **261 passed** | `r4-recovery-20261026T002809/49-light-regression-final.log`（未启动重负载，不含真实 HALCON；首次 `46-...` 因测试夹具未写 `sample` 失败 1 例，修夹具后通过） |
 | Knowledge 七工具 / stdio 纯协议 | 7 passed（本票未改 `server/tools.py`） | `pytest-full-r3.log` |
 
 ### 4.3 真实 MCP stdio → Runtime → HALCON 验收（AC2/AC5 主证据）
 
-脚本 `tmp/local-loop/ticket-05/acceptance_stdio_mapping.py`，**8 次真实 JSON-RPC 往返**
-（原始请求/响应见 `stdio-acceptance/transcript.json`，结构化证据见
-`stdio-acceptance/evidence.json`）。案例为**隔离硬币改名副本**：从
+脚本 `tmp/local-loop/ticket-05/acceptance_stdio_mapping.py`，**8 个场景**，`transcript.json`
+记录 **14 条 JSON-RPC 消息**（initialize / tools/list / 每次 tools/call 各占请求与响应两条）。
+原文两种口径分开写清，不混用。结构化证据见 `stdio-acceptance/evidence.json`。案例为**隔离硬币改名副本**：从
 `halcon test/detect_coins.hdev` 派生，`CoinCount/Area/Row/Column` 全量改名为
 `BlobCount/BlobArea/BlobRow/BlobColumn`（含显示段引用）。
 
@@ -241,8 +247,8 @@ R3 的 `strict=request.mapping_declared` 实现正确**，产品无需修改。
 | `test_t02_explicit_mapping_without_count_role_but_areas_has_16_is_diagnosed` | 显式映射下 count 不可用：`output_variable_missing`，历史 compare 不推导 |
 | `test_t02_assigned_count_on_real_halcon_is_read_as_is` | `CoinCount := 5` 是**已赋值对照**：两种请求都读到 5，并因 5≠16 报维度不一致 |
 
-`tests/test_runtime_tools.py` 另补 3 例公开边界：`count=1` 而数组 2 项、三数组全空而
-`count=2`（`output_empty`）、`compare_runs` 同一维度契约。
+`tests/test_runtime_tools.py` 另补 2 个用例（参数化共 3 个 case）：`count=1` 而数组 2 项、
+三数组全空而 `count=2`（`output_empty`），以及 `compare_runs` 同一维度契约。
 
 ---
 
@@ -284,6 +290,31 @@ R3 的 `strict=request.mapping_declared` 实现正确**，产品无需修改。
 | Standards 判断题 | 新增 `default_output_mapping()` / `diagnostic_dict()` / `per_object_length`；`RunRequest` 补校验；GLOSSARY 条目留在工作区（该文件属他人未跟踪材料，未纳入提交） |
 
 返修后新增 7 项回归测试，全部通过。
+
+### 5.4 R4 双轴审查（冻结 HEAD `efdcafd`）与处置
+
+- diff 覆盖 `18c83e81..efdcafd`，`r4-recovery-20261026T002809/review-r4/02-diff-full.patch`（4292 行），
+  启动记录 `03-launch.txt`；两轴正文逐字留档
+  `review-r4/transcripts/13-std-sendmessage-full.txt`、
+  `14-spec-sendmessage-full.txt`（第一版提取脚本只取 `type=text`，漏掉 `SendMessage` 的
+  `input.message`，按协调者要求补取后才得到完整正文）。
+- 逐项处置表：`review-r4/05-disposition.md`。
+
+**产品侧只改两处**（本票文件、最小改动、TDD：`42-RED-review-fixes.log` 3 failed →
+`45-GREEN-review-fixes.log` 3 passed）：
+
+| 发现 | 改动 |
+| --- | --- |
+| Standards H4：`parse_output_mapping` 调用处捕获 `Exception` | 收窄为 `ExperimentError`；编程错误冒泡成缺陷，不再伪装成用户请求非法（`tools.py`） |
+| Standards H3/J2：compare 的 `budget.sample_limit` 写死常量；`budget` 缺 M10 同名键 | `budget.sample_limit` 改按**实际记录**披露（多 run 取最小值，旧记录无 `sample` 时为 `null`）；`budget` 新增 M10 同名键 `trimmed`（角色名升序），`trimmed_outputs` 明细保持不变 |
+
+**Standards H1 经核实为误报**：`runs[]` 的软缺失由 `OutputValues.diagnostic()` 生成并经
+`runs[].output_diagnostic` 透出（`sweep.py` `_load_run_geometry`），不存在「扁平化丢键」。
+协调者独立确认成立，不新增平行字段。
+
+**其余项按协调者裁决只改文档**：AC1 的 `mapping_declared` 隐式兼容 / 显式严格语义是
+此前已批准的契约，不按审查误读倒退；`output_unusable` 与判断题不展开；`bool("false")`
+不采纳。
 
 ---
 
@@ -361,9 +392,13 @@ R3 的 `strict=request.mapping_declared` 实现正确**，产品无需修改。
 | 项 | 状态 | 说明 |
 | --- | --- | --- |
 | 正式人工 Golden 逐枚审核 | **UNVERIFIED** | 本票未做，也不得替代；需用户担任审核人；M12 精度门禁仍未放行 |
+| R3 之后 AC2/AC4/AC5 的真实运行复证 | **UNVERIFIED（R4）** | 待审批槽位补跑有界真实 HALCON + 必要 stdio；补证前不得引用无审批运行的 33/37/38 |
 | 本轮最终代码的真实 HALCON 全量复跑 | **已验证（R2 收尾）** | 环境恢复后经正式 dll_env 链路重跑：**21 passed，rc=0**（`tdd-r2/20-halcon-formal-full.json`） |
 | `base_constants` 改写路径下的原程序指纹 | **已覆盖（R2）** | R2 新增 `test_t02_ac4_original_script_with_base_constants_stays_byte_identical`：直接对用户原件跑常量实验，断言原件与原图前后 SHA-256 相等、`source_integrity.unchanged`、副本指纹不同、`isolated_copy=true`。stdio 侧 `ac4_original_constants` 同样复核 |
-| 采样裁剪上限 | **已披露未调优** | `limit=128` 数值未变（调优属 #7 或后续范围）；本票保证不再误诊，并已登记进 `budget` |
+| 采样裁剪上限 | **已披露未调优** | 默认 `limit=128` 未变（调优属 #7 或后续范围）；本票保证不再误诊，并已登记进 `budget` |
+| **显式声明映射后，缺任一角色的程序会失败** | **兼容性变更，已批准** | 省略 `output_mapping` 的旧请求行为不变（软缺失 + `count_derived`）；显式声明即启用严格校验。用默认硬币配置去跑「没有 `CoinCount`」的脚本会得到 `output_variable_missing`，这是 #5 的设计后果，调用方需按需声明自己的映射 |
+| `sample_limit` 是请求参数的**小幅 API 扩面** | **已披露** | R3 为处置采样裁剪误诊而加，带默认值（`128`），省略即旧行为；范围 `1..1024`，越界直接拒绝 |
+| compare 的 `budget.sample_limit` | **R4 起按实际记录披露** | 取本批 run 的最小值；旧记录无 `sample.limit` 时为 `null`，不再用常量冒充实际值 |
 | 多 Worker 并发 / 强隔离 / SID/ACL | **不在范围** | 沿用既有冻结决策 |
 | Procedure 参数扩展、显式目标与排序 | **不在本票** | 由 #6、#7 承担；R2 确认未提前实现 |
 | `output_truncated` 的 `budget` 登记 | **已实现（R2）** | `budget.sample_limit` / `budget.truncated` / `budget.trimmed_outputs.<role>.{limit,returned,available}`；sweep 与 compare 同形；公开 stdio 已真实跑到 `count=140`、`truncated=true`、六项断言全过 |
@@ -388,7 +423,7 @@ R3 的 `strict=request.mapping_declared` 实现正确**，产品无需修改。
 ### 7.2 可复核的成功证据（崩溃之前采集）
 
 - `tdd-r2/11-halcon-full.txt`：真实 HALCON 全量 **21 passed**（EXIT=0）。
-- `stdio-acceptance-r4-20261025T222716/evidence.json`（最终，**14 次**往返）：
+- `stdio-acceptance-r4-20261025T222716/evidence.json`（8 个场景 / 14 条 JSON-RPC 记录）：
   - `truncated_branch`：`count=140`、`budget.truncated=true`、六项断言全 true；
   - `budget_persisted_truncated`：**compare 侧的截断 persisted 路径**同样六项断言
     全 true（`budget.truncated=true`、areas 128/140、`runs[]` 报 `output_truncated`）——
@@ -397,6 +432,9 @@ R3 的 `strict=request.mapping_declared` 实现正确**，产品无需修改。
     与 `CoinCount`（`script_has_count_obj_statement=false`）；
   - 显式映射缺 count 诊断、AC4 原件与原图指纹不变（`integrity.unchanged=true`）。
 - `stdio-acceptance-r3-20261025T220743/evidence.json`：上一轮 13 次往返证据，原样保留。
+- `stdio-acceptance-r3-20261026T000612/evidence.json`：`123c4e7`（R3）之后的记录，
+  覆盖 `truncated_sweep` / `truncated_compare`（persisted 截断预算）/ `raised_sample_limit` /
+  `sample_limit_rejected` / `integrity` — 但**早于 R4**，不能用作 R4 的 AC2/AC4 证据。
 
 ---
 
@@ -411,7 +449,8 @@ R3 的 `strict=request.mapping_declared` 实现正确**，产品无需修改。
 | `6890e77` | R2 双轴审查处置（compare 严格语义、校验单点、文档失真） | 5 |
 | `d37d1ba` | R2 报告：环境恢复后真实 HALCON 全量 21 passed | 1 |
 | `123c4e7` | R3 返修：裁剪后评价状态、Worker 错误原文与可配置采样上限 | 11 |
-| （R4 提交） | R4 恢复轮：公开入口缺 count 回归测试 + 报告纠偏 | 见最终提交 |
+| `efdcafd` | R4 恢复轮：公开入口缺 count 回归测试（3+2 用例）+ 报告纠偏 | 3（+443/−9） |
+| （R4 审查处置提交） | R4 双轴审查处置：compare `budget.sample_limit` 按实际记录、M10 同名 `trimmed`、`ExperimentError` 收窄、文档纠偏 | 见最终提交 |
 
 固定基线 `18c83e81` 到 HEAD 的完整差异中，另含两笔 #4 会话的独立提交
 （`bfad964`、`73576c8`），非本票改动，审查时已明确分离。

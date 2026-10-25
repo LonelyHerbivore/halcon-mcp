@@ -377,7 +377,14 @@ def _sample_budget(entries: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
                 "returned": min(current["returned"], fact["returned"]),
                 "available": max(current["available"], fact["available"]),
             }
-    return {"truncated": bool(trimmed), "trimmed_outputs": trimmed}
+    # ``trimmed`` 是与 AGENTS.md M10 同名的键（列出被裁剪的种类）；``trimmed_outputs``
+    # 保留为逐角色明细，旧调用方不受影响。这里只登记**采样上限**这一种裁剪，
+    # 不臆造不存在的字节/时间裁剪。
+    return {
+        "truncated": bool(trimmed),
+        "trimmed": sorted(trimmed),
+        "trimmed_outputs": trimmed,
+    }
 
 
 def _hard_diagnostic(raw: Any) -> OutputDiagnostic | None:
@@ -1521,11 +1528,15 @@ def compare_runs(
                 # 协调者-1/3：count 来源与采样裁剪在 runs[] 上也必须可见。
                 "count_derived": item.get("count_derived", False),
                 "output_truncation": item.get("output_truncation") or {},
+                # R4 审查：该 run 落盘时的实际采样上限（旧记录没有 sample 时为 null）。
+                "recorded_sample_limit": item.get("recorded_sample_limit"),
             }
             for item in loaded
         ],
         # 协调者-3 / M10：compare 的采样裁剪同样汇总进 budget（与 sweep 同形）。
-        "budget": {"sample_limit": SWEEP_SAMPLE_LIMIT, **_sample_budget(loaded)},
+        # R4 审查：``sample_limit`` 不能写死常量——历史 run 各自的采样上限可以不同，
+        # 回执必须披露**实际被读取时**的上限（``_recorded_sample_limit``）。
+        "budget": {"sample_limit": _recorded_sample_limit(loaded), **_sample_budget(loaded)},
         "unavailable_runs": missing,
         "golden": None if golden is None else golden.evidence_block(),
         "golden_source": golden_provenance(request.golden_path),
@@ -1704,6 +1715,8 @@ def _load_run_geometry(
         "output_diagnostic": values.diagnostic_dict(),
         # 协调者-1：历史记录里的 count 是否由数组长度推导而来。
         "count_derived": values.derived_count,
+        # R4 审查：该 run 落盘时实际用的采样上限（旧记录没有 sample 时为 None）。
+        "recorded_sample_limit": (record.get("sample") or {}).get("limit"),
         # 协调者-3 / M10：历史记录的采样裁剪事实（persisted 路径同样披露）。
         "output_truncation": sample_truncation_report(variables, mapping),
         # R3：该 run 是否因输出不可用而不可评价（诊断 kind 非 output_truncated 的
@@ -1711,6 +1724,21 @@ def _load_run_geometry(
         "output_unusable": values.error is not None
         and values.error.kind != "output_truncated",
     }
+
+
+def _recorded_sample_limit(loaded: Sequence[Mapping[str, Any]]) -> int | None:
+    """compare 回执里的 ``budget.sample_limit``：按**实际记录**披露，不写死常量。
+
+    一次 compare 可以读采样上限各不相同的历史 run。取本批记录里的**最小值**，
+    语义与逐角色裁剪的「最坏情况」一致：调用方看到的是「这批里最紧的那档上限」。
+    旧记录没有 ``sample``/``limit`` 时返回 ``None``——不拿常量冒充实际值。
+    """
+    limits = [
+        int(limit)
+        for item in loaded
+        if isinstance(limit := item.get("recorded_sample_limit"), int)
+    ]
+    return min(limits) if limits else None
 
 
 def _compare_pair(

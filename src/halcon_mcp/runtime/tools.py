@@ -673,7 +673,9 @@ def sweep_parameters(
     不会被悄悄当成「第一张图」。
 
     ``output_mapping``（Ticket #5）显式声明评价所需的四个角色各对应程序里的哪个
-    变量名；省略时沿用硬币案例配置，旧请求行为不变。
+    变量名；省略时沿用硬币案例配置，**省略映射的旧请求**行为不变（隐式映射走
+    软缺失）。显式声明即启用严格校验：四个角色缺一即 ``output_variable_missing``，
+    这是 #5 的兼容性变更，见开发报告风险表。
 
     ``sample_limit`` 是逐对象数组的采样上限（默认 128，范围 1..
     ``MAX_SWEEP_SAMPLE_LIMIT``）：对象多于它时数组被裁剪，``budget.sample_limit`` /
@@ -708,7 +710,9 @@ def sweep_parameters(
             )
     try:
         mapping_value = parse_output_mapping(output_mapping)
-    except Exception as exc:
+    except ExperimentError as exc:
+        # 只收窄到 ``parse_output_mapping`` 真正会抛的那一种：它内部的编程错误
+        # （AttributeError/TypeError 等）必须冒泡成缺陷，而不是伪装成用户请求非法。
         return _error_from_exception(exc, fallback="output_mapping_invalid")
     try:
         golden_value = parse_inline_golden(golden)

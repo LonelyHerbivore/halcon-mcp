@@ -1005,7 +1005,7 @@ def test_t02_explicit_mapping_on_no_count_script_is_diagnosed_on_real_halcon(
 def _write_no_count_binding_script(workdir: Path) -> Path:
     """隔离副本：**用户原程序**去掉那条 ``count_obj (SelectedRegions, CoinCount)``。
 
-    协调者裁决（r4）：旧请求缺 ``count_obj`` 的证据必须来自「没有生成映射 count
+    返修（交互跟进）：旧请求缺 ``count_obj`` 的证据必须来自「没有生成映射 count
     角色变量」的副本——保留其余检测与 ``Area/Row/Column`` 输出，只切掉
     ``CoinCount`` 的绑定，使隐式请求真的读不到 count、只能按基线规则由面积
     长度推导。循环与显示段回落到 ``|Area|``，脚本仍可执行。
@@ -1095,7 +1095,7 @@ def test_t02_assigned_count_on_real_halcon_is_read_as_is(
 ) -> None:
     """R4 纠偏后的对照：``CoinCount`` **确实被赋值**时，两种请求都读这个值。
 
-    协调者裁决（msg_7b1e58ef86e1）：``CoinCount := 5`` 是已赋值对照，不需要再剥离。
+    返修（交互跟进）：``CoinCount := 5`` 是已赋值对照，不需要再剥离。
     它固定住两条事实，防止后续把「读到的 5」误判成异常：
 
     * 未声明映射的旧请求：``count=5``，``count_derived=False``；
@@ -1156,7 +1156,7 @@ def test_t02_explicit_mapping_without_count_role_but_areas_has_16_is_diagnosed(
 ) -> None:
     """R4-1：显式声明映射时，count 角色未被赋值、面积却是 16 项 → 必须报诊断。
 
-    协调者裁决：显式四角色默认映射对缺 count_obj 的副本应准确报 count 缺失。
+    返修（交互跟进）：显式四角色默认映射对缺 count_obj 的副本应准确报 count 缺失。
     这里构造一个**同时**满足「count 不可用」与「面积对应真实对象」的副本：默认
     变量名保留（否则旧请求的采集清单里根本没有 ``CoinCount``，请求会静默空转），
     只把 ``context_obj`` 的绑定换成不存在的变量、另起一个真实 count 供程序自身循环
