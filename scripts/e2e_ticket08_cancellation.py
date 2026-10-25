@@ -570,9 +570,17 @@ def step_sweep_cancel_between_candidates(
         assert record["status"] == "cancelled", record
         result = record.get("result") or {}
         assert (record.get("stop") or {}).get("kind") == "client_cancel", record
-        entries = list(result.get("entries") or [])
+        # 归属记录只带轻量摘要（不含整份 entries）；候选留存以 sweep 落盘证据为准。
+        evidence_dir = result.get("evidence_dir") or (record.get("evidence_dir"))
+        assert evidence_dir, f"归属记录未披露证据目录: {result}"
+        sweep_json = json.loads(
+            (Path(evidence_dir) / "sweep.json").read_text(encoding="utf-8")
+        )
+        entries = list(sweep_json.get("entries") or [])
         not_run = list(result.get("candidates_not_run") or [])
-        assert entries, f"取消前已完成的候选必须留存: {result}"
+        assert not_run, f"归属记录必须披露未执行候选: {result}"
+        assert entries, f"取消前已完成的候选必须留存: {sweep_json.get('candidates_run')}"
+        assert all(item.get("run_id") for item in entries), f"留存候选缺 run_id: {entries}"
         assert not_run, f"取消后后续候选必须标记未执行: {result}"
         assert all(item.get("status") == "not_run" for item in not_run), not_run
         _record("E8-3 sweep 候选间取消", "PASS", {
@@ -584,7 +592,9 @@ def step_sweep_cancel_between_candidates(
             "settled_after_seconds": round(time.monotonic() - cancelled_at, 3),
             "candidates_total": result.get("candidates_total"),
             "entries_completed": len(entries),
-            "candidates_not_run": len(not_run),
+            "entries_run_ids": [item.get("run_id") for item in entries],
+            "candidates_not_run": [item.get("candidate_index") for item in not_run],
+            "sweep_json": str(Path(evidence_dir) / "sweep.json"),
             "result_status": result.get("status"),
             "spatial_precision": "UNVERIFIED（候选 Golden，未人工审核）",
         })
