@@ -5,7 +5,7 @@
   `D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/local-loop-ticket-10`。
 - 固定开发前 base_sha：`687b49954c4a2726eaafde20aff5fd5377d09fbd`。
 - 冻结验证 HEAD（重负载验证基线）：`b213e92977897517e30857f90b85b58d35c3c275`。
-- 最终产品 HEAD：`37c08a4`（r3/r4/r5 返修之后；报告提交 SHA 另见 §8）。
+- 最终产品 HEAD：`b210004`（r3–r6 返修之后；报告提交 SHA 另见 §8）。
 - 报告时间：2026-10-26T01:20+08:00（本机时区 UTC+8；UTC 2026-10-25T17:20Z；
   America/Los_Angeles 2026-10-25T10:20-07:00），末次更新 2026-10-26T01:55+08:00。
 - 证据目录：`tmp/local-loop/ticket-10/`（验证日志集中在 `verify-r3/`）。
@@ -22,7 +22,11 @@
 | AC3 | 显式清理：预览范围 + 确认；限制在已选证据，核对保留材料与活跃记录 | **PASS** |
 | AC4 | 模拟空间不足时经公开 MCP 拒绝新增实验并准确报错，既有证据保持可读 | **PASS** |
 | AC5 | 模拟写入途中故障，披露部分写入/缺失/恢复方式，保护已取得材料 | **PASS** |
-| AC6 | 新 A 开发、新 B 独立验收、真实 HALCON 回归、中文报告与本地提交 | **部分 PASS**（A 开发与证据已完成；独立验收 B 由协调者另行安排） |
+| AC6 | 新 A 开发、新 B 独立验收、真实 HALCON 回归、中文报告与本地提交 | **PASS**（本轮实际安排见下注） |
+
+> AC6 的验收方式：按当前用户授权，采用「每票唯一 Claude Worker 执行 `/implement` +
+> 其内建 Standards/Spec 双轴审查 + 协调者 Codex 证据验收」的组合，取代原计划的
+> 「独立验收 Worker B」。主根集成后的全量门禁仍待完成。
 
 **核心改动**：新增 `src/halcon_mcp/runtime/evidence.py`（证据清单、所有权标记、空间策略、
 预览指纹与受保护清理），`sweep.py` 与 `controller.py` 在写盘点接入空间检查与写入失败披露，
@@ -107,10 +111,11 @@ CLI 增加 `runtime evidence {status,list,clean}`。MCP 侧不新增工具、不
 
 | 验证 | 结果 | 退出码 | 原始日志 |
 | --- | --- | --- | --- |
-| 本票证据全套（含 HALCON/stdio） | 65 passed | 0 | `verify-r3/74-final-light.log`、`75-final-light.log` |
+| 本票证据全套（含 HALCON/stdio） | 66 passed | 0 | `verify-r3/74-final-light.log`、`75-final-light.log`、`77-final.log` |
 | `ruff check src tests` | All checks passed | 0 | 同上 |
 | `mypy src/halcon_mcp` | 41 source files，no issues | 0 | 同上 |
 | SP3 定向（含真实测量与基线对比断言） | 4 passed | 0 | `verify-r3/73-sp3-assert.log` |
+| shapes 截断分支端到端 | 3 passed | 0 | `verify-r3/76-truncated-case.log` |
 
 ### 4.1 真实 CLI 验收（跨进程）
 
@@ -190,7 +195,25 @@ CLI 增加 `runtime evidence {status,list,clean}`。MCP 侧不新增工具、不
 | 协调者复核：等值对比可能同空通过 | 修复：断言双方 `count=16`、面积非空且为正 |
 | 协调者复核：夹具应走真实链路 | 修复：`run_dir` 落 workdir 并真实 mkdir、overlay 返回真实 PNG、基线 `complete=true` |
 
+### 5.6 返修确认（`1b0f1bd..37c08a4`，原两轴审查者复核）
+
+正文存 `tmp/local-loop/ticket-10/review-r4/repair-confirmation.txt`，确认区间存
+`repair-confirm-diff.patch`（163 行）。
+
+- **Standards**：(a) `error.ok` 重复已正确修复，未发现新问题；(b) 未新增标准违规，
+  仅指出测试层一条判断项——`shapes_save_error` 的端到端分支缺用例（已补，
+  见 §5.7）；(c) 同意保留第 1、2、4、5、6 条原结论。
+- **Spec**：(a) `recovery` 断言已补上；(b) 未新增缺失、越界或实现错误；(c) 认定
+  AC1–AC5 由 base→`1b0f1bd` 完整审查加本轮复核覆盖，AC6 产品侧交付已具备。
+
 其余 Standards 判断项按裁决不做重构。
+
+### 5.7 返修 r6：补齐截断分支覆盖（提交 `b210004`）
+
+新增 `test_truncated_shapes_is_summarized_at_top_level`：真实 run 目录 + 仅对
+`shapes.json` 写入注入 ENOSPC，验证几何仍取到并参与判定（`count=16`）、
+`shapes_path` 为空而 `shapes_save_error` 非空、顶层 `artifacts_status.truncated`
+准确记录，`complete=false`。
 
 ---
 
@@ -222,10 +245,10 @@ CLI 增加 `runtime evidence {status,list,clean}`。MCP 侧不新增工具、不
 | 项 | 状态 | 说明 |
 | --- | --- | --- |
 | 冻结 `b213e92` 完整两轴正文 | **已取得** | 见 §5.3，存 `review-r3/` |
-| 最终 HEAD `37c08a4` 的完整两轴正文 | **未覆盖** | r4/r5 改动逐条对应审查意见，未再跑完整两轴（见 §6.6） |
+| 最终 HEAD `b210004` 的两轴覆盖 | **已覆盖** | base→`1b0f1bd` 完整两轴 + 原审查者对 `1b0f1bd..37c08a4` 返修确认；`b210004` 仅补测试用例（见 §5.7） |
 | 合入主根后的真正全量 pytest / `check.sh` | **UNVERIFIED** | 受 `.venv` 环境门禁限制，须集成后补齐 |
 | #8/#9 新增路径的证据留存 | **UNVERIFIED** | 取消/截止/断连的实际链路待整合后复验 |
-| 独立验收 Worker B | **待安排** | 由协调者另行创建 |
+| 独立验收 Worker B | **已按当前授权替代** | 改为「单一 Claude Worker + `/implement` 内双轴审查 + Codex 证据验收」 |
 | S6：`sweep` 默认 `evidence_dir = CWD` | **风险接受** | 保留 M7 起的既有契约；启动 cwd 与落点须在报告中写明 |
 | 服务退出后 `active` 残留 | **风险接受** | 依赖 `--force-stale` 解除已证明死亡的标记 |
 | 人工 Golden / 精度 | **UNVERIFIED** | 归 #11 |
@@ -245,7 +268,25 @@ CLI 增加 `runtime evidence {status,list,clean}`。MCP 侧不新增工具、不
 | `1b0f1bd` | 返修 r3：recovery 文案按实际入口、派生产物缺失顶层汇总、写入失败测试走真实路径 |
 | `a56876d` | 返修 r4：CLI error 块去除重复 ok、SP3 断言固定判定语义并与无注入基线对比 |
 | `37c08a4` | 返修 r5：SP3 公开回归夹具贴近真实链路 |
-| 报告提交 | 本文件所在提交，SHA 见 git log |
+| `b210004` | 返修 r6：补齐 shapes 截断分支端到端用例 |
+| 报告提交 | 本文件所在提交，SHA 见 `git log -1 -- docs/runtime-acceptance/ticket-10-development.md` |
+
+### 8.1 审查冻结点与线性关系
+
+```
+687b499 (base)
+  └─ 1b682bb → f57d8d2 → 8f5bc28 → 5c1b204 → dafa252 → b213e92 → 1b0f1bd → a56876d → 37c08a4 → b210004
+```
+
+| 审查轮 | 冻结 HEAD | 说明 |
+| --- | --- | --- |
+| r1 | base → `1b682bb` 区间 | 前序会话，`review-r2/` 外的首轮正文 |
+| r2 | `8f5bc28` | 前序会话，8 项发现已处置（`review-r2/triage.md`） |
+| r3 | `b213e92` | 本轮完整两轴，正文经转录取得（`review-r3/`） |
+| r4 | `1b0f1bd` | 本轮完整两轴，正文经 SendMessage 回传（`review-r4/`） |
+| r6 确认 | `1b0f1bd..37c08a4` | 原两轴审查者对返修 diff 的确认（`review-r4/repair-confirmation.txt`） |
+
+`b210004` 仅新增一个测试用例，不含产品代码改动。
 
 ---
 
