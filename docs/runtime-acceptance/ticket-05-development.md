@@ -260,7 +260,8 @@ R3 的 `strict=request.mapping_declared` 实现正确**，产品无需修改。
 ### 4.5 R4 终版验收（获批重负载槽，2026-10-26T01:54–02:04+08:00）
 
 - 槽位：协调者 `msg_7e31a4c59b40` 授予 #5 `ctx_a95741329333` 唯一重负载槽；用毕已 `status` 归还（`msg_3d2e68658233`）。
-- 固定版本：产品 `66e345a`、HEAD `23d0c88`；`src/halcon_mcp` 树 `a33ff599…`。
+- 固定版本：产品 `66e345a`、HEAD `23d0c88`（定向补证时 HEAD 为 `ca61353`，产品代码未变）；`src/halcon_mcp` 树 `a33ff599…`。
+- 证据目录名里的 `0210` 只是标签，实际 `generated_at` 为 01:55（见 `03-stdio-evidence.json`）；定向补证目录名与 `generated_at`（02:08）一致。
 - 环境与原件：`final-loadslot-20261026T0210/00-env.txt`（时间戳、HEAD、两解释器版本、PYTHONPATH、cwd）、`09-slot-return.txt`。
 
 | # | 验证 | 命令要点 | rc | 结果 |
@@ -283,6 +284,22 @@ R3 的 `strict=request.mapping_declared` 实现正确**，产品无需修改。
 | AC4 原件常量实验 | 原程序与原图 SHA-256 前后一致，`source_integrity_unchanged=true` |
 | 采样裁剪 | `count=140`、`output_truncated`、数组 128；persisted compare 的 `budget`：`sample_limit=128`、`truncated=true`、`trimmed=["areas","columns","rows"]`、`trimmed_outputs.<role>.available=140` |
 | 指纹 | 改名副本、原程序、原图三者前后相等（`integrity.unchanged=true`） |
+
+**定向补证：裁剪 + 候选 Golden 的评价块保留**（`golden-truncated-20261026T020847/`，
+生成于 2026-10-26T02:08:48+0800，HEAD `ca61353`，协调者按「同一槽位只续授这一场景」批准）
+
+| 断言 | 观察 |
+| --- | --- |
+| sweep 条目 | `count=140`、`golden_count=6`、`golden_purpose=candidate`、`verdict=not_evaluated`、`verdict_reason` 点名裁剪、`geometry.counts` 保留（6 匹配 / 134 假阳性——候选 Golden 只覆盖前 6 个方块） |
+| sweep budget | `truncated=true`、`trimmed_outputs.{areas,rows,columns}` 128/140 |
+| compare | `budget.truncated=true`、`budget.sample_limit=128`（R4 起按实际记录）、`verdict=not_evaluated`、`reason` 点名裁剪、`golden_count=6`、`golden_purpose=candidate`、`geometry` 保留、顶层 `golden` 身份在 |
+| 指纹 | 生成脚本、硬币副本、原程序、原图前后 SHA-256 相等 |
+
+> **如实记录**：首次定向运行时脚本自检用了 `verdict_reason` 读 compare 的判定，
+> 而 compare 的序列化键是 `reason`（`Verdict.as_dict`），于是 rc=1——这是**脚本字段误读**，
+> 产品 payload 里的原因文本一直都在。原 rc=1 日志与证据原样保留；修正脚本后按协调者要求
+> **离线**重算断言（`10-offline-recheck.log`，未重跑 HALCON），11 项全 PASS。
+> 该次运行只产生 5 条 JSON-RPC 记录（initialize / tools/list / 两次 sweep / 一次 compare）。
 
 ---
 
@@ -490,6 +507,8 @@ R3 的 `strict=request.mapping_declared` 实现正确**，产品无需修改。
 | `66e345a` | R4：删除 `runs[].output_unusable` 死字段 | 1 |
 | `23d0c88` | R4 报告：死字段处置与提交清单 | 1 |
 | `5cc3047` | R4 终版验收（获批槽）：§4.5 与 AC 状态 | 1 |
+| `ca61353` | R4 报告：提交清单补 `5cc3047` | 1 |
+| （Golden 裁剪补证提交） | R4：裁剪 + 候选 Golden 定向补证与报告 | 见最终提交 |
 
 固定基线 `18c83e81` 到 HEAD 的完整差异中，另含两笔 #4 会话的独立提交
 （`bfad964`、`73576c8`），非本票改动，审查时已明确分离。
