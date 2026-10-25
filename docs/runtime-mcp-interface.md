@@ -183,7 +183,7 @@
 | 字段 | 裁剪后的含义 |
 | --- | --- |
 | `budget.max_bytes` / `bytes_truncated` | 请求的预算与「本次是否因预算裁剪」 |
-| `budget.trimmed` | 被裁剪的容器名（`items` / `objects` / `pixels` / `points` / `contours`） |
+| `budget.trimmed` | 被裁剪的容器名（`items` / `objects` / `pixels` / `points` / `contours`）；实验回执另用扩展词 `sample_items`，见 §实验预算 |
 | `budget.trimmed_pages[key].returned` / `available_in_page` | 该容器本页实际保留项数 / 本页原有项数 |
 | `budget.cannot_fit_single_item` | 连一条记录都放不进预算的容器（必须提高 `max_bytes`） |
 | `returned` | 本页实际返回的条目数（与 `len(items)` / `len(objects)` 一致） |
@@ -629,10 +629,10 @@ HALCON 可能正常跑完，只是评价输入不成立：
 
 | 字段 | 含义 |
 | --- | --- |
-| `budget.sample_limit` | `sweep_parameters`：本次请求实际使用的逐对象采样上限（默认 128） |
+| `budget.sample_limit` | `sweep_parameters`：本次请求实际使用的逐对象采样上限（默认 128）。`compare_runs` **不提供**该键（历史 run 上限各不相同），改用下一条的 `recorded_limits` |
 | `budget.recorded_limits` | `compare_runs`：按 `runs[]` 同序给出**每条已落盘记录各自**的采样上限；旧记录没有 `sample.limit` 时为 `null`。compare 不声明「本次生效的上限」——多 run 上限不同，用某一档冒充全体会把没裁剪的 run 读成被裁剪到别的上限。是否被裁剪以 `truncated` 与逐角色 `output_truncation` 判断 |
 | `budget.truncated` | 本轮是否有任何角色被裁剪（恒存在，无裁剪为 `false`） |
-| `budget.trimmed` | 被裁剪的**种类**，与分页契约（`:186`）同一语义：逐对象数组即 `items`，本票取值为 `["sample_items"]`，无裁剪为 `[]` |
+| `budget.trimmed` | 被裁剪的**种类标签**：本票取值为 `["sample_items"]`（逐对象数组的采样裁剪），无裁剪为 `[]`。它沿用分页契约 `:186` 的「种类而非角色名」口径，但 `sample_items` 是实验侧扩展词 |
 | `budget.trimmed_outputs.<role>.limit` / `.returned` / `.available` | 该角色的上限 / 实际取回项数 / 应有的真实项数 |
 
 多候选时按**最坏情况**汇总（`returned` 最小、`available` 最大）。

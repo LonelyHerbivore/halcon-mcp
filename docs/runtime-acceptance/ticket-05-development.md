@@ -13,6 +13,8 @@
   R2 用 Task `task_88a099ad2211` / Dispatch `ctx_df72ccaaf402`（第二次主机崩溃后由替代会话续用
   Task `task_88a099ad2211` / Dispatch `ctx_a95741329333`）；Worker 终端同为
   `term_3a64b4aa-75fe-4ef0-a9d6-11aaec1ff6e5`。
+- **验收覆盖点**：真实 HALCON / stdio 验收落在产品 `66e345a`；最终头 `89bd08e` 的增量（回执字段与文档）只经
+  受影响回归 262 passed 与静态检查。
 - **正式人工 Golden 仍为 UNVERIFIED**：本票未做、也不得替代独立人工审核。
 - 证据目录：`tmp/local-loop/ticket-05/`。
 
@@ -23,7 +25,7 @@
 | AC | 内容 | 状态 | 依据 |
 | --- | --- | --- | --- |
 | AC1 | 输出映射 schema、变量/结果类型、既有请求兼容策略；硬币命名作为案例配置 | **PASS** | 契约层 + 公开 sweep/compare 回归；旧路径 `count_derived` 在真实 HALCON 与 stdio 均验证 |
-| AC2 | 任意合法变量名经公开 MCP 进入执行/采集/评价/历史；回执披露实际映射 | **PASS** | 终版 stdio（`final-loadslot-20261026T0210/03-stdio-evidence.json`，HEAD `23d0c88` / 产品 `66e345a`）：**8 个场景 / 16 条 JSON-RPC 记录**，自定义映射 `count=16` 并披露四个自定义名，默认映射在同副本上 `output_variable_missing` |
+| AC2 | 任意合法变量名经公开 MCP 进入执行/采集/评价/历史；回执披露实际映射 | **PASS** | 终版 stdio（`final-loadslot-20261026T0210/03-stdio-evidence.json`，HEAD `23d0c88` / 产品 `66e345a`）：**8 个场景 / 16 次请求-响应对（其中 14 次 `tools/call`）**，自定义映射 `count=16` 并披露四个自定义名，默认映射在同副本上 `output_variable_missing` |
 | AC3 | 缺变量、非法映射、类型不符、维度不一致、空结果的结构化诊断 | **PASS** | 六类诊断各有公开边界测试；`count=1` 对 2 项数组、三数组全空对 `count=2`、`rows`/`columns` 不成对均已覆盖 |
 | AC4 | 隔离副本；原程序与图像执行前后 SHA-256 一致 | **PASS** | 终版 stdio `ac4_original_constants`：原程序 `0176a170…`、原图 `e18532cf…` 前后相等，`source_integrity_unchanged=true`；真实 HALCON 侧 `tests/test_runtime_experiment_halcon.py` 的
 `test_t02_ac4_original_script_with_base_constants_stays_byte_identical` 同轮通过 |
@@ -217,7 +219,7 @@ rows / columns）」，变量名由调用方通过 `output_mapping` 显式声明
 ### 4.3 真实 MCP stdio → Runtime → HALCON 验收（AC2/AC5 主证据）
 
 脚本 `tmp/local-loop/ticket-05/acceptance_stdio_mapping.py`，**8 个场景**，`transcript.json`
-记录 **14 条 JSON-RPC 消息**（initialize / tools/list / 每次 tools/call 各占请求与响应两条）。
+按请求-响应对记录（initialize / tools/list / 每次 tools/call 各一对；终版 16 对，其中 14 次 `tools/call`）。
 原文两种口径分开写清，不混用。结构化证据以 §4.5 终版
 `final-loadslot-20261026T0210/03-stdio-evidence.json` 为准。案例为**隔离硬币改名副本**：从
 `halcon test/detect_coins.hdev` 派生，`CoinCount/Area/Row/Column` 全量改名为
@@ -274,14 +276,15 @@ R3 的 `strict=request.mapping_declared` 实现正确**，产品无需修改。
 - **两轴复核后**（§5.5）`budget` 口径又改了一次：`budget.trimmed` 改登记裁剪种类、compare 的
   上限改为逐条披露（`budget.recorded_limits`，逐 run 的 `runs[].recorded_sample_limit` 保留）。
   该改动属回执字段，只做了受影响回归（262 passed）与静态检查，**未重跑真实 HALCON / stdio**；
-  上一轮真实运行验证的裁剪事实（`truncated=true`、`trimmed_outputs` 128/140）在新字段集下语义不变。
+  上一轮真实运行验证的裁剪事实（`truncated=true`、`trimmed_outputs` 128/140）在新字段集下语义不变；
+  `budget.trimmed` 的取值由角色名改为种类 `["sample_items"]`，该取值由单测覆盖，未在真实运行中产出过。
 - 证据目录名里的 `0210` 只是标签，实际 `generated_at` 为 01:55（见 `03-stdio-evidence.json`）；定向补证目录名与 `generated_at`（02:08）一致。
 - 环境与原件：`final-loadslot-20261026T0210/00-env.txt`（时间戳、HEAD、两解释器版本、PYTHONPATH、cwd）、`09-slot-return.txt`。
 
 | # | 验证 | 命令要点 | rc | 结果 |
 | --- | --- | --- | --- | --- |
 | 1 | 真实 HALCON 实验模块 | `PYTHONPATH='.venv-runtime/Lib/site-packages;src' .venv/Scripts/python.exe -m pytest tests/test_runtime_experiment_halcon.py -q` | 0 | **24 passed** |
-| 2 | 必要完整 stdio（真实 JSON-RPC + 真实 HALCON） | `.venv/Scripts/python.exe tmp/local-loop/ticket-05/acceptance_stdio_mapping.py`（`TICKET05_RUN_ID=final-20261026T0210`） | 0 | 见下表，`tool_count=11`、16 条 JSON-RPC 记录 |
+| 2 | 必要完整 stdio（真实 JSON-RPC + 真实 HALCON） | `.venv/Scripts/python.exe tmp/local-loop/ticket-05/acceptance_stdio_mapping.py`（`TICKET05_RUN_ID=final-20261026T0210`） | 0 | 见下表，`tool_count=11`、16 次请求-响应对（14 次 `tools/call`） |
 | 3 | 受影响回归 | `pytest test_runtime_tools + test_runtime_experiment + test_runtime_contract -q` | 0 | **261 passed** |
 | 4 | 无绑定全量 | `pytest -q` | 0 | **813 passed / 6 skipped** |
 | 5 | 静态与门禁 | `ruff check src tests scripts packaging` / `mypy` / `bash scripts/check.sh` | 0/0/0 | pass / 40 files / **ALL CHECKS PASSED** |
@@ -381,9 +384,10 @@ R3 的 `strict=request.mapping_declared` 实现正确**，产品无需修改。
 协调者独立确认成立，不新增平行字段。
 
 **处置表与实际改动的对照**：`review-r4/05-disposition.md` 里「H3/J2 合并为文档说明」的记法
-早于实际落地——最终只对 compare 侧的上限口径做了产品修正（现已按各 run 逐条披露），
+早于实际落地——最终对 compare 侧上限口径（按各 run 逐条披露）与 `budget.trimmed`
+取值（角色名 → 种类 `["sample_items"]`）两处做了产品修正，
 报告以实际改动为准；同一处置表里「改 `41-evidence-index.md`」一条未进入提交，
-索引文件在工作区已按 §4.5 与 R4 日志重写，随证据目录一并保留。
+索引文件在工作区已按 §4.5 与 R4 日志重写；它属 `tmp/` 下未跟踪材料，**不随本票提交**。
 
 **其余项按协调者裁决只改文档**：AC1 的 `mapping_declared` 隐式兼容 / 显式严格语义是
 此前已批准的契约，不按审查误读倒退；`bool("false")` 不采纳。
@@ -407,6 +411,13 @@ R3 的 `strict=request.mapping_declared` 实现正确**，产品无需修改。
 | R1、H5′–H9 | §4.2 改为「最新 + 逐轮历史」两表并补空行；补时刻口径、落盘位置说明、处置表对照；AC4 引用写成全名 |
 | R5 | 新增 `budget` 多种上限（含旧记录 `null`）用例，并把「缺陷原样冒泡」改成正面断言 |
 | J3 | 注释里的轮次代号统一为「Ticket #5 审查」口径 |
+
+**复核最终产品（冻结 HEAD `89bd08e`）**：两轴正文 `16-std-final3-text.txt` / `17-spec-final3-text.txt`
+（原 base `18c83e81..89bd08e` 完整 diff `13-final-diff-full.patch`）。Standards 轴判定
+**无硬性违规**，N1/R4 闭环、offset 撤回无悬空字段；Spec 轴判定 **AC1–AC6 全部符合**，
+余 4 条文档数字/措辞项已按最小修法处理（`budget.trimmed` 取值说明、stdio 往返口径、
+`budget.trimmed` 变更披露、处置表对照）。两轴的非阻塞建议（`sample_items` 补进分页枚举、
+未裁剪否定断言、定向补证表注记时间线）按裁决**不再扩面**，如实留在两份正文里。
 
 ---
 
@@ -493,7 +504,7 @@ R3 的 `strict=request.mapping_declared` 实现正确**，产品无需修改。
 | compare 的 `budget.sample_limit` | **R4 起按实际记录披露** | 取本批 run 的最小值；旧记录无 `sample.limit` 时为 `null`，不再用常量冒充实际值 |
 | 多 Worker 并发 / 强隔离 / SID/ACL | **不在范围** | 沿用既有冻结决策 |
 | Procedure 参数扩展、显式目标与排序 | **不在本票** | 由 #6、#7 承担；R2 确认未提前实现 |
-| `output_truncated` 的 `budget` 登记 | **已实现并通过真实 stdio** | `budget.sample_limit`（sweep 为请求值）/ `budget.recorded_limits`（compare 按各 run 落盘记录逐条披露，旧记录为 `null`）/ `budget.truncated` / `budget.trimmed`（种类，本票为 `["sample_items"]`，与分页契约同义）/ `budget.trimmed_outputs.<role>.{limit,returned,available}`；终版 stdio 真实跑到 `count=140`、`truncated=true`、14 项断言全过 |
+| `output_truncated` 的 `budget` 登记 | **已实现并通过真实 stdio（`66e345a` 时点的键集）** | `budget.sample_limit`（sweep 为请求值）/ `budget.recorded_limits`（compare 按各 run 落盘记录逐条披露，旧记录为 `null`）/ `budget.truncated` / `budget.trimmed`（种类标签，取值 `["sample_items"]`，属实验侧扩展词，**未在真实运行中产出过**，仅单测覆盖）/ `budget.trimmed_outputs.<role>.{limit,returned,available}`；终版 stdio 真实跑到 `count=140`、`truncated=true`、14 项断言全过 |
 
 ### 7.1 HALCON 环境故障（R2）
 
@@ -515,7 +526,7 @@ R3 的 `strict=request.mapping_declared` 实现正确**，产品无需修改。
 ### 7.2 可复核的成功证据（崩溃之前采集）
 
 - `tdd-r2/11-halcon-full.txt`：真实 HALCON 全量 **21 passed**（EXIT=0）。
-- `stdio-acceptance-r4-20261025T222716/evidence.json`（8 个场景 / 14 条 JSON-RPC 记录）：
+- `stdio-acceptance-r4-20261025T222716/evidence.json`（8 个场景 / 14 次请求-响应对，其中 12 次 `tools/call`）：
   - `truncated_branch`：`count=140`、`budget.truncated=true`、六项断言全 true；
   - `budget_persisted_truncated`：**compare 侧的截断 persisted 路径**同样六项断言
     全 true（`budget.truncated=true`、areas 128/140、`runs[]` 报 `output_truncated`）——
@@ -524,7 +535,7 @@ R3 的 `strict=request.mapping_declared` 实现正确**，产品无需修改。
     与 `CoinCount`（`script_has_count_obj_statement=false`）；
   - 显式映射缺 count 诊断、AC4 原件与原图指纹不变（`integrity.unchanged=true`）。
 - `stdio-acceptance-r3-20261025T220743/evidence.json`：上一轮 13 次往返证据，原样保留。
-- `stdio-acceptance-r3-20261026T000612/evidence.json`：`123c4e7`（R3）之后的记录，
+- `stdio-acceptance-r3-20261026T000612/evidence.json`：`123c4e7`（R3）之后的记录（6 次请求-响应对，其中 4 次 `tools/call`），
   覆盖 `truncated_sweep` / `truncated_compare`（persisted 截断预算）/ `raised_sample_limit` /
   `sample_limit_rejected` / `integrity` — 但**早于 R4**，不能用作 R4 的 AC2/AC4 证据。
 
