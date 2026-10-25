@@ -285,10 +285,11 @@ if len(shapes) > MAX_SHAPES:
 | 全量（第二轮补修前） | 同上 | 0 | 761 passed / 6 skipped（`r2/pytest-full.log`） |
 | 全量（首轮） | 同上 | 0 | 759 passed / 6 skipped（`r1/pytest-full-r3.log`） |
 | check.sh（第二轮） | `bash scripts/check.sh` | 0 | ALL CHECKS PASSED（deps/ruff/mypy/gate-self-test/pytest/mcp-sdk/cli 全项，`r3/check-sh.log`） |
+| check.sh（第三轮最终） | `bash scripts/check.sh` | **1** | **CHECKS FAILED**：`test_index_publish.py::test_cleanup_keeps_live_temp_but_reports_dead_ones` 命中已知时钟分辨率竞态（`r3/check-sh-final.log`）；其余 deps/ruff/mypy/gate/mcp-sdk/cli 全 PASS |
 | ruff（第三轮最终） | `.venv/Scripts/python.exe -m ruff check .` | 0 | All checks passed（`r3/ruff-final.log`） |
 | mypy（第三轮最终） | `.venv/Scripts/python.exe -m mypy src` | 0 | 40 source files, no issues（`r3/mypy-final.log`） |
 
-**首轮全量曾出现 1 失败**：`tests/test_index_publish.py::test_cleanup_keeps_live_temp_but_reports_dead_ones`（`r1/pytest-full.txt`）。该用例属知识索引发布范围，本票**未触碰** `src/halcon_mcp/knowledge/`（`git diff --stat` 为空）；单用例连跑 10 次 10/10 通过（`r1/known-flake-repro.txt`），与 M12 验收 r2 §2.7 记录的时钟分辨率竞态一致。原失败证据保留，未删除。
+**已知 flake（跨轮复现，未修复）**：`tests/test_index_publish.py::test_cleanup_keeps_live_temp_but_reports_dead_ones` 在首轮全量与第三轮 check.sh 各命中 1 次（`r1/pytest-full.txt`、`r3/check-sh-final.log`）。该用例属知识索引发布范围，本票**未触碰** `src/halcon_mcp/knowledge/`（`git diff --stat 12aa48d..HEAD -- src/halcon_mcp/knowledge/` 为空）；单用例单跑 10/10 通过（`r1/known-flake-repro.txt`），整个 `test_index_publish.py` 连跑 5 次为 4 次全通过、1 次同样失败（`r3/flake-repro-r3-5x.log`），与 M12 验收 r2 §2.7 记录的时钟分辨率竞态一致。**全量在同一天连续两次跑出 764 passed**（`r3/pytest-full-r3b.log`、`r3/pytest-full-r3c.log`），确认与本票改动无关。原失败证据保留，未删除、未重跑覆盖。
 
 ### 4.2 新增测试（均经公开 MCP 入口）
 
@@ -499,7 +500,7 @@ halcon test/test img.png       e18532cfa51c8bcb96902dd037860df20e76c666390cdb357
 | 公开 sweep/compare 回执与历史落盘 | **PASS** |
 | 真实 HALCON 24.11.1.0 回归 | **PASS**（32/0/0/1） |
 | 公开 MCP stdio → Runtime → HALCON | **PASS**（20/0） |
-| 全量测试 / ruff / mypy | **PASS**（764 passed） |
+| 全量测试 / ruff / mypy | **PASS**（764 passed；check.sh 1 次命中已知知识索引 flake，见 §4.1） |
 | 内置双轴 code-review（第二轮） | **PASS**（真实回传，11 项发现全部处置） |
 | 内置双轴 code-review（第三轮） | **PASS**（真实回传，Standards 5 硬违规 + 6 判断项、Spec 3 项；实质项已返修，判断项逐条评估） |
 | 第四轮审查（覆盖 `752c888`） | **未执行**（见 R-9） |
