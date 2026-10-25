@@ -25,7 +25,8 @@
 | AC1 | 输出映射 schema、变量/结果类型、既有请求兼容策略；硬币命名作为案例配置 | **PASS** | 契约层 + 公开 sweep/compare 回归；旧路径 `count_derived` 在真实 HALCON 与 stdio 均验证 |
 | AC2 | 任意合法变量名经公开 MCP 进入执行/采集/评价/历史；回执披露实际映射 | **PASS** | 终版 stdio（`final-loadslot-20261026T0210/03-stdio-evidence.json`，HEAD `23d0c88` / 产品 `66e345a`）：**8 个场景 / 16 条 JSON-RPC 记录**，自定义映射 `count=16` 并披露四个自定义名，默认映射在同副本上 `output_variable_missing` |
 | AC3 | 缺变量、非法映射、类型不符、维度不一致、空结果的结构化诊断 | **PASS** | 六类诊断各有公开边界测试；`count=1` 对 2 项数组、三数组全空对 `count=2`、`rows`/`columns` 不成对均已覆盖 |
-| AC4 | 隔离副本；原程序与图像执行前后 SHA-256 一致 | **PASS** | 终版 stdio `ac4_original_constants`：原程序 `0176a170…`、原图 `e18532cf…` 前后相等，`source_integrity_unchanged=true`；真实 HALCON 侧 `test_t02_ac4_…` 同轮通过 |
+| AC4 | 隔离副本；原程序与图像执行前后 SHA-256 一致 | **PASS** | 终版 stdio `ac4_original_constants`：原程序 `0176a170…`、原图 `e18532cf…` 前后相等，`source_integrity_unchanged=true`；真实 HALCON 侧 `tests/test_runtime_experiment_halcon.py` 的
+`test_t02_ac4_original_script_with_base_constants_stays_byte_identical` 同轮通过 |
 | AC5 | 新/旧命名接口回归、真实 HALCON、Knowledge 七工具/stdout 纯协议 | **PASS** | 终版：真实 HALCON 实验模块 **24 passed**、全量 **813 passed / 6 skipped**、`check.sh` **ALL CHECKS PASSED**、ruff/mypy 全绿，见 §4.5 与「AC5 证据时点」 |
 | AC6 | 额外合成矩形案例暂缓；中文报告与本地提交 | **PASS** | 未做额外矩形案例；报告与本地提交见 §8 |
 
@@ -54,6 +55,7 @@
 | --- | --- |
 | 产品代码（`efdcafd`） | **未改动**；R4 轮的第一批产品尝试已回退（§6.2）。`efdcafd` 之后的**审查处置**改了 `sweep.py` / `tools.py`，见 §5.4 |
 | 终版验收 | 获批重负载槽后于产品 `66e345a` 跑完真实 HALCON / stdio / 全量 / 门禁，见 §4.5 |
+| 两轴复核后 | Standards N1 + R4 修正了 `budget.trimmed` 与 compare 上限口径（回执字段），只跑受影响回归 263 passed 与静态检查，见 §5.5 |
 | 新增测试（`efdcafd`，3 文件、+443/−9） | `tests/test_runtime_experiment_halcon.py` **3 例**、`tests/test_runtime_tools.py` **2 个用例**（其中 1 个参数化为 2 个 case，共 3 个 case），另含本报告 |
 | 真实 HALCON | 实验模块 **24 passed**（`33-halcon-module-full.log`，**无审批窗口**，见 §6.4）；**终版在获批槽内重跑仍为 24 passed**（§4.5） |
 | 全量 / 静态 / 门禁 | 810 passed / 6 skipped；ruff、mypy、`check.sh` 全绿（同上，**无审批窗口**）；终版在获批槽内为 **813 passed / 6 skipped**、门禁全绿（§4.5） |
@@ -184,33 +186,40 @@ rows / columns）」，变量名由调用方通过 `output_mapping` 显式声明
 
 ### 4.2 验证结果（命令与退出码见 `tmp/local-loop/ticket-05/08-command-ledger.md`）
 
+**最新（终版产品 `66e345a`，获批重负载槽，详见 §4.5）**
+
 | 验证 | 结果 | 原始日志 |
 | --- | --- | --- |
-| 无绑定全量（R1 返修后） | **783 passed / 6 skipped** | `pytest-full-r3.log` |
-| 无绑定全量（R2 第一轮修复后） | **791 passed / 6 skipped** | `tdd-r2/12-pytest-full-r4.log` |
-| 无绑定全量（R2 审查处置后，`6890e77` 时点） | **793 passed / 6 skipped** | `tdd-r2/23-pytest-full-r6.log` |
-| 无绑定全量（R2 最终代码，空映射兼容 + 声明身份，`d37d1ba` 之后） | **797 passed / 6 skipped** | `tdd-r2/47-pytest-all-final.log` |
-| 真实 HALCON 24.11.1.0（R1） | **18 passed**（含 2 项 T02 自定义映射端到端） | `halcon-pytest-r2.log` |
-| 真实 HALCON 24.11.1.0（R2 第一轮修复后） | **21 passed** | `tdd-r2/11-halcon-full.txt` |
-| 真实 HALCON 24.11.1.0（R2 最终代码，正式 dll_env 链路） | **21 passed，rc=0** | `tdd-r2/48-console.txt`（含 launcher/rc 回执），原始日志 `tdd-r2/48-halcon-formal-final.log` |
+| 无绑定全量 | **813 passed / 6 skipped** | `final-loadslot-20261026T0210/07-pytest-full.log` |
+| 真实 HALCON 24.11.1.0 | **24 passed，rc=0** | `final-loadslot-20261026T0210/01-halcon-module.log` |
+| 受影响回归（tools + experiment + contract） | **261 passed** | `final-loadslot-20261026T0210/05-affected-regression.log` |
+| ruff / mypy | All checks passed / no issues in 40 source files | `final-loadslot-20261026T0210/06-ruff-mypy.log` |
+| check.sh | **ALL CHECKS PASSED** | `final-loadslot-20261026T0210/08-check-sh.log` |
+
+> 时刻口径：`01-halcon-module.log` 自身没有环境头，它的时间取自同槽 `00-env.txt`
+> （槽开始 2026-10-26T01:54:54+08:00）与 `09-slot-return.txt`（02:04:11 归还）。
+
+**逐轮历史**（数值随轮次增长属正常；每行以标注日志为准）
+
+| 验证 | 结果 | 原始日志 |
+| --- | --- | --- |
+| 无绑定全量：R1 → R2 三轮 → R4（无审批窗口） | 783 → 791 → 793 → 797 → 810 passed / 6 skipped | `pytest-full-r3.log`、`tdd-r2/12-…`、`tdd-r2/23-…`、`tdd-r2/47-…`、`r4-recovery-20261026T002809/37-pytest-full.log` |
+| 真实 HALCON：R1 → R2 两轮 | 18 → 21 → 21 passed（末次正式 dll_env 链路 rc=0） | `halcon-pytest-r2.log`、`tdd-r2/11-halcon-full.txt`、`tdd-r2/48-console.txt`（原始 `tdd-r2/48-halcon-formal-final.log`） |
+| check.sh：返修后 / R4 无审批窗口 | ALL CHECKS PASSED（后者**不作验收证据**，见 §6.4） | `check-sh-r2.log`、`r4-recovery-20261026T002809/38-check-sh.log` |
+| Knowledge 七工具 / stdio 纯协议 | 7 passed（本票未改 `server/tools.py`） | `pytest-full-r3.log` |
 
 **时间顺序（M9）**：HALCON 曾在本机间歇性 `0xC0000005`（原生 DLL 装载崩溃），
 `tdd-r2/14/15/17` 是当时的崩溃原件，`tdd-r2/18/19/21/24/25/26` 是失败原件，
 **全部原样保留**。`20-halcon-formal-full.json` 与 `48-halcon-formal-final.log` 的成功
 复跑发生在这些失败**之后**，且均使用「根 `.venv` 解释器 + `controller.dll_env()` +
 `.venv-runtime` 作为 `HALCON_MCP_RUNTIME_PYTHON`」这一条正式链路（见 §7.1）。
-| ruff | All checks passed | `ruff.log` |
-| mypy | no issues in 40 source files | `mypy.log` |
-| check.sh（返修后） | **ALL CHECKS PASSED** | `check-sh-r2.log` |
-| check.sh（R4，无审批窗口） | **ALL CHECKS PASSED**，**不作验收证据** | `r4-recovery-20261026T002809/38-check-sh.log`（见 §6.4） |
-| 轻量回归（R4 审查处置后，`pytest -q` 三文件：tools+experiment+contract） | **261 passed** | `r4-recovery-20261026T002809/49-light-regression-final.log`（未启动重负载，不含真实 HALCON；首次 `46-...` 因测试夹具未写 `sample` 失败 1 例，修夹具后通过） |
-| Knowledge 七工具 / stdio 纯协议 | 7 passed（本票未改 `server/tools.py`） | `pytest-full-r3.log` |
 
 ### 4.3 真实 MCP stdio → Runtime → HALCON 验收（AC2/AC5 主证据）
 
 脚本 `tmp/local-loop/ticket-05/acceptance_stdio_mapping.py`，**8 个场景**，`transcript.json`
 记录 **14 条 JSON-RPC 消息**（initialize / tools/list / 每次 tools/call 各占请求与响应两条）。
-原文两种口径分开写清，不混用。结构化证据见 `stdio-acceptance/evidence.json`。案例为**隔离硬币改名副本**：从
+原文两种口径分开写清，不混用。结构化证据以 §4.5 终版
+`final-loadslot-20261026T0210/03-stdio-evidence.json` 为准。案例为**隔离硬币改名副本**：从
 `halcon test/detect_coins.hdev` 派生，`CoinCount/Area/Row/Column` 全量改名为
 `BlobCount/BlobArea/BlobRow/BlobColumn`（含显示段引用）。
 
@@ -260,7 +269,12 @@ R3 的 `strict=request.mapping_declared` 实现正确**，产品无需修改。
 ### 4.5 R4 终版验收（获批重负载槽，2026-10-26T01:54–02:04+08:00）
 
 - 槽位：协调者 `msg_7e31a4c59b40` 授予 #5 `ctx_a95741329333` 唯一重负载槽；用毕已 `status` 归还（`msg_3d2e68658233`）。
-- 固定版本：产品 `66e345a`、HEAD `23d0c88`（定向补证时 HEAD 为 `ca61353`，产品代码未变）；`src/halcon_mcp` 树 `a33ff599…`。
+- 固定版本：产品 `66e345a`、HEAD `23d0c88`（定向补证时 HEAD 为 `ca61353`，产品代码未变）；
+  `src/halcon_mcp` 树 `a33ff599…`。
+- **两轴复核后**（§5.5）`budget` 口径又改了一次：`budget.trimmed` 改登记裁剪种类、compare 的
+  上限改为逐条披露（`recorded_limits` / `recorded_offsets`）。该改动属回执字段，只做了
+  受影响回归（263 passed）与静态检查，**未重跑真实 HALCON / stdio**；上一轮真实运行验证的
+  裁剪事实（`truncated=true`、`trimmed_outputs` 128/140）在新字段集下语义不变。
 - 证据目录名里的 `0210` 只是标签，实际 `generated_at` 为 01:55（见 `03-stdio-evidence.json`）；定向补证目录名与 `generated_at`（02:08）一致。
 - 环境与原件：`final-loadslot-20261026T0210/00-env.txt`（时间戳、HEAD、两解释器版本、PYTHONPATH、cwd）、`09-slot-return.txt`。
 
@@ -284,6 +298,8 @@ R3 的 `strict=request.mapping_declared` 实现正确**，产品无需修改。
 | AC4 原件常量实验 | 原程序与原图 SHA-256 前后一致，`source_integrity_unchanged=true` |
 | 采样裁剪 | `count=140`、`output_truncated`、数组 128；persisted compare 的 `budget`：`sample_limit=128`、`truncated=true`、`trimmed=["areas","columns","rows"]`、`trimmed_outputs.<role>.available=140` |
 | 指纹 | 改名副本、原程序、原图三者前后相等（`integrity.unchanged=true`） |
+| 落盘位置 | 映射与声明身份在 `run.json` 的 `request` 子对象内（顶层无 `output_mapping` / `mapping_declared`），读取方按 `request.*` 取 |
+| 未做的比较 | 本轮 stdio 的 `compare_runs` 都拿同一 run 对比自身，未做「新旧命名跨 run compare」；跨命名比较由 §4.3 场景 7 覆盖 |
 
 **定向补证：裁剪 + 候选 Golden 的评价块保留**（`golden-truncated-20261026T020847/`，
 生成于 2026-10-26T02:08:48+0800，HEAD `ca61353`，协调者按「同一槽位只续授这一场景」批准）
@@ -364,9 +380,33 @@ R3 的 `strict=request.mapping_declared` 实现正确**，产品无需修改。
 `runs[].output_diagnostic` 透出（`sweep.py` `_load_run_geometry`），不存在「扁平化丢键」。
 协调者独立确认成立，不新增平行字段。
 
+**处置表与实际改动的对照**：`review-r4/05-disposition.md` 里「H3/J2 合并为文档说明」的记法
+早于实际落地——最终只对 compare 侧的上限口径做了产品修正（现已按各 run 逐条披露），
+报告以实际改动为准；同一处置表里「改 `41-evidence-index.md`」一条未进入提交，
+索引文件在工作区已按 §4.5 与 R4 日志重写，随证据目录一并保留。
+
 **其余项按协调者裁决只改文档**：AC1 的 `mapping_declared` 隐式兼容 / 显式严格语义是
-此前已批准的契约，不按审查误读倒退；`output_unusable` 与判断题不展开；`bool("false")`
-不采纳。
+此前已批准的契约，不按审查误读倒退；`bool("false")` 不采纳。
+
+### 5.5 返修 diff 复核（原两轴，冻结 HEAD `ca61353`）
+
+- 材料：`final-loadslot-20261026T0210/review-final/02-diff-full.patch`（`efdcafd..ca61353`，526 行），
+  启动记录 `04-launch.txt`，两轴完整正文 `06-std-final2-text.txt` / `07-spec-final2-text.txt`。
+- Standards 轴：E4（异常收窄）、E5（死字段）收口确认，E1 维持误报；新增 1 条硬性违规
+  N1（`budget.trimmed` 与分页契约同名不同义）、需改 R1–R5。
+- Spec 轴：AC1–AC5 全部符合，上一轮 H1(a)(b)(c)、H2、H3、H5、H6、H7、J5–J7 闭环；
+  余 H5′–H9 为报告数字/引用与处置记录类问题。
+
+**本轮处置**（TDD：先补 2 条 RED，再改实现）：
+
+| 编号 | 处置 |
+| --- | --- |
+| N1 | `budget.trimmed` 改为登记**裁剪种类**（`["sample_items"]`），与 `:186` 的容器名语义对齐；角色明细仍只在 `trimmed_outputs` |
+| R4 | compare 撤销「本批最小值」口径：`budget.recorded_limits` / `recorded_offsets` 与 `runs[].recorded_sample_limit` / `recorded_sample_offset` 逐条披露，不再声明一个「本次生效的上限」，也不再与 sweep 的请求值同名不同义 |
+| R2/R3 | 接口文档 `:632` 起更新为 sweep 请求值 vs compare 逐条记录，并补 `budget.trimmed` 一行；`sweep_parameters` docstring 列出三个键 |
+| R1、H5′–H9 | §4.2 改为「最新 + 逐轮历史」两表并补空行；补时刻口径、落盘位置说明、处置表对照；AC4 引用写成全名 |
+| R5 | 新增 `budget` 旧记录/多种上限/offset 用例，并把「缺陷原样冒泡」改成正面断言 |
+| J3 | 注释里的轮次代号统一为「Ticket #5 审查」口径 |
 
 ---
 
@@ -453,7 +493,7 @@ R3 的 `strict=request.mapping_declared` 实现正确**，产品无需修改。
 | compare 的 `budget.sample_limit` | **R4 起按实际记录披露** | 取本批 run 的最小值；旧记录无 `sample.limit` 时为 `null`，不再用常量冒充实际值 |
 | 多 Worker 并发 / 强隔离 / SID/ACL | **不在范围** | 沿用既有冻结决策 |
 | Procedure 参数扩展、显式目标与排序 | **不在本票** | 由 #6、#7 承担；R2 确认未提前实现 |
-| `output_truncated` 的 `budget` 登记 | **已实现（R2）** | `budget.sample_limit` / `budget.truncated` / `budget.trimmed_outputs.<role>.{limit,returned,available}`；sweep 与 compare 同形；公开 stdio 已真实跑到 `count=140`、`truncated=true`、六项断言全过 |
+| `output_truncated` 的 `budget` 登记 | **已实现并通过真实 stdio** | `budget.sample_limit`（sweep 为请求值）/ `budget.recorded_limits` 与 `budget.recorded_offsets`（compare 按各 run 实际记录逐条披露）/ `budget.truncated` / `budget.trimmed`（种类，本票为 `["sample_items"]`，与分页契约同义）/ `budget.trimmed_outputs.<role>.{limit,returned,available}`；终版 stdio 真实跑到 `count=140`、`truncated=true`、14 项断言全过 |
 
 ### 7.1 HALCON 环境故障（R2）
 

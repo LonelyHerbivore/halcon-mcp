@@ -679,8 +679,9 @@ def sweep_parameters(
 
     ``sample_limit`` 是逐对象数组的采样上限（默认 128，范围 1..
     ``MAX_SWEEP_SAMPLE_LIMIT``）：对象多于它时数组被裁剪，``budget.sample_limit`` /
-    ``budget.trimmed_outputs`` 与条目的 ``output_truncated`` 会如实披露，判定随之
-    降级为 ``unverified``。越界直接拒绝，不静默夹值。
+    ``budget.trimmed``（种类，本票为 ``["sample_items"]``）/ ``budget.trimmed_outputs``
+    与条目的 ``output_truncated`` 会如实披露，判定随之降级为 ``unverified``。越界
+    直接拒绝，不静默夹值。
     """
     if not ctx.enabled:
         return ctx.disabled()

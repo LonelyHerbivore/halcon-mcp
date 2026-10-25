@@ -629,13 +629,15 @@ HALCON 可能正常跑完，只是评价输入不成立：
 
 | 字段 | 含义 |
 | --- | --- |
-| `budget.sample_limit` | 本次实验使用的逐对象采样上限（当前 128） |
+| `budget.sample_limit` | `sweep_parameters`：本次请求实际使用的逐对象采样上限（默认 128） |
+| `budget.recorded_limits` | `compare_runs`：按 `runs[]` 同序给出**每条历史记录各自**的采样上限；旧记录没有 `sample.limit` 时为 `null`。compare 不声明「本次生效的上限」——多 run 上限不同，用某一档冒充全体会把没裁剪的 run 读成被裁剪到别的上限 |
 | `budget.truncated` | 本轮是否有任何角色被裁剪（恒存在，无裁剪为 `false`） |
+| `budget.trimmed` | 被裁剪的**种类**，与分页契约（`:186`）同一语义：逐对象数组即 `items`，本票取值为 `["sample_items"]`，无裁剪为 `[]` |
 | `budget.trimmed_outputs.<role>.limit` / `.returned` / `.available` | 该角色的上限 / 实际取回项数 / 应有的真实项数 |
 
 多候选时按**最坏情况**汇总（`returned` 最小、`available` 最大）。
-`entries[]` / `runs[]` 另有逐条的 `output_truncation`。`compare_runs`
-的 `budget` 与 `sweep_parameters` 同形。
+`entries[]` / `runs[]` 另有逐条的 `output_truncation` 与 `recorded_sample_limit`。
+`compare_runs` 的 `budget` 除上表外与 `sweep_parameters` 同形。
 
 被裁剪运行的 `centers_complete` 为 `false`——该字段的语义就是
 `len(centers) == count`，被裁剪时中心数必然少于 `count`。它与
