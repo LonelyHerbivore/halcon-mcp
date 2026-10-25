@@ -36,7 +36,9 @@
 3. 阈值语义：`maximize` 为 `value >= threshold`，`minimize` 为 `value <= threshold`（含相等）；
    `threshold: null` 时 `met=null`。阈值只产出 `constraints` 结果，**不参与排序**。
 4. 排序：按 `objectives` 顺序逐项比较（字典序），全部相等按 `candidate_index` 升序；
-   `compare_runs` 的稳定序号按调用方 `run_ids` 顺序显式给出。
+   `compare_runs` 的稳定序号按调用方 `run_ids` 的**每次出现位置**显式给出（重复
+   `run_id` 不去重、缺失 run 占位）；未声明目标时 compare 在 `selection.legacy`
+   披露既有 `rank_key` 口径选出的最优 run。
 5. 无效候选：任一已声明目标无效即整条候选无效，排在全部有效候选之后、彼此按序号；
    全无效时 `best=null` 并给出 `best_note`。分类为 `missing` / `wrong_type` /
    `non_finite` / `non_applicable` / `run_failed`，原值以 JSON 安全形状留存。
@@ -69,6 +71,7 @@
 | 确定性补充 | —（协调者裁决后补充） | `green-05-determinism.log` |
 | 6 协调者复核：compare 缺失 run 的排列序号错位 | `red`（缺失中间/首位 run 的条目序号断言失败，期望 `[1,3]` 实得 `[1,2]`） | `2e11eaf`、`0f4259c`；`tests/test_runtime_objectives.py` 两条反例 |
 | 7 真实 HALCON 与完整 stdio 定向 | 工作树缺 `halcon test/` 素材时 2 errors（环境原因，日志保留） | `halcon/run-halcon-baseline-r2.log`（2 passed）、`halcon/run-halcon-objectives-r2.log`（1 passed）、`halcon/run-stdio-objectives-r2.log`（2 passed，首跑 1 failed 为捕获字典被同名工具覆盖，已修正） |
+| 8 重复 run_id 按每次出现位置映射、compare legacy 披露 | `red-duplicate-run-id.log`（期望 `[1,2]` 实得 `[2,2]`；含缺口者实得 `[4,3,3]`） | `2c31f77`；`green-duplicate-run-id.log`（24 passed） |
 
 纯逻辑回归：`tests/test_runtime_experiment.py` + `tests/test_runtime_tools.py` 通过；
 `ruff check src tests` 全绿；`mypy` 改动源文件无问题。
