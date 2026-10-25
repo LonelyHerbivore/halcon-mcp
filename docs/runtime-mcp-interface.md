@@ -685,8 +685,11 @@ conflict_entries, unverified_entries, errors[], unverified[]}`，按**最坏情�
   | `verdict` | `note` 的判定部分 |
   | --- | --- |
   | `geometry_failed` | 已按空间归因升级为 `geometry_failed`，数量差只是同一事实的另一种呈现 |
-  | `pass` | 判定为 `pass`，空间一一对应已成立 |
   | `not_evaluated` | 判定为 `not_evaluated`，数量差本身不构成通过或失败；真实降级原因见所附 `reason` |
+  | 其它（含未来新增） | 点名该 verdict，并说明数量差本身不构成通过或失败 |
+
+  `pass` 不会出现在这里：判定为 `pass` 要求 `count == golden_count`，此时
+  `count_delta` 为 0，该 run 不进 `count_mismatches[]`。
 
   `not_evaluated` 有七种来源——无检测结果、无 Golden、无 Region 几何、Golden 未标记
   `verified`、审核证据不完整、`purpose=candidate`、图像身份缺失或冲突。文案**不概括

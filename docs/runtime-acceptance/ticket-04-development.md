@@ -3,10 +3,10 @@
 - 票据：GitHub Issue #4「空间归因与评价回执修复」（Part of #1），覆盖父规格 K2/K3/K4、T06。
 - 仓库：`LonelyHerbivore/halcon-mcp`，分支 `implement/local-loop-m12`。
 - 固定开发前 base_sha：`12aa48dec63ca6f63253005c1e20f2642961c023`。
-- **产品代码最后改动提交：`752c888d7174c6ce5dfd3cfcc6f6ac3be2a0bc55`**（第三轮返修：compare 载入的 run 几何补对象数上限；前一提交 `4a094ca` 取消归因明细 32 项截断）。
+- **产品代码最后改动提交：`752c888`**（第三轮：`4a094ca` 取消明细截断 → `752c888` 补对象数上限）；其后仅清理不可达 `pass` 分支与残留注释，见 §6。
 - **审查冻结 HEAD：第二轮 `a6f4eb8da6aa01664002087784037fbeefbf8b91`、第三轮 `4a094cabb15374e891b4948d884cece880da02b2`**。
 - **报告自身提交 SHA 不写进报告正文**（避免为收录报告自身而递归提交），最终报告提交以 `worker_done` 载荷说明。
-- 报告时间：2026-10-25T18:40:00+08:00（时区 +0800，本机 `date +%z` 实测 +0800）。
+- 报告时间：2026-10-25T19:05:00+08:00（时区 +0800，本机 `date +%z` 实测 +0800）。
 - **测试总数：764 passed / 6 skipped**（无 HALCON 绑定环境全量，`r3/pytest-full-r3b.log`）。
 - 编排：Orca Run `run_8f655a3db38b`，Task `task_122c25188d77`，Dispatch `ctx_a3ef46be127d`，Worker 终端 `term_d5fa173e-d28d-46ae-a512-312d5e791b35`。
 - **正式人工 Golden 仍为 UNVERIFIED**：本票未做、也不得替代独立人工审核。
@@ -140,6 +140,17 @@ Spec 轴同时确认：**两侧覆盖不变量本身正确**、`_count_mismatch_
 | S-r3-4 | 工作区 §4.1 与首部矛盾（762/763、18/19、日志路径） | 已统一为第三轮实测 |
 | S-r3-5 | §5 证据清单缺全部 `r3/` 条目 | 已补（§5） |
 | P-r3-3 | 文档把 inspect 深层示例写成 `object_not_found`，但 T4-4b 用了多一段冒号的引用，实际命中工具层 `invalid_request` | **已修**：改用正确引用形式验证到 `object_not_found`（`r3/probe-deep-object-not-found.log`），并新增 T4-4c 区分两条路径 |
+
+### 2.7 审查后清理（不可达分支与残留注释）
+
+第三轮两轴均独立指出 `_count_mismatch_note` 的 `pass` 分支不可达（Spec 轴 (c)-1、Standards 轴判断性 2），另指出 `experiment_contract.py:797` 注释「一处结构错误只记一次」与新实现矛盾（Spec 轴 (c)-2）。这两项属**实现层可验证缺陷**，非纯文档问题：
+
+| 项 | 事实 | 处置 |
+| --- | --- | --- |
+| `_count_mismatch_note` 的 `VERDICT_PASS` 分支 | `pass` 要求 `count == golden_count`（`experiment_contract.py` 的 `evaluate_against_golden`），此时 `count_delta` 必为 0，该 run 不进 `count_mismatches[]` | 删除分支与随之无用的 `VERDICT_PASS` 导入；文档表格同步删除 `pass` 行并说明为何不会出现 |
+| 归因注释「一处结构错误只记一次」 | 新实现按侧独立归因，`split 1 + missed 1 → error_count=2` | 注释改写为「同一条 `shifted` 配对不重复计入 fp/missed；另一侧仍各自补一条」 |
+
+**验证**：定向 209 passed（`r3/tests-after-cleanup.log`）、全量 764 passed / 6 skipped（`r3/pytest-full-r3e.log`；同日另一次 763 passed + 已知 flake，`r3/pytest-full-r3d.log`）、ruff/mypy 通过、真实 HALCON E2E 32/0/0/1（`r3/e2e-m12e-log.txt`）、stdio 20/0（`r3/stdio-ticket04h.log`）、原件指纹一致（`r3/post-halcon-fingerprint2.txt`）。
 
 **判断项（异味）处置**（6 条，按「判断项、避免无关重命名或假设未来扩展」裁决逐条评估）：
 
@@ -293,7 +304,9 @@ if len(shapes) > MAX_SHAPES:
 
 | 项目 | 命令 | 退出码 | 结果 |
 | --- | --- | --- | --- |
-| 全量（无绑定，第三轮最终） | `.venv/Scripts/python.exe -m pytest tests -q` | 0 | **764 passed / 6 skipped**（`r3/pytest-full-r3b.log`） |
+| 全量（无绑定，清理后最终） | `.venv/Scripts/python.exe -m pytest tests -q` | 0 | **764 passed / 6 skipped**（`r3/pytest-full-r3e.log`） |
+| 全量（清理后一次命中 flake） | 同上 | 1 | 763 passed / 1 failed / 6 skipped（`r3/pytest-full-r3d.log`，失败为已知知识索引 flake） |
+| 全量（第三轮最终） | 同上 | 0 | 764 passed / 6 skipped（`r3/pytest-full-r3b.log`） |
 | 全量（取消截断后） | 同上 | 0 | 763 passed / 6 skipped（`r3/pytest-full-r3.log`） |
 | 全量（第二轮最终） | 同上 | 0 | 762 passed / 6 skipped（`r2/pytest-full-r2.log`） |
 | 全量（第二轮补修前） | 同上 | 0 | 761 passed / 6 skipped（`r2/pytest-full.log`） |
@@ -334,7 +347,8 @@ if len(shapes) > MAX_SHAPES:
 
 | 项目 | 命令 | 退出码 | 结果 |
 | --- | --- | --- | --- |
-| M12 E2E（第三轮最终） | `.venv-runtime/Scripts/python.exe scripts/e2e_m12_experiment.py --workdir tmp/local-loop/ticket-04/r3/e2e-m12b` | 0 | **PASS 32 / FAIL 0 / SKIP 0 / UNVERIFIED 1**（`r3/e2e-m12b-log.txt`） |
+| M12 E2E（清理后最终） | `HALCON_MCP_RUNTIME_PYTHON=.venv-runtime/Scripts/python.exe .venv-runtime/Scripts/python.exe scripts/e2e_m12_experiment.py --workdir tmp/local-loop/ticket-04/r3/e2e-m12e` | 0 | **PASS 32 / FAIL 0 / SKIP 0 / UNVERIFIED 1**（`r3/e2e-m12e-log.txt`） |
+| M12 E2E（第三轮） | `.venv-runtime/Scripts/python.exe scripts/e2e_m12_experiment.py --workdir tmp/local-loop/ticket-04/r3/e2e-m12b` | 0 | PASS 32 / FAIL 0 / SKIP 0 / UNVERIFIED 1（`r3/e2e-m12b-log.txt`） |
 | M12 E2E（第三轮，取消截断后） | 同上（`r3/e2e-m12`） | 0 | PASS 32 / FAIL 0 / SKIP 0 / UNVERIFIED 1（`r3/e2e-m12-log.txt`） |
 | M12 E2E（第二轮） | 同上（`r2/e2e-m12`） | 0 | PASS 32 / FAIL 0 / SKIP 0 / UNVERIFIED 1（`r2/e2e-m12-log.txt`、`r2/e2e-m12-evidence.json`） |
 | M12 E2E（首轮） | 同上（`r1/e2e-m12`） | 0 | PASS 32 / FAIL 0 / SKIP 0 / UNVERIFIED 1（`r1/e2e-m12-log.txt`） |
@@ -356,7 +370,8 @@ halcon test/test img.png       e18532cfa51c8bcb96902dd037860df20e76c666390cdb357
 
 | 项目 | 命令 | 退出码 | 结果 |
 | --- | --- | --- | --- |
-| 本票 stdio 验收（第三轮最终） | `.venv/Scripts/python.exe tmp/local-loop/ticket-04/r3/mcp_stdio_ticket04.py --workdir tmp/local-loop/ticket-04/r3/stdio7 --runtime-python .venv-runtime/Scripts/python.exe` | 0 | **PASS 20 / FAIL 0**（`r3/stdio-ticket04g.log`、`r3/stdio7/stdio-acceptance.json`） |
+| 本票 stdio 验收（清理后最终） | `.venv/Scripts/python.exe tmp/local-loop/ticket-04/r3/mcp_stdio_ticket04.py --workdir tmp/local-loop/ticket-04/r3/stdio8 --runtime-python .venv-runtime/Scripts/python.exe` | 0 | **PASS 20 / FAIL 0**（`r3/stdio-ticket04h.log`、`r3/stdio8/stdio-acceptance.json`） |
+| 本票 stdio 验收（第三轮） | 同脚本（`r3/stdio7`） | 0 | PASS 20 / FAIL 0（`r3/stdio-ticket04g.log`） |
 | 本票 stdio 验收（第三轮，含 T4-6） | 同脚本（`r3/stdio`） | 0 | PASS 19 / FAIL 0（`r3/stdio-ticket04.log`） |
 | 本票 stdio 验收（第二轮） | 同脚本（`r2/stdio`） | 0 | PASS 18 / FAIL 0（`r2/stdio-ticket04.log`、`r2/stdio-acceptance.json`） |
 | 本票 stdio 验收（首轮） | 同脚本（`r1/stdio`） | 0 | PASS 18 / FAIL 0（`r1/stdio-ticket04-r2.log`） |
@@ -434,7 +449,12 @@ halcon test/test img.png       e18532cfa51c8bcb96902dd037860df20e76c666390cdb357
 | `r3/ruff-r3.log`、`r3/ruff-final.log`、`r3/mypy-r3.log`、`r3/mypy-final.log` | 第三轮静态检查 |
 | `r3/check-sh.log`、`r3/check-sh.exit.txt` | check.sh 全项 PASS |
 | `r3/e2e-m12-log.txt`、`r3/e2e-m12b-log.txt` | 真实 HALCON E2E（两轮均 32/0/0/1） |
-| `r3/stdio-ticket04.log`、`r3/stdio-ticket04g.log` | stdio 验收（19/0、**20/0**） |
+| `r3/stdio-ticket04.log`、`r3/stdio-ticket04g.log`、`r3/stdio-ticket04h.log` | stdio 验收（19/0、20/0、**20/0 清理后复验**） |
+| `r3/tests-after-cleanup.log` | 清理 `pass` 分支后定向 209 passed |
+| `r3/pytest-full-r3d.log`、`r3/pytest-full-r3e.log` | 清理后全量（763 + 已知 flake / **764 passed**） |
+| `r3/e2e-m12e-log.txt` | 清理后 HALCON E2E（32/0/0/1） |
+| `r3/e2e-m12c-log.txt`、`r3/e2e-m12d-log.txt` | **E2E 解释器探测失败的原始记录（2 次，SKIP）** |
+| `r3/post-halcon-fingerprint2.txt` | 清理后原件指纹复核（`FINGERPRINT_IDENTICAL`） |
 | `r3/stdio-ticket04b/c/d/e.log` | **stdio 启动失败的原样记录（3 次绑定探测瞬时失败）** |
 | `r3/stdio7/stdio-acceptance.json` | 最终 stdio 回执 |
 | `r3/probe-deep-object-not-found.py`、`r3/probe-deep-object-not-found.log` | inspect 深层 `object_not_found` 与工具层 `invalid_request` 的区分实证 |
@@ -487,7 +507,8 @@ halcon test/test img.png       e18532cfa51c8bcb96902dd037860df20e76c666390cdb357
 | R-7 | ~~差异明细超过 32 时只保留计数~~ | **已消除**（第三轮取消截断，六桶全量回显） |
 | R-8 | 明细全量回显使最坏回执变大：两侧各 512 且全不匹配时约 1024 项（实测 600 对 500 时为 67,529 字节） | 可接受：对象上限本就 512（`_load_run_geometry` 已补校验），AC1 要求逐项可核对；未引入分页参数 |
 | R-9 | 第三轮返修提交 `752c888` **未再重跑第四轮双轴 code-review** | 如实披露：审查证据覆盖到第三轮冻结 HEAD `4a094ca`；`752c888` 是对该轮硬违规 1 的定向修复，已用公开 RED/GREEN + 全量 + E2E + stdio 复验 |
-| R-10 | stdio 启动时 HALCON 绑定探测出现 3 次瞬时失败（同一命令手工复跑正常） | 已如实记录并保留失败日志；非产品逻辑缺陷，未改代码 |
+| R-10 | stdio 启动时 HALCON 绑定探测出现 3 次瞬时失败（同一命令手工复跑正常）；清理后 E2E 又出现 2 次 `find_worker_python` 探测失败（`r3/e2e-m12c/d-log.txt`），改用 `HALCON_MCP_RUNTIME_PYTHON` 显式指定后通过 | 已如实记录并保留全部失败日志；非产品逻辑缺陷，未改代码 |
+| R-12 | 审查后清理（删不可达 `pass` 分支、改注释）未再跑第四轮双轴审查 | 如实披露：属第三轮两轴共同指出的实现层问题，已用定向 + 全量 + E2E + stdio 复验 |
 | R-11 | `GeometryDiff.as_dict(detail=...)` 的 `detail=False` 分支无调用方 | 判断项，未改：属既有 M12 接口，删除会改变公开签名 |
 
 ### 明确未做（保持各票范围）
@@ -516,8 +537,9 @@ halcon test/test img.png       e18532cfa51c8bcb96902dd037860df20e76c666390cdb357
 | 公开 sweep/compare 回执与历史落盘 | **PASS** |
 | 真实 HALCON 24.11.1.0 回归 | **PASS**（32/0/0/1） |
 | 公开 MCP stdio → Runtime → HALCON | **PASS**（20/0） |
-| 全量测试 / ruff / mypy | **PASS**（764 passed；check.sh 1 次命中已知知识索引 flake，见 §4.1） |
+| 全量测试 / ruff / mypy | **PASS**（764 passed；check.sh 与一次全量命中已知知识索引 flake，见 §4.1） |
 | 内置双轴 code-review（第二轮） | **PASS**（真实回传，11 项发现全部处置） |
 | 内置双轴 code-review（第三轮） | **PASS**（真实回传，Standards 5 硬违规 + 6 判断项、Spec 3 项；实质项已返修，判断项逐条评估） |
+| 审查后清理（不可达 pass 分支、注释） | **PASS**（§2.7，定向 209 + 全量 764 + E2E + stdio 复验） |
 | 第四轮审查（覆盖 `752c888`） | **未执行**（见 R-9） |
 | 独立人工 Golden 审核 | **UNVERIFIED** |

@@ -48,7 +48,6 @@ from halcon_mcp.runtime.experiment_contract import (
     SWEEP_SCHEMA_VERSION,
     VERDICT_GEOMETRY_FAILED,
     VERDICT_NOT_EVALUATED,
-    VERDICT_PASS,
     ExperimentError,
     Golden,
     ImageIdentity,
@@ -1259,6 +1258,10 @@ def _count_mismatch_note(entry: Mapping[str, Any]) -> str:
     Golden 未 verified / 审核证据不全 / purpose=candidate / 图像身份缺失或冲突）。
     这里**复用该 run 自己的判定理由**，而不是新写一句归因——否则会把身份缺失、
     候选用途等情形一律误写成「Golden 未审核」。
+
+    ``pass`` 不需要分支：判定为 ``pass`` 要求 ``count == golden_count``，此时
+    ``count_delta`` 必为 0，该 run 根本不会进 ``count_mismatches``。写一个永不
+    命中的分支只会让调用方误以为「数量差 + pass」是可能的组合。
     """
     verdict = str(entry.get("verdict") or "")
     reason = str(entry.get("reason") or "").strip()
@@ -1267,8 +1270,6 @@ def _count_mismatch_note(entry: Mapping[str, Any]) -> str:
             "仅披露数量差异；本次判定已按空间归因升级为 geometry_failed，"
             "数量差只是同一事实的另一种呈现"
         )
-    elif verdict == VERDICT_PASS:
-        note = "仅披露数量差异；本次判定为 pass，空间一一对应已成立"
     elif verdict == VERDICT_NOT_EVALUATED:
         note = (
             "仅披露数量差异；本次判定为 not_evaluated，"
