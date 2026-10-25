@@ -1057,7 +1057,8 @@ halcon-mcp runtime golden "halcon test/test img.png" --purpose formal_review \
 ### 7.1 证据保留管理：`runtime evidence`（Ticket #10 / ADR-0006 T10）
 
 这三个子命令是**本地管理入口**，不新增 MCP 工具、不改任何工具输入。证据默认保存在
-项目内、由调用方给出的 `--dir` 或 home 目录，从不自动删除。
+项目内，从不自动删除；`--dir` 缺省时取安装根（`config.home`），缺省 `--dir` 的
+`list`/`clean` 会直接报错退出码 2。
 
 ```sh
 # status：当前余量 vs 阈值。阈值默认 256 MiB，可被 --min-free-bytes 或

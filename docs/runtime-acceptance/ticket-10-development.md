@@ -56,7 +56,7 @@ CLI 增加 `runtime evidence {status,list,clean}`。MCP 侧不新增工具、不
 | --- | --- | --- | --- |
 | implement | `C:/Users/asus/.claude/skills/implement/SKILL.md` | 协调者经本终端真实 `/implement #10` 投入（frontmatter `disable-model-invocation: true`） | 有：主会话转录 2026-10-25T19:02:07.086Z `<command-name>/implement</command-name>`、`args=#10` |
 | tdd | `C:/Users/asus/.claude/skills/tdd/SKILL.md` | 沿实现会话的纵向 TDD 切片执行 | 有：`Skill(skill="tdd")` 于 2026-10-25T19:02:11.919Z，返回技能正文 |
-| code-review | `C:/Users/asus/.claude/skills/code-review/SKILL.md` | 两轴审查以 **Agent 工具后台子代理**执行 | **无**：`Skill(code-review)` 未被调用（见 §2.1 与 §5.8 披露） |
+| code-review | `C:/Users/asus/.claude/skills/code-review/SKILL.md` | 两轴审查以 **Agent 工具后台子代理**执行 | 有（r5-5）：`Skill(skill="code-review")`，args 含 fixed-point/Issue #10/HEAD，见 §5.11。此前 r5 未调用，已如实披露 |
 
 ### 2.1 双轴审查执行说明（如实披露）
 
@@ -344,6 +344,38 @@ Spec 末条 2026-10-25T19:08:46.734Z = 2026-10-26T03:08:46+08:00）。
 执行回执 6 项（`execute_cleanup`）、`status` 6 项（`_evidence_status`）。
 `5e6162a..HEAD` 只涉及 3 个文件，无产品改动。
 
+### 5.11 最终轮：真实 `Skill(code-review)` 入口（冻结 `94663f9`，r5-5）
+
+补足此前缺失的技能入口：真实调用 `Skill(skill="code-review")`，args 含
+`fixed-point=33d966c6b3e7a838d5b1ef72455d040dc774ba58`、Issue #10、`HEAD=94663f9`。
+
+| 项 | 值 |
+| --- | --- |
+| 固定点 | `33d966c`（merge-base 同值，`git rev-parse` 已校验） |
+| 冻结 HEAD | `94663f9e82eb4c6e796e80482a169ecf7f7953d8` |
+| diff | `git diff --ignore-cr-at-eol 33d966c...HEAD`，4308 行，10 文件，+4001/−39 |
+| 提交数 | 23（`1b682bb` … `94663f9`） |
+| 两轴正文 | `recovery-03/review-final/code-review-pair.txt`（Standards 末条 19:35:50.638Z、Spec 末条 19:35:45.156Z） |
+| 子代理转录 | `agent-astandards-final-eeb267fbe9c745d0.jsonl`、`agent-aspec-final-ec9dcec58b9118c6.jsonl` |
+
+**Standards 轴**：S1、S2 复核确认已修复；**新增硬违规 1 条**——§7.1 开头写「证据默认保存在
+项目内、由调用方给出的 `--dir` 或 home 目录」，与 `_evidence_root`（缺省取 `config.home`）
+及风险表 S6 行不一致，违反 AGENTS.md「明确改动文件路径」与 decisions.md「文档与实现一致」
+→ **本轮最小修**，改为「`--dir` 缺省取安装根 `config.home`；`list`/`clean` 的 `--dir` 必填，
+缺省即报错退出码 2」。判断项 9 条维持；新增判断项 1 条（`_artifacts_status` 的
+`shapes_count` 键语义）**经实测证伪**：`sweep.py:849` 在 `extracted is not None` 分支
+无条件写入 `shapes_count`，截断条目正确落进 `truncated`，用例
+`test_truncated_shapes_is_summarized_at_top_level` 1 passed 且断言
+`shapes_count==16`、`shapes_path==""`、`truncated==["shapes.json"]`、`complete=False`
+（`recovery-03/review-final/50-finding-falsified-artifacts-status.log`）。
+
+**Spec 轴**：缺失/部分 **0**、范围蔓延 **0**、实现有误 **0**。观察项 2 条（不计缺失）：
+`sweep` 中叠加图目录建失败文案覆盖面略宽于字面；阈值检查 `tools.py` 用 `policy_from_env`、
+`sweep.py`/CLI 用 `resolve_policy`，当前结果相同，归 Standards 轴观察项。
+
+**结论**：两轴均未提出需改产品源码的缺陷；本轮返修仅 1 处文档措辞。产品源码自
+`b6b7a91` 起零改动。
+
 ---
 
 ## 6. 过程偏离与外来变化（如实记录）
@@ -388,8 +420,10 @@ Spec 末条 2026-10-25T19:08:46.734Z = 2026-10-26T03:08:46+08:00）。
     措辞与实测不符，已于 r5-4 更正为「后台 teammates + 转录取正文 + SendMessage 复核」。
     证据：`recovery-03/40-agent-skill-evidence.log`（含主会话转录 SHA-256
     `c2ad6cb2…d2c26b`）。按协调者要求**未仅为措辞重跑审查，也未补造前台证据**。
-12. **`Skill(code-review)` 入口未调用**：整合轮直接以 Agent 工具派发，未经过技能入口；
-    已在该节与 §2 如实承认。`/implement` 与 `Skill(tdd)` 入口均有真实调用记录。
+12. **`Skill(code-review)` 入口此前未调用（已于 r5-5 补齐）**：整合轮 r5 直接以 Agent 工具
+    派发，未经过技能入口；如实承认后，按协调者要求于 r5-5 **真实调用 `Skill(code-review)`**
+    补跑最终轮（固定点 `33d966c`、冻结 `94663f9`），两轴正文见 §5.11。
+    `/implement`、`Skill(tdd)`、`Skill(code-review)` 三个入口现均有真实调用记录。
 
 ---
 
@@ -457,6 +491,7 @@ Spec 末条 2026-10-25T19:08:46.734Z = 2026-10-26T03:08:46+08:00）。
 | **r5（整合轮）** | `5e6162a` | 两段并列审查（`33d966c...HEAD` + `53b9fad...HEAD`），正文存 `recovery-03/review-r5/` |
 | r5-1 返修确认 | `5e6162a..b6b7a91` | 原两轴审查者只读复核（`review-r5/repair-confirmation.txt`） |
 | r5-2 返修 | `b6b7a91` 之后 | 按确认意见更正 §7.1 字段表，产品未改 |
+| **r5-5（最终轮，真实 `Skill(code-review)`）** | `94663f9` | 固定点 `33d966c`，10 文件 +4001/−39；正文 `recovery-03/review-final/` |
 
 `b210004` 仅新增一个测试用例，不含产品代码改动。
 
