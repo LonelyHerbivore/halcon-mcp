@@ -307,6 +307,7 @@ R3 的 `strict=request.mapping_declared` 实现正确**，产品无需修改。
 | --- | --- |
 | Standards H4：`parse_output_mapping` 调用处捕获 `Exception` | 收窄为 `ExperimentError`；编程错误冒泡成缺陷，不再伪装成用户请求非法（`tools.py`） |
 | Standards H3/J2：compare 的 `budget.sample_limit` 写死常量；`budget` 缺 M10 同名键 | `budget.sample_limit` 改按**实际记录**披露（多 run 取最小值，旧记录无 `sample` 时为 `null`）；`budget` 新增 M10 同名键 `trimmed`（角色名升序），`trimmed_outputs` 明细保持不变 |
+| Standards J1：`runs[].output_unusable` 无任何读取方 | 删除（`66e345a`）。`runs[].output_diagnostic` 已如实给出裁剪与硬失败事实，判定统一据 `values.error` |
 
 **Standards H1 经核实为误报**：`runs[]` 的软缺失由 `OutputValues.diagnostic()` 生成并经
 `runs[].output_diagnostic` 透出（`sweep.py` `_load_run_geometry`），不存在「扁平化丢键」。
@@ -451,6 +452,8 @@ R3 的 `strict=request.mapping_declared` 实现正确**，产品无需修改。
 | `123c4e7` | R3 返修：裁剪后评价状态、Worker 错误原文与可配置采样上限 | 11 |
 | `efdcafd` | R4 恢复轮：公开入口缺 count 回归测试（3+2 用例）+ 报告纠偏 | 3（+443/−9） |
 | `68685f6` | R4 双轴审查处置：compare `budget.sample_limit` 按实际记录、M10 同名 `trimmed`、`ExperimentError` 收窄、文档纠偏 | 6（+213/−54） |
+| `aa98579` | R4 报告：提交清单补 `68685f6` | 1 |
+| `66e345a` | R4：删除 `runs[].output_unusable` 死字段 | 1 |
 
 固定基线 `18c83e81` 到 HEAD 的完整差异中，另含两笔 #4 会话的独立提交
 （`bfad964`、`73576c8`），非本票改动，审查时已明确分离。
