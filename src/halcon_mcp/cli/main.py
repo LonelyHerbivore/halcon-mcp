@@ -1551,6 +1551,30 @@ def _evidence_list(args: argparse.Namespace, config: AppConfig) -> int:
     return 0
 
 
+def _explain_cleanup(result: dict[str, Any]) -> None:
+    """给「没删成/只删了一部分」补一个结构化原因，退出码 1 时调用方有据可查。
+
+    整理逻辑本身已经把逐条原因写在 ``skipped``/``failed`` 里；这里只在 JSON
+    回执里补一层 ``error``，不改动任何删除判定。
+    """
+    if result.get("error"):
+        return
+    if result.get("failed"):
+        result["error"] = {
+            "kind": "cleanup_failed",
+            "message": "部分或全部选中的记录删除失败；已删除的不会回滚",
+            "paths": [item["path"] for item in result["failed"]],
+            "reasons": sorted({str(item["reason"]) for item in result["failed"]}),
+        }
+    elif not result.get("removed_count"):
+        result["error"] = {
+            "kind": "cleanup_nothing_removed",
+            "message": "未删除任何记录：全部候选都被保护性拒绝或范围已变化",
+            "paths": [item["path"] for item in result.get("skipped") or []],
+            "reasons": sorted({str(item["reason"]) for item in result.get("skipped") or []}),
+        }
+
+
 def _evidence_clean(args: argparse.Namespace, config: AppConfig) -> int:
     """两步清理：不带 ``--yes`` 只预览，带 ``--yes`` 必须回传同一预览指纹。"""
     from halcon_mcp.runtime import evidence
@@ -1591,6 +1615,7 @@ def _evidence_clean(args: argparse.Namespace, config: AppConfig) -> int:
         allowed_roots=(root,),
         force_stale=args.force_stale,
     )
+    _explain_cleanup(result)
     if args.json:
         _emit(result, True)
     else:

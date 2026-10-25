@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import io
 import json
@@ -605,9 +606,10 @@ def _mcp_call(server: object, tool: str, arguments: dict[str, object]) -> dict[s
     return call(server, tool, arguments)
 
 
-def test_sweep_tool_accepts_min_free_bytes_and_rejects_on_shortfall(
-    workdir: Path,
+def test_sweep_tool_rejects_on_shortfall_via_environment_threshold(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """公开 MCP 不新增阈值参数（协调者裁决）：阈值只走环境变量，被拒时既不留目录。"""
     from halcon_mcp.runtime import tools as runtime_tools
     from halcon_mcp.server.runtime_mcp_server import create_server
     from tests.test_runtime_experiment import _FakeController
@@ -615,6 +617,7 @@ def test_sweep_tool_accepts_min_free_bytes_and_rejects_on_shortfall(
     ctx = runtime_tools.RuntimeToolContext(
         controller=_FakeController(_coin_plan()), runs_dir=workdir / "runs"
     )
+    monkeypatch.setenv("HALCON_MCP_MIN_FREE_BYTES", str(10**15))
     payload = _mcp_call(
         create_server(ctx),
         "sweep_parameters",
@@ -623,13 +626,19 @@ def test_sweep_tool_accepts_min_free_bytes_and_rejects_on_shortfall(
             "grid": {"DynOffset": {"values": [5]}},
             "evidence_dir": str(workdir / "evidence"),
             "include_overlay": False,
-            "min_free_bytes": 10**15,
         },
     )
 
     assert payload["ok"] is False
     assert payload["error"]["code"] == "disk_space_insufficient"
     assert not (workdir / "evidence").exists()
+
+    # 公开 MCP 契约没有新增阈值参数：只能通过环境变量调整。
+    schemas = {
+        tool.name: tool.input_schema
+        for tool in asyncio.run(create_server(ctx).list_tools())
+    }
+    assert "min_free_bytes" not in schemas["sweep_parameters"]["properties"]
 
 
 def test_sweep_tool_survives_disk_write_error(workdir: Path) -> None:
@@ -1039,6 +1048,73 @@ def test_cleanup_revalidates_live_worker_before_deleting(
     assert record.is_dir()
 
 
+def test_run_receipt_discloses_run_json_write_failure(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """run.json 中途写失败：运行结果仍在回执里，并披露写成/缺失与恢复方式。"""
+    from halcon_mcp.runtime import controller as controller_mod
+    from halcon_mcp.writers.hdevelop import render_program, write_source
+
+    _install_fake_worker(workdir, monkeypatch)
+    config = controller_mod.RuntimeWorkerConfig(
+        home=workdir / "home",
+        work_dir=workdir / "work",
+        runs_dir=workdir / "runs",
+    )
+    script = workdir / "scripts" / "ok.hdev"
+    script.parent.mkdir(parents=True, exist_ok=True)
+    write_source(script, render_program(statements=("A := 1",)), overwrite=True)
+
+    def _full(path: Path, payload: object) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(controller_mod, "_write_json", _full)
+    with controller_mod.RuntimeController(config) as ctl:
+        result = ctl.run(controller_mod.RunRequest(script=script))
+
+    assert result["status"] == "ok", "执行本身成功，结果不能因写盘失败丢掉"
+    assert result["ok"] is False
+    error = result["error"]
+    assert error["kind"] == "evidence_write_failed"
+    assert any(path.endswith("run.json") for path in error["missing"])
+    assert error["recovery"]
+    assert Path(str(result["run_dir"])) / "job.json" in [
+        Path(path) for path in error["written"]
+    ]
+
+
+def test_run_receipt_discloses_owner_file_write_failure(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """owner.json 写失败不阻断运行，但必须在回执里说明「清理侧会保守拒绝」。"""
+    from halcon_mcp.runtime import controller as controller_mod
+    from halcon_mcp.writers.hdevelop import render_program, write_source
+
+    _install_fake_worker(workdir, monkeypatch)
+    monkeypatch.setattr(
+        evidence,
+        "mark_active",
+        lambda directory, **kwargs: {"written": False, "error": "PermissionError: locked"},
+    )
+    config = controller_mod.RuntimeWorkerConfig(
+        home=workdir / "home",
+        work_dir=workdir / "work",
+        runs_dir=workdir / "runs",
+    )
+    script = workdir / "scripts" / "ok.hdev"
+    script.parent.mkdir(parents=True, exist_ok=True)
+    write_source(script, render_program(statements=("A := 1",)), overwrite=True)
+
+    with controller_mod.RuntimeController(config) as ctl:
+        result = ctl.run(controller_mod.RunRequest(script=script))
+
+    assert result["status"] == "ok"
+    assert result["owner"]["written"] is False
+    assert (Path(str(result["run_dir"])) / "run.json").is_file()
+    plan = evidence.plan_cleanup(Path(str(result["run_dir"])))
+    assert plan["entries"][0]["reason"] in ("owner_unknown", "owner_active")
+
+
 def test_run_records_worker_pid_in_owner_file(
     workdir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1340,3 +1416,31 @@ def test_cli_cleans_after_worker_exits(workdir: Path) -> None:
     assert code == 0
     assert not record.exists()
 
+
+
+def test_cli_clean_json_explains_nothing_removed(workdir: Path) -> None:
+    """JSON 回执在「一条都没删」时给出结构化原因，失败退出码配得上可读的说明。"""
+    root = workdir / "evidence"
+    record = _settled_with_worker(root, "sweep_live", pid=os.getpid())
+    preview = evidence.plan_cleanup(record)
+
+    code, out, _ = _cli(
+        "runtime",
+        "evidence",
+        "clean",
+        "--dir",
+        str(root),
+        "--target",
+        record.name,
+        "--fingerprint",
+        preview["fingerprint"],
+        "--yes",
+        "--json",
+    )
+
+    payload = json.loads(out)
+    assert code == 1
+    assert payload["removed_count"] == 0
+    assert payload["error"]["kind"] == "cleanup_nothing_removed"
+    assert payload["error"]["reasons"] == ["owner_worker_alive"]
+    assert record.is_dir()

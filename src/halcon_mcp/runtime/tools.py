@@ -682,7 +682,6 @@ def sweep_parameters(
     evidence_dir: str | None = None,
     include_overlay: bool = True,
     input_paths: list[str] | None = None,
-    min_free_bytes: int | None = None,
     image_path: str | None = None,
 ) -> dict[str, Any]:
     """M12：受限网格搜索参数，用真实运行指标 + 独立 Golden 判优。
@@ -742,7 +741,6 @@ def sweep_parameters(
         include_overlay=bool(include_overlay),
         input_paths=tuple(Path(path).expanduser() for path in (input_paths or ())),
         image_path=Path(image_path).expanduser() if image_path else None,
-        min_free_bytes=min_free_bytes,
     )
     if request.golden_path is not None and not request.golden_path.is_file():
         return _error(

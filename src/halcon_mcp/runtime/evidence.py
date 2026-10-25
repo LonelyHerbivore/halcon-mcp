@@ -276,7 +276,12 @@ def _update_owner(
         if not isinstance(payload, dict):
             raise ValueError("owner.json 不是对象")
     except (OSError, ValueError) as exc:
-        return {"written": False, "error": f"{type(exc).__name__}: {exc}"}
+        # 读不到旧记录时不能假装「写成功」；但这次已知的 Worker 身份要如实回报，
+        # 让调用方知道保护信息**没有**落盘（清理侧会按 owner 未知保守拒绝）。
+        payload = {"written": False, "error": f"{type(exc).__name__}: {exc}"}
+        if worker_pid is not None:
+            payload["worker_pid"] = worker_pid
+        return payload
     payload.update(changes)
     if worker_pid is not None:
         payload["worker_pid"] = worker_pid
@@ -329,6 +334,22 @@ def worker_verdict(owner: Mapping[str, Any]) -> str:
     （例如纯落盘的 compare）；非法值与探测失败一律按 ``unknown`` 保守处理。
     """
     return _pid_verdict(owner.get("worker_pid"), missing="clear")
+
+
+def worker_pid_from(record: Mapping[str, Any]) -> int | None:
+    """从运行结果里取真实执行过的 Worker PID（``worker.pid`` 或 ``lifetime.worker_pid``）。
+
+    同一套取值在 controller 与 sweep 都要用：写入完成后据此核对对象引用是否
+    仍存活。非法值一律当「没有 Worker」。
+    """
+    for holder, key in (
+        (record.get("worker") or {}, "pid"),
+        (record.get("lifetime") or {}, "worker_pid"),
+    ):
+        value = holder.get(key) if isinstance(holder, Mapping) else None
+        if isinstance(value, int) and value > 0:
+            return value
+    return None
 
 
 def read_owner(directory: Path) -> dict[str, Any] | None:

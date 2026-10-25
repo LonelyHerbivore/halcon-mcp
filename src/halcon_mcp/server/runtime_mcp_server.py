@@ -422,7 +422,6 @@ def create_server(
         include_overlay: bool = True,
         input_paths: list[str] | None = None,
         image_path: str | None = None,
-        min_free_bytes: int | None = None,
     ) -> str:
         return runtime_tools.dumps_tool(
             runtime_tools.sweep_parameters(
@@ -447,7 +446,6 @@ def create_server(
                 include_overlay=include_overlay,
                 input_paths=input_paths,
                 image_path=image_path,
-                min_free_bytes=min_free_bytes,
             )
         )
 

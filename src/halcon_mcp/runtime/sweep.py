@@ -125,8 +125,6 @@ class SweepRequest:
     golden: Golden | None = None
     golden_path: Path | None = None
     include_overlay: bool = True
-    # Ticket #10：本次实验的空间阈值（None 时用环境变量或默认 256 MiB）。
-    min_free_bytes: int | None = None
     # 显式输入图（T12-4：运行前后都要核对哈希）。脚本里 `read_image(Image, ImagePath)`
     # 这类间接路径无法从字面量发现，因此必须允许调用方显式声明。
     input_paths: tuple[Path, ...] = ()
@@ -378,7 +376,7 @@ def run_sweep(
     evidence_dir = _evidence_dir(request, sweep_id)
     # Ticket #10：**建目录之前**先检查余量。先 mkdir 再检查会留下空证据目录，
     # 让「被拒绝的实验」看起来像「跑过但没写成」。
-    policy = _evidence_policy(request)
+    policy = _schedule_policy()
     shortage = evidence.check_space(evidence_dir.parent, policy)
     if shortage is not None:
         return _space_refusal(sweep_id, shortage)
@@ -578,7 +576,11 @@ def run_sweep(
         payload["error"] = _write_failure_error(payload["evidence_write"])
     payload["evidence"]["csv_sha256"] = _file_sha(evidence_dir / "sweep.csv")
     payload["evidence"]["json_sha256"] = _file_sha(evidence_dir / "sweep.json")
-    evidence.mark_settled(evidence_dir, worker_pid=_last_worker_pid(payload))
+    settled = evidence.mark_settled(evidence_dir, worker_pid=_last_worker_pid(payload))
+    if not settled.get("written"):
+        # 收尾也写不进去（演示：owner.json 被占用/只读）：证据仍可读，但所有权
+        # 停留在 active 或整份缺失，清理侧会保守拒绝——如实告诉调用方。
+        payload["evidence"]["settle_error"] = settled.get("error")
     return payload
 
 
@@ -596,17 +598,8 @@ def _last_worker_pid(payload: Mapping[str, Any]) -> int | None:
             run = json.loads((Path(raw) / "run.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        value = _worker_pid(run)
+        value = evidence.worker_pid_from(run)
         if value is not None:
-            return value
-    return None
-
-
-def _worker_pid(run: Mapping[str, Any]) -> int | None:
-    """从落盘的 ``run.json`` 取真实执行的 Worker PID（inspect 记录另有 ``lifetime``）。"""
-    for holder, key in ((run.get("worker") or {}, "pid"), (run.get("lifetime") or {}, "worker_pid")):
-        value = holder.get(key) if isinstance(holder, Mapping) else None
-        if isinstance(value, int) and value > 0:
             return value
     return None
 
@@ -641,9 +634,10 @@ def _persist_evidence(evidence_dir: Path, payload: Mapping[str, Any]) -> dict[st
             "partial": bool(written or truncated),
             "error": f"{type(exc).__name__}: {exc}",
             "recovery": (
-                "已取得的候选结果仍在本回执的 entries 里；"
-                "释放磁盘空间后重跑同一实验可补齐 sweep.json / sweep.csv，"
-                "或用已落盘的 shapes.json 离线复算。缺失与截断文件都不会被伪装成已写出"
+                "本次回执仍含全部候选结果，但服务已断开时调用方可能收不到："
+                "释放磁盘空间后重跑同一实验即可补齐 sweep.json / sweep.csv；"
+                "run 目录里已落盘的 shapes.json / run.json 可离线复算。"
+                "缺失与截断文件都不会被伪装成已写出"
             ),
         }
     return {
@@ -754,6 +748,11 @@ def _run_candidate(
         if extracted is not None:
             shapes, saved = extracted
             entry["shapes_path"] = saved
+            if not saved:
+                entry["shapes_save_error"] = (
+                    "形状已取到，但 run 目录里的 shapes.json 未能写出："
+                    "本次判定有效，离线复算不可用"
+                )
             entry["shapes_count"] = len(shapes)
         else:
             entry["shapes_note"] = "未能从 Worker 取到 Region 几何：本次几何比较不可用"
@@ -819,22 +818,27 @@ def _extract_shapes(
     saved = ""
     if run_dir.is_dir():
         path = run_dir / "shapes.json"
-        path.write_text(
-            json.dumps(
-                {
-                    "run_id": run_id,
-                    "object_name": request.object_name,
-                    "count": len(shapes),
-                    "shapes": raw_shapes,
-                },
-                ensure_ascii=False,
-                indent=2,
+        try:
+            path.write_text(
+                json.dumps(
+                    {
+                        "run_id": run_id,
+                        "object_name": request.object_name,
+                        "count": len(shapes),
+                        "shapes": raw_shapes,
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                )
+                + "\n",
+                encoding="utf-8",
+                newline="\n",
             )
-            + "\n",
-            encoding="utf-8",
-            newline="\n",
-        )
-        saved = str(path)
+            saved = str(path)
+        except OSError:
+            # 形状已从 Worker 拿到：落盘失败只影响后续离线复算，不能因此
+            # 取消整批、丢掉本候选的结果（Ticket #10 AC5）。
+            saved = ""
     return shapes, saved
 
 
@@ -884,7 +888,16 @@ def _render_overlay(
     source = Path(str(payload.get("path") or ""))
     target = images_dir / filename
     if source.is_file():
-        shutil.copyfile(source, target)
+        try:
+            shutil.copyfile(source, target)
+        except OSError as exc:
+            # 图拷不出来不影响几何判定；回执明确「图缺失、几何有效」。
+            return {
+                "error": f"{type(exc).__name__}: {exc}",
+                "note": "叠加图未能写入证据目录（几何结果仍有效）",
+                "job_path": str(source),
+                "missing": str(target),
+            }
         payload["path"] = str(target)
         payload["job_path"] = str(source)
     return payload
@@ -1342,9 +1355,14 @@ def _evidence_dir(request: SweepRequest, sweep_id: str) -> Path:
     return (Path.cwd() / "tmp" / "m12-sweep").resolve() / sweep_id
 
 
-def _evidence_policy(request: SweepRequest) -> evidence.EvidencePolicy:
-    """本次实验使用的空间策略：显式阈值优先，其次环境变量，最后默认 256 MiB。"""
-    return evidence.resolve_policy(request.min_free_bytes)
+def _schedule_policy() -> evidence.EvidencePolicy:
+    """sweep 调度使用的空间策略：环境变量优先，最后默认 256 MiB。
+
+    公开 MCP 契约不新增阈值参数（协调者裁决「无额外 ratio」）：MCP 侧只能通过
+    ``HALCON_MCP_MIN_FREE_BYTES`` 调整；CLI 的 ``--min-free-bytes`` 只作用于
+    ``runtime evidence status``。
+    """
+    return evidence.resolve_policy()
 
 
 def _space_refusal(sweep_id: str, shortage: Mapping[str, Any]) -> dict[str, Any]:
