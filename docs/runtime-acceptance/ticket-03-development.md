@@ -79,21 +79,31 @@ verbatim 正文的区别。三者结论一致、措辞不同；旧证据未被�
 同一转录 `C:/Users/asus/.claude/projects/D--Halcon-MCP/e01fd1f1-a2b2-4809-910b-d9bd532f9562.jsonl`
 （会话 `e01fd1f1-a2b2-4809-910b-d9bd532f9562`）中的 `Skill` 工具调用，逐条核对：
 
-| Skill | 转录行 | call id | 时间（UTC） | 结果 |
+| Skill | 转录行 | call id / 记录 | 时间（UTC） | 结果 |
 |---|---|---|---|---|
-| `implement` | 1850 | `call_00_Y4XLM4yvXJanLblDhcGK6836` | 2026-10-24T23:20:33.582Z | **被拒绝**（见下） |
+| `implement`（实际入口） | 1905 | `type=user` 的 `<command-name>/implement</command-name>` | 2026-10-24T23:23:22.750Z | 命令展开后按 implement 工作流执行 |
+| `implement`（模型侧 Skill 尝试） | 1850 | `call_00_Y4XLM4yvXJanLblDhcGK6836` | 2026-10-24T23:20:33.582Z | **被拒绝**（见下） |
 | `tdd` | 1854 | `call_00_n7NaCQXNgOAzy6W43DT24456` | 2026-10-24T23:20:38.348Z | `Launching skill: tdd`（1856 行，`is_error` 为空） |
 | `code-review` | 4470 | `call_00_ET_gAqQXwu6Jy458QM9Nzaf3154` | 2026-10-25T00:42:20.629Z | `Launching skill: code-review`（4472 行，`success=true`） |
 
-`implement` 的拒绝原文（转录 1851 行，`is_error=true`）：
+**入口展开与 Skill 调用是两件事**，需分开记录：
+
+- **实际入口**：转录第 1905 行是 `type=user` 的 `<command-name>/implement</command-name>`，参数为
+  `#3。继续当前 Orca Task task_31d1bc7f2ddc / Dispatch ctx_251b68df0f1b，任务书 tmp/local-loop-issue-3-task.md，
+  固定 base b0180ed9dadf38c54c62728e2b40b20fba23b50e，现检查点49baf26…`，timestamp
+  `2026-10-24T23:23:22.750Z`。该命令由协调者依据用户授权经 Orca terminal send 投入，后续
+  implement 工作流正文随之展开。
+- **模型侧 Skill 尝试**：第 1850 行曾尝试 `Skill(implement)`，被拒绝（原文见下）。这属于「模型不能
+  自行调用该 Skill」，与「实际入口是否存在」是两回事。
+
+`implement` 模型侧调用被拒绝的原文（转录 1851 行，`is_error=true`）：
 
 ```
 <tool_use_error>Skill implement cannot be used with Skill tool due to disable-model-invocation. Ask the user to run /implement themselves — it cannot be invoked via the Skill tool. Do not replicate this skill's workflow by other means — it is reserved for explicit user invocation.</tool_use_error>
 ```
 
-即：`implement` **没有**经由 Skill 工具展开；本票的 `/implement #3` 由用户自行触发（该 Skill 被标记
-`disable-model-invocation`，保留给显式用户调用）。因此本报告只声称 `tdd` 与 `code-review` 两个
-Skill 实际展开，`implement` 的工作流按用户显式调用执行，不虚构为模型侧 Skill 调用。
+因此：`implement` 的**实际入口**是第 1905 行的 `/implement` 命令展开；`tdd` 与 `code-review` 两个
+Skill 由模型侧 Skill 工具成功展开。报告不把 `implement` 的模型侧尝试写成成功调用。
 
 Spec 轴首次执行失败原文：
 
@@ -258,7 +268,7 @@ API Error: Request rejected (429) · All credentials for model Cline-deepseek-v4
 8. **提交前与完成前未处理全部消息（如实披露）**：原 Dispatch 在提交 `e43838d` 与发送 `worker_done` 之前，编排邮箱里仍有 `msg_64465413f8e8`、`msg_be10e004c5e5`、`msg_747419c21bd8` 未处理，导致当时报告给出的 AC PASS 结论缺少这几条要求对应的证据。本轮 Dispatch 已补齐 §4.6 的四项并重新验证；本报告 §8 的结论以本轮最终证据为准。
 9. **compare 自身摘要的固定点问题（如实披露）**：`e43838d` 曾在写盘后回填 `artifacts.derived[compare_json].sha256`，使磁盘与内存不一致而旁注声称「完全同构」。本轮改为文件项保持 `null`、外部字段 `evidence.sha256` 回传，避免设计「包含自身摘要」的固定点。
 10. **证据文件名一度改动（如实披露）**：`task_a9c406305abd` 轮次中，曾把 `review-spec-r2.md` 直接改名为 `review-spec-r2-final-assistant-summary.md`，与协调者「旧文件仍保留」的认知不一致。本轮已把原文件名与内容恢复（`review-spec-r2.md`），另存副本保留，并在 §3 中区分「原件」与「副本」。
-11. **`implement` 未经 Skill 工具展开（如实披露）**：本票的 `/implement #3` 由用户显式触发；模型侧的 `Skill(implement)` 调用被 `disable-model-invocation` 拒绝（§3.1 有原文）。报告因此只声称 `tdd` 与 `code-review` 实际展开，不把 implement 的工作流虚构为模型侧 Skill 调用。
+11. **`implement` 入口与 Skill 调用需分开表述（如实披露）**：本票的实际入口是转录第 1905 行 `type=user` 的 `/implement` 命令展开（由协调者依据用户授权经 Orca terminal send 投入）；模型侧 `Skill(implement)` 尝试被 `disable-model-invocation` 拒绝（§3.1 有原文）。报告只声称 `tdd` 与 `code-review` 由模型侧 Skill 工具成功展开，不把 implement 的模型侧尝试写成成功调用。
 
 ## 7. 遗留风险
 
