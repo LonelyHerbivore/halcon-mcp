@@ -14,7 +14,7 @@
 `{metric, direction, threshold}`。回执与落盘证据新增 `selection.objectives`、
 `selection.ranking`、`selection.ranking_basis`、`selection.constraints`，以及
 `compare_runs` 的 `selection.stable_index` / `best_run_id`。省略 `objectives` 的旧请求
-保持既有 `rank_key` 排序，键、值、顺序不变（`objectives.mode=legacy`）。
+保持既有 `rank_key` 排序，既有键的取值与相对次序不变（`objectives.mode=legacy`）；`objectives` / `precision` / `legacy` 等键属于追加披露。
 
 产品改动文件：
 
@@ -77,6 +77,7 @@
 | 7 真实 HALCON 与完整 stdio 定向 | 工作树缺 `halcon test/` 素材时 2 errors（环境原因，日志保留） | `halcon/run-halcon-baseline-r2.log`（2 passed）、`halcon/run-halcon-objectives-r2.log`（1 passed）、`halcon/run-stdio-objectives-r2.log`（2 passed）→ 返修后 `run-stdio-objectives-r3.log`（2 passed）、`run-halcon-objectives-r3.log`（1 passed） |
 | 8 重复 run_id 按每次出现位置映射、compare legacy 披露 | `red-duplicate-run-id.log`（期望 `[1,2]` 实得 `[2,2]`；含缺口者实得 `[4,3,3]`） | `2c31f77`；`green-duplicate-run-id.log`（24 passed） |
 | 9 两入口 legacy 同形（`selection.legacy` 始终披露）与 stdio 用例真实测量 | stdio 首跑 `selection.ranking` 缺 `run_id`、legacy 取错块（`run-stdio-objectives-r3.log` 之前的失败运行） | `run-stdio-objectives-r3.log`（2 passed）、`run-halcon-objectives-r3.log`（1 passed） |
+| 10 无 Golden 但声明目标时不再宣称「不声称最优」 | `green-spec-gaps.log` 中 `selection.precision.note` 仍含旧文案的失败运行 | `green-spec-gaps.log`（26 passed）；legacy 文案逐字不变 |
 
 纯逻辑回归：`tests/test_runtime_experiment.py` + `tests/test_runtime_tools.py` 通过；
 `ruff check src tests` 全绿；`mypy` 改动源文件无问题。
@@ -119,6 +120,7 @@
    「compare 覆盖块重复实现」两条已返修为共用 `_coverage_block`，并新增
    `selection.precision`。
 8. 多个目标同时非法时按顺序只报第一条（`objectives[i]`），调用方需逐条修正。
+9. 其余未改项（原 Spec 复核第 3 轮结论，均不阻塞）：回执排名项字段名为 `index`，裁决文字写作 `candidate_index`，语义一致（均为候选取值序号），改名会破坏已定契约，保持 `index` 并在接口文档写明；同一 `metric` 以不同阈值声明两次时 `constraints` 各出一条（按 metric 查找 `per_metric` 会取首条），调用方需按顺序对应；`runs[].label` 仍是成功加载序列的紧凑编号 `run1..k`，与 `selection.stable_index` 的请求位置是两套编号，前者为既有字段，本轮未改。
 
 ## 6. 建议后续
 

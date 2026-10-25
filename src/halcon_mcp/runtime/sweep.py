@@ -1300,7 +1300,9 @@ def _summarize(
         status = str(entry.get("status") or "unknown")
         statuses[status] = statuses.get(status, 0) + 1
     basis, acceptance, note = _selection_story(
-        golden, [str(entry.get("acceptance") or "") for entry in entries]
+        golden,
+        [str(entry.get("acceptance") or "") for entry in entries],
+        objectives_declared=bool(request is not None and request.objectives),
     )
     objective_note = (
         _objective_summary_note(request, best) if request is not None else ""
@@ -1343,7 +1345,10 @@ def _summarize(
 
 
 def _selection_story(
-    golden: Golden | None, entry_acceptances: Sequence[str] = ()
+    golden: Golden | None,
+    entry_acceptances: Sequence[str] = (),
+    *,
+    objectives_declared: bool = False,
 ) -> tuple[str, str, str]:
     """按 Golden 的用途与审核证据给出「依据 / 结论性质 / 说明」三件套。
 
@@ -1356,11 +1361,18 @@ def _selection_story(
     齐全，不代表本次运行真的能在同一张原图上完成比较。
     """
     if golden is None:
+        # 声明了 objectives 时不能再说「不声称某个参数最优」：回执确实按目标
+        # 给出了最优，只是这个最优不构成正式精度（Ticket #7）。
         return (
             SELECTION_EXPLORATION,
             ACCEPTANCE_EXPLORATION,
-            "未提供独立 Golden：只在预算内枚举候选并回放真实指标，"
-            "不声称某个参数最优，也不构成精度验收。",
+            (
+                "未提供独立 Golden：已按声明 objectives 给出候选排序与最优，"
+                "但排序领先不构成精度验收。"
+                if objectives_declared
+                else "未提供独立 Golden：只在预算内枚举候选并回放真实指标，"
+                "不声称某个参数最优，也不构成精度验收。"
+            ),
         )
     if not golden.verified:
         return (
@@ -2137,7 +2149,9 @@ def compare_runs(
         if entry.get("count_delta") not in (None, 0)
     ]
     golden_basis, golden_acceptance, golden_note = _selection_story(
-        golden, [str(entry.get("acceptance") or "") for entry in verdicts]
+        golden,
+        [str(entry.get("acceptance") or "") for entry in verdicts],
+        objectives_declared=bool(request.objectives),
     )
     summary = {
         "runs": len(loaded),

@@ -4,7 +4,9 @@
 
 1. 调用方声明目标后，回执按**目标顺序字典序**选出最优候选，并给出可复查的
    排序依据与稳定序号；
-2. 未声明目标（旧请求）时，既有 ``selection.best`` 与排序口径一字不变。
+2. 未声明目标（旧请求）时，既有 ``selection.best`` 与排序口径保持原值原序；
+   新增的 ``objectives`` / ``precision`` / ``legacy`` 等键只是追加披露，不改变
+   既有键的取值与相对次序。
 
 真实 HALCON 的测量来源与确定性核验在重负载槽单独运行，这里只用受控
 ``_FakeController`` 的纯逻辑路径。
@@ -652,6 +654,21 @@ def test_compare_duplicate_run_ids_with_gap_keep_positions(tmp_path: Path) -> No
         "loaded",
         "loaded",
     ]
+
+
+def test_declared_objectives_without_golden_do_not_deny_ranking(tmp_path: Path) -> None:
+    """Spec 复核：声明目标但无 Golden 时，说明不得再写「不声称某个参数最优」。"""
+    result = _sweep(tmp_path, [{"metric": "count", "direction": "maximize", "threshold": None}])
+
+    selection = result["selection"]
+    assert selection["best"] is not None
+    assert selection["precision"]["acceptance"] == "exploration"
+    assert "不声称某个参数最优" not in selection["precision"]["note"]
+    assert "不构成精度验收" in selection["precision"]["note"]
+    assert "不构成正式空间精度结论" in selection["objective_precision_note"]
+    # legacy 请求保持既有文案不变。
+    legacy = _sweep(tmp_path, None)
+    assert "不声称某个参数最优" in legacy["selection"]["precision"]["note"]
 
 
 def test_compare_legacy_with_duplicate_run_ids_keeps_rank_key_best(tmp_path: Path) -> None:
