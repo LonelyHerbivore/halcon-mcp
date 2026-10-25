@@ -252,6 +252,13 @@ CLI 增加 `runtime evidence {status,list,clean}`。MCP 侧不新增工具、不
 6. **r4 审查未覆盖 r4/r5 改动**：两轴正文针对 `1b0f1bd`；`a56876d`、`37c08a4` 的改动
    逐条对应审查发现与协调者复核意见，**未再跑完整两轴审查**（协调者明确「无需再全量
    重审未变范围」）。
+7. **未获槽运行真实 HALCON / 完整 stdio 套件**：报告中「轻量定向 66 passed」实为
+   `test_runtime_evidence.py` + `test_runtime_evidence_halcon.py`（真实 Worker 执行 HALCON）
+   + `test_runtime_evidence_stdio.py`（真实 MCP stdio）三文件合集，共运行于
+   `verify-r3/74`、`75`、`77` 与 `integration/02` 四处。按恢复合同这类内容属重负载槽管辖，
+   本轮**未获槽**即运行，即使每次仅 7–9 秒也如实记为流程偏离；原日志保留，不重跑、不补审批。
+   后续并行轻量仅限纯单元/静态（如单跑 `test_runtime_evidence.py`），真实 HALCON/stdio 需明确授权。
+   详见 `verify-r3/72-process-deviation.md`。
 
 ---
 
