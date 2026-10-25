@@ -662,6 +662,7 @@ HALCON 可能正常跑完，只是评价输入不成立：
 | `include_overlay` | bool | true | 是否生成叠加证据图 |
 | `input_paths` | list[str] | `[]` | **显式输入图**：参与运行前后 SHA-256 核对（T12-4） |
 | `image_path` | str | — | **Ticket #3**：显式声明哪张输入图是 Golden 的来源原图；多图运行时必填，否则身份为 `unverified`（`ambiguous_inputs`） |
+| `objectives` | list[object] | — | **Ticket #7**：显式评价目标（见上「显式评价目标」）；省略时沿用 `rank_key` 口径 |
 
 回执要点：
 
@@ -717,6 +718,41 @@ HALCON 可能正常跑完，只是评价输入不成立：
   不变，按列序号或固定前缀读 CSV 的消费方不受影响；叠加图路径与文件指纹统一由
   `artifacts.display` 给出，不再作为 `sweep.csv` 的列。
 
+##### 显式评价目标 `objectives`（Ticket #7）
+
+`sweep_parameters` 与 `compare_runs` 共用同一份目标契约（`runtime/objectives.py`）。
+请求字段 `objectives` 为**有序数组**，每个元素 `{metric, direction, threshold}`
+**三字段均必填**：
+
+| 字段 | 取值 | 说明 |
+|---|---|---|
+| `metric` | 14 项白名单之一（精确 snake_case，不做大小写/空白归一） | `count` / `area_min` / `area_max` / `area_mean` / `matched` / `error_count` / `min_iou` / `mean_iou` / `max_center_distance` / `missed` / `merged` / `split` / `shifted` / `false_positive` |
+| `direction` | `maximize` / `minimize` | 精确取值 |
+| `threshold` | 有限数字或显式 `null` | `null` 表示不设阈值（`met=null`） |
+
+- 排序：按 `objectives` 顺序逐项比较（字典序），全部相等按稳定序号升序。
+  `compare_runs` 的稳定序号是调用方 `run_ids` 的**每次出现位置**，无法加载的
+  run 同样占位（`stable_index_status=unavailable`），重复 `run_id` 不去重。
+- 阈值只产出 `selection.constraints[]`（`maximize` 为 `value >= threshold`，
+  `minimize` 为 `value <= threshold`，**含相等**），**不参与排序**。
+- 无效候选（任一已声明目标无法求值）整条排在有效候选之后，`invalid_reason.kind`
+  取 `missing` / `wrong_type` / `non_finite` / `non_applicable` / `run_failed`，
+  原值以 JSON 安全形状留存；全无效时 `best=null` 并给 `best_note`。
+- 回执与落盘新增 `selection.objectives`（`mode` 为 `declared` / `legacy`）、
+  `selection.ranking[]`（`rank` / `index` / `run_id` / `valid` / `sort_key` /
+  `per_metric` / `invalid_reason`）、`selection.ranking_basis`、
+  `selection.constraints`、`selection.objective_coverage`（未运行候选不进入排序）；
+  `compare_runs` 另给 `selection.stable_index` / `best_index` / `best_run_id`。
+- 省略 `objectives`（或传空数组）时走旧路径：sweep 的 `selection.best` 仍是既有
+  `rank_key` 口径；compare 在 `selection.legacy` 里披露 `basis=rank_key` 与按同一
+  口径选出的最优 run，`selection.ranking` 为空，不冒充目标排序。
+- 非法声明（未知指标、缺字段、布尔/字符串/NaN/Inf/超出 float 范围的数值）返回
+  `invalid_request`，未知指标附顶层 `allowed_metrics`（与 `inspect_runtime` 同形），
+  且**不启动任何运行**；多个目标同时非法时按顺序只报第一条。
+- 排名、约束与 Golden 正式精度**分别披露**：`selection.objective_precision_note`
+  与 `selection.precision.affected_by_ranking=false` 明确「排序领先不构成正式空间
+  精度结论」，正式精度仍由 `evaluate_against_golden` 与 ADR-0005 决定。
+
 #### `compare_runs`
 
 比较两个及以上 run 的分割轮廓。几何优先读 `<run_dir>/shapes.json`
@@ -733,6 +769,7 @@ HALCON 可能正常跑完，只是评价输入不成立：
 | `iou_threshold` / `center_tolerance` | float | 0.5 / 3.0 | 匹配门槛 |
 | `evidence_dir` | str | — | 给出时把比较回执落盘为 JSON |
 | `timeout_seconds` | float | 30 | 实时抽取几何的超时 |
+| `objectives` | list[object] | — | **Ticket #7**：显式评价目标（见上「显式评价目标」）；省略时沿用 `rank_key` 口径 |
 
 - `golden`：与 `sweep_parameters` 同结构的证据块（用途 / 审核证据 / 缺项）；
 - `golden_source` / `golden_evidence`：与 `sweep_parameters` 完全相同的两块；
