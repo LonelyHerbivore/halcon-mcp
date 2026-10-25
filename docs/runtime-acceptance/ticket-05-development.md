@@ -515,7 +515,7 @@ R3 的 `strict=request.mapping_declared` 实现正确**，产品无需修改。
 | compare 的 `budget.sample_limit` | **R4 起按实际记录披露** | 取本批 run 的最小值；旧记录无 `sample.limit` 时为 `null`，不再用常量冒充实际值 |
 | 多 Worker 并发 / 强隔离 / SID/ACL | **不在范围** | 沿用既有冻结决策 |
 | Procedure 参数扩展、显式目标与排序 | **不在本票** | 由 #6、#7 承担；R2 确认未提前实现 |
-| `output_truncated` 的 `budget` 登记 | **已实现并通过真实 stdio（`66e345a` 时点的键集）** | `budget.sample_limit`（sweep 为请求值）/ `budget.recorded_limits`（compare 按各 run 落盘记录逐条披露，旧记录为 `null`）/ `budget.truncated` / `budget.trimmed`（种类标签，取值 `["sample_items"]`，属实验侧扩展词，**未在真实运行中产出过**，仅单测覆盖）/ `budget.trimmed_outputs.<role>.{limit,returned,available}`；终版 stdio 真实跑到 `count=140`、`truncated=true`、14 项断言全过 |
+| `output_truncated` 的 `budget` 登记 | **已实现并通过真实 stdio（`66e345a` 键集 + `89bd08e` 新形状各一次）** | `budget.sample_limit`（sweep 为请求值）/ `budget.recorded_limits`（compare 按各 run 落盘记录逐条披露，旧记录为 `null`）/ `budget.truncated` / `budget.trimmed`（种类标签，取值 `["sample_items"]`，属实验侧扩展词；最终产品已由 `stdio-compare-20261026T023335` 真实产出）/ `budget.trimmed_outputs.<role>.{limit,returned,available}`；终版 stdio 真实跑到 `count=140`、`truncated=true`、14 项断言全过 |
 
 ### 7.1 HALCON 环境故障（R2）
 
