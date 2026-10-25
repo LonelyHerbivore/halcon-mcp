@@ -817,7 +817,14 @@ _CUSTOM_MAPPING = {
 
 
 def _write_renamed_script(workdir: Path, name: str = "renamed_outputs") -> Path:
-    """复制硬币管线并改名输出变量（隔离副本，原程序与图像只读）。"""
+    """复制硬币管线并改名输出变量（隔离副本，原程序与图像只读）。
+
+    这里从 ``_PIPELINE`` 重建语句而不是改写原 XML：管线本身不含显示段，因此
+    改名只需替换最后两条输出语句。**真实用户脚本通常还会在后续语句里引用这些
+    变量**（``for i := 1 to CoinCount``、``Row[i-1]`` 等），改名必须一并覆盖，
+    否则程序会因未定义变量而 ``program_syntax`` 失败。那条完整链路（含显示段）
+    由 ``tmp/local-loop/ticket-05/acceptance_stdio_mapping.py`` 经真实 stdio 验证。
+    """
     statements = [line.format(image=COIN_IMAGE.as_posix()) for line in _PIPELINE]
     statements.extend(_RENAMED_OUTPUTS)
     script = workdir / f"{name}.hdev"

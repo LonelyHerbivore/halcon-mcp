@@ -187,6 +187,8 @@ ERROR_OUTPUT_VARIABLE_MISSING = "output_variable_missing"
 ERROR_OUTPUT_TYPE_MISMATCH = "output_variable_type_mismatch"
 ERROR_OUTPUT_LENGTH_MISMATCH = "output_variable_length_mismatch"
 ERROR_OUTPUT_EMPTY = "output_empty"
+# 数组被采样上限截断：不是请求错误，也不是长度不一致——是「看不全，无法校验」。
+ERROR_OUTPUT_TRUNCATED = "output_truncated"
 
 _IDENTIFIER = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
@@ -222,6 +224,15 @@ class OutputMapping:
         return self.as_dict()[role]
 
 
+def default_output_mapping() -> OutputMapping:
+    """硬币案例配置对应的映射（旧请求/旧记录的默认行为）。
+
+    做成函数而不是在各处写 ``OutputMapping(**COIN_OUTPUT_MAPPING)``：默认值只有
+    一个来源，改案例配置时不会漏掉某个调用点。
+    """
+    return OutputMapping(**COIN_OUTPUT_MAPPING)
+
+
 def parse_output_mapping(
     raw: Mapping[str, Any] | None, *, source: str = "request"
 ) -> OutputMapping:
@@ -232,7 +243,7 @@ def parse_output_mapping(
     与其猜一个默认名，不如把缺的角色列出来让调用方补齐。
     """
     if raw is None:
-        return OutputMapping(**COIN_OUTPUT_MAPPING)
+        return default_output_mapping()
     if not isinstance(raw, Mapping):
         raise ExperimentError(
             "output_mapping 必须是对象：{count: 变量名, areas: 变量名, "
@@ -293,15 +304,16 @@ def output_mapping_from_dict(
 ) -> OutputMapping:
     """从**已落盘**的映射（``run.json`` 的 ``request.output_mapping``）还原。
 
-    旧 run 没有这一块：按硬币案例配置读取，保持历史可比。落盘内容非法时
-    退回默认值而不是让比较直接崩掉——比较的对象是几何，不是映射本身。
+    旧 run 没有这一块：按硬币案例配置读取，保持历史可比——这是**字段缺失**的
+    兼容，不是对非法内容的容忍。
+
+    落盘内容存在但非法时**抛出** :class:`ExperimentError`，由调用方决定怎么处置。
+    静默退回硬币配置会让回执把「硬币名」当成该 run 实际生效的映射披露出去
+    （AGENTS.md M9：结构化错误与准确的状态披露）——那比直接报错更糟。
     """
     if not raw:
-        return OutputMapping(**COIN_OUTPUT_MAPPING)
-    try:
-        return parse_output_mapping(raw, source=source)
-    except ExperimentError:
-        return OutputMapping(**COIN_OUTPUT_MAPPING)
+        return default_output_mapping()
+    return parse_output_mapping(raw, source=source)
 
 
 @dataclass(frozen=True)
@@ -340,10 +352,15 @@ class OutputValues:
     centers: tuple[tuple[float, float], ...] = ()
     error: OutputDiagnostic | None = None
     missing_roles: tuple[str, ...] = ()
+    # 逐对象数组被采样上限截断的角色（诊断里已说明，此处供调用方机读）。
+    truncated_roles: tuple[str, ...] = ()
+    # ``count`` 变量缺失、由逐对象数组长度推导而来（#5 之前的既有行为）。
+    derived_count: bool = False
 
-    @property
-    def ok(self) -> bool:
-        return self.error is None
+    def diagnostic_dict(self) -> dict[str, Any] | None:
+        """对外披露用的诊断（已序列化）：硬失败优先，其次软缺失。"""
+        found = self.diagnostic()
+        return None if found is None else found.as_dict()
 
     def diagnostic(self) -> OutputDiagnostic | None:
         """对外披露用的诊断：硬失败优先，其次软缺失。"""
@@ -380,9 +397,21 @@ def _variable_items(variables: Mapping[str, Any], name: str) -> list[Any] | None
     return []
 
 
-def _variable_entry(variables: Mapping[str, Any], name: str) -> Mapping[str, Any]:
+def _is_truncated(variables: Mapping[str, Any], name: str) -> bool:
+    """该变量是否被采样裁剪（``truncated=True`` 或 ``length > returned``）。
+
+    ``sweep`` 用 ``SampleSpec(limit=128)`` 采集逐对象数组；对象多于上限时数组会
+    被裁剪，而 ``count`` 仍是真实值。拿裁剪后的数组做维度一致性判定会把一次
+    正常的大批量运行误诊成「长度不一致」——所以必须先认出裁剪，再决定能不能判。
+    """
     raw = variables.get(name)
-    return raw if isinstance(raw, Mapping) else {}
+    if not isinstance(raw, Mapping):
+        return False
+    if raw.get("truncated"):
+        return True
+    length = raw.get("length")
+    returned = raw.get("returned")
+    return isinstance(length, int) and isinstance(returned, int) and length > returned
 
 
 def read_output_values(
@@ -399,13 +428,19 @@ def read_output_values(
     1. **缺变量**：映射名不在本次采集结果里——附上 Worker 的读取错误原文（若有）
        与本次实际采集到的变量名，让调用方能立刻看出是名字写错还是程序没赋值；
     2. **类型不符**：count 不是整数标量，或 areas/rows/columns 出现非数值项；
-    3. **维度不一致**：三个数组长度不等，或与 count 不等；
-    4. **空结果**：count 为 0 / 三个数组全空（这是合法运行，但不是可用结果）。
+    3. **采样裁剪**：数组被 ``limit`` 截断，无法校验维度一致性（不误判为不一致）；
+    4. **维度不一致**：三个数组长度不等，或与 count 不等；
+    5. **空结果**：count 为 0 / 逐对象数组全空（合法运行，但不是可用结果）。
 
     ``strict=True``（实时运行）：四个角色都必须拿到，缺一个就是硬失败——调用方
     刚声明的映射必须被真实执行验证。``strict=False``（读取历史 ``run.json``）：
     逐对象数组缺失降级为 ``missing_roles`` 软缺失，只要 ``count`` 还在就仍可披露
     数量差，与「旧记录只采集了 CoinCount」的历史证据保持可比。
+
+    **``count`` 变量缺失但逐对象数组存在**时（旧脚本只做 ``area_center`` 不做
+    ``count_obj``，或旧 run.json 只采集了 Area），用数组长度推导对象个数并在
+    ``derived_count`` 上如实披露——这是 #5 之前就有的行为，不能让一次映射声明
+    把它变成硬失败。
     """
     errors = dict(variable_errors or {})
     collected = sorted(str(name) for name in variables)
@@ -425,8 +460,14 @@ def read_output_values(
             actual=collected,
         )
 
-    if mapping.count not in variables:
-        return OutputValues(mapping=mapping, error=_missing(OUTPUT_ROLE_COUNT))
+    count_present = mapping.count in variables
+    if not count_present:
+        # 旧行为兼容：count 缺失但 areas 有值 → 用数组长度推导（见 docstring）。
+        # 只在**读取历史**（strict=False）时这样做：实时运行里调用方刚声明的映射
+        # 必须被真实执行验证，缺 count 就是缺，不能拿数组长度悄悄顶替。
+        areas_probe = _variable_items(variables, mapping.areas)
+        if strict or not areas_probe:
+            return OutputValues(mapping=mapping, error=_missing(OUTPUT_ROLE_COUNT))
 
     missing_roles: list[str] = []
     for role in (OUTPUT_ROLE_AREAS, OUTPUT_ROLE_ROWS, OUTPUT_ROLE_COLUMNS):
@@ -483,6 +524,13 @@ def read_output_values(
     if isinstance(columns, OutputDiagnostic):
         return OutputValues(mapping=mapping, error=columns)
 
+    # count 变量缺失但 areas 有值：沿用 #5 之前的推导（数组长度即对象个数），
+    # 并在 derived_count 上披露来源，不把「没声明 count_obj」当成失败。
+    derived_count = False
+    if count is None and areas:
+        count = len(areas)
+        derived_count = True
+
     # 只比对**非空**数组：空数组表示「这个角色本次没有值」（脚本没赋值、或调用方
     # 只采集了部分角色），与「同一批对象长度不一致」是两件事——后者才是要诊断的
     # 结构错误。空数组的情形由 ``centers`` 的完整性与下面的空结果检查分别表达。
@@ -492,6 +540,35 @@ def read_output_values(
         OUTPUT_ROLE_COLUMNS: len(columns),
     }
     populated = {role: length for role, length in populated.items() if length}
+
+    # 采样裁剪优先判定：被截断的数组长度不等于真实对象数，拿它比维度只会产生
+    # 假诊断。这里如实标「无法校验」，而不是猜。
+    truncated_roles = [
+        role
+        for role in (OUTPUT_ROLE_AREAS, OUTPUT_ROLE_ROWS, OUTPUT_ROLE_COLUMNS)
+        if _is_truncated(variables, mapping.name_for(role))
+    ]
+    if truncated_roles:
+        return OutputValues(
+            mapping=mapping,
+            count=count,
+            areas=tuple(areas),
+            centers=tuple(zip(rows, columns, strict=False)),
+            truncated_roles=tuple(truncated_roles),
+            error=OutputDiagnostic(
+                kind=ERROR_OUTPUT_TRUNCATED,
+                message=(
+                    "逐对象数组被采样上限截断："
+                    + "、".join(f"{role}({mapping.name_for(role)})" for role in truncated_roles)
+                    + f"；对象个数 {mapping.count}={count} 是真实值，但数组只取回部分元素，"
+                    "无法校验维度一致性，也不足以支撑逐对象几何比较"
+                ),
+                field="output_mapping",
+                expected="complete arrays",
+                actual={role: populated.get(role, 0) for role in truncated_roles},
+            ),
+        )
+
     if len(set(populated.values())) > 1:
         return OutputValues(
             mapping=mapping,
@@ -513,8 +590,10 @@ def read_output_values(
                 actual=populated,
             ),
         )
-    if count is not None and populated and count != len(areas or rows or columns):
-        expected_length = len(areas or rows or columns)
+    # 三个非空数组此刻已确认等长，任取其一即代表逐对象结果的长度。
+    per_object_length = next(iter(populated.values()), 0)
+    if count is not None and populated and count != per_object_length:
+        expected_length = per_object_length
         return OutputValues(
             mapping=mapping,
             count=count,
@@ -533,19 +612,24 @@ def read_output_values(
             ),
         )
 
-    if not areas and (count in (None, 0)):
+    if not areas and not rows and not columns:
+        # 逐对象数组全空：count 为 0 是「本次确实没检出」，count>0 则是「脚本报告了
+        # 对象却没有任何逐对象结果」——后者同样是不可评价的空结果，必须给出诊断，
+        # 不能因为 count 非零就静默通过。
+        reported = "本次运行没有对象" if count in (None, 0) else "脚本报告了对象但没有任何逐对象结果"
         return OutputValues(
             mapping=mapping,
             count=count,
             error=OutputDiagnostic(
                 kind=ERROR_OUTPUT_EMPTY,
                 message=(
-                    f"本次运行没有对象：{mapping.count}={count}、"
+                    f"{reported}：{mapping.count}={count}、"
                     f"{mapping.areas}/{mapping.rows}/{mapping.columns} 均为空；"
-                    "空结果不能作为评价依据（参数可能把对象全过滤掉了）"
+                    "空结果不能作为评价依据（参数可能把对象全过滤掉了，"
+                    "或 count 与逐对象结果来自不同变量）"
                 ),
                 field="output_mapping",
-                expected="count >= 1",
+                expected="count >= 1 且逐对象数组非空",
                 actual=count,
             ),
         )
@@ -557,6 +641,7 @@ def read_output_values(
         areas=tuple(areas),
         centers=centers,
         missing_roles=tuple(missing_roles),
+        derived_count=derived_count,
     )
 
 

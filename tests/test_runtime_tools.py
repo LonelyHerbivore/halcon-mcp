@@ -2601,3 +2601,185 @@ def test_cli_output_map_keeps_variable_names_as_strings(tmp_path: Path) -> None:
     assert numeric["count"] == "16"
     with pytest.raises(ValueError):
         _parse_name_assignments(["noequals"], "--output-map")
+
+
+# ---------------------------------------------------------------------------
+# Ticket #5 返修回归（双轴审查发现）
+# ---------------------------------------------------------------------------
+
+
+def test_mcp_compare_unavailable_runs_still_carry_mapping_fields(tmp_path: Path) -> None:
+    """返修（Standards-1）：不可用的 run 也必须有 ``output_mapping`` 键。
+
+    接口文档承诺「每条 entries[] / runs[] 都披露实际生效的映射」；省略键会让
+    按统一形状读表的调用方在 run 缺失时 KeyError，而不是读到「未知」。
+    """
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    shapes = _grid_shapes()
+    runs_dir = tmp_path / "unavail" / "runs"
+    _write_public_run(runs_dir, "run_ok", shapes)
+    # 不写 run_missing 的 run.json；写一个损坏的 run_broken。
+    broken_dir = runs_dir / "run_broken"
+    broken_dir.mkdir(parents=True)
+    (broken_dir / "run.json").write_text("{not json", encoding="utf-8")
+
+    ctx = runtime_tools.RuntimeToolContext(
+        controller=_ShapeController(shapes), runs_dir=runs_dir
+    )
+    payload = _mcp_call(
+        create_server(ctx),
+        "compare_runs",
+        {"run_ids": ["run_ok", "run_missing", "run_broken"], "include_overlay": False},
+    )
+    unavailable = {item["run_id"]: item for item in payload["unavailable_runs"]}
+    assert set(unavailable) == {"run_missing", "run_broken"}
+    for item in unavailable.values():
+        # 键必须存在（值为 null：确实不知道它用过什么映射）。
+        assert "output_mapping" in item
+        assert item["output_mapping"] is None
+        assert "output_diagnostic" in item
+
+
+def test_mcp_compare_rejects_corrupt_stored_mapping(tmp_path: Path) -> None:
+    """返修（Standards-2 / Spec-c3）：落盘映射非法时如实报错，不静默换默认值。
+
+    旧实现会退回硬币配置，于是回执把 CoinCount/Area/Row/Column 当成该 run
+    「实际生效的映射」披露——那是在编造证据。
+    """
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    shapes = _grid_shapes()
+    runs_dir = tmp_path / "corrupt" / "runs"
+    _write_mapped_run(runs_dir, "run_ok", shapes, None)
+    bad_dir = runs_dir / "run_bad"
+    bad_dir.mkdir(parents=True)
+    (bad_dir / "run.json").write_text(
+        json.dumps(
+            {
+                "run_id": "run_bad",
+                "status": "ok",
+                "inputs": _bound_inputs("e" * 64),
+                "variables": {"CoinCount": _var_payload("CoinCount", [len(shapes)])},
+                # 缺角色：不是合法映射。
+                "request": {"output_mapping": {"count": "CoinCount"}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    ctx = runtime_tools.RuntimeToolContext(
+        controller=_ShapeController(shapes), runs_dir=runs_dir
+    )
+    payload = _mcp_call(
+        create_server(ctx),
+        "compare_runs",
+        {"run_ids": ["run_ok", "run_bad"], "include_overlay": False},
+    )
+    unavailable = {item["run_id"]: item for item in payload["unavailable_runs"]}
+    assert "run_bad" in unavailable, payload
+    error = unavailable["run_bad"]["error"]
+    assert error["kind"] == "output_mapping_invalid"
+    assert error["field"] == "output_mapping"
+    # 绝不能用硬币默认值冒充。
+    assert unavailable["run_bad"]["output_mapping"] is None
+
+
+def test_read_output_values_flags_truncated_arrays_as_such() -> None:
+    """返修（Standards-3）：采样裁剪必须标 output_truncated，不能误诊为长度不一致。
+
+    ``sweep`` 用 ``limit=128`` 采集；对象多于上限时数组被裁剪而 count 仍真实。
+    旧实现会拿裁剪后的长度去比 count，把正常运行判成维度错误。
+    """
+    variables = {
+        "BlobCount": _var_payload("BlobCount", [200]),
+        "BlobArea": {
+            "items": [121] * 128,
+            "length": 200,
+            "returned": 128,
+            "truncated": True,
+        },
+        "BlobRow": {"items": [60.0] * 128, "length": 200, "returned": 128, "truncated": True},
+        "BlobColumn": {
+            "items": [60.0] * 128,
+            "length": 200,
+            "returned": 128,
+            "truncated": True,
+        },
+    }
+    mapping = experiment_contract.parse_output_mapping(
+        {"count": "BlobCount", "areas": "BlobArea", "rows": "BlobRow", "columns": "BlobColumn"}
+    )
+    values = experiment_contract.read_output_values(variables, mapping)
+    diagnostic = values.diagnostic()
+    assert diagnostic is not None
+    assert diagnostic.kind == experiment_contract.ERROR_OUTPUT_TRUNCATED
+    assert diagnostic.kind != experiment_contract.ERROR_OUTPUT_LENGTH_MISMATCH
+    # count 仍是真实值，调用方知道「对象有 200 个，只是没看全」。
+    assert values.count == 200
+    assert set(values.truncated_roles) == {"areas", "rows", "columns"}
+
+
+def test_read_output_values_derives_count_from_areas_for_legacy_runs() -> None:
+    """返修（Spec-c1）：只采集 Area 的旧记录仍可用，count 由数组长度推导并披露。
+
+    #5 之前 sweep 与 compare 都有 `if count is None and areas: count = len(areas)`；
+    不能因为引入映射就把这类历史记录变成硬失败。
+    """
+    variables = {
+        "Area": _var_payload("Area", [121, 122, 123]),
+        "Row": _var_payload("Row", [60.0, 61.0, 62.0]),
+        "Column": _var_payload("Column", [60.0, 61.0, 62.0]),
+    }
+    mapping = experiment_contract.default_output_mapping()
+    # 历史路径（strict=False）推导；实时路径（strict=True）仍然要求 count 真实存在。
+    legacy = experiment_contract.read_output_values(variables, mapping, strict=False)
+    assert legacy.error is None, legacy.diagnostic()
+    assert legacy.count == 3
+    assert legacy.derived_count is True
+    strict = experiment_contract.read_output_values(variables, mapping, strict=True)
+    assert strict.error is not None
+    assert strict.error.kind == experiment_contract.ERROR_OUTPUT_VARIABLE_MISSING
+
+
+def test_read_output_values_flags_empty_arrays_even_when_count_positive() -> None:
+    """返修（Spec-c2）：count>0 但逐对象数组全空，必须给 output_empty 诊断。
+
+    旧实现的空结果分支要求 ``count in (None, 0)``，于是「脚本报告了对象却没有
+    任何逐对象结果」这一组合静默通过，diagnostic=None 而 centers 为空。
+    """
+    variables = {
+        "BlobCount": _var_payload("BlobCount", [5]),
+        "BlobArea": _var_payload("BlobArea", []),
+        "BlobRow": _var_payload("BlobRow", []),
+        "BlobColumn": _var_payload("BlobColumn", []),
+    }
+    mapping = experiment_contract.parse_output_mapping(
+        {"count": "BlobCount", "areas": "BlobArea", "rows": "BlobRow", "columns": "BlobColumn"}
+    )
+    for strict in (True, False):
+        values = experiment_contract.read_output_values(variables, mapping, strict=strict)
+        diagnostic = values.diagnostic()
+        assert diagnostic is not None, f"strict={strict} 时不应静默通过"
+        assert diagnostic.kind == experiment_contract.ERROR_OUTPUT_EMPTY
+        assert values.centers == ()
+
+
+def test_run_request_rejects_duplicate_output_mapping_names() -> None:
+    """返修（Standards 判断项）：RunRequest 层也挡住重名与未知角色。
+
+    绕过 sweep 直接构造 RunRequest 时，非法映射不能一路带到 Worker。
+    """
+    from halcon_mcp.runtime.contract import ContractError
+
+    with pytest.raises(ContractError, match="互不相同"):
+        RunRequest(
+            script=Path("coin.hdev"),
+            output_mapping={
+                "count": "Same",
+                "areas": "Same",
+                "rows": "R",
+                "columns": "C",
+            },
+        )
+    with pytest.raises(ContractError, match="未知角色"):
+        RunRequest(script=Path("coin.hdev"), output_mapping={"centre": "X"})

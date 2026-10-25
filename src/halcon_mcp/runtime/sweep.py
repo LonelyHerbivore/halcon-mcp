@@ -31,7 +31,6 @@ from halcon_mcp.runtime.experiment_contract import (
     ACCEPTANCE_MECHANISM,
     ACCEPTANCE_PRECISION,
     ACCEPTANCE_UNVERIFIED,
-    COIN_OUTPUT_MAPPING,
     DEFAULT_CENTER_TOLERANCE,
     DEFAULT_MAX_RUNS,
     DEFAULT_MAX_SECONDS,
@@ -57,6 +56,7 @@ from halcon_mcp.runtime.experiment_contract import (
     Shape,
     Verdict,
     annotation_fingerprint,
+    default_output_mapping,
     diff_shapes,
     entries_to_csv,
     evaluate_against_golden,
@@ -106,9 +106,7 @@ class SweepRequest:
     base_constants: Mapping[str, Any] = field(default_factory=dict)
     # Ticket #5：评价所需的四个角色 → 程序里的真实变量名。``outputs`` 由映射
     # 派生（调用方仍可显式追加额外要采集的变量），引擎不再硬编码硬币命名。
-    output_mapping: OutputMapping = field(
-        default_factory=lambda: OutputMapping(**COIN_OUTPUT_MAPPING)
-    )
+    output_mapping: OutputMapping = field(default_factory=default_output_mapping)
     outputs: tuple[str, ...] = ()
     object_name: str = "SelectedRegions"
     image_name: str = "Image"
@@ -322,9 +320,7 @@ def _entry_from_run(
         "output_mapping": request.output_mapping.as_dict(),
         # AC3：缺变量/类型不符/维度不一致/空结果分别结构化披露，不并入「失败」。
         # 字段恒存在（无诊断时为 null），调用方不必区分「没这个键」与「没问题」。
-        "output_diagnostic": (
-            None if values.diagnostic() is None else values.diagnostic().as_dict()  # type: ignore[union-attr]
-        ),
+        "output_diagnostic": values.diagnostic_dict(),
     }
     if result.get("failure"):
         entry["failure_message"] = (result["failure"] or {}).get("message")
@@ -555,6 +551,8 @@ def _run_candidate(
             extra_inputs=tuple(request.input_paths),
         )
     except Exception as exc:  # 参数非法：也要留在表里，不能让候选凭空消失
+        # 字段与正常条目同形：拒绝的候选同样披露本次请求的映射，调用方按统一
+        # 形状读表，不必为 rejected 行写分支。
         return {
             "candidate_index": candidate_index,
             "parameters": dict(parameters),
@@ -562,6 +560,8 @@ def _run_candidate(
             "ok": False,
             "error": _error_payload(getattr(exc, "kind", "invalid_request"), str(exc)),
             "verdict": "not_evaluated",
+            "output_mapping": request.output_mapping.as_dict(),
+            "output_diagnostic": None,
         }
     result = controller.run(run_request, cancel_event=cancel_event)
     entry = _entry_from_run(
@@ -1490,10 +1490,14 @@ def _load_run_geometry(
     """优先读已落盘的 ``shapes.json``；否则尝试在**当前** Worker 里实时抽取。"""
     run_dir = Path(runs_dir) / run_id
     record_path = run_dir / "run.json"
+    # Ticket #5：不可用的 run 同样给出映射字段（此处确实不知道它用过什么映射，
+    # 因此是 null，而不是省略键——调用方按统一形状读 runs[]，不必写分支）。
+    unavailable: dict[str, Any] = {"output_mapping": None, "output_diagnostic": None}
     if not record_path.is_file():
         return {
             "ok": False,
             "run_id": run_id,
+            **unavailable,
             "error": _error_payload(
                 "run_not_found", f"未知的 run_id: {run_id}（{record_path} 不存在）"
             ),
@@ -1504,6 +1508,7 @@ def _load_run_geometry(
         return {
             "ok": False,
             "run_id": run_id,
+            **unavailable,
             "error": _error_payload("run_invalid", f"运行记录损坏: {exc}"),
         }
     shapes_path = run_dir / "shapes.json"
@@ -1534,6 +1539,7 @@ def _load_run_geometry(
         return {
             "ok": False,
             "run_id": run_id,
+            **unavailable,
             "error": _error_payload(
                 "too_many_objects",
                 f"run {run_id} 有 {len(shapes)} 个对象，超过单次评估上限 {MAX_SHAPES}；"
@@ -1542,10 +1548,24 @@ def _load_run_geometry(
         }
     variables = record.get("variables") or {}
     # Ticket #5：比较与 sweep 用**同一套**映射契约。旧 run.json 没有
-    # ``request.output_mapping`` 时按硬币案例配置读取，历史仍然可比。
-    mapping = output_mapping_from_dict(
-        (record.get("request") or {}).get("output_mapping")
-    )
+    # ``request.output_mapping`` 时按硬币案例配置读取，历史仍然可比；落盘的映射
+    # 非法时如实报错，不静默换成硬币配置去冒充「实际生效的映射」。
+    try:
+        mapping = output_mapping_from_dict(
+            (record.get("request") or {}).get("output_mapping")
+        )
+    except ExperimentError as exc:
+        return {
+            "ok": False,
+            "run_id": run_id,
+            **unavailable,
+            "error": {
+                **_error_payload(exc.kind, str(exc)),
+                "field": getattr(exc, "field", None),
+                "expected": getattr(exc, "expected", None),
+                "actual": getattr(exc, "actual", None),
+            },
+        }
     # 历史记录用非严格模式：旧 run 可能只采集了 count，仍要能披露数量差。
     values = read_output_values(variables, mapping, strict=False)
     count = values.count
@@ -1574,9 +1594,7 @@ def _load_run_geometry(
         "source_unchanged": record.get("source_unchanged"),
         # Ticket #5 AC2：compare 同样披露本次实际使用的映射（sweep/compare 一致契约）。
         "output_mapping": mapping.as_dict(),
-        "output_diagnostic": (
-            None if values.diagnostic() is None else values.diagnostic().as_dict()  # type: ignore[union-attr]
-        ),
+        "output_diagnostic": values.diagnostic_dict(),
     }
 
 
