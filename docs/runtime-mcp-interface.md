@@ -1177,11 +1177,16 @@ halcon-mcp runtime evidence clean --dir <证据根> [--target NAME ...] \
 
 | 字段 | 含义 |
 | --- | --- |
-| `written` | 已落地的产物清单（如 `"<run_id>:shapes.json"`） |
-| `missing` | 未落地且**未取得**的产物：`run_id` / `artifact` / `error` / `note` |
-| `truncated` | **已取得但没能落盘**的产物：同一组字段；`note` 说明「几何已取得并参与判定，只是没能落盘」 |
+| `written` | 已落地的产物清单（如 `"<run_id>:shapes.json"`、`"<run_id>:overlay.png"`） |
+| `missing` | 未落地的产物：`run_id` / `artifact` / `error` / `note`（叠加图另带 `missing` / `job_path`） |
+| `truncated` | 本条候选**没能落盘**的产物：同一组字段；`note` 说明「几何已取得并参与判定，只是没能落盘」 |
 | `complete` | `missing` 与 `truncated` 均为空时为 `true` |
 | `recovery` | 补齐方式：缺失的派生材料可重跑对应候选，或从 `job_path` 另行取回；**几何与判定结果仍有效** |
+
+按代码分支的实际归属：`shapes_count` 非空（几何已取到）→ `written` 或 `truncated`；
+`shapes_count` 为空（未取到几何）→ **只在 `include_overlay=true` 时**记入 `missing`，
+否则该候选在此块中不出现（原错误仍留在 `entries[].shapes_note`）。
+`overlay.png` 的分支只在 `include_overlay=true` 时评估。
 
 **`evidence_write`**：`sweep.json` / `sweep.csv` 的写入结果。
 

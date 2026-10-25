@@ -404,6 +404,19 @@ Spec 末条 2026-10-25T19:08:46.734Z = 2026-10-26T03:08:46+08:00）。
 
 **产品源码未改动**，`src/`、`tests/` 与 `b6b7a91` 零差异；未跑重负载。
 
+#### 原审查者准确性定向确认（`recovery-03/review-final/contract-confirmation.txt`，末条 20:23:33.281Z）
+
+逐项结论：入口差异**一致**、错误对象**一致**（`disk_space_unknown` 确实缺
+`free_bytes`/`total_bytes`）、`status="rejected"` 回执**一致**、
+`evidence_write` 六字段**一致**且 `missing`/`truncated` 语义未写反、
+`evidence_write_failed` 两入口差异**一致**、§2.9 未被改动（diff 仅一个追加 hunk）。
+
+**1 处不符已修**：§7.2.4 原把 `artifacts_status.missing` 统述为「未落地且未取得」。
+按 `sweep.py:1016-1044` 的真实分支，`shapes_count` 为空的候选**只在
+`include_overlay=true` 时**才进 `missing`，否则在该块中不出现（原错误留在
+`entries[].shapes_note`）；`overlay.png` 分支同样只在开启叠加图时评估。
+已在文档补明分支配属。
+
 ---
 
 ## 6. 过程偏离与外来变化（如实记录）
