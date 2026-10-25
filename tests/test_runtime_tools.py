@@ -2764,25 +2764,39 @@ def test_read_output_values_flags_empty_arrays_even_when_count_positive() -> Non
         assert values.centers == ()
 
 
-def test_run_request_rejects_duplicate_output_mapping_names() -> None:
-    """返修（Standards 判断项）：RunRequest 层也挡住重名与未知角色。
+def test_run_request_rejects_non_identifier_output_mapping_values() -> None:
+    """返回修（Standards-1）：RunRequest 只守「值必须是合法变量名」。
 
-    绕过 sweep 直接构造 RunRequest 时，非法映射不能一路带到 Worker。
+    角色集合、四角色齐全、名字互不重复属于**评价契约**，由
+    ``parse_output_mapping`` 单点定义。本层重复一套规则会让两份判断在
+    ``run.json`` 与 sweep 之间悄悄分叉，所以这里只保留本层真正需要的检查：
+    名字能直接交给 Worker 采集。
     """
     from halcon_mcp.runtime.contract import ContractError
 
-    with pytest.raises(ContractError, match="互不相同"):
+    with pytest.raises(ContractError, match="不是合法的 HALCON 变量名"):
         RunRequest(
             script=Path("coin.hdev"),
-            output_mapping={
-                "count": "Same",
-                "areas": "Same",
-                "rows": "R",
-                "columns": "C",
-            },
+            output_mapping={"count": "1Bad", "areas": "A", "rows": "R", "columns": "C"},
         )
-    with pytest.raises(ContractError, match="未知角色"):
-        RunRequest(script=Path("coin.hdev"), output_mapping={"centre": "X"})
+
+
+def test_parse_output_mapping_is_the_single_source_of_contract() -> None:
+    """返回修（Standards-1）：重名与未知角色由 ``parse_output_mapping`` 判定。
+
+    这是公开入口 ``sweep_parameters`` 实际走的校验；让 RunRequest 也判一遍
+    只会制造两套规则。这里锁定「单点判定」这一事实。
+    """
+    with pytest.raises(experiment_contract.ExperimentError) as duplicated:
+        experiment_contract.parse_output_mapping(
+            {"count": "Same", "areas": "Same", "rows": "R", "columns": "C"}
+        )
+    assert duplicated.value.kind == "output_mapping_invalid"
+    assert duplicated.value.field == "output_mapping"
+
+    with pytest.raises(experiment_contract.ExperimentError) as unknown:
+        experiment_contract.parse_output_mapping({"centre": "X"})
+    assert unknown.value.kind == "output_mapping_invalid"
 
 
 def test_mcp_sweep_legacy_request_without_count_still_derives_from_areas(
@@ -3078,6 +3092,88 @@ def test_mcp_compare_discloses_sample_truncation_from_persisted_run(
     assert budget["trimmed_outputs"]["areas"]["available"] == 200
     # 没被裁剪的 run 贡献空表，budget 取最坏情况。
     assert payload["runs"][1]["output_truncation"] == {}
+
+
+def test_mcp_compare_respects_declared_mapping_when_count_missing(
+    tmp_path: Path,
+) -> None:
+    """返修（Spec-c1）：历史记录**声明过**映射时，compare 不得推导 count。
+
+    ``sweep`` 与 ``compare`` 必须用同一条规则：缺 count 是否推导，取决于该 run
+    当时**有没有显式声明映射**，而不是「是不是历史记录」。旧实现让 compare 一律
+    ``strict=False``，于是声明过映射、却缺 count 的记录会被数组长度悄悄顶替，
+    与 sweep 的严格语义不一致。
+    """
+    from halcon_mcp.server.runtime_mcp_server import create_server
+
+    runs_dir = tmp_path / "declared" / "runs"
+    # run_declared：显式声明了映射，但脚本没产出 count 变量（只有 Area/Row/Column）。
+    declared = runs_dir / "run_declared"
+    declared.mkdir(parents=True)
+    (declared / "run.json").write_text(
+        json.dumps(
+            {
+                "run_id": "run_declared",
+                "status": "ok",
+                "exit_status": 0,
+                "script_sha256": "a" * 64,
+                "source_unchanged": True,
+                "inputs": _bound_inputs("e" * 64),
+                "variables": {
+                    "BlobArea": _var_payload("BlobArea", [121, 122, 123]),
+                    "BlobRow": _var_payload("BlobRow", [60.0, 61.0, 62.0]),
+                    "BlobColumn": _var_payload("BlobColumn", [60.0, 61.0, 62.0]),
+                },
+                "request": {
+                    "output_mapping": {
+                        "count": "BlobCount",
+                        "areas": "BlobArea",
+                        "rows": "BlobRow",
+                        "columns": "BlobColumn",
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    # run_legacy：没有声明映射，同样缺 CoinCount —— 旧语义应推导。
+    legacy = runs_dir / "run_legacy"
+    legacy.mkdir(parents=True)
+    (legacy / "run.json").write_text(
+        json.dumps(
+            {
+                "run_id": "run_legacy",
+                "status": "ok",
+                "exit_status": 0,
+                "script_sha256": "b" * 64,
+                "source_unchanged": True,
+                "inputs": _bound_inputs("e" * 64),
+                "variables": {
+                    "Area": _var_payload("Area", [121, 122, 123]),
+                    "Row": _var_payload("Row", [60.0, 61.0, 62.0]),
+                    "Column": _var_payload("Column", [60.0, 61.0, 62.0]),
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    ctx = runtime_tools.RuntimeToolContext(
+        controller=_ShapeController(_grid_shapes()), runs_dir=runs_dir
+    )
+    payload = _mcp_call(
+        create_server(ctx),
+        "compare_runs",
+        {"run_ids": ["run_declared", "run_legacy"], "include_overlay": False},
+    )
+    runs = {item["run_id"]: item for item in payload["runs"]}
+    # 声明过映射：缺 count 是硬诊断，**不推导**。
+    assert runs["run_declared"]["count"] is None
+    assert runs["run_declared"]["count_derived"] is False
+    assert runs["run_declared"]["output_diagnostic"]["kind"] == "output_variable_missing"
+    # 没声明：保留旧语义，count 由数组长度推导并披露。
+    assert runs["run_legacy"]["count"] == 3
+    assert runs["run_legacy"]["count_derived"] is True
+    assert runs["run_legacy"]["output_diagnostic"] is None
 
 
 def test_mcp_sweep_truncated_run_does_not_claim_complete_centers(tmp_path: Path) -> None:

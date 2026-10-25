@@ -1603,10 +1603,9 @@ def _load_run_geometry(
     # Ticket #5：比较与 sweep 用**同一套**映射契约。旧 run.json 没有
     # ``request.output_mapping`` 时按硬币案例配置读取，历史仍然可比；落盘的映射
     # 非法时如实报错，不静默换成硬币配置去冒充「实际生效的映射」。
+    stored_mapping = (record.get("request") or {}).get("output_mapping")
     try:
-        mapping = output_mapping_from_dict(
-            (record.get("request") or {}).get("output_mapping")
-        )
+        mapping = output_mapping_from_dict(stored_mapping)
     except ExperimentError as exc:
         return {
             "ok": False,
@@ -1619,8 +1618,10 @@ def _load_run_geometry(
                 "actual": getattr(exc, "actual", None),
             },
         }
-    # 历史记录用非严格模式：旧 run 可能只采集了 count，仍要能披露数量差。
-    values = read_output_values(variables, mapping, strict=False)
+    # ``strict`` 与 sweep 同一条规则：**该 run 是否显式声明过映射**。
+    # 没声明（旧记录）用非严格模式——旧 run 可能只采集了 count，仍要能披露数量差，
+    # count 缺失也照旧由数组长度推导；声明过就必须被验证，缺 count 不推导。
+    values = read_output_values(variables, mapping, strict=bool(stored_mapping))
     count = values.count
     areas = list(values.areas)
     centers = list(values.centers)

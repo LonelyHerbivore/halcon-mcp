@@ -602,7 +602,7 @@ HALCON 可能正常跑完，只是评价输入不成立：
 | `output_variable_missing` | 映射名不在采集结果里（附 Worker 读取错误与实际采集到的变量名） | `output_mapping.<role>` |
 | `output_variable_type_mismatch` | `count` 非整数标量，或数组含非数值项 | `output_mapping.<变量名>` |
 | `output_variable_length_mismatch` | 非空数组长度不等，或与 `count` 不等 | `output_mapping` 或 `output_mapping.<count 变量名>` |
-| `output_empty` | `count` 为 0 且三个数组全空 | `output_mapping` |
+| `output_empty` | 三个逐对象数组全空（`count` 为 0 是「本次没检出」，`count>0` 是「报告了对象却没有逐对象结果」） | `output_mapping` |
 | `output_truncated` | 逐对象数组被采样上限裁剪（对象多于 `limit`） | `output_mapping` |
 
 `output_mapping_invalid` 在**启动 Worker 之前**拒绝（不产生证据目录）；
@@ -627,9 +627,13 @@ HALCON 可能正常跑完，只是评价输入不成立：
 | `budget.trimmed_outputs.<role>.limit` / `.returned` / `.available` | 该角色的上限 / 实际取回项数 / 应有的真实项数 |
 
 多候选时按**最坏情况**汇总（`returned` 最小、`available` 最大）。
-`entries[]` / `runs[]` 另有逐条的 `output_truncation`；被裁剪的运行
-`centers_complete=false`，评价状态不会被标成「中心齐全」。`compare_runs`
+`entries[]` / `runs[]` 另有逐条的 `output_truncation`。`compare_runs`
 的 `budget` 与 `sweep_parameters` 同形。
+
+被裁剪运行的 `centers_complete` 为 `false`——该字段的语义就是
+`len(centers) == count`，被裁剪时中心数必然少于 `count`。它与
+`output_diagnostic.kind == "output_truncated"` 是两件事：前者说「中心是否拿全」，
+后者说「这批结果不能用于评价」。二者同时出现时，**评价不可用**以诊断为准。
 
 | 输入 | 类型 | 默认 | 说明 |
 |---|---|---|---|
