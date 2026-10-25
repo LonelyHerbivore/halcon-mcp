@@ -1719,10 +1719,6 @@ def _load_run_geometry(
         "recorded_sample_limit": (record.get("sample") or {}).get("limit"),
         # 协调者-3 / M10：历史记录的采样裁剪事实（persisted 路径同样披露）。
         "output_truncation": sample_truncation_report(variables, mapping),
-        # R3：该 run 是否因输出不可用而不可评价（诊断 kind 非 output_truncated 的
-        # 硬失败即为 True）。判定统一据 ``values.error`` 降级，见 compare_runs。
-        "output_unusable": values.error is not None
-        and values.error.kind != "output_truncated",
     }
 
 
