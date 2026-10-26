@@ -5,7 +5,8 @@
 - 开发前 base_sha：`33d966c6b3e7a838d5b1ef72455d040dc774ba58`
 - 报审 HEAD：合并主根最新 tip `ee19e5a`（父 `1c4f694`，含 #6 实现与报告）之后的提交（2026-10-26；提交号见分支 tip）
 - 主根集成（协调者实跑）：主根快进本票 `43d9c62` 后跑最小集成回归，367 单元 passed、
-  7 项真实 HALCON passed（含 `t7`）、7 项 stdio passed；`ruff`/`mypy`（41 files）/`diff --check`
+  7 项真实 HALCON passed（含 `t7`）、7 项 stdio passed；`ruff`/`mypy`（42 source files，
+  含新增 `objectives.py`）/`diff --check`
   均 PASS，原件前后 SHA 一致。原始日志：主根 `tmp/local-loop/root-integration-20261026-01/`。
   **最终全量 pytest 与 `check.sh` 留待结算后统一执行**，本报告不声称已跑。
 - 重负载槽于 2026-10-26 04:36 前后由正式 status（`msg_358cadfa01af`）归还；**归还后**仍定向跑过
