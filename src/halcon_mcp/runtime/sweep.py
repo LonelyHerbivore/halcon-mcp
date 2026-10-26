@@ -123,6 +123,16 @@ class SweepRequest:
     script: Path
     grid: Mapping[str, Any]
     base_constants: Mapping[str, Any] = field(default_factory=dict)
+    # Ticket #6：复用 ``run_hdevelop`` 的 Procedure 输入契约。``procedure`` 显式
+    # 指定被调用的过程（``.hdvp`` 省略时取文件 stem）；``parameters`` 是每个候选
+    # 都送进 Procedure 的**固定控制输入**；每个候选把它与本次 ``grid`` 值合并送出，
+    # ``grid`` 名不得与 ``parameters`` 重名（候选真正送出的控制输入见条目
+    # ``effective_parameters``）；
+    # ``iconic_inputs`` 是固定的图标输入（名称 → 本机图像路径）。
+    # 是否走 Procedure 路径由 ``targets_procedure`` 统一判定，与单次运行一致。
+    procedure: str | None = None
+    parameters: Mapping[str, Any] = field(default_factory=dict)
+    iconic_inputs: Mapping[str, Path] = field(default_factory=dict)
     # Ticket #5：评价所需的四个角色 → 程序里的真实变量名。``outputs`` 由映射
     # 派生（调用方仍可显式追加额外要采集的变量），引擎不再硬编码硬币命名。
     output_mapping: OutputMapping = field(default_factory=default_output_mapping)
@@ -159,6 +169,23 @@ class SweepRequest:
     objectives: tuple[Objective, ...] = ()
 
     @property
+    def targets_procedure(self) -> bool:
+        """是否走 Procedure 执行路径：与 ``RunRequest.targets_procedure`` 同一判定。
+
+        ``.hdvp`` 没有 ``main``，必然走 ``HDevProcedureCall``；``.hdev`` 只有显式
+        指定非 main 的 procedure 才走那条路径，否则整体执行 ``main``（常量模式）。
+        """
+        if self.script.suffix.lower() == ".hdvp":
+            return True
+        return self.procedure is not None and self.procedure != "main"
+
+    def control_inputs(self, parameters: Mapping[str, Any]) -> dict[str, Any]:
+        """某个候选真正送进 Procedure 的控制输入：固定值 + 该候选的 grid 值。"""
+        merged = dict(self.parameters)
+        merged.update(parameters)
+        return merged
+
+    @property
     def collected_outputs(self) -> tuple[str, ...]:
         """真正交给 Worker 的采集清单：映射名在前，额外 ``outputs`` 去重追加。"""
         return tuple(dict.fromkeys((*self.output_mapping.names, *self.outputs)))
@@ -167,6 +194,56 @@ class SweepRequest:
 def _error_payload(kind: str, message: str) -> dict[str, Any]:
     """实验层的结构化错误：``kind`` 与工具层 ``code`` 同值，调用方只需认一个字段。"""
     return {"code": kind, "kind": kind, "message": message}
+
+
+def validate_procedure_inputs(request: SweepRequest) -> None:
+    """Ticket #6：固定输入与搜索网格的组合校验，**在启动 Worker 之前**拒绝。
+
+    四种误用在单次运行里各自无效或有歧义，实验层同样不能静默：
+    ``parameters`` / ``iconic_inputs`` 只有 Procedure 路径才生效；``base_constants``
+    是 main 的隔离副本改写，与 Procedure 输入是两条互斥的路径；同一个名字既给
+    固定值又在 grid 里搜索，候选集合就无法无歧义展开。
+    """
+    if request.targets_procedure:
+        if request.base_constants:
+            raise ExperimentError(
+                "procedure 模式按 Procedure 输入参数传值，不能同时用 base_constants"
+                "（后者只在 main 程序里改写隔离副本）；请把公共值放进 parameters",
+                kind="base_constants_require_main",
+                field="base_constants",
+            )
+        # 文件在真正执行前就不存在：直接拒绝，不把 N 个候选都跑一遍才失败。
+        for name, path in request.iconic_inputs.items():
+            if not Path(path).expanduser().is_file():
+                raise ExperimentError(
+                    f"图标参数 {name!r} 指向的文件不存在: {path}",
+                    kind="input_missing",
+                    field=f"iconic_inputs.{name}",
+                )
+        clash = sorted(set(request.parameters) & set(request.grid))
+        if clash:
+            name = clash[0]
+            raise ExperimentError(
+                f"参数 {name!r} 同时出现在 parameters（固定值）与 grid（搜索维度）里，"
+                "无法确定候选；请二选一",
+                kind="parameter_conflict",
+                field=f"grid.{name}",
+            )
+        return
+    if request.parameters:
+        raise ExperimentError(
+            "parameters 只在 Procedure 执行路径生效；本次执行的是 main 程序，"
+            "要改老程序里的常量请用 base_constants（隔离副本改写）",
+            kind="parameters_require_procedure",
+            field="parameters",
+        )
+    if request.iconic_inputs:
+        raise ExperimentError(
+            "iconic_inputs 只在 Procedure 执行路径生效；main 程序整体执行，"
+            "图标输入无法送入",
+            kind="iconic_inputs_require_procedure",
+            field="iconic_inputs",
+        )
 
 
 def resolve_golden(request: SweepRequest) -> Golden | None:
@@ -326,6 +403,35 @@ def _entry_from_run(
     entry: dict[str, Any] = {
         "candidate_index": candidate_index,
         "parameters": dict(parameters),
+        # Ticket #6：候选**真正送出**的控制输入（固定 parameters + 本候选 grid）；
+        # ``parameters`` 保持「搜索维度」的原义，两者分开，调用方不必自行合并。
+        "effective_parameters": (
+            request.control_inputs(parameters) if request.targets_procedure else {}
+        ),
+        # 只有 Worker 回执 ``applied_iconic_inputs`` 才证明图标输入真的送进了执行。
+        "applied_iconic_inputs": dict(result.get("applied_iconic_inputs") or {}),
+        # 失败候选同样保留原因与位置：条目原本只有 kind（``failure``）和 message，
+        # 调用方看不到 error_code / body_line / physical_line。「失败也有历史」
+        # 要求这些诊断在实验表里同样可复查。
+        "failure_detail": (
+            {
+                key: value
+                for key, value in (result.get("failure") or {}).items()
+                if key
+                in (
+                    "kind",
+                    "error_code",
+                    "error_type",
+                    "operator",
+                    "procedure",
+                    "body_line",
+                    "physical_line",
+                    "statement",
+                )
+            }
+            if result.get("failure")
+            else None
+        ),
         "run_id": result.get("run_id"),
         "status": result.get("status"),
         "exit_status": result.get("exit_status"),
@@ -458,6 +564,7 @@ def run_sweep(
 ) -> dict[str, Any]:
     """受限网格搜索：逐候选真实执行、取几何、按 Golden 判定、落盘证据。"""
     started = time.monotonic()
+    validate_procedure_inputs(request)
     specs = parse_grid(request.grid)
     candidates = expand_grid(specs)
     golden = resolve_golden(request)
@@ -598,6 +705,21 @@ def run_sweep(
         "script": str(request.script),
         "grid": {spec.name: list(spec.expand()) for spec in specs},
         "base_constants": dict(request.base_constants),
+        # Ticket #6：本次实际生效的执行模式与 Procedure 固定输入；main 模式下
+        # procedure/parameters/iconic_inputs 如实为空（不是「省略了没说」）。
+        "mode": "procedure" if request.targets_procedure else "program",
+        # 与 run.json 的 ``procedure`` 同义：显式名，省略时为文件 stem；main 为 None。
+        "procedure": (
+            request.procedure or request.script.stem
+            if request.targets_procedure
+            else None
+        ),
+        "parameters": dict(request.parameters) if request.targets_procedure else {},
+        "iconic_inputs": {
+            name: str(path) for name, path in request.iconic_inputs.items()
+        }
+        if request.targets_procedure
+        else {},
         # Ticket #5 AC2：回执披露实际映射与真正采集的变量清单。
         "output_mapping": request.output_mapping.as_dict(),
         "outputs_collected": list(request.collected_outputs),
@@ -834,13 +956,19 @@ def _run_candidate(
 ) -> dict[str, Any]:
     from halcon_mcp.runtime.contract import RunRequest, SampleSpec
 
+    procedure_mode = request.targets_procedure
     constants = dict(request.base_constants)
     constants.update(parameters)
     capture = tuple(dict.fromkeys((*request.capture_iconic, request.object_name, request.image_name)))
     try:
         run_request = RunRequest(
             script=request.script,
-            constants=constants,
+            # Ticket #6：Procedure 路径下固定输入与 grid 值都作为 Procedure 控制
+            # 输入送入（不写隔离副本）；main 路径保持 #6 之前的常量改写语义。
+            procedure=request.procedure if procedure_mode else None,
+            parameters=request.control_inputs(parameters) if procedure_mode else {},
+            iconic_inputs=dict(request.iconic_inputs) if procedure_mode else {},
+            constants={} if procedure_mode else constants,
             outputs=request.collected_outputs,
             output_mapping=request.output_mapping.as_dict(),
             # 省略映射的 sweep 也落盘完整映射（compare 要读），但身份要保持「未声明」，
@@ -2204,6 +2332,13 @@ def compare_runs(
                 # （旧记录没有映射时这里是生效的默认案例配置）。
                 "output_mapping": item.get("output_mapping"),
                 "output_diagnostic": item.get("output_diagnostic"),
+                # Ticket #6：历史运行是怎么执行的（Procedure 固定输入随 run.json 保留）。
+                "mode": item.get("mode"),
+                # 旧记录没写 procedure 时如实给 null：旧 run 可能显式调了非 stem 的
+                # 过程名，用文件 stem 反推就是编造。compare 不猜执行事实。
+                "procedure": item.get("procedure"),
+                "parameters": item.get("parameters", {}),
+                "iconic_inputs": item.get("iconic_inputs", {}),
                 # 协调者-1/3：count 来源与采样裁剪在 runs[] 上也必须可见。
                 "count_derived": item.get("count_derived", False),
                 "output_truncation": item.get("output_truncation") or {},
@@ -2288,6 +2423,11 @@ def _load_run_geometry(
     # Ticket #5：不可用的 run 同样给出映射字段（此处确实不知道它用过什么映射，
     # 因此是 null，而不是省略键——调用方按统一形状读 runs[]，不必写分支）。
     unavailable: dict[str, Any] = {
+        # Ticket #6：拿不到执行事实时按 null/空披露，不猜它是不是 Procedure 运行。
+        "mode": None,
+        "procedure": None,
+        "parameters": {},
+        "iconic_inputs": {},
         "output_mapping": None,
         "output_diagnostic": None,
         "count_derived": False,
@@ -2390,6 +2530,7 @@ def _load_run_geometry(
         "ok": True,
         "run_id": run_id,
         "run_dir": str(run_dir),
+        "script": record.get("script"),
         "status": record.get("status"),
         "count": count,
         "areas": areas,
@@ -2401,6 +2542,12 @@ def _load_run_geometry(
         "input_images": observed,
         "script_sha256": record.get("script_sha256"),
         "source_unchanged": record.get("source_unchanged"),
+        # Ticket #6：历史记录里的执行模式与 Procedure 固定输入（旧记录为 None/空，
+        # 如实表示「当时没有记录」，不冒充 main 或 Procedure）。
+        "mode": record.get("mode"),
+        "procedure": record.get("procedure"),
+        "parameters": dict(stored_request.get("parameters") or {}),
+        "iconic_inputs": dict(stored_request.get("iconic_inputs") or {}),
         # Ticket #5 AC2：compare 同样披露本次实际使用的映射（sweep/compare 一致契约）。
         "output_mapping": mapping.as_dict(),
         "output_diagnostic": values.diagnostic_dict(),

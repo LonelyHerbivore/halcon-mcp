@@ -519,6 +519,11 @@ Golden 的 schema 为 **v2**（v1 文件仍可读）。新增/强化的字段：
 `run_hdevelop(iconic_inputs=...)` 执行 Procedure，再用 `compare_runs` 判定
 （Procedure 输入扩展留给 #6 票）。
 
+> **Ticket #6 起**：`sweep_parameters` 已接受 `procedure` / `iconic_inputs`，
+> Procedure 模式的 sweep 会把图标输入送进 Worker，条目 `input_images` 因而可以出现
+> `source=iconic_input` 并支撑 `matched`；主程序（main）sweep 仍只有 `declared`
+> 输入，**恒为 `unverified`**——那条限制只针对 main 模式，参见 §「Procedure 模式」。
+
 `Verdict` / `entries[]` 在 `image_identity` 之外还给出可诊断的 `identity` 块：
 
 ```json
@@ -662,15 +667,101 @@ HALCON 可能正常跑完，只是评价输入不成立：
 | `include_overlay` | bool | true | 是否生成叠加证据图 |
 | `input_paths` | list[str] | `[]` | **显式输入图**：参与运行前后 SHA-256 核对（T12-4） |
 | `image_path` | str | — | **Ticket #3**：显式声明哪张输入图是 Golden 的来源原图；多图运行时必填，否则身份为 `unverified`（`ambiguous_inputs`） |
-| `objectives` | list[object] | — | **Ticket #7**：显式评价目标（见上「显式评价目标」）；省略时沿用 `rank_key` 口径 |
+| `procedure` | str? | 文件 stem | **Ticket #6**：显式指定被调过程（与 `run_hdevelop` 同名同义）；`main` 即程序模式 |
+| `parameters` | object? | `{}` | **Ticket #6**：**固定**控制输入，每个候选都送进 Procedure；与 `grid` 搜索名重名时直接拒绝（`parameter_conflict`，`field=grid.<名字>`），其余 `grid` 维度与固定值并存 |
+| `iconic_inputs` | object? | `{}` | **Ticket #6**：**固定**图标输入 `{名称: 本机图像路径}`，直接送进 Procedure |
+| `objectives` | list[object] | — | **Ticket #7**：显式评价目标（见上「显式评价目标」）；省略时沿用 `rank_key` 口径；与 Procedure 输入可同时使用 |
+
+**Procedure 模式（Ticket #6）**：是否走 Procedure 执行路径由与 `run_hdevelop` 相同的
+`targets_procedure` 判定（`.hdvp` 恒为 Procedure 模式；`.hdev` 只有显式给出非 `main`
+的 `procedure` 才走 Procedure）。两种模式互斥，全部在启动 Worker 之前拒绝：
+
+| `error.code` = `kind` | 触发条件 | `field` |
+|---|---|---|
+| `parameter_conflict` | 同一名字既在 `parameters`（固定值）又在 `grid`（搜索维度） | `grid.<名字>` |
+| `base_constants_require_main` | Procedure 模式又传 `base_constants`（隔离副本改写只属于 main） | `base_constants` |
+| `parameters_require_procedure` | main 模式传了 `parameters` | `parameters` |
+| `iconic_inputs_require_procedure` | main 模式传了 `iconic_inputs` | `iconic_inputs` |
+| `input_missing` | `iconic_inputs` 指向的文件不存在 | `iconic_inputs.<名字>` |
+| `invalid_request` | grid 维度不是数字（如 `{"Offset": {"values": [[1, 2]]}}`） | 消息里定位 `grid[<名字>].values` |
+
+> **`run_hdevelop` 侧的差异（如实披露）**：它在构造 `RunRequest` 时同样会拒绝缺图，但
+> M9 起的既有出口把这类 `ContractError` 一律报成 `error.code = error.kind =
+> invalid_argument`，**不**透出 `field`。本票按裁决保持该既有形状不变，因此同一缺图在
+> `sweep_parameters` 是 `input_missing` + `field`，在 `run_hdevelop` 是 `invalid_argument`。
+
+名称/类型/过程是否存在等**执行期**错误沿用单次运行的验证链（Worker 回执里的
+`failure.kind` / `error_code` / 位置），本层不另造解释器。
+
+Procedure 运行产出的对象引用在实验**之后**失效（`release_runtime_objects` 或 Worker
+重启）时，`inspect_runtime`（含 MCP 与 stdio）如实给出 `status="expired"` 与
+`reason="released"` / `"worker_restarted"`；`iconic_inputs` 仍只接受路径，本票不新增
+对象引用输入。
+
+#### 实验回执里的空间与证据字段（Ticket #10，预合 `a7c33f3`）
+
+空间与证据相关字段的权威契约以 **§7.2「Ticket #10：空间拒绝与写入失败披露」** 为准
+（入口差异与拒绝回执、`disk_space_insufficient` / `disk_space_unknown` 错误对象、
+`status="rejected"` 回执、`space` / `budget.min_free_bytes`、
+`evidence.artifacts_status`、`evidence_write` 与 `evidence_write_failed`）。
+这些能力与本票的 Procedure 输入并存、互不覆盖；此处不再重复列字段，避免两份契约漂移。
+
+Procedure 模式下候选
+**不写隔离副本**（`constants_applied` 恒为空）；源脚本就是被调过程库本身，
+`source_integrity` 与 `run.json` 的 `source_unchanged` 都是该文件的执行前后指纹。
+
+#### 显式评价目标 `objectives`（Ticket #7）
+
+`sweep_parameters` 与 `compare_runs` 共用同一份目标契约（`runtime/objectives.py`）。
+请求字段 `objectives` 为**有序数组**，每个元素 `{metric, direction, threshold}`
+**三字段均必填**：
+
+| 字段 | 取值 | 说明 |
+|---|---|---|
+| `metric` | 14 项白名单之一（精确 snake_case，不做大小写/空白归一） | `count` / `area_min` / `area_max` / `area_mean` / `matched` / `error_count` / `min_iou` / `mean_iou` / `max_center_distance` / `missed` / `merged` / `split` / `shifted` / `false_positive` |
+| `direction` | `maximize` / `minimize` | 精确取值 |
+| `threshold` | 有限数字或显式 `null` | `null` 表示不设阈值（`met=null`） |
+
+- 排序：按 `objectives` 顺序逐项比较（字典序），全部相等按稳定序号升序。
+  `compare_runs` 的稳定序号是调用方 `run_ids` 的**每次出现位置**，无法加载的
+  run 同样占位（`stable_index_status=unavailable`），重复 `run_id` 不去重。
+- 阈值只产出 `selection.constraints[]`（`maximize` 为 `value >= threshold`，
+  `minimize` 为 `value <= threshold`，**含相等**），**不参与排序**。
+- 无效候选（任一已声明目标无法求值）整条排在有效候选之后，`invalid_reason.kind`
+  取 `missing` / `wrong_type` / `non_finite` / `non_applicable` / `run_failed`，
+  原值以 JSON 安全形状留存；全无效时 `best=null` 并给 `best_note`。
+- 回执与落盘新增 `selection.objectives`（`mode` 为 `declared` / `legacy`）、
+  `selection.ranking[]`（`rank` / `index` / `run_id` / `valid` / `sort_key` /
+  `per_metric` / `invalid_reason`）、`selection.ranking_basis`、
+  `selection.constraints`、`selection.objective_coverage`（未运行候选不进入排序）；
+  `compare_runs` 另给 `selection.stable_index` / `best_index` / `best_run_id`。
+- 省略 `objectives`（或传空数组）时走旧路径：sweep 的 `selection.best` 仍是既有
+  `rank_key` 口径；compare 在 `selection.legacy` 里披露 `basis=rank_key` 与按同一
+  口径选出的最优 run，`selection.ranking` 为空，不冒充目标排序。
+- 非法声明（未知指标、缺字段、布尔/字符串/NaN/Inf/超出 float 范围的数值）返回
+  `invalid_request`，未知指标附顶层 `allowed_metrics`（与 `inspect_runtime` 同形），
+  且**不启动任何运行**；多个目标同时非法时按顺序只报第一条。
+- 排名、约束与 Golden 正式精度**分别披露**：`selection.objective_precision_note`
+  与 `selection.precision.affected_by_ranking=false` 明确「排序领先不构成正式空间
+  精度结论」，正式精度仍由 `evaluate_against_golden` 与 ADR-0005 决定。
 
 回执要点：
 
-- `entries[]`：每个候选一行（`candidate_index` / `parameters` / `run_id` /
+- 顶层 `mode`（`procedure` / `program`）、`procedure`（省略时为文件 stem，main 为
+  `null`）、`parameters`、`iconic_inputs`：本次实际生效的执行模式与固定输入；
+  main 模式下后三者如实为空而不是省略键（Ticket #6）。
+- `entries[]`：每个候选一行（`candidate_index` / `parameters` / `effective_parameters` /
+  `applied_iconic_inputs` / `failure_detail` / `run_id` /
   `status` / `exit_status` / `count` / `area_*` / `centers` / `image_sha256` /
   `verdict` / `verdict_reason` / `acceptance` / `golden_purpose` /
   `image_identity` / `identity` / `input_images` / `missing_review_fields` /
-  `geometry` / `overlay` / `run_dir`）；`identity` 为可诊断块（见上），
+  `geometry` / `overlay` / `run_dir`）。Ticket #6 的三个字段：
+  `effective_parameters` 是候选**真正送出**的控制输入（固定 `parameters` + 本候选
+  grid 值；main 模式为 `{}`）；`applied_iconic_inputs` 原样来自 Worker 回执，证明
+  图标输入已加载；`failure_detail` 在失败候选上保留 `kind` / `error_code` /
+  `error_type` / `operator` / `procedure` / `body_line` / `physical_line` /
+  `statement`（HALCON 不提供的项如实为 `null`，不编造位置），成功候选为 `null`；
+  `identity` 为可诊断块（见上），
   `input_images` 是**按来源分级的观测输入清单**（path + sha256 + bytes + `source`）：
   只有 `source=iconic_input`（Worker 回执 `applied_iconic_inputs` 确认已加载的
   Procedure 图标输入）**且**执行前后指纹稳定才能支撑 `matched`；
@@ -718,41 +809,6 @@ HALCON 可能正常跑完，只是评价输入不成立：
   不变，按列序号或固定前缀读 CSV 的消费方不受影响；叠加图路径与文件指纹统一由
   `artifacts.display` 给出，不再作为 `sweep.csv` 的列。
 
-##### 显式评价目标 `objectives`（Ticket #7）
-
-`sweep_parameters` 与 `compare_runs` 共用同一份目标契约（`runtime/objectives.py`）。
-请求字段 `objectives` 为**有序数组**，每个元素 `{metric, direction, threshold}`
-**三字段均必填**：
-
-| 字段 | 取值 | 说明 |
-|---|---|---|
-| `metric` | 14 项白名单之一（精确 snake_case，不做大小写/空白归一） | `count` / `area_min` / `area_max` / `area_mean` / `matched` / `error_count` / `min_iou` / `mean_iou` / `max_center_distance` / `missed` / `merged` / `split` / `shifted` / `false_positive` |
-| `direction` | `maximize` / `minimize` | 精确取值 |
-| `threshold` | 有限数字或显式 `null` | `null` 表示不设阈值（`met=null`） |
-
-- 排序：按 `objectives` 顺序逐项比较（字典序），全部相等按稳定序号升序。
-  `compare_runs` 的稳定序号是调用方 `run_ids` 的**每次出现位置**，无法加载的
-  run 同样占位（`stable_index_status=unavailable`），重复 `run_id` 不去重。
-- 阈值只产出 `selection.constraints[]`（`maximize` 为 `value >= threshold`，
-  `minimize` 为 `value <= threshold`，**含相等**），**不参与排序**。
-- 无效候选（任一已声明目标无法求值）整条排在有效候选之后，`invalid_reason.kind`
-  取 `missing` / `wrong_type` / `non_finite` / `non_applicable` / `run_failed`，
-  原值以 JSON 安全形状留存；全无效时 `best=null` 并给 `best_note`。
-- 回执与落盘新增 `selection.objectives`（`mode` 为 `declared` / `legacy`）、
-  `selection.ranking[]`（`rank` / `index` / `run_id` / `valid` / `sort_key` /
-  `per_metric` / `invalid_reason`）、`selection.ranking_basis`、
-  `selection.constraints`、`selection.objective_coverage`（未运行候选不进入排序）；
-  `compare_runs` 另给 `selection.stable_index` / `best_index` / `best_run_id`。
-- 省略 `objectives`（或传空数组）时走旧路径：sweep 的 `selection.best` 仍是既有
-  `rank_key` 口径；compare 在 `selection.legacy` 里披露 `basis=rank_key` 与按同一
-  口径选出的最优 run，`selection.ranking` 为空，不冒充目标排序。
-- 非法声明（未知指标、缺字段、布尔/字符串/NaN/Inf/超出 float 范围的数值）返回
-  `invalid_request`，未知指标附顶层 `allowed_metrics`（与 `inspect_runtime` 同形），
-  且**不启动任何运行**；多个目标同时非法时按顺序只报第一条。
-- 排名、约束与 Golden 正式精度**分别披露**：`selection.objective_precision_note`
-  与 `selection.precision.affected_by_ranking=false` 明确「排序领先不构成正式空间
-  精度结论」，正式精度仍由 `evaluate_against_golden` 与 ADR-0005 决定。
-
 #### `compare_runs`
 
 比较两个及以上 run 的分割轮廓。几何优先读 `<run_dir>/shapes.json`
@@ -788,6 +844,11 @@ HALCON 可能正常跑完，只是评价输入不成立：
   `image_sha256` / `script_sha256`（保留运行标识与原图指纹）；**Ticket #5** 追加
   `output_mapping`（该 run 被读取时实际生效的映射；旧记录没有映射时为硬币案例配置）
   与 `output_diagnostic`（软缺失诊断，例如只采集了 `count` 而没有逐对象数组）；
+  **Ticket #6** 再追加 `mode` / `procedure` / `parameters` / `iconic_inputs`——
+  该 run 的执行模式与 Procedure 固定输入（取自 `run.json` 的 `request`）。旧记录
+  没有 `procedure` 时为 `null`：旧 run 可能显式调用了非 stem 的过程名，compare
+  **不**用脚本 stem 反推执行事实。run 不存在或记录损坏时四者同样给
+  `null` / 空对象，调用方按统一形状读 `runs[]`；
 - `verdicts[]`：每个 run 的 `verdict` / `acceptance` / `image_identity` /
   `identity` / `count_matches` / `count_delta` / `geometry`；`summary.acceptance`
   给出整批的结论性质；

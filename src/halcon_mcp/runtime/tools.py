@@ -69,6 +69,7 @@ from halcon_mcp.runtime.sweep import (
     SweepRequest,
     parse_inline_golden,
     run_sweep,
+    validate_procedure_inputs,
 )
 from halcon_mcp.runtime.sweep import (
     compare_runs as _compare_runs,
@@ -703,6 +704,10 @@ def sweep_parameters(
     include_overlay: bool = True,
     input_paths: list[str] | None = None,
     image_path: str | None = None,
+    *,
+    procedure: str | None = None,
+    parameters: Mapping[str, Any] | None = None,
+    iconic_inputs: Mapping[str, str] | None = None,
     objectives: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """M12：受限网格搜索参数，用真实运行指标 + 独立 Golden 判优。
@@ -800,6 +805,9 @@ def sweep_parameters(
         include_overlay=bool(include_overlay),
         input_paths=tuple(Path(path).expanduser() for path in (input_paths or ())),
         image_path=Path(image_path).expanduser() if image_path else None,
+        procedure=procedure or None,
+        parameters=dict(parameters or {}),
+        iconic_inputs={name: Path(value) for name, value in (iconic_inputs or {}).items()},
         objectives=objective_values,
     )
     if request.golden_path is not None and not request.golden_path.is_file():
@@ -807,13 +815,19 @@ def sweep_parameters(
             "golden_missing",
             f"golden_path 指向的文件不存在: {request.golden_path}",
         )
+    # Ticket #6：Procedure 输入组合错误必须在**任何副作用之前**拒绝（不建证据目录、
+    # 不写所有权标记、不启动候选），因此和 golden_missing 一样放在锁外的前置校验里。
+    try:
+        validate_procedure_inputs(request)
+    except (ContractError, ExperimentError) as exc:
+        return _error_from_exception(exc)
     with ctx.lock:
         try:
             return run_sweep(sweep_controller, request)
         except ContractError as exc:
             return _error(exc.kind, str(exc))
         except ExperimentError as exc:
-            # 输出映射的结构化诊断在编排深处才可能抛出（例如落盘映射非法）。
+            # 输出映射 / Procedure 输入组合的结构化诊断在编排深处才可能抛出。
             return _error_from_exception(exc)
         except ValueError as exc:
             # golden_path 的文件在 run_sweep 里才被读入，因此字段级诊断必须同样

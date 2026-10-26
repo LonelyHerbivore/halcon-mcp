@@ -120,11 +120,22 @@ _READ_IMAGE = re.compile(
 
 
 class ContractError(ValueError):
-    """请求不合法（在启动 Worker 之前就该拒绝）。"""
+    """请求不合法（在启动 Worker 之前就该拒绝）。
 
-    def __init__(self, message: str, *, kind: str = KIND_INVALID_REQUEST) -> None:
+    ``field`` 只给能定位到具体请求字段的校验用（例如 ``iconic_inputs.Image``），
+    工具层会把它搬进 ``error.field``；``kind`` 决定 ``error.code`` 与 ``error.kind``。
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        kind: str = KIND_INVALID_REQUEST,
+        field: str | None = None,
+    ) -> None:
         super().__init__(message)
         self.kind = kind
+        self.field = field
 
 
 def _text(exc: BaseException) -> str:
@@ -758,6 +769,7 @@ class RunRequest:
                 raise ContractError(
                     f"图标参数 {name} 指向的文件不存在: {candidate}",
                     kind="input_missing",
+                    field=f"iconic_inputs.{name}",
                 )
         if len(self.outputs) > MAX_OUTPUT_NAMES:
             raise ContractError(f"outputs 最多 {MAX_OUTPUT_NAMES} 个")
