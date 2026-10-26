@@ -273,10 +273,10 @@ def _deadline_block(
     """条目级截止证据：生效超时与配置超时的差别必须可复查。
 
     ``remaining_seconds_at_start`` 与 ``effective_timeout_seconds`` 都是「还剩多少
-    预算」的派生量，且必须取自**同一时刻**：正常条目两者都用控制器阻塞等待前的
-    读数，拒绝条目两者都用报告时刻的读数。否则会出现「还剩 20s 却只能跑 0s」这类
-    自相矛盾的数字。剩余为负时按 0 报（预算已耗尽），透支量另记
-    ``remaining_overdraft_seconds``。
+    预算」的派生量，且必须取自**同一时刻**：参数非法的拒绝条目两者都用报告时刻的
+    读数，其余条目（正常完成、超时、控制器侧拒绝）都用控制器阻塞等待前的读数。
+    否则会出现「还剩 20s 却只能跑 0s」这类自相矛盾的数字。剩余为负时按 0 报
+    （预算已耗尽），透支量另记 ``remaining_overdraft_seconds``。
 
     ``effective_source`` 说明这组数字取自哪一侧：``controller`` 是控制器在阻塞
     等待前重算的（含准备阶段消耗），``controller_partial`` 是控制器只回报了生效
@@ -1311,9 +1311,9 @@ def _run_candidate(
     # 中止误记成用户自己的单次超时。因此以**控制器回报的生效值**为准。
     worker_deadline = ((result.get("worker") or {}).get("deadline")) or {}
     dispatch_effective = worker_deadline.get("effective_timeout_seconds")
-    # 剩余量也取控制器**阻塞等待前**的读数：与上面的生效值同一时刻、同一来源，
-    # 两个字段才能互相印证。沿用派发前的剩余会与已压缩的生效值对不上
-    # （实测出现过「还剩 20s 却只能跑 0s」）。
+    # 剩余量同样取控制器**阻塞等待前**的读数：两个字段齐全时同一时刻、同一来源，
+    # 才能互相印证。沿用派发前的剩余会与已压缩的生效值对不上（实测出现过
+    # 「还剩 20s 却只能跑 0s」）；控制器没给剩余量时宁可报未知，也不拿旧值凑。
     dispatch_remaining = worker_deadline.get("remaining_seconds_before_wait")
     # 两个字段**分别**取：控制器回报的生效值就是它真正用于阻塞等待的那个数，
     # 即使剩余量缺失也照样是已知的压缩结果。要求两者同时存在会把已知值丢掉，
