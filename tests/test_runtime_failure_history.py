@@ -233,6 +233,8 @@ def test_structured_failure_from_result_is_preserved(tmp_path: Path) -> None:
     record = _only(ownership)
     assert record.failure == structured
     assert record.failure["kind"] == "timeout"
+    # 结构化失败只转存明细，不参与终态决定：取消路径的终态依旧是 cancelled。
+    assert record.status == "cancelled"
 
 
 def test_finally_cleanup_merge_keeps_failure(tmp_path: Path) -> None:
@@ -294,6 +296,84 @@ def test_old_history_without_failure_loads_and_new_field_roundtrips(tmp_path: Pa
     assert payload["records"]["exp_new"]["failure"]["exception_type"] == "WorkerCrashed"
     # 旧记录在重写之后仍保持原样子集。
     assert payload["records"]["exp_old"]["stop"]["kind"] == SOURCE_DISCONNECT
+
+
+def test_race_between_cancel_replay_and_tool_call_keeps_both(tmp_path: Path) -> None:
+    """真实三线程交错：主测试触发取消，工具调用与取消回放共享同一个 ``call``。
+
+    - 工具线程：``entered.set()`` 后等回放线程先抛错，再抛 ``_CallInterrupted``，
+      于是 ``execute`` 走 ``runner.wait()`` 并拿到回放的同一个异常对象；
+    - 回放线程（真实 ``_CallRunner``，由 ``cancel_all`` 置位信号触发）：``replay_started``
+      置位后抛出预建异常，并在 ``call`` 里记下 ``current_thread()`` 供主测试有界 join；
+    - 主测试线程：等到 ``entered`` 后调用 ``ownership.cancel_all``；
+    - 所有等待都有上限，``finally`` 放行全部 ``Event``，异常路径也不会卡死。
+    """
+    ownership = _ownership(tmp_path)
+    entered = threading.Event()
+    replay_started = threading.Event()
+    replay_error = FileNotFoundError("回放线程的失败（测试替身）")
+    replay_thread: dict[str, threading.Thread] = {}
+
+    def call(signal: Any) -> dict[str, Any]:
+        # 首轮由工具线程执行（``execute`` 同步运行在 ``tool_thread`` 里），
+        # 回放轮由 ``_CallRunner`` 自己的线程执行；``thread`` 在 start 之后已绑定。
+        if threading.current_thread() is thread:
+            entered.set()
+            assert replay_started.wait(5.0), "回放线程未按时启动"
+            raise _CallInterrupted()
+        replay_thread["thread"] = threading.current_thread()
+        replay_started.set()
+        assert signal.is_set(), "回放时取消必须已置位"
+        raise replay_error
+
+    outcome: dict[str, Any] = {}
+
+    def tool_thread() -> None:
+        try:
+            ownership.execute(_NOCONTEXT, tool="run_hdevelop", call=call)
+        except BaseException as exc:  # noqa: BLE001 - 主测试断言异常身份
+            outcome["error"] = exc
+        finally:
+            replay_started.set()  # 异常路径也不让回放线程空等
+
+    thread = threading.Thread(target=tool_thread, name="ticket08-tool", daemon=True)
+    try:
+        thread.start()
+        assert entered.wait(5.0), "工具线程未进入 call"
+        ownership.cancel_all(source=SOURCE_CLIENT_CANCEL, reason="测试：主线程取消")
+        thread.join(5.0)
+        assert not thread.is_alive(), "工具线程未在有界时间内结束"
+    finally:
+        replay_started.set()
+        replayer = replay_thread.get("thread")
+        if replayer is not None:
+            replayer.join(5.0)
+            assert not replayer.is_alive(), "回放线程未在有界时间内结束"
+
+    assert outcome.get("error") is replay_error, "工具调用必须拿到回放线程的同一个异常"
+    record = _only(ownership)
+    assert record.status == "cancelled", record.as_dict()
+    assert record.stop["kind"] == SOURCE_CLIENT_CANCEL
+    assert record.failure is not None, record.as_dict()
+    assert "回放线程的失败" in record.failure["message"]
+    assert record.failure["exception_type"] == "FileNotFoundError"
+
+
+def test_status_history_exposes_failure(tmp_path: Path) -> None:
+    """``ownership.status`` 委托层的历史里必须能看到 ``failure``。
+
+    只覆盖委托方法（``get_experiment_status`` 工具返回的 JSON 层需 stdio 定向验证，
+    不在本用例范围）。
+    """
+    ownership = _ownership(tmp_path)
+    active = _make_active(ownership)
+    body = {"exception_type": "WorkerCrashed", "message": "历史可见（测试替身）"}
+    ownership._record_failure(active, body)
+
+    payload = ownership.status(include_history=True)
+    mine = [item for item in payload["experiments"] if item["experiment_id"] == active.experiment_id]
+    assert mine, payload
+    assert mine[0]["failure"] == body
 
 
 _NOCONTEXT: Any = None

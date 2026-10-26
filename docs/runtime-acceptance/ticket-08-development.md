@@ -57,7 +57,7 @@
 | AC1 归属/取消/断连/客户端响应/历史读取契约与时延上限 | PASS | §5.1（`be44569`）；常量 `cancellation.py`；`get_experiment_status` 回执含 `latency_bounds`；真实运行 E8-1 工具数 12、`history_persisted=true` |
 | AC2 真实 stdio 客户端在候选运行中及候选间取消；当前执行结束、后续候选停止、整棵进程树退出 | PASS | `e2e-final-83dda18/evidence.json`：E8-2 `stop.kind=client_cancel`、`tree_stopped=true`、settled 0.406 s；E8-3 `cancel_observed=true`、`released_by=cancel_event`、放行 94 ms、`candidates_entered=1`、`candidates_not_run=[2..6]`；E8-4a 三 PID 全部退出 |
 | AC3 真实断连结束所属实验并保存证据，核对归属与清理范围 | PASS | E8-4：断连前 `exp_996cf47f67e1` 为 `running` 且 `active_experiment` 匹配（11:04:42），断连后 `status=disconnected`、`stop.kind=disconnect`、`cleanup.started/tree_stopped=true`、settled 0.406 s、服务 exit 0；`ownership.json` 落盘 |
-| AC4 已完成候选、结果与中断原因留存；主动取消/断连/超时/Worker 异常分别披露 | PASS（两类真实：主动取消、断连；两类纯测试：超时、Worker 异常；失败明细进归属历史：纯测试） | 真实：E8-2（运行中取消）与 E8-3（候选间取消）同为**主动取消** `stop.kind=client_cancel`，E8-4 为**断连** `stop.kind=disconnect`。工具回执层（`tests/test_runtime_mcp_cancel.py::test_interrupt_kinds_are_distinguishable_in_result_and_history`）：断言**工具回执** `crashed["status"]=="worker_crashed"` 且带 `failure`、超时回执 `status="timeout"`（`failure.kind="timeout"`、`exit_status=124`）。归属记录层（同一测试的 registry 断言）：`crashed_record.stop is None`、`timeout_record.stop is None`，**未**断言归属记录的 `status`；"谁也别覆盖谁"由 `stop.kind` 区分。真实运行未构造超时与 Worker 崩溃。并发与失败明细（§4.4）：`tests/test_runtime_failure_history.py` 9 项纯测试覆盖直接异常、取消后异常、回放异常、断连后异常、仅取消无异常、已失败后再取消、结构化失败原样、`finally` 合并不覆盖、旧文件兼容与重载 |
+| AC4 已完成候选、结果与中断原因留存；主动取消/断连/超时/Worker 异常分别披露 | PASS（两类真实：主动取消、断连；两类纯测试：超时、Worker 异常；失败明细进归属历史：纯测试） | 真实：E8-2（运行中取消）与 E8-3（候选间取消）同为**主动取消** `stop.kind=client_cancel`，E8-4 为**断连** `stop.kind=disconnect`。工具回执层（`tests/test_runtime_mcp_cancel.py::test_interrupt_kinds_are_distinguishable_in_result_and_history`）：断言**工具回执** `crashed["status"]=="worker_crashed"` 且带 `failure`、超时回执 `status="timeout"`（`failure.kind="timeout"`、`exit_status=124`）。归属记录层（同一测试的 registry 断言）：`crashed_record.stop is None`、`timeout_record.stop is None`，**未**断言归属记录的 `status`；"谁也别覆盖谁"由 `stop.kind` 区分。真实运行未构造超时与 Worker 崩溃。并发与失败明细（§4.4）：`tests/test_runtime_failure_history.py` **11 项**纯测试覆盖直接异常、取消后异常、真三线程并发（回放异常）、断连后异常、仅取消无异常、已失败后再取消、结构化失败原样、`finally` 合并不覆盖、旧文件兼容与重载、`ownership.status` 委托层历史可读 |
 | AC5 重连/取消后新实验创建新 Worker；旧引用准确披露失效原因；串行与 stdout 纯协议 | PASS | E8-5b：新连接 `conn_f6f832e63a34`、新 Worker 6188 ≠ 旧 19404、旧引用 `worker_restarted`、历史可见旧实验；E8-6 stdout 0 violations；串行为既有设计（HDevEngine 进程级 singleton） |
 | AC6 开发、真实 HALCON 验收、进程退出与恢复证据、中文报告、基线、带时区时间、本地提交 | 开发与真实验收 PASS；审查**待结算** | 开发：本票在同一 Claude Worker 内以 `Skill(implement)` + TDD 完成，`Skill(code-review)` 派生 Standards/Spec 双轴（原审查者属上一会话、已不可寻址，后续增量复核由本 Worker 内两个独立只读子代理承担，未新增 Orca Worker）；真实验收：`e2e-final-83dda18/`（`generated_at 2026-10-26T11:04:50+0800`）；进程退出与恢复：E8-4/E8-5b；报告：本文件；基线：§1/§3；本地提交：§4.1。审查结论以协调者核验为准，本报告不代结 |
 
@@ -164,18 +164,32 @@ D:/Halcon MCP/.venv/Scripts/python.exe scripts/e2e_ticket08_cancellation.py \
 | --- | --- |
 | `ExperimentRecord` | 新增 `failure: dict \| None = None`；`_load` 缺键按 `None` 读回；`schema_version` 仍为 1 |
 | `_Ownership._record_failure` | 只写 `failure`，**不**决定终态；`stop` 与 `failure` 两份证据互不覆盖 |
-| `execute` | 直接异常、回放异常两处真实异常调用 `_record_failure`；终态与结果收尾完全沿用原流程（未新增取消分流） |
+| `execute` | 直接异常、回放异常两处真实异常调用 `_record_failure`；终态与结果收尾完全沿用原流程（未新增取消分流）。工具线程经 `runner.wait()` 拿到回放异常时，终态由取消信号决定（`cancelled` + `stop.kind`）；该表述只覆盖这一条路径，不推广到停在各处终态的其它时序 |
 | `_settle` | 在原状态门**之前**保存回执里可靠的结构化 `failure`，再走原有状态/结果收尾 |
 | `_failure_of` / `_structured_failure` | 只记 `exception_type` + `message`（原文，不裁剪），不据此推断 `worker_crashed` 等终态；结构化失败原样转存 |
 | `docs/runtime-mcp-interface.md` §5.1 | 补 5 行 `failure` 契约 |
 
-**测试**：`tests/test_runtime_failure_history.py`，9 项纯内存单元（无 stdio/HALCON/子进程）。
+**测试**：`tests/test_runtime_failure_history.py`，**11 项**纯内存单元（无 stdio/HALCON/子进程）。
+其中两项来自增量复审：
+
+- **并发竞态（真三线程交错）**：主测试线程等 `entered` 后调用 `ownership.cancel_all`
+  （真实 `_CallRunner` 启动回放线程），工具线程里 `execute` 同步运行首轮 `call` 并抛
+  `_CallInterrupted`，`runner.wait()` 拿到回放线程抛出的**同一个**异常对象；断言
+  `stop.kind=client_cancel` 与 `failure`（回放异常）同时留存。线程身份用
+  `current_thread() is thread` 判定首轮，`Event` 交错、无 sleep、全部 join 有界。
+- **历史读取**：覆盖 `ownership.status(include_history=True)` 委托层能看到 `failure`。
+  `get_experiment_status` **工具返回的 JSON 层**尚未覆盖，需后续定向 stdio 验证。
+- 结构化 `failure` 用例补断言 `status == "cancelled"`，证明转存明细不改写终态。
 
 **回归证明口径（如实）**：
 
-- `green-v3-converged.log`：定稿后唯一一次 GREEN，9 passed / 0.88 s，exit 0；日志头带
+- `green-v3-converged.log`：检查点 `4571b76` 的 GREEN，9 passed / 0.88 s，exit 0；日志头带
   被测源与测试文件 SHA-256。
-- `ruff-v3.log`、`mypy-v3.log`：两个受改源文件，均 exit 0。
+- 增量复审后的补测：`authorized-run-20261026T0501.log`（1 failed / 9 passed，夹具身份判别
+  错误）、`authorized-run-20261026T0502-identity-fix.log`（11 passed / 0.90 s，exit 0，
+  修正后唯一一次运行）。两份均保留原件。
+- `ruff-v3.log`、`mypy-v3.log`（检查点）、`ruff-p3p6p1p2.log`、`mypy-p3p6p1p2.log`
+  （补测后）：均 exit 0。
 - RED 的**基线不可考**：`red-v2.log` 头部写「恢复 HEAD `3b83620`」，但同轮备份
   `impl-v2/` 为 75330 字节（HEAD 版不在盘上），恢复进 `src` 的实际是含 `failure` 的
   中间态；被测源指纹未落盘。故该次运行**不构成「旧产品 RED」证明**，基线记
