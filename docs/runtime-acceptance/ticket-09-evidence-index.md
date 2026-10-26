@@ -57,8 +57,8 @@
 
 | 项 | 结果 | 日志 |
 | --- | --- | --- |
-| 全量 pytest | 998 passed / 7 skipped | 本会话输出（见报告 §5） |
-| 本票定向 | 27 passed | `tests/test_runtime_deadline.py` + `tests/test_e2e_ticket09_preflight.py` |
+| 全量 pytest | 1007 passed / 7 skipped（`bada079` 后复跑同结果） | 本会话输出（见报告 §5） |
+| 本票定向 | 44 passed | `tests/test_runtime_deadline.py` + `tests/test_e2e_ticket09_preflight.py` + `tests/test_runtime_mcp_cancel.py` |
 | mypy strict | 43 文件无问题 | 报告 §5 |
 | ruff | 通过 | 报告 §5 |
 
