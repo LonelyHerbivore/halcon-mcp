@@ -76,10 +76,11 @@
 
 | 项 | 结果 | 日志 |
 | --- | --- | --- |
-| 全量 pytest（无绑定，主 `.venv`） | **1009 passed / 7 skipped** | `c1309b0` 后 |
-| 全量 pytest（带绑定，最终 HEAD） | **1078 passed**（287.45 s） | `bound-verify-20261026T1310Z/bound-pytest.log` |
-| `scripts/check.sh`（最终 HEAD） | **ALL CHECKS PASSED**（212.8 s） | `final-verify-20261026T1241Z/check-sh.log` |
-| 本票定向 | 44 passed（加 controller/tools 共 192 passed） | `tests/test_runtime_deadline.py` + `test_e2e_ticket09_preflight.py` + `test_runtime_mcp_cancel.py` |
+| 全量 pytest（无绑定，主 `.venv`） | **1013 passed / 7 skipped**（203.71 s） | `67fdc58` 后 |
+| 全量 pytest（带绑定，最终 HEAD `0e31f03`） | **1078 passed**（287.45 s） | `bound-verify-20261026T1310Z/bound-pytest.log` |
+| `scripts/check.sh`（最终 HEAD `0e31f03`） | **ALL CHECKS PASSED**（212.8 s） | `final-verify-20261026T1241Z/check-sh.log` |
+| 本票定向 | **50 passed**（`test_runtime_deadline.py` 单文件 26 passed） | `tests/test_runtime_deadline.py` + `test_e2e_ticket09_preflight.py` + `test_runtime_mcp_cancel.py` |
+| 定向回归（`67fdc58`） | **416 passed**（36.93 s，九个相关文件） | 报告 §13.4 |
 | mypy strict | 43 文件无问题 | 报告 §5 |
 | ruff | 通过（`src tests scripts packaging`） | 报告 §5 |
 
@@ -95,6 +96,8 @@
 | `review/spec-r1.md` | Spec 轴首轮原文（逐字取自审查者转录） |
 | `review/standards-final.md` | Standards 轴最终增量结论（短正文，覆盖 `c1309b0`） |
 | `review/spec-final.md` | Spec 轴最终增量结论（短正文，含六条 AC 达成度） |
+| `review/standards-final-r2.md` | Standards 轴结算返修复核（只复核 N4/N5 两项增量，`67fdc58`） |
+| `review/spec-final-r2.md` | Spec 轴结算返修复核（只复核 N4/N5 两项增量，`67fdc58`） |
 | `harness/GUARD-SELFTEST.md` | 外层守卫自检 8 项与 6 个已修缺陷 |
 
 ## 6. UNVERIFIED 清单（不在本票证据范围内）

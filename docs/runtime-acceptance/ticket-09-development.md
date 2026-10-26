@@ -6,9 +6,13 @@
 - 首轮真实验收冻结点：`7fdc830ac63573bcf0572d574840ffb028a579c8`
   （`e2e-20261026T1128Z` 的 `main_root_head` 与之一致）
 - 双轴审查后的修复提交：`bada079`（12 处，见 §11.1）、`c1309b0`（增量复核 9 处，见 §12）
-- **最终验收点 / 最终 HEAD**：`0e31f03490b0e031be93e6724fa56eec7f4bee0c`
+- 结算返修提交：`67fdc58`（N4/N5 两项增量，见 §13）、`699f180`/`4ff3f90`（契约与报告同步）
+- **真实槽验收点**：`0e31f03490b0e031be93e6724fa56eec7f4bee0c`
   （`e2e-20261026T1352Z` 的 `main_root_head` 与之一致；验收脚本 SHA-256
-  `41694c46…062ec93e` 与 HEAD blob 相同）
+  `41694c46…062ec93e` 与 HEAD blob 相同）。真实 15 项 e2e、带绑定全量 1078 passed
+  与 `check.sh` 都在这个提交上取得
+- **当前 HEAD**：`4ff3f90`（在 `0e31f03` 之后只追加了 §13 的两项结算返修与报告/契约
+  同步）。**返修后未在真实 HALCON 槽上重跑 e2e**，见 §13.5
 - 分支：`implement/local-loop-m12`；工作树：`D:/Halcon MCP`
 - 报告提交：本文件所在提交
 - 依据：Issue #9 六条 AC、`docs/runtime-mcp-interface.md` §5.2、ADR-0003 §「首轮运行预算」
