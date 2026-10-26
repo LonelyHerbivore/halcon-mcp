@@ -1269,15 +1269,13 @@ def _run_candidate(
             #
             # 参数非法被拒（这里）与「预算已到」是两回事：按 ``expired=false`` 报。
             # 剩余量按**报告时刻**重算，避免披露派发前的旧值（准备阶段可能已经
-            # 把预算吃穿，旧值会让「还剩多少」偏大）。
+            # 把预算吃穿，旧值会让「还剩多少」偏大）。没有总截止时剩余量确实
+            # 不存在，报 ``null``（``remaining_source=unknown``），不拿 0.0 冒充
+            # 「预算已耗尽」。
             "deadline": _deadline_block(
                 configured=request.timeout_seconds,
                 effective=effective_timeout,
-                remaining=(
-                    (deadline_at - _clock())
-                    if deadline_at is not None
-                    else (remaining if remaining is not None else 0.0)
-                ),
+                remaining=((deadline_at - _clock()) if deadline_at is not None else None),
                 expired=False,
             ),
         }
