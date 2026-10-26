@@ -303,6 +303,8 @@ class _ScriptedController:
         # 子作业（shapes / overlay）真正收到的绝对截止：只传压缩后的超时不够，
         # 控制器还要在阻塞等待前按同一截止再压一次。
         self.experiment_deadline_ats: list[tuple[str, float | None]] = []
+        # 等待结束相对截止的超出量（秒）：模拟「检测到超时之前又过了这么久」。
+        self.wait_overshoot = 0.0
 
     def run(self, request: Any, **kwargs: Any) -> dict[str, Any]:
         self.run_calls += 1
@@ -322,6 +324,14 @@ class _ScriptedController:
         # 与真实控制器一致：最多跑到生效超时就结束（真实路径此时杀掉进程树）。
         timed_out = self.run_seconds > effective
         self.clock.advance(min(self.run_seconds, effective))
+        # 与真实控制器一致：等待段结束的单调时刻单独给出（``worker.timing``），
+        # 检测时延由它与 ``deadline_at`` 相减得到，不用 ``duration_ms`` 反推。
+        if timed_out and deadline_at is not None:
+            self.clock.advance(self.wait_overshoot)
+        wait_ended = self.clock()
+        wait_elapsed = min(self.run_seconds, effective) + (
+            self.wait_overshoot if (timed_out and deadline_at is not None) else 0.0
+        )
         self._n = getattr(self, "_n", 0) + 1
         return {
             "run_id": f"run_scripted_{self._n:03d}",
@@ -329,6 +339,14 @@ class _ScriptedController:
             "exit_status": 124 if timed_out else 0,
             "ok": not timed_out,
             "duration_ms": round(self.run_seconds * 1000, 2),
+            "worker": {
+                "timing": {
+                    "clock": "time.monotonic",
+                    "wait_ended_at_monotonic": wait_ended,
+                    "wait_elapsed_seconds": round(wait_elapsed, 3),
+                    "post_wait_ms": 0.0,
+                }
+            },
             "halcon_version": "24.11.1.0",
             "script": str(request.script),
             "script_sha256": "a" * 64,
@@ -418,6 +436,40 @@ def test_deadline_reached_during_shape_extraction_still_reports_total_budget(
     assert result["stop"]["kind"] == "budget"
     assert result["stop"]["detail"]["budget"] == "max_seconds"
     assert result["stop"]["detail"]["trigger"] == "deadline_mid_candidate"
+
+
+def test_detection_latency_comes_from_wait_events_not_from_total_duration(
+    tmp_path: Path, clock: _FakeClock
+) -> None:
+    """检测时延用等待事件算，不能被总耗时（含杀树/排空输出）放大。
+
+    ``duration_ms`` 覆盖整个派发过程：等待 + 读结果 + 杀进程树 + 排空 stdout。
+    用它减生效超时会把收尾动作算进检测延迟，从而把「250ms 内检测到」误报成超标。
+    """
+    controller = _ScriptedController(clock)
+    controller.run_seconds = 5.0  # 远大于生效超时：总耗时会被拉得很长
+    controller.wait_overshoot = 0.05  # 真正多等的只有 50ms
+    request = _request(tmp_path, [3, 5], max_seconds=0.5)
+
+    result = sweep_mod.run_sweep(controller, request)
+
+    entry = result["entries"][0]
+    detection = entry["deadline"]["detection"]
+    assert entry["deadline"]["expired"] is True
+    # 检测时延 ≈ 50ms（受控时钟，精确）。
+    assert detection["detection_latency_ms"] == pytest.approx(50.0, abs=1e-6)
+    assert detection["detection_max_ms"] == sweep_mod.DEADLINE_DETECTION_MAX_MS
+    # 用 duration_ms 反推会得到完全不同的（错误的）大值——证明两者不是同一个量。
+    wrong = float(entry["duration_ms"]) - float(
+        entry["deadline"]["effective_timeout_seconds"]
+    ) * 1000.0
+    assert wrong > detection["detection_latency_ms"] + 1000.0, (
+        f"该用例必须让「用 duration_ms 反推」明显偏大，否则证明不了区分度: {wrong}"
+    )
+    # 杀树与排空输出单列，不混进检测时延。
+    assert detection["post_wait_ms"] == 0.0
+    # 等待段本身是「生效超时 + 超出量」= 0.5 + 0.05；检测时延只取后半段。
+    assert detection["wait_elapsed_seconds"] == pytest.approx(0.55, abs=1e-6)
 
 
 def test_deadline_reached_during_overlay_keeps_geometry_and_reports_deadline(

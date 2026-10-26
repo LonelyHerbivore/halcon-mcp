@@ -1072,6 +1072,11 @@ class RuntimeController:
             worker_info["deadline"]["effective_timeout_seconds"] = round(
                 effective_timeout, 3
             )
+        # Ticket #9：把「真正开始等待」与「等待结束」记成**单调时刻事件**，与
+        # ``deadline_at`` 同一坐标系。总耗时 ``duration_ms`` 里混着杀进程树与排空
+        # stdout/stderr 的时间，用它减生效超时会把手脚算进检测时延；检测时延必须
+        # 用 ``wait_ended - deadline_at`` 这一对事件来算。
+        wait_started_monotonic = time.monotonic()
         try:
             assert worker.proc.stdin is not None and worker.proc.stdout is not None
             worker.proc.stdin.write(request_line.encode("utf-8") + b"\n")
@@ -1115,6 +1120,10 @@ class RuntimeController:
                 )
             else:
                 status = ""  # 由结果文件决定
+        # 等待结束的单调时刻：与 ``deadline_at`` 同一坐标系，用于算**检测时延**。
+        # 它必须在这里取——后面的读结果文件、杀进程树、排空输出都是收尾动作。
+        wait_ended_monotonic = time.monotonic()
+        wait_ended_perf = time.perf_counter()
 
         result: dict[str, Any] | None = None
         if result_path.is_file():
@@ -1139,16 +1148,33 @@ class RuntimeController:
 
         if status in (STATUS_TIMEOUT, STATUS_CANCELLED):
             # 被杀之后本进程不可复用：立即丢弃句柄，下次运行重新拉起（T9-2）。
+            kill_started_monotonic = time.monotonic()
             worker_info["kill"] = self._kill()
+            worker_info["kill"]["started_at_monotonic"] = round(kill_started_monotonic, 3)
+            worker_info["kill"]["ended_at_monotonic"] = round(time.monotonic(), 3)
         if status == STATUS_WORKER_CRASHED and self._worker is not None:
             worker_info["exit_code"] = self._worker.proc.poll()
+            kill_started_monotonic = time.monotonic()
             worker_info["kill"] = self._kill()
+            worker_info["kill"]["started_at_monotonic"] = round(kill_started_monotonic, 3)
+            worker_info["kill"]["ended_at_monotonic"] = round(time.monotonic(), 3)
 
         worker_info["restarts"] = self._restarts
         worker_info["stdout"] = _drain_stdout(worker)
         worker_info["stderr_log"] = str(worker.stderr_path)
         worker_info["stderr_tail"] = _tail(worker.stderr_path)
         finished_at = _now()
+        # Ticket #9：等待段的单调时刻事件（与 ``deadline_at`` 同坐标系）。检测时延
+        # = ``wait_ended_at_monotonic - deadline_at_monotonic``；它**不含**杀进程树
+        # 与排空输出的时间，那部分单列在 ``kill`` 与 ``post_wait_ms`` 里。
+        worker_info["timing"] = {
+            "clock": "time.monotonic",
+            "wait_started_at_monotonic": round(wait_started_monotonic, 3),
+            "wait_ended_at_monotonic": round(wait_ended_monotonic, 3),
+            "wait_elapsed_seconds": round(wait_ended_monotonic - wait_started_monotonic, 3),
+            # 等待段之后的收尾耗时（读结果、杀树、排空输出）：与检测时延分开披露。
+            "post_wait_ms": round((time.perf_counter() - wait_ended_perf) * 1000, 2),
+        }
         duration_ms = round((time.perf_counter() - started) * 1000, 2)
         if self._on_event is not None:
             with contextlib.suppress(Exception):

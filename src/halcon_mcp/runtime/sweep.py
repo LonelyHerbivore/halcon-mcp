@@ -1237,6 +1237,29 @@ def _run_candidate(
         remaining=remaining if remaining is not None else 0.0,
         expired=deadline_phase is not None,
     )
+    # Ticket #9：**检测时延**必须用控制器给出的等待事件算，不能用
+    # ``duration_ms - effective_timeout``——``duration_ms`` 里混着杀进程树与排空
+    # stdout/stderr 的时间，减出来的值会把收尾动作算进检测延迟。
+    #
+    # 事件与 ``deadline_at`` 同在 ``time.monotonic`` 坐标系（真实控制器如此）。
+    # 受控时钟的纯逻辑用例不提供这些事件，此时不出现 ``detection`` 块，而不是
+    # 拿两套坐标系相减算出一个假数。
+    timing = ((result.get("worker") or {}).get("timing")) or {}
+    wait_ended = timing.get("wait_ended_at_monotonic")
+    if deadline_at is not None and isinstance(wait_ended, (int, float)):
+        entry["deadline"]["detection"] = {
+            "clock": "time.monotonic",
+            "deadline_at_monotonic": round(deadline_at, 3),
+            "wait_ended_at_monotonic": round(float(wait_ended), 3),
+            "detection_latency_ms": round((float(wait_ended) - deadline_at) * 1000.0, 3),
+            "wait_elapsed_seconds": timing.get("wait_elapsed_seconds"),
+            "post_wait_ms": timing.get("post_wait_ms"),
+            "detection_max_ms": DEADLINE_DETECTION_MAX_MS,
+            "note": (
+                "检测时延 = 等待结束单调时刻 − 绝对截止；不含杀进程树与排空输出"
+                "（后者单列 post_wait_ms 与 worker.kill 的时刻）"
+            ),
+        }
     # 与 ``_entry_from_run`` 同一份参数：R3 之前这里漏传 ``variable_errors``，
     # 同一批变量在条目诊断里有 Worker 原文、在几何比较里却没有。
     entry["_areas"] = list(
