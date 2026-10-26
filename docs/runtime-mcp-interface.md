@@ -184,7 +184,7 @@
 | 字段 | 裁剪后的含义 |
 | --- | --- |
 | `budget.max_bytes` / `bytes_truncated` | 请求的预算与「本次是否因预算裁剪」 |
-| `budget.trimmed` | 被裁剪的容器名（`items` / `objects` / `pixels` / `points` / `contours`） |
+| `budget.trimmed` | 被裁剪的容器名（`items` / `objects` / `pixels` / `points` / `contours`）；实验回执另用扩展词 `sample_items`，见 §实验预算 |
 | `budget.trimmed_pages[key].returned` / `available_in_page` | 该容器本页实际保留项数 / 本页原有项数 |
 | `budget.cannot_fit_single_item` | 连一条记录都放不进预算的容器（必须提高 `max_bytes`） |
 | `returned` | 本页实际返回的条目数（与 `len(items)` / `len(objects)` 一致） |
@@ -520,6 +520,11 @@ Golden 的 schema 为 **v2**（v1 文件仍可读）。新增/强化的字段：
 `run_hdevelop(iconic_inputs=...)` 执行 Procedure，再用 `compare_runs` 判定
 （Procedure 输入扩展留给 #6 票）。
 
+> **Ticket #6 起**：`sweep_parameters` 已接受 `procedure` / `iconic_inputs`，
+> Procedure 模式的 sweep 会把图标输入送进 Worker，条目 `input_images` 因而可以出现
+> `source=iconic_input` 并支撑 `matched`；主程序（main）sweep 仍只有 `declared`
+> 输入，**恒为 `unverified`**——那条限制只针对 main 模式，参见 §「Procedure 模式」。
+
 `Verdict` / `entries[]` 在 `image_identity` 之外还给出可诊断的 `identity` 块：
 
 ```json
@@ -584,7 +589,8 @@ conflict_entries, unverified_entries, errors[], unverified[]}`，按**最坏情�
 - 四个角色必须**全部显式给出**，名字必须是合法 HALCON 标识符且**互不相同**
   （同一变量无法兼任两个角色）。
 - 省略 `output_mapping` 时沿用硬币案例配置 `CoinCount/Area/Row/Column`——
-  这是**案例配置**，不再写死在引擎里；旧请求行为一字未变。
+  这是**案例配置**，不再写死在引擎里。省略还意味着走 #5 之前的**旧路径**：
+  `count` 变量缺失时由逐对象数组长度推导（见下「缺 count 的两种语义」）。
 - `areas`/`rows`/`columns` 三个**非空**数组长度必须一致，且等于 `count`。
   空数组表示「该角色本次没有值」，与长度不一致是两件事。
 - 映射随 `run.json` 的 `request.output_mapping` 落盘，`compare_runs` 用**同一套**
@@ -602,10 +608,48 @@ HALCON 可能正常跑完，只是评价输入不成立：
 | `output_variable_missing` | 映射名不在采集结果里（附 Worker 读取错误与实际采集到的变量名） | `output_mapping.<role>` |
 | `output_variable_type_mismatch` | `count` 非整数标量，或数组含非数值项 | `output_mapping.<变量名>` |
 | `output_variable_length_mismatch` | 非空数组长度不等，或与 `count` 不等 | `output_mapping` 或 `output_mapping.<count 变量名>` |
-| `output_empty` | `count` 为 0 且三个数组全空 | `output_mapping` |
+| `output_empty` | 三个逐对象数组全空（`count` 为 0 是「本次没检出」，`count>0` 是「报告了对象却没有逐对象结果」） | `output_mapping` |
+| `output_truncated` | 逐对象数组被采样上限裁剪（对象多于 `limit`） | `output_mapping` |
 
 `output_mapping_invalid` 在**启动 Worker 之前**拒绝（不产生证据目录）；
-其余四类在运行之后落在条目上，运行状态与历史照常保留。
+其余五类在运行之后落在条目上，运行状态与历史照常保留。
+
+**缺 `count` 的两种语义**（兼容 #5 之前的旧请求）：
+
+- **调用方没声明 `output_mapping`**：走旧路径。`count` 变量读不到但逐对象数组
+  有值时，用数组长度推导对象个数，并在条目/`runs[]` 的 `count_derived=true`
+  上如实披露——这是 #5 之前就有的行为。
+- **调用方显式声明了映射**：走严格路径。缺 `count` 即报
+  `output_variable_missing`，不拿数组长度顶替——刚声明的映射必须被真实执行验证。
+
+> **这条差异是有意的，需要调用方知情**：脚本没有 `count_obj`（只做
+> `area_center`）时，**省略** `output_mapping` 可以跑通（`count` 由面积长度推导）；
+> 一旦**显式写出**同样的四个名字（包括照抄默认硬币映射），`count` 必须真实存在，
+> 否则报 `output_variable_missing`。理由：显式声明是「我要用这套映射评价」的
+> 确认，不验证就等于把调用方的声明当摆设。要让这类脚本走严格路径，请在程序里
+> 补一句 `count_obj`，或继续省略 `output_mapping`。
+
+**采样裁剪（AGENTS.md M10）**：实验引擎用 `SampleSpec(limit=128)` 采集逐对象
+数组。对象多于上限时数组被裁剪而 `count` 仍是真实值，这属于预算裁剪，必须
+写进 `budget`：
+
+| 字段 | 含义 |
+| --- | --- |
+| `budget.sample_limit` | `sweep_parameters`：本次请求实际使用的逐对象采样上限（默认 128）。`compare_runs` **不提供**该键（历史 run 上限各不相同），改用下一条的 `recorded_limits` |
+| `budget.recorded_limits` | `compare_runs`：按 `runs[]` 同序给出**每条已落盘记录各自**的采样上限；旧记录没有 `sample.limit` 时为 `null`。compare 不声明「本次生效的上限」——多 run 上限不同，用某一档冒充全体会把没裁剪的 run 读成被裁剪到别的上限。是否被裁剪以 `truncated` 与逐角色 `output_truncation` 判断 |
+| `runs[].recorded_sample_limit` | `compare_runs`：该条历史记录落盘时的采样上限（与上一行同序）；`sweep_parameters` 的 `entries[]` **没有**逐条上限，只有 `output_truncation.<role>.limit` |
+| `budget.truncated` | 本轮是否有任何角色被裁剪（恒存在，无裁剪为 `false`） |
+| `budget.trimmed` | 被裁剪的**容器名**（与 `:186` 的 `budget.trimmed` 同一问题、同一形状）：值取自该契约的容器词表（`items` / `objects` / `pixels` / `points` / `contours`）。实验侧的采样裁剪对应逐对象数组，因此本票取值为 `["sample_items"]`——它是容器词表里的 `items` 在**实验侧**的扩展词，不是角色名；无裁剪为 `[]` |
+| `budget.trimmed_outputs.<role>.limit` / `.returned` / `.available` | 该角色的上限 / 实际取回项数 / 应有的真实项数 |
+
+多候选时按**最坏情况**汇总（`returned` 最小、`available` 最大）。
+`entries[]` / `runs[]` 另有逐条的 `output_truncation` 与 `recorded_sample_limit`。
+`compare_runs` 的 `budget` 除上表外与 `sweep_parameters` 同形。
+
+被裁剪运行的 `centers_complete` 为 `false`——该字段的语义就是
+`len(centers) == count`，被裁剪时中心数必然少于 `count`。它与
+`output_diagnostic.kind == "output_truncated"` 是两件事：前者说「中心是否拿全」，
+后者说「这批结果不能用于评价」。二者同时出现时，**评价不可用**以诊断为准。
 
 | 输入 | 类型 | 默认 | 说明 |
 |---|---|---|---|
@@ -624,14 +668,101 @@ HALCON 可能正常跑完，只是评价输入不成立：
 | `include_overlay` | bool | true | 是否生成叠加证据图 |
 | `input_paths` | list[str] | `[]` | **显式输入图**：参与运行前后 SHA-256 核对（T12-4） |
 | `image_path` | str | — | **Ticket #3**：显式声明哪张输入图是 Golden 的来源原图；多图运行时必填，否则身份为 `unverified`（`ambiguous_inputs`） |
+| `procedure` | str? | 文件 stem | **Ticket #6**：显式指定被调过程（与 `run_hdevelop` 同名同义）；`main` 即程序模式 |
+| `parameters` | object? | `{}` | **Ticket #6**：**固定**控制输入，每个候选都送进 Procedure；与 `grid` 搜索名重名时直接拒绝（`parameter_conflict`，`field=grid.<名字>`），其余 `grid` 维度与固定值并存 |
+| `iconic_inputs` | object? | `{}` | **Ticket #6**：**固定**图标输入 `{名称: 本机图像路径}`，直接送进 Procedure |
+| `objectives` | list[object] | — | **Ticket #7**：显式评价目标（见上「显式评价目标」）；省略时沿用 `rank_key` 口径；与 Procedure 输入可同时使用 |
+
+**Procedure 模式（Ticket #6）**：是否走 Procedure 执行路径由与 `run_hdevelop` 相同的
+`targets_procedure` 判定（`.hdvp` 恒为 Procedure 模式；`.hdev` 只有显式给出非 `main`
+的 `procedure` 才走 Procedure）。两种模式互斥，全部在启动 Worker 之前拒绝：
+
+| `error.code` = `kind` | 触发条件 | `field` |
+|---|---|---|
+| `parameter_conflict` | 同一名字既在 `parameters`（固定值）又在 `grid`（搜索维度） | `grid.<名字>` |
+| `base_constants_require_main` | Procedure 模式又传 `base_constants`（隔离副本改写只属于 main） | `base_constants` |
+| `parameters_require_procedure` | main 模式传了 `parameters` | `parameters` |
+| `iconic_inputs_require_procedure` | main 模式传了 `iconic_inputs` | `iconic_inputs` |
+| `input_missing` | `iconic_inputs` 指向的文件不存在 | `iconic_inputs.<名字>` |
+| `invalid_request` | grid 维度不是数字（如 `{"Offset": {"values": [[1, 2]]}}`） | 消息里定位 `grid[<名字>].values` |
+
+> **`run_hdevelop` 侧的差异（如实披露）**：它在构造 `RunRequest` 时同样会拒绝缺图，但
+> M9 起的既有出口把这类 `ContractError` 一律报成 `error.code = error.kind =
+> invalid_argument`，**不**透出 `field`。本票按裁决保持该既有形状不变，因此同一缺图在
+> `sweep_parameters` 是 `input_missing` + `field`，在 `run_hdevelop` 是 `invalid_argument`。
+
+名称/类型/过程是否存在等**执行期**错误沿用单次运行的验证链（Worker 回执里的
+`failure.kind` / `error_code` / 位置），本层不另造解释器。
+
+Procedure 运行产出的对象引用在实验**之后**失效（`release_runtime_objects` 或 Worker
+重启）时，`inspect_runtime`（含 MCP 与 stdio）如实给出 `status="expired"` 与
+`reason="released"` / `"worker_restarted"`；`iconic_inputs` 仍只接受路径，本票不新增
+对象引用输入。
+
+#### 实验回执里的空间与证据字段（Ticket #10，预合 `a7c33f3`）
+
+空间与证据相关字段的权威契约以 **§7.2「Ticket #10：空间拒绝与写入失败披露」** 为准
+（入口差异与拒绝回执、`disk_space_insufficient` / `disk_space_unknown` 错误对象、
+`status="rejected"` 回执、`space` / `budget.min_free_bytes`、
+`evidence.artifacts_status`、`evidence_write` 与 `evidence_write_failed`）。
+这些能力与本票的 Procedure 输入并存、互不覆盖；此处不再重复列字段，避免两份契约漂移。
+
+Procedure 模式下候选
+**不写隔离副本**（`constants_applied` 恒为空）；源脚本就是被调过程库本身，
+`source_integrity` 与 `run.json` 的 `source_unchanged` 都是该文件的执行前后指纹。
+
+#### 显式评价目标 `objectives`（Ticket #7）
+
+`sweep_parameters` 与 `compare_runs` 共用同一份目标契约（`runtime/objectives.py`）。
+请求字段 `objectives` 为**有序数组**，每个元素 `{metric, direction, threshold}`
+**三字段均必填**：
+
+| 字段 | 取值 | 说明 |
+|---|---|---|
+| `metric` | 14 项白名单之一（精确 snake_case，不做大小写/空白归一） | `count` / `area_min` / `area_max` / `area_mean` / `matched` / `error_count` / `min_iou` / `mean_iou` / `max_center_distance` / `missed` / `merged` / `split` / `shifted` / `false_positive` |
+| `direction` | `maximize` / `minimize` | 精确取值 |
+| `threshold` | 有限数字或显式 `null` | `null` 表示不设阈值（`met=null`） |
+
+- 排序：按 `objectives` 顺序逐项比较（字典序），全部相等按稳定序号升序。
+  `compare_runs` 的稳定序号是调用方 `run_ids` 的**每次出现位置**，无法加载的
+  run 同样占位（`stable_index_status=unavailable`），重复 `run_id` 不去重。
+- 阈值只产出 `selection.constraints[]`（`maximize` 为 `value >= threshold`，
+  `minimize` 为 `value <= threshold`，**含相等**），**不参与排序**。
+- 无效候选（任一已声明目标无法求值）整条排在有效候选之后，`invalid_reason.kind`
+  取 `missing` / `wrong_type` / `non_finite` / `non_applicable` / `run_failed`，
+  原值以 JSON 安全形状留存；全无效时 `best=null` 并给 `best_note`。
+- 回执与落盘新增 `selection.objectives`（`mode` 为 `declared` / `legacy`）、
+  `selection.ranking[]`（`rank` / `index` / `run_id` / `valid` / `sort_key` /
+  `per_metric` / `invalid_reason`）、`selection.ranking_basis`、
+  `selection.constraints`、`selection.objective_coverage`（未运行候选不进入排序）；
+  `compare_runs` 另给 `selection.stable_index` / `best_index` / `best_run_id`。
+- 省略 `objectives`（或传空数组）时走旧路径：sweep 的 `selection.best` 仍是既有
+  `rank_key` 口径；compare 在 `selection.legacy` 里披露 `basis=rank_key` 与按同一
+  口径选出的最优 run，`selection.ranking` 为空，不冒充目标排序。
+- 非法声明（未知指标、缺字段、布尔/字符串/NaN/Inf/超出 float 范围的数值）返回
+  `invalid_request`，未知指标附顶层 `allowed_metrics`（与 `inspect_runtime` 同形），
+  且**不启动任何运行**；多个目标同时非法时按顺序只报第一条。
+- 排名、约束与 Golden 正式精度**分别披露**：`selection.objective_precision_note`
+  与 `selection.precision.affected_by_ranking=false` 明确「排序领先不构成正式空间
+  精度结论」，正式精度仍由 `evaluate_against_golden` 与 ADR-0005 决定。
 
 回执要点：
 
-- `entries[]`：每个候选一行（`candidate_index` / `parameters` / `run_id` /
+- 顶层 `mode`（`procedure` / `program`）、`procedure`（省略时为文件 stem，main 为
+  `null`）、`parameters`、`iconic_inputs`：本次实际生效的执行模式与固定输入；
+  main 模式下后三者如实为空而不是省略键（Ticket #6）。
+- `entries[]`：每个候选一行（`candidate_index` / `parameters` / `effective_parameters` /
+  `applied_iconic_inputs` / `failure_detail` / `run_id` /
   `status` / `exit_status` / `count` / `area_*` / `centers` / `image_sha256` /
   `verdict` / `verdict_reason` / `acceptance` / `golden_purpose` /
   `image_identity` / `identity` / `input_images` / `missing_review_fields` /
-  `geometry` / `overlay` / `run_dir`）；`identity` 为可诊断块（见上），
+  `geometry` / `overlay` / `run_dir`）。Ticket #6 的三个字段：
+  `effective_parameters` 是候选**真正送出**的控制输入（固定 `parameters` + 本候选
+  grid 值；main 模式为 `{}`）；`applied_iconic_inputs` 原样来自 Worker 回执，证明
+  图标输入已加载；`failure_detail` 在失败候选上保留 `kind` / `error_code` /
+  `error_type` / `operator` / `procedure` / `body_line` / `physical_line` /
+  `statement`（HALCON 不提供的项如实为 `null`，不编造位置），成功候选为 `null`；
+  `identity` 为可诊断块（见上），
   `input_images` 是**按来源分级的观测输入清单**（path + sha256 + bytes + `source`）：
   只有 `source=iconic_input`（Worker 回执 `applied_iconic_inputs` 确认已加载的
   Procedure 图标输入）**且**执行前后指纹稳定才能支撑 `matched`；
@@ -695,6 +826,7 @@ HALCON 可能正常跑完，只是评价输入不成立：
 | `iou_threshold` / `center_tolerance` | float | 0.5 / 3.0 | 匹配门槛 |
 | `evidence_dir` | str | — | 给出时把比较回执落盘为 JSON |
 | `timeout_seconds` | float | 30 | 实时抽取几何的超时 |
+| `objectives` | list[object] | — | **Ticket #7**：显式评价目标（见上「显式评价目标」）；省略时沿用 `rank_key` 口径 |
 
 - `golden`：与 `sweep_parameters` 同结构的证据块（用途 / 审核证据 / 缺项）；
 - `golden_source` / `golden_evidence`：与 `sweep_parameters` 完全相同的两块；
@@ -713,6 +845,11 @@ HALCON 可能正常跑完，只是评价输入不成立：
   `image_sha256` / `script_sha256`（保留运行标识与原图指纹）；**Ticket #5** 追加
   `output_mapping`（该 run 被读取时实际生效的映射；旧记录没有映射时为硬币案例配置）
   与 `output_diagnostic`（软缺失诊断，例如只采集了 `count` 而没有逐对象数组）；
+  **Ticket #6** 再追加 `mode` / `procedure` / `parameters` / `iconic_inputs`——
+  该 run 的执行模式与 Procedure 固定输入（取自 `run.json` 的 `request`）。旧记录
+  没有 `procedure` 时为 `null`：旧 run 可能显式调用了非 stem 的过程名，compare
+  **不**用脚本 stem 反推执行事实。run 不存在或记录损坏时四者同样给
+  `null` / 空对象，调用方按统一形状读 `runs[]`；
 - `verdicts[]`：每个 run 的 `verdict` / `acceptance` / `image_identity` /
   `identity` / `count_matches` / `count_delta` / `geometry`；`summary.acceptance`
   给出整批的结论性质；
@@ -1047,3 +1184,164 @@ halcon-mcp runtime golden "halcon test/test img.png" --purpose formal_review \
 `runtime run` / `runtime inspect` / `runtime sweep` / `runtime compare` /
 `runtime golden` 成功返回 0、失败返回 1、参数错误返回 2；
 `--json` 结果与 MCP 工具完全一致（同一 `RuntimeController`）。诊断走 stderr。
+
+### 7.1 证据保留管理：`runtime evidence`（Ticket #10 / ADR-0006 T10）
+
+这三个子命令是**本地管理入口**，不新增 MCP 工具、不改任何工具输入。证据默认保存在
+项目内，从不自动删除；`--dir` 缺省时取安装根（`config.home`），缺省 `--dir` 的
+`list`/`clean` 会直接报错退出码 2。
+
+```sh
+# status：当前余量 vs 阈值。阈值默认 256 MiB，可被 --min-free-bytes 或
+# HALCON_MCP_MIN_FREE_BYTES 覆盖；负数被忽略并给出 note。
+halcon-mcp runtime evidence status [--dir <证据根>] [--min-free-bytes N] --json
+
+# list：只读列出记录与所有权判定（reason 取 cleanable 侧的 owner_settled /
+# owner_stale / owner_stale_forced，或 refused 侧的 owner_active / owner_writer_alive /
+# owner_worker_alive / owner_unknown）。
+# --force-stale 只解除「PID 已确认死亡」的 active 记录，不解除未知状态。
+halcon-mcp runtime evidence list --dir <证据根> [--force-stale] --json
+
+# clean：两步。第一次不带 --yes 只返回 preview 与 fingerprint；
+# 确认时回传同一 fingerprint，范围一旦变化即拒绝。
+halcon-mcp runtime evidence clean --dir <证据根> [--target NAME ...] --json
+halcon-mcp runtime evidence clean --dir <证据根> [--target NAME ...] \
+    --fingerprint <preview 返回值> --yes [--force-stale] --json
+```
+
+`status` 回执：`ok` / `dir` / `min_free_bytes` / `free_bytes` / `total_bytes` / `sufficient`，
+可选 `note`（阈值参数被忽略时的说明，如负数）。余量不足时 `ok=false`、`sufficient=false`，
+并带 `error.kind=disk_space_insufficient` 与 `recovery`（外层 `ok` 不重复进 `error`）。
+
+`list` 与不带 `--yes` 的 `clean` 都返回**预览**（`action="preview"`）：
+
+| 字段 | 含义 |
+| --- | --- |
+| `entries[].state` / `.reason` / `.deletable` | 该记录能否删除及原因。`state` 取 `cleanable` / `refused`；`reason` 取 `owner_settled`、`owner_stale`、`owner_stale_forced`、`owner_active`、`owner_writer_alive`、`owner_worker_alive`、`owner_unknown`（见 `owner_verdict`） |
+| `entries[].owner.state` | `owner.json` 自身的状态，只有 `active` / `settled`（老记录可能为 `null`） |
+| `entries[].owner.writer` / `.worker` | 写入者与 Worker 的存活判定：`alive` / `dead` / `unknown` |
+| `entries[].files` / `.bytes` / `.manifest` | 该记录的文件数、字节数与逐文件清单（清单用于把确认绑定到具体材料） |
+| `cleanable_count` / `refused_count` / `total_files` / `total_bytes` | 预览范围内的汇总 |
+| `fingerprint` | 范围指纹，覆盖逐文件全文件 SHA 与 owner 身份；确认时必须回传同一值 |
+
+带 `--yes` 的 `clean` 返回执行回执（`action="cleanup"`）：
+
+| 字段 | 含义 |
+| --- | --- |
+| `removed` / `removed_count` | 实际删除的路径与其数量 |
+| `reclaimed_bytes` | **只统计真正删除成功**的字节 |
+| `skipped[]`（`path` / `reason`） | 执行前复核被拒绝的记录；`reason` 与预览同词表，另含 `cleanup_scope_changed`（预览后范围变了） |
+| `failed[]`（`path` / `reason`） | 删除时抛错（占用/权限）的记录，保留不删 |
+
+退出码：`status` 余量充足 0、不足 1；`list` 正常 0；`clean` 全部删除成功 0，
+**部分或全部未删成返回 1**，并在 JSON 里补 `error.kind`：
+`cleanup_failed`（有 `failed[]`）、`cleanup_nothing_removed`（无删除，候选全被拒或范围已变换）。
+目标不合法（不在允许根下、不是目录等）返回 2，`error.kind=cleanup_target_rejected`。
+
+### 7.2 Ticket #10：空间拒绝与写入失败披露（公开字段）
+
+本票**不新增 MCP 工具、不新增工具参数**，只在既有公开入口的**返回体**上补齐
+空间与写入失败字段。工具清单与 `tools/list` 输出保持与 #10 之前一致。
+
+#### 7.2.1 入口差异：谁检查、拒绝时返回什么
+
+| 入口 | 检查时机 | 拒绝时回执 |
+| --- | --- | --- |
+| MCP `validate_hdevelop` / `run_hdevelop` | 参数解析通过后、**启动 Worker 之前**（`tools.py` 的 `ctx.space_refusal()`） | `{"ok": false, "error": {...}}`，`error` 即下文 7.2.2 的字段 |
+| MCP `sweep_parameters` | ① **建证据目录之前**；② **每个候选调度之前**再查一次 | ① 整批拒绝，`status="rejected"`（见 7.2.3）；② 只停止后续调度，已完成候选照常留存（见 7.2.4 `space`） |
+| MCP `compare_runs` | 不新建证据，不做空间检查 | — |
+| CLI `runtime evidence status` | 只读检查 | `ok` / `sufficient` / `free_bytes` / `min_free_bytes` 等，见 §7.1 |
+
+#### 7.2.2 空间不足的错误对象（`error`）
+
+`disk_space_insufficient`（余量低于阈值）与 `disk_space_unknown`（取不到余量，
+**保守拒绝**）共用同一形状：
+
+| 字段 | 含义 |
+| --- | --- |
+| `code` / `kind` | `disk_space_insufficient` 或 `disk_space_unknown` |
+| `message` | 人类可读说明，含路径、实际余量与阈值 |
+| `path` | 被检查的**已存在祖先目录**（不存在的路径向上找最近存在者） |
+| `free_bytes` / `total_bytes` | 仅 `disk_space_insufficient` 提供；未知时为缺省 |
+| `min_free_bytes` | 本次生效的阈值 |
+| `recovery` | 恢复方式文案：先预览再确认清理；阈值随入口调整（MCP 只能改 `HALCON_MCP_MIN_FREE_BYTES` 并重启服务，CLI 的 `--min-free-bytes` 只作用于 `runtime evidence status`）；**既有证据保持可读** |
+
+#### 7.2.3 `sweep_parameters` 空间拒绝回执（`status="rejected"`）
+
+与正常 sweep **同形**但不落任何文件，便于调用方用同一条解析路径处理：
+
+| 字段 | 值 |
+| --- | --- |
+| `ok` | `false` |
+| `schema_version` / `sweep_id` | 与正常 sweep 一致 |
+| `status` | `"rejected"` |
+| `candidates_total` / `candidates_run` | 均为 `0` |
+| `candidates_not_run` | `[]`（尚未展开调度） |
+| `stopped_early` | `true` |
+| `stop_reason` | `"磁盘余量不足，未启动任何候选"` |
+| `entries` | `[]` |
+| `evidence` | `{"dir": null, "json": null, "csv": null, "written": false}` |
+| `error` | 7.2.2 的字段 |
+| `note` | `"被拒绝的实验不产生证据目录；既有证据保持可读"` |
+
+**关键区别**：被拒绝的实验**不产生证据目录**——先 `mkdir` 再检查会留下空目录，
+让「被拒绝」看起来像「跑过但没写成」。
+
+#### 7.2.4 正常 sweep 回执里与本票相关的字段
+
+**`budget.min_free_bytes`**：本次使用的空间阈值。用于事后判断为何中途停止调度。
+`compare_runs` 的 `budget` 不含该键（不新建证据，不做空间检查）。
+
+**`space`**：本批的空间状态。
+
+| 字段 | 含义 |
+| --- | --- |
+| `policy` | 生效策略（`min_free_bytes` 与可选 `note`） |
+| `stopped_for_space` | 是否因中途空间不足停止调度 |
+| `detail` | 触发停止时的 7.2.2 错误字段（去掉外层 `ok`）；未触发为 `null` |
+
+中途空间耗尽**只停止调度**：已完成的候选保留在 `entries` 与证据里，后续候选写入
+`candidates_not_run[]`（`status="not_run"`），整批不因此变成失败。
+
+**`evidence.artifacts_status`**：派生产物缺失的整批汇总。逐候选的原错误仍留在
+`entries[]`（`shapes_save_error`、`overlay.error`），这里只回答「哪些材料没落地」。
+
+| 字段 | 含义 |
+| --- | --- |
+| `written` | 已落地的产物清单（如 `"<run_id>:shapes.json"`、`"<run_id>:overlay.png"`） |
+| `missing` | 未落地的产物：`run_id` / `artifact` / `error` / `note`（叠加图另带 `missing` / `job_path`） |
+| `truncated` | 本条候选**没能落盘**的产物：同一组字段；`note` 说明「几何已取得并参与判定，只是没能落盘」 |
+| `complete` | `missing` 与 `truncated` 均为空时为 `true` |
+| `recovery` | 补齐方式：缺失的派生材料可重跑对应候选，或从 `job_path` 另行取回；**几何与判定结果仍有效** |
+
+按代码分支的实际归属：`shapes_count` 非空（几何已取到）→ `written` 或 `truncated`；
+`shapes_count` 为空（未取到几何）→ **只在 `include_overlay=true` 时**记入 `missing`，
+否则该候选在此块中不出现（原错误仍留在 `entries[].shapes_note`）。
+`overlay.png` 的分支只在 `include_overlay=true` 时评估。
+
+**`evidence_write`**：`sweep.json` / `sweep.csv` 的写入结果。
+
+| 字段 | 含义 |
+| --- | --- |
+| `complete` | 两个文件都完整写出时为 `true`；`false` 时外层 `ok` 同步置 `false` |
+| `written` / `missing` / `truncated` | 逐个文件分桶：完整写成 / 缺失 / **写了一半**（存在但无法完整解析） |
+| `partial` | `written` 或 `truncated` 非空 |
+| `error` | 失败的异常类型与信息 |
+| `recovery` | 释放空间后重跑同一实验即可补齐；`run_dir` 里已落盘的 shapes/run 记录可离线复算；**缺失与截断文件都不会被伪装成已写出** |
+
+#### 7.2.5 `evidence_write_failed` 错误对象
+
+写入失败时外层 `ok=false` 且 `error.code=error.kind="evidence_write_failed"`。
+两个入口的字段略有差异：
+
+| 入口 | 字段 |
+| --- | --- |
+| `sweep_parameters`（`sweep.json`/`sweep.csv` 写失败） | `message`、`written[]`、`missing[]`、`truncated[]`、`partial`、`recovery` |
+| `run_hdevelop` / `validate_hdevelop`（`run.json` 写失败） | `message`、`written[]`、`missing[]`、`recovery`、`run_dir`；无 `truncated`/`partial` |
+
+两条路径的共同点：**已取得的执行结果仍完整保留在回执里**（抛异常会把整次实验一起丢掉）；
+`run.json` 丢失时目录所有权停留在 `active`，清理需显式 `--force-stale` 并逐条核对。
+
+`evidence.images_error` / `evidence.owner_error` 分别记录叠加图目录建失败与
+`owner.json` 写失败的原因（`null` 表示成功）；`evidence.settle_error` 记录收尾时
+所有权标记未能更新为 `settled` 的原因。三者都**不阻断测量**，只影响清理侧的判定。

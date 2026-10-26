@@ -19,6 +19,7 @@ import contextlib
 import csv
 import io
 import json
+import os
 import shutil
 import time
 from collections.abc import Mapping, Sequence
@@ -26,6 +27,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
+from halcon_mcp.runtime import evidence
 from halcon_mcp.runtime.contract import INPUT_SOURCE_DECLARED
 from halcon_mcp.runtime.experiment_contract import (
     ACCEPTANCE_EXPLORATION,
@@ -36,6 +38,7 @@ from halcon_mcp.runtime.experiment_contract import (
     DEFAULT_MAX_RUNS,
     DEFAULT_MAX_SECONDS,
     DEFAULT_TIMEOUT_PER_RUN,
+    ERROR_OUTPUT_TRUNCATED,
     GOLDEN_PURPOSE_CANDIDATE,
     GOLDEN_PURPOSE_MECHANISM,
     IDENTITY_CONFLICT,
@@ -46,12 +49,14 @@ from halcon_mcp.runtime.experiment_contract import (
     SELECTION_EXPLORATION,
     SELECTION_GOLDEN,
     SELECTION_UNVERIFIED,
+    SWEEP_SAMPLE_LIMIT,
     SWEEP_SCHEMA_VERSION,
     VERDICT_GEOMETRY_FAILED,
     VERDICT_NOT_EVALUATED,
     ExperimentError,
     Golden,
     ImageIdentity,
+    OutputDiagnostic,
     OutputMapping,
     RunMetrics,
     Shape,
@@ -63,15 +68,28 @@ from halcon_mcp.runtime.experiment_contract import (
     evaluate_against_golden,
     expand_grid,
     golden_from_dict,
+    is_mapping_declared,
     load_golden,
     observed_inputs,
     output_mapping_from_dict,
     parse_grid,
     read_output_values,
     resolve_image_identity,
+    sample_truncation_report,
     select_best,
     shapes_from_payload,
     verify_golden_source_image,
+)
+from halcon_mcp.runtime.objectives import (
+    GOLDEN_METRICS,
+    KIND_NON_APPLICABLE,
+    KIND_VALUE,
+    CandidateEvaluation,
+    Objective,
+    evaluate_candidate,
+    objectives_block,
+    rank_candidates,
+    ranking_block,
 )
 
 
@@ -105,10 +123,27 @@ class SweepRequest:
     script: Path
     grid: Mapping[str, Any]
     base_constants: Mapping[str, Any] = field(default_factory=dict)
+    # Ticket #6：复用 ``run_hdevelop`` 的 Procedure 输入契约。``procedure`` 显式
+    # 指定被调用的过程（``.hdvp`` 省略时取文件 stem）；``parameters`` 是每个候选
+    # 都送进 Procedure 的**固定控制输入**；每个候选把它与本次 ``grid`` 值合并送出，
+    # ``grid`` 名不得与 ``parameters`` 重名（候选真正送出的控制输入见条目
+    # ``effective_parameters``）；
+    # ``iconic_inputs`` 是固定的图标输入（名称 → 本机图像路径）。
+    # 是否走 Procedure 路径由 ``targets_procedure`` 统一判定，与单次运行一致。
+    procedure: str | None = None
+    parameters: Mapping[str, Any] = field(default_factory=dict)
+    iconic_inputs: Mapping[str, Path] = field(default_factory=dict)
     # Ticket #5：评价所需的四个角色 → 程序里的真实变量名。``outputs`` 由映射
     # 派生（调用方仍可显式追加额外要采集的变量），引擎不再硬编码硬币命名。
     output_mapping: OutputMapping = field(default_factory=default_output_mapping)
+    # 调用方是否**显式**声明了映射。没声明 = 走 #5 之前的旧路径：count 变量缺失
+    # 时由逐对象数组长度推导（基线行为），逐对象数组缺失降级为软缺失。声明了就
+    # 必须被真实执行验证，缺 count 报结构化诊断，不拿数组长度顶替。
+    mapping_declared: bool = False
     outputs: tuple[str, ...] = ()
+    # 逐对象数组的采样上限。对象多于它时数组被裁剪并在 ``budget`` 里如实披露
+    # （AGENTS.md M10）；调用方可显式调高，上限见 ``MAX_SWEEP_SAMPLE_LIMIT``。
+    sample_limit: int = SWEEP_SAMPLE_LIMIT
     object_name: str = "SelectedRegions"
     image_name: str = "Image"
     capture_iconic: tuple[str, ...] = ()
@@ -129,6 +164,26 @@ class SweepRequest:
     # Ticket #3：显式声明「哪一张输入图是 Golden 的来源原图」。多图运行缺了它
     # 就只能落到 unverified，不允许猜第一张。
     image_path: Path | None = None
+    # Ticket #7：调用方显式声明的评价目标（有序）。空元组 = 旧请求，排序沿用
+    # ``experiment_contract.select_best``（即 ``rank_key``），历史键值不变。
+    objectives: tuple[Objective, ...] = ()
+
+    @property
+    def targets_procedure(self) -> bool:
+        """是否走 Procedure 执行路径：与 ``RunRequest.targets_procedure`` 同一判定。
+
+        ``.hdvp`` 没有 ``main``，必然走 ``HDevProcedureCall``；``.hdev`` 只有显式
+        指定非 main 的 procedure 才走那条路径，否则整体执行 ``main``（常量模式）。
+        """
+        if self.script.suffix.lower() == ".hdvp":
+            return True
+        return self.procedure is not None and self.procedure != "main"
+
+    def control_inputs(self, parameters: Mapping[str, Any]) -> dict[str, Any]:
+        """某个候选真正送进 Procedure 的控制输入：固定值 + 该候选的 grid 值。"""
+        merged = dict(self.parameters)
+        merged.update(parameters)
+        return merged
 
     @property
     def collected_outputs(self) -> tuple[str, ...]:
@@ -169,6 +224,55 @@ def cancel_stop_block(cancel_event: Any) -> dict[str, Any]:
             "cancel_reason": snapshot.get("reason"),
         },
     }
+
+def validate_procedure_inputs(request: SweepRequest) -> None:
+    """Ticket #6：固定输入与搜索网格的组合校验，**在启动 Worker 之前**拒绝。
+
+    四种误用在单次运行里各自无效或有歧义，实验层同样不能静默：
+    ``parameters`` / ``iconic_inputs`` 只有 Procedure 路径才生效；``base_constants``
+    是 main 的隔离副本改写，与 Procedure 输入是两条互斥的路径；同一个名字既给
+    固定值又在 grid 里搜索，候选集合就无法无歧义展开。
+    """
+    if request.targets_procedure:
+        if request.base_constants:
+            raise ExperimentError(
+                "procedure 模式按 Procedure 输入参数传值，不能同时用 base_constants"
+                "（后者只在 main 程序里改写隔离副本）；请把公共值放进 parameters",
+                kind="base_constants_require_main",
+                field="base_constants",
+            )
+        # 文件在真正执行前就不存在：直接拒绝，不把 N 个候选都跑一遍才失败。
+        for name, path in request.iconic_inputs.items():
+            if not Path(path).expanduser().is_file():
+                raise ExperimentError(
+                    f"图标参数 {name!r} 指向的文件不存在: {path}",
+                    kind="input_missing",
+                    field=f"iconic_inputs.{name}",
+                )
+        clash = sorted(set(request.parameters) & set(request.grid))
+        if clash:
+            name = clash[0]
+            raise ExperimentError(
+                f"参数 {name!r} 同时出现在 parameters（固定值）与 grid（搜索维度）里，"
+                "无法确定候选；请二选一",
+                kind="parameter_conflict",
+                field=f"grid.{name}",
+            )
+        return
+    if request.parameters:
+        raise ExperimentError(
+            "parameters 只在 Procedure 执行路径生效；本次执行的是 main 程序，"
+            "要改老程序里的常量请用 base_constants（隔离副本改写）",
+            kind="parameters_require_procedure",
+            field="parameters",
+        )
+    if request.iconic_inputs:
+        raise ExperimentError(
+            "iconic_inputs 只在 Procedure 执行路径生效；main 程序整体执行，"
+            "图标输入无法送入",
+            kind="iconic_inputs_require_procedure",
+            field="iconic_inputs",
+        )
 
 
 def resolve_golden(request: SweepRequest) -> Golden | None:
@@ -303,11 +407,16 @@ def _entry_from_run(
     变量名由调用方声明；硬币命名只是默认的案例配置。
     """
     variables = result.get("variables") or {}
+    # ``strict`` 由「调用方是否显式声明映射」决定，而不是「实时 vs 历史」：
+    # 未声明的旧请求保留基线语义（count 缺失由面积长度推导）；声明了就必须被
+    # 真实执行验证，缺 count 报结构化诊断。见 ``SweepRequest.mapping_declared``。
     values = read_output_values(
         variables,
         request.output_mapping,
         variable_errors=result.get("variable_errors"),
+        strict=request.mapping_declared,
     )
+    diagnostic = values.diagnostic()
     count = values.count
     areas = list(values.areas)
     centers = list(values.centers)
@@ -323,10 +432,43 @@ def _entry_from_run(
     entry: dict[str, Any] = {
         "candidate_index": candidate_index,
         "parameters": dict(parameters),
+        # Ticket #6：候选**真正送出**的控制输入（固定 parameters + 本候选 grid）；
+        # ``parameters`` 保持「搜索维度」的原义，两者分开，调用方不必自行合并。
+        "effective_parameters": (
+            request.control_inputs(parameters) if request.targets_procedure else {}
+        ),
+        # 只有 Worker 回执 ``applied_iconic_inputs`` 才证明图标输入真的送进了执行。
+        "applied_iconic_inputs": dict(result.get("applied_iconic_inputs") or {}),
+        # 失败候选同样保留原因与位置：条目原本只有 kind（``failure``）和 message，
+        # 调用方看不到 error_code / body_line / physical_line。「失败也有历史」
+        # 要求这些诊断在实验表里同样可复查。
+        "failure_detail": (
+            {
+                key: value
+                for key, value in (result.get("failure") or {}).items()
+                if key
+                in (
+                    "kind",
+                    "error_code",
+                    "error_type",
+                    "operator",
+                    "procedure",
+                    "body_line",
+                    "physical_line",
+                    "statement",
+                )
+            }
+            if result.get("failure")
+            else None
+        ),
         "run_id": result.get("run_id"),
         "status": result.get("status"),
         "exit_status": result.get("exit_status"),
-        "ok": bool(result.get("ok")),
+        # R3：硬失败（缺变量/类型不符/维度不一致/空结果/裁剪）说明输出不可用于
+        # 评价——HALCON 退出 0 也不能让条目显得「整体成功」。
+        "ok": bool(result.get("ok")) and values.error is None,
+        "stdout": result.get("stdout"),
+        "stderr": result.get("stderr"),
         "duration_ms": result.get("duration_ms"),
         "halcon_version": result.get("halcon_version"),
         "script": result.get("script"),
@@ -335,6 +477,10 @@ def _entry_from_run(
         "constants_applied": result.get("constants_applied"),
         "constants_skipped": result.get("constants_skipped"),
         "count": count,
+        # AC1/协调者-1：count 是推导来的还是 HALCON 报的，必须能被调用方分辨。
+        "count_derived": values.derived_count,
+        # 协调者-3 / M10：本条目被采样裁剪的角色与长度，汇总进顶层 ``budget``。
+        "output_truncation": sample_truncation_report(variables, request.output_mapping),
         "area_min": min(areas) if areas else None,
         "area_max": max(areas) if areas else None,
         "area_mean": round(sum(areas) / len(areas), 3) if areas else None,
@@ -345,13 +491,15 @@ def _entry_from_run(
         "identity": identity.as_dict(),
         "input_images": observed_inputs(inputs),
         "source_unchanged": result.get("source_unchanged"),
-        "run_dir": result.get("run_dir"),
+        # 没有真实运行目录时保持 None：``Path("")`` 会解析成 CWD，下游把
+        # shapes.json 写进当前目录的副作用正是这样来的。
+        "run_dir": result.get("run_dir") or None,
         "failure": (result.get("failure") or {}).get("kind") if result.get("failure") else None,
         # Ticket #5 AC2：每条候选都披露**本次实际用的映射**，历史落盘同样带。
         "output_mapping": request.output_mapping.as_dict(),
         # AC3：缺变量/类型不符/维度不一致/空结果分别结构化披露，不并入「失败」。
         # 字段恒存在（无诊断时为 null），调用方不必区分「没这个键」与「没问题」。
-        "output_diagnostic": values.diagnostic_dict(),
+        "output_diagnostic": None if diagnostic is None else diagnostic.as_dict(),
     }
     if result.get("failure"):
         entry["failure_message"] = (result["failure"] or {}).get("message")
@@ -361,6 +509,54 @@ def _entry_from_run(
             "请确认 capture_iconic 生效（脚本必须成功执行）"
         )
     return entry
+
+
+def _sample_budget(entries: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """把各条目的采样裁剪事实汇总成 ``budget`` 块（AGENTS.md M10）。
+
+    多个候选各自的裁剪量可能不同（对象数随参数变化），因此按角色取**最坏情况**
+    ——``returned`` 最小、``available`` 最大——调用方看到的是「这一轮里最少看全了
+    多少、最多本该有多少」。``truncated`` 恒存在：没裁剪时为 ``False``，调用方不必
+    区分「没这个键」与「没裁剪」。
+    """
+    trimmed: dict[str, dict[str, int]] = {}
+    for entry in entries:
+        for role, fact in (entry.get("output_truncation") or {}).items():
+            current = trimmed.get(role)
+            if current is None:
+                trimmed[role] = dict(fact)
+                continue
+            trimmed[role] = {
+                "limit": min(current["limit"], fact["limit"]),
+                "returned": min(current["returned"], fact["returned"]),
+                "available": max(current["available"], fact["available"]),
+            }
+    # ``trimmed`` 在既有分页契约里登记的是**被裁剪的容器名**（``items``/``pixels``…），
+    # 实验侧同名字段也必须回答同一个问题，于是这里登记被裁剪的**种类**，角色明细
+    # 留在 ``trimmed_outputs``。逐对象数组在分页词表里就是 ``items`` 这一容器。
+    return {
+        "truncated": bool(trimmed),
+        "trimmed": ["sample_items"] if trimmed else [],
+        "trimmed_outputs": trimmed,
+    }
+
+
+def _hard_diagnostic(raw: Any) -> OutputDiagnostic | None:
+    """从已披露的诊断块还原「输出不可用」硬失败；裁剪与软缺失另有分支。"""
+    if not isinstance(raw, Mapping):
+        return None
+    kind = raw.get("kind")
+    # 裁剪（output_truncated）不在这里处理：它由 ``truncated_roles`` 表达，
+    # 两者都会让判定降级，但理由不同，不能混成一句。
+    if not isinstance(kind, str) or kind == ERROR_OUTPUT_TRUNCATED:
+        return None
+    return OutputDiagnostic(
+        kind=kind,
+        message=str(raw.get("message") or ""),
+        field=raw.get("field"),
+        expected=raw.get("expected"),
+        actual=raw.get("actual"),
+    )
 
 
 def _metrics_from_entry(entry: Mapping[str, Any], shapes: Sequence[Shape]) -> RunMetrics:
@@ -377,6 +573,10 @@ def _metrics_from_entry(entry: Mapping[str, Any], shapes: Sequence[Shape]) -> Ru
         shapes_reduced=any(shape.reduced for shape in shapes),
         image_sha256=str(entry.get("image_sha256") or ""),
         input_images=tuple(entry.get("input_images") or ()),
+        # R3：裁剪/硬失败事实进判定，与条目披露的 ``output_truncation`` /
+        # ``output_diagnostic`` 同一份。
+        truncated_roles=tuple(entry.get("output_truncation") or ()),
+        output_error=_hard_diagnostic(entry.get("output_diagnostic")),
     )
 
 
@@ -393,6 +593,7 @@ def run_sweep(
 ) -> dict[str, Any]:
     """受限网格搜索：逐候选真实执行、取几何、按 Golden 判定、落盘证据。"""
     started = time.monotonic()
+    validate_procedure_inputs(request)
     specs = parse_grid(request.grid)
     candidates = expand_grid(specs)
     golden = resolve_golden(request)
@@ -402,10 +603,24 @@ def run_sweep(
         verify_golden_source_image(golden)
     sweep_id = _sweep_id(request.name)
     evidence_dir = _evidence_dir(request, sweep_id)
+    # Ticket #10：**建目录之前**先检查余量。先 mkdir 再检查会留下空证据目录，
+    # 让「被拒绝的实验」看起来像「跑过但没写成」。
+    policy = _schedule_policy()
+    shortage = evidence.check_space(evidence_dir.parent, policy)
+    if shortage is not None:
+        return _space_refusal(sweep_id, shortage)
     evidence_dir.mkdir(parents=True, exist_ok=True)
+    owner_write = evidence.mark_active(evidence_dir, run_id=sweep_id)
+    # 所有权标记写失败时实验照常跑（它是清理保护、不是运行前提），但必须如实披露。
+    owner_note = None if owner_write.get("written") else owner_write.get("error")
     images_dir = evidence_dir / "images"
+    image_note = None
     if request.include_overlay:
-        images_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            images_dir.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            # 叠加图写不出来不阻断测量，但回执要说明「图缺失、数据仍在」。
+            image_note = f"{type(exc).__name__}: {exc}"
 
     # T12-4：把「运行前后输入图/脚本哈希不变」做成结构性保证，而不是靠肉眼。
     source_hashes_before = _hash_paths(
@@ -419,6 +634,7 @@ def run_sweep(
     # 结构化块；``stop_reason`` 保持原有中文文本，旧消费者不受影响。
     stop_block: dict[str, Any] | None = None
     best: dict[str, Any] | None = None
+    space_stop: dict[str, Any] | None = None
 
     for position, parameters in enumerate(candidates):
         elapsed = time.monotonic() - started
@@ -449,6 +665,23 @@ def run_sweep(
                 for index, candidate in enumerate(candidates[position:], start=position)
             ]
             break
+        # Ticket #10：候选间再查一次余量——中途空间耗尽只停止调度，已完成候选
+        # 照常留存并落盘，不把整批变成失败。
+        shortage = evidence.check_space(evidence_dir, policy)
+        if shortage is not None:
+            stopped_early = True
+            stop_reason = (
+                f"disk_space_insufficient：候选 {position} 之后磁盘余量低于阈值 "
+                f"{policy.min_free_bytes} 字节（剩 {shortage.get('free_bytes')}），已停止调度；"
+                "已完成的候选保留在证据里"
+            )
+            unrun = [
+                {"candidate_index": index + 1, "parameters": candidate,
+                 "status": "not_run", "reason": stop_reason}
+                for index, candidate in enumerate(candidates[position:], start=position)
+            ]
+            space_stop = shortage
+            break
 
         entry = _run_candidate(
             controller,
@@ -477,10 +710,28 @@ def run_sweep(
                 for index, candidate in enumerate(candidates[position + 1:], start=position + 1)
             ]
             break
-        best = select_best(entries)
 
-    best = select_best(entries)
-    summary = _summarize(entries, golden, best)
+    # Ticket #7：声明了 objectives 时，selection.best 由目标排序决定；省略时
+    # 走 legacy（与 Ticket #7 之前一字不差：键、值、顺序都保持）。
+    ordered: list[CandidateEvaluation] = []
+    best_evaluation: CandidateEvaluation | None = None
+    if request.objectives:
+        ordered, best_evaluation = rank_candidates(
+            [
+                evaluate_candidate(
+                    entry["candidate_index"],
+                    request.objectives,
+                    _sweep_metric_reader(entry, golden),
+                    run_status=str(entry.get("status") or ""),
+                )
+                for entry in entries
+            ]
+        )
+        by_index = {entry["candidate_index"]: entry for entry in entries}
+        best = dict(by_index[best_evaluation.index]) if best_evaluation is not None else None
+    else:
+        best = select_best(entries)
+    summary = _summarize(entries, golden, best, request)
     source_hashes_after = _hash_paths(
         [request.script, *request.input_paths, *([request.image_path] if request.image_path else [])]
     )
@@ -496,6 +747,21 @@ def run_sweep(
         "script": str(request.script),
         "grid": {spec.name: list(spec.expand()) for spec in specs},
         "base_constants": dict(request.base_constants),
+        # Ticket #6：本次实际生效的执行模式与 Procedure 固定输入；main 模式下
+        # procedure/parameters/iconic_inputs 如实为空（不是「省略了没说」）。
+        "mode": "procedure" if request.targets_procedure else "program",
+        # 与 run.json 的 ``procedure`` 同义：显式名，省略时为文件 stem；main 为 None。
+        "procedure": (
+            request.procedure or request.script.stem
+            if request.targets_procedure
+            else None
+        ),
+        "parameters": dict(request.parameters) if request.targets_procedure else {},
+        "iconic_inputs": {
+            name: str(path) for name, path in request.iconic_inputs.items()
+        }
+        if request.targets_procedure
+        else {},
         # Ticket #5 AC2：回执披露实际映射与真正采集的变量清单。
         "output_mapping": request.output_mapping.as_dict(),
         "outputs_collected": list(request.collected_outputs),
@@ -512,12 +778,45 @@ def run_sweep(
             "timeout_seconds_per_run": request.timeout_seconds,
             "elapsed_seconds": round(time.monotonic() - started, 3),
             "runs_completed": len(entries),
+            # Ticket #10：本次使用的空间阈值，便于事后判断为何中途停止调度。
+            "min_free_bytes": policy.min_free_bytes,
+            # 协调者-3 / AGENTS.md M10：采样裁剪同样是一种预算裁剪，必须写进
+            # ``budget``，不得只留一条诊断让调用方自己去猜上限与丢失量。
+            "sample_limit": request.sample_limit,
+            **_sample_budget(entries),
+        },
+        "space": {
+            "policy": policy.as_dict(),
+            "stopped_for_space": space_stop is not None,
+            "detail": (
+                None
+                if space_stop is None
+                else {key: value for key, value in space_stop.items() if key != "ok"}
+            ),
         },
         "selection": {
             "basis": summary["selection_basis"],
             "acceptance": summary["acceptance"],
             "best": best,
             "note": summary["selection_note"],
+            # Ticket #7：目标、排序依据与约束结果与 basis/acceptance 并列披露。
+            "objectives": objectives_block(request.objectives),
+            # Ticket #7 AC4：排名、约束与**正式空间精度**三者分别披露。精度结论
+            # 仍只由 acceptances 与 ADR-0005 决定，排序不会改写它。
+            "precision": {
+                "acceptance": summary["acceptance"],
+                "basis": summary["selection_basis"],
+                "note": summary["selection_note"],
+                "affected_by_ranking": False,
+            },
+            **_objective_selection_block(
+                request,
+                ordered,
+                best_evaluation,
+                golden=golden,
+                candidates_total=len(candidates),
+                candidates_run=len(entries),
+            ),
         },
         "summary": summary,
         "golden": None if golden is None else golden.evidence_block(),
@@ -532,7 +831,17 @@ def run_sweep(
             "dir": str(evidence_dir),
             "json": str(evidence_dir / "sweep.json"),
             "csv": str(evidence_dir / "sweep.csv"),
-            "images_dir": str(images_dir) if request.include_overlay else None,
+            "images_dir": (
+                str(images_dir)
+                if request.include_overlay and image_note is None
+                else None
+            ),
+            # 写入途中故障披露：哪些没写成、哪些写了一半、以及如何恢复。
+            "images_error": image_note,
+            "owner_error": owner_note,
+            # 派生产物（叠加图 / shapes.json）缺失的整批汇总：逐候选的原错误
+            # 仍留在 entries[] 里，这里只给出「哪些材料没落地」，便于整批判断。
+            "artifacts_status": _artifacts_status(entries, include_overlay=request.include_overlay),
         },
         # AC4：证据按角色分三类，避免把显示图/派生材料当原图引用。
         "artifacts": _evidence_artifacts(
@@ -561,10 +870,122 @@ def run_sweep(
     }
     if conflict_error is not None:
         payload["error"] = conflict_error
-    _write_evidence(evidence_dir, payload)
+    # Ticket #10：写盘失败不得抹掉已取得材料——回执照样返回，另附
+    # evidence_write 块说明写成了什么、缺了什么、怎么恢复。
+    payload["evidence_write"] = _persist_evidence(evidence_dir, payload)
+    if not payload["evidence_write"]["complete"]:
+        payload["ok"] = False
+        payload["error"] = _write_failure_error(payload["evidence_write"])
     payload["evidence"]["csv_sha256"] = _file_sha(evidence_dir / "sweep.csv")
     payload["evidence"]["json_sha256"] = _file_sha(evidence_dir / "sweep.json")
+    settled = evidence.mark_settled(evidence_dir, worker_pid=_last_worker_pid(payload))
+    if not settled.get("written"):
+        # 收尾也写不进去（演示：owner.json 被占用/只读）：证据仍可读，但所有权
+        # 停留在 active 或整份缺失，清理侧会保守拒绝——如实告诉调用方。
+        payload["evidence"]["settle_error"] = settled.get("error")
     return payload
+
+
+def _last_worker_pid(payload: Mapping[str, Any]) -> int | None:
+    """最后一个候选的 Worker PID：清理前据此核对对象引用是否仍存活（Ticket #10）。
+
+    条目里只留 ``run_dir``，Worker 信息在落盘的 ``run.json`` 里。
+    """
+    entries = payload.get("entries") or []
+    for entry in reversed(entries):
+        raw = entry.get("run_dir")
+        if not raw:
+            continue
+        try:
+            run = json.loads((Path(raw) / "run.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        value = evidence.worker_pid_from(run)
+        if value is not None:
+            return value
+    return None
+
+
+class EvidenceWriteError(OSError):
+    """证据落盘中途失败；消息里带上是哪个文件、哪一步失败的。"""
+
+
+def _persist_evidence(evidence_dir: Path, payload: Mapping[str, Any]) -> dict[str, Any]:
+    """写证据并回报逐文件结果；异常不外抛（否则已取得材料会随异常丢失）。
+
+    写失败时**逐个文件**核对：存在且能被完整解析（JSON）或读出表头（CSV）才算
+    已写成；写了一半的文件列进 ``truncated``，不混进 ``missing``，也不冒充完整。
+    """
+    json_path = evidence_dir / "sweep.json"
+    csv_path = evidence_dir / "sweep.csv"
+    try:
+        _write_evidence(evidence_dir, payload)
+    except (OSError, EvidenceWriteError) as exc:
+        written: list[str] = []
+        missing: list[str] = []
+        truncated: list[str] = []
+        for path in (json_path, csv_path):
+            state = _evidence_file_state(path)
+            bucket = {"complete": written, "missing": missing, "truncated": truncated}[state]
+            bucket.append(str(path))
+        return {
+            "complete": False,
+            "written": written,
+            "missing": missing,
+            "truncated": truncated,
+            "partial": bool(written or truncated),
+            "error": f"{type(exc).__name__}: {exc}",
+            "recovery": (
+                "本次回执仍含全部候选结果，但服务已断开时调用方可能收不到："
+                "释放磁盘空间后重跑同一实验即可补齐 sweep.json / sweep.csv；"
+                "run 目录里已落盘的 shapes.json / run.json 可离线复算。"
+                "缺失与截断文件都不会被伪装成已写出"
+            ),
+        }
+    return {
+        "complete": True,
+        "written": [str(json_path), str(csv_path)],
+        "missing": [],
+        "truncated": [],
+        "partial": False,
+        "error": None,
+        "recovery": None,
+    }
+
+
+def _evidence_file_state(path: Path) -> str:
+    """单个证据文件的状态：``complete`` / ``truncated`` / ``missing``。"""
+    if not path.is_file():
+        return "missing"
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return "truncated"
+    if path.suffix == ".json":
+        try:
+            json.loads(text)
+        except ValueError:
+            return "truncated"
+        return "complete"
+    header = text.splitlines()[:1]
+    return "complete" if header and "," in header[0] else "truncated"
+
+
+def _write_failure_error(write: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "code": "evidence_write_failed",
+        "kind": "evidence_write_failed",
+        "message": (
+            f"证据写入失败（已写成 {len(write.get('written') or [])} 个、"
+            f"缺失 {len(write.get('missing') or [])} 个、"
+            f"截断 {len(write.get('truncated') or [])} 个）: {write.get('error')}"
+        ),
+        "written": list(write.get("written") or []),
+        "missing": list(write.get("missing") or []),
+        "truncated": list(write.get("truncated") or []),
+        "partial": bool(write.get("partial")),
+        "recovery": write.get("recovery"),
+    }
 
 
 def _run_candidate(
@@ -579,16 +1000,25 @@ def _run_candidate(
 ) -> dict[str, Any]:
     from halcon_mcp.runtime.contract import RunRequest, SampleSpec
 
+    procedure_mode = request.targets_procedure
     constants = dict(request.base_constants)
     constants.update(parameters)
     capture = tuple(dict.fromkeys((*request.capture_iconic, request.object_name, request.image_name)))
     try:
         run_request = RunRequest(
             script=request.script,
-            constants=constants,
+            # Ticket #6：Procedure 路径下固定输入与 grid 值都作为 Procedure 控制
+            # 输入送入（不写隔离副本）；main 路径保持 #6 之前的常量改写语义。
+            procedure=request.procedure if procedure_mode else None,
+            parameters=request.control_inputs(parameters) if procedure_mode else {},
+            iconic_inputs=dict(request.iconic_inputs) if procedure_mode else {},
+            constants={} if procedure_mode else constants,
             outputs=request.collected_outputs,
             output_mapping=request.output_mapping.as_dict(),
-            sample=SampleSpec(limit=128, mode="items"),
+            # 省略映射的 sweep 也落盘完整映射（compare 要读），但身份要保持「未声明」，
+            # 否则历史 compare 会把旧请求当成显式声明、丢掉缺 count 的推导语义。
+            mapping_declared=request.mapping_declared,
+            sample=SampleSpec(limit=request.sample_limit, mode="items"),
             timeout_seconds=request.timeout_seconds,
             capture_iconic=capture,
             # Ticket #5：M10 捕获的 count 变量同样来自映射，不再写死 CoinCount。
@@ -606,6 +1036,8 @@ def _run_candidate(
             "ok": False,
             "error": _error_payload(getattr(exc, "kind", "invalid_request"), str(exc)),
             "verdict": "not_evaluated",
+            "count_derived": False,
+            "output_truncation": {},
             "output_mapping": request.output_mapping.as_dict(),
             "output_diagnostic": None,
         }
@@ -617,9 +1049,13 @@ def _run_candidate(
         request=request,
         golden=golden,
     )
+    # 与 ``_entry_from_run`` 同一份参数：R3 之前这里漏传 ``variable_errors``，
+    # 同一批变量在条目诊断里有 Worker 原文、在几何比较里却没有。
     entry["_areas"] = list(
         read_output_values(
-            result.get("variables") or {}, request.output_mapping
+            result.get("variables") or {},
+            request.output_mapping,
+            variable_errors=result.get("variable_errors"),
         ).areas
     )
 
@@ -629,6 +1065,11 @@ def _run_candidate(
         if extracted is not None:
             shapes, saved = extracted
             entry["shapes_path"] = saved
+            if not saved:
+                entry["shapes_save_error"] = (
+                    "形状已取到，但 run 目录里的 shapes.json 未能写出："
+                    "本次判定有效，离线复算不可用"
+                )
             entry["shapes_count"] = len(shapes)
         else:
             entry["shapes_note"] = "未能从 Worker 取到 Region 几何：本次几何比较不可用"
@@ -649,6 +1090,9 @@ def _run_candidate(
         entry["identity"] = verdict.identity.as_dict()
     if verdict.missing_review_fields:
         entry["missing_review_fields"] = list(verdict.missing_review_fields)
+    # R3：裁剪角色在条目上同样恒存在（无裁剪时为 []），与 ``output_truncation``
+    # （含上限/实际/应有长度）分开——前者是判定结论，后者是预算事实。
+    entry["truncated_roles"] = list(verdict.truncated_roles)
     entry["geometry"] = verdict.as_dict(detail=True).get("geometry")
     entry["golden_count"] = verdict.golden_count
     entry["count_delta"] = (
@@ -690,26 +1134,34 @@ def _extract_shapes(
         return None
     raw_shapes = list(payload.get("shapes") or ())
     shapes = shapes_from_payload(raw_shapes)
-    run_dir = Path(str(entry.get("run_dir") or ""))
+    raw_run_dir = str(entry.get("run_dir") or "")
+    run_dir = Path(raw_run_dir)
     saved = ""
-    if run_dir.is_dir():
+    # 空 run_dir 表示受控控制器/单元测试没有真实运行目录：Path("") 会解析成 CWD，
+    # 落盘会把 shapes.json 写到工作树根，这里必须显式排除。
+    if raw_run_dir and run_dir.is_dir():
         path = run_dir / "shapes.json"
-        path.write_text(
-            json.dumps(
-                {
-                    "run_id": run_id,
-                    "object_name": request.object_name,
-                    "count": len(shapes),
-                    "shapes": raw_shapes,
-                },
-                ensure_ascii=False,
-                indent=2,
+        try:
+            path.write_text(
+                json.dumps(
+                    {
+                        "run_id": run_id,
+                        "object_name": request.object_name,
+                        "count": len(shapes),
+                        "shapes": raw_shapes,
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                )
+                + "\n",
+                encoding="utf-8",
+                newline="\n",
             )
-            + "\n",
-            encoding="utf-8",
-            newline="\n",
-        )
-        saved = str(path)
+            saved = str(path)
+        except OSError:
+            # 形状已从 Worker 拿到：落盘失败只影响后续离线复算，不能因此
+            # 取消整批、丢掉本候选的结果（Ticket #10 AC5）。
+            saved = ""
     return shapes, saved
 
 
@@ -759,10 +1211,84 @@ def _render_overlay(
     source = Path(str(payload.get("path") or ""))
     target = images_dir / filename
     if source.is_file():
-        shutil.copyfile(source, target)
+        try:
+            shutil.copyfile(source, target)
+        except OSError as exc:
+            # 图拷不出来不影响几何判定；回执明确「图缺失、几何有效」。
+            return {
+                "error": f"{type(exc).__name__}: {exc}",
+                "note": "叠加图未能写入证据目录（几何结果仍有效）",
+                "job_path": str(source),
+                "missing": str(target),
+            }
         payload["path"] = str(target)
         payload["job_path"] = str(source)
     return payload
+
+
+def _artifacts_status(
+    entries: list[dict[str, Any]], *, include_overlay: bool
+) -> dict[str, Any]:
+    """派生产物的整批状态：写成了多少、缺了什么、被截断了什么。
+
+    「写入途中失败」时单条候选的 ``shapes_save_error`` / ``overlay.error`` 已经
+    表示原因，但整批回执还需要一眼看出**材料缺多少**：用户据此决定是重跑还是
+    就地补救。这里只做汇总，不改写逐候选的原错误。
+    """
+    written: list[str] = []
+    missing: list[dict[str, Any]] = []
+    truncated: list[dict[str, Any]] = []
+    for index, entry in enumerate(entries):
+        run_id = str(entry.get("run_id") or f"#{index}")
+        if entry.get("status") == "ok":
+            if entry.get("shapes_path"):
+                written.append(f"{run_id}:shapes.json")
+            elif entry.get("shapes_count") is not None:
+                truncated.append(
+                    {
+                        "run_id": run_id,
+                        "artifact": "shapes.json",
+                        "error": entry.get("shapes_save_error"),
+                        "note": "几何已取得并参与判定，只是没能落盘",
+                    }
+                )
+            elif include_overlay:
+                missing.append(
+                    {
+                        "run_id": run_id,
+                        "artifact": "shapes.json",
+                        "error": None,
+                        "note": str(entry.get("shapes_note") or "未取到 Region 几何"),
+                    }
+                )
+        if not include_overlay:
+            continue
+        overlay = entry.get("overlay") or {}
+        if overlay.get("path"):
+            written.append(f"{run_id}:overlay.png")
+        elif overlay.get("missing") or overlay.get("error"):
+            missing.append(
+                {
+                    "run_id": run_id,
+                    "artifact": "overlay.png",
+                    "error": overlay.get("error"),
+                    "missing": overlay.get("missing"),
+                    "job_path": overlay.get("job_path"),
+                    "note": overlay.get("note"),
+                }
+            )
+    return {
+        "written": written,
+        "missing": missing,
+        "truncated": truncated,
+        "complete": not missing and not truncated,
+        "recovery": (
+            None
+            if not missing and not truncated
+            else "几何与判定结果仍有效；缺失的派生材料可重跑对应候选补齐，"
+            "或从回执里的 job_path 另行取回"
+        ),
+    }
 
 
 def _golden_shapes_for_overlay(request: SweepRequest) -> tuple[Shape, ...]:
@@ -771,10 +1297,175 @@ def _golden_shapes_for_overlay(request: SweepRequest) -> tuple[Shape, ...]:
     return golden.shapes if golden is not None else ()
 
 
+def _sweep_metric_reader(entry: Mapping[str, Any], golden: Golden | None) -> Any:
+    """把一次候选的已披露字段映射成 ``objectives`` 的目标读取器。
+
+    Golden 类指标只在**本次确实做过空间比较**（``entry["geometry"]`` 存在）时
+    才有值；没有 Golden 或几何不可用时一律 ``non_applicable``，不拿 0 冒充。
+    """
+    geometry = entry.get("geometry") or {}
+    counts = geometry.get("counts") or {}
+
+    def read(metric: str) -> tuple[Any, str | None]:
+        if metric in ("count", "area_min", "area_max", "area_mean"):
+            return entry.get(metric), None
+        if golden is None or not counts:
+            return None, KIND_NON_APPLICABLE
+        if metric in ("matched", "missed", "merged", "split", "shifted", "false_positive"):
+            return counts.get(metric), None
+        if metric == "error_count":
+            return geometry.get("error_count"), None
+        return geometry.get(metric), None
+
+    return read
+
+
+def _metric_at(item: CandidateEvaluation, position: int) -> Mapping[str, Any] | None:
+    """第 ``position`` 个目标的求值结果（``per_metric`` 与 objectives 同序同长）。"""
+    return item.per_metric[position] if position < len(item.per_metric) else None
+
+
+def _constraint_block(
+    ordered: Sequence[CandidateEvaluation], objectives: Sequence[Objective]
+) -> list[dict[str, Any]]:
+    """把逐目标的 ``met`` 汇总成约束结果：只描述达标与否，不参与排序。
+
+    同一 metric 可以以不同阈值声明多次，``per_metric`` 按目标顺序逐项对应，
+    因此汇总必须按**目标出现位置**取第 ``position`` 项，不能按 metric 名查找
+    （那样两次声明都会落到第一条，后一条阈值形同虚设）。
+    """
+    result: list[dict[str, Any]] = []
+    for position, objective in enumerate(objectives):
+        if objective.threshold is None:
+            continue
+        passed = [
+            item.index
+            for item in ordered
+            if (metric := _metric_at(item, position)) is not None and metric.get("met") is True
+        ]
+        failed = [
+            item.index
+            for item in ordered
+            if (metric := _metric_at(item, position)) is not None and metric.get("met") is False
+        ]
+        unmet_kinds = sorted(
+            {
+                str(metric.get("kind"))
+                for item in ordered
+                if (metric := _metric_at(item, position)) is not None
+                and metric.get("kind") != KIND_VALUE
+            }
+        )
+        result.append(
+            {
+                "metric": objective.metric,
+                "direction": objective.direction,
+                "threshold": objective.threshold,
+                "satisfied_by": passed,
+                "violated_by": failed,
+                "not_evaluated_kinds": unmet_kinds,
+            }
+        )
+    return result
+
+
+_OBJECTIVE_PRECISION_NOTE = (
+    "排序领先只说明按声明目标比较的候选次序，不构成正式空间精度结论；"
+    "正式精度仍以 Golden 身份、人工审核证据与逐对象空间判定为准"
+)
+
+
+def _objective_selection_block(
+    request: SweepRequest,
+    ordered: Sequence[CandidateEvaluation],
+    best_evaluation: CandidateEvaluation | None,
+    *,
+    golden: Golden | None,
+    candidates_total: int,
+    candidates_run: int,
+) -> dict[str, Any]:
+    """``selection`` 里属于 Ticket #7 的部分；legacy 请求只给空排序 + 说明。"""
+    if not request.objectives:
+        return {
+            "ranking": [],
+            "ranking_basis": None,
+            "constraints": [],
+            "objective_precision_note": _OBJECTIVE_PRECISION_NOTE,
+        }
+    ranking = ranking_block(
+        ordered,
+        best=best_evaluation,
+        tie_break="candidate_index 升序",
+        ranking_basis=ranking_basis("candidate_index 升序"),
+    )
+    if best_evaluation is None:
+        ranking["best_note"] = "所有已运行候选在至少一个已声明目标上无效，没有可排序的最优候选"
+    return {
+        **ranking,
+        "constraints": _constraint_block(ordered, request.objectives),
+        "objective_coverage": _coverage_block(
+            request,
+            golden_available=golden is not None,
+            candidates_total=candidates_total,
+            candidates_run=candidates_run,
+        ),
+        "objective_precision_note": _OBJECTIVE_PRECISION_NOTE,
+    }
+
+
+def ranking_basis(tie_break: str) -> str:
+    """两入口共用的排序规则说明；只有「全部相等时」的兜底下标不同。"""
+    return (
+        "按 objectives 声明顺序逐项比较目标值（maximize 取大、minimize 取小），"
+        f"前一项相等才比较下一项；全部相等时按{tie_break}。"
+        "阈值只产出 constraints 结果，不改变排序。"
+    )
+
+
+def _coverage_block(
+    request: SweepRequest | CompareRequest,
+    *,
+    golden_available: bool,
+    candidates_total: int,
+    candidates_run: int,
+) -> dict[str, Any]:
+    """预算裁剪与指标可适用性：未运行候选不进入排序，必须显式报告（两入口共用）。"""
+    unrun = candidates_total - candidates_run
+    return {
+        "declared": len(request.objectives),
+        "golden_metrics": sorted(
+            {o.metric for o in request.objectives if o.metric in GOLDEN_METRICS}
+        ),
+        "golden_available": golden_available,
+        "candidates_total": candidates_total,
+        "candidates_run": candidates_run,
+        "candidates_not_run": unrun,
+        "note": (
+            "未运行的候选（预算/提前结束）不进入排序；裁剪事实见 budget 与 stop_reason"
+            if unrun
+            else "全部候选均已运行"
+        ),
+    }
+
+
+def _objective_summary_note(request: SweepRequest, best: Mapping[str, Any] | None) -> str:
+    """声明 objectives 时，整体说明必须与排序结论一致，不得再声称「不选最优」。"""
+    if not request.objectives:
+        return ""
+    if best is None:
+        return "已按声明 objectives 排序，但没有有效候选可选为最优。"
+    return (
+        "已按声明 objectives 的字典序选出最优候选 "
+        f"（candidate_index={best.get('candidate_index')}）；"
+        "该排名不构成正式空间精度结论。"
+    )
+
+
 def _summarize(
     entries: Sequence[Mapping[str, Any]],
     golden: Golden | None,
     best: Mapping[str, Any] | None,
+    request: SweepRequest | None = None,
 ) -> dict[str, Any]:
     passing = [entry for entry in entries if entry.get("verdict") == "pass"]
     statuses: dict[str, int] = {}
@@ -782,12 +1473,19 @@ def _summarize(
         status = str(entry.get("status") or "unknown")
         statuses[status] = statuses.get(status, 0) + 1
     basis, acceptance, note = _selection_story(
-        golden, [str(entry.get("acceptance") or "") for entry in entries]
+        golden,
+        [str(entry.get("acceptance") or "") for entry in entries],
+        objectives_declared=bool(request is not None and request.objectives),
+    )
+    objective_note = (
+        _objective_summary_note(request, best) if request is not None else ""
     )
     return {
         "selection_basis": basis,
         "acceptance": acceptance,
         "selection_note": note,
+        # Ticket #7：声明 objectives 时给出与排序结论一致的整体说明（空串 = legacy）。
+        "objective_note": objective_note,
         "runs": len(entries),
         "passing_candidates": len(passing),
         "status_counts": statuses,
@@ -820,7 +1518,10 @@ def _summarize(
 
 
 def _selection_story(
-    golden: Golden | None, entry_acceptances: Sequence[str] = ()
+    golden: Golden | None,
+    entry_acceptances: Sequence[str] = (),
+    *,
+    objectives_declared: bool = False,
 ) -> tuple[str, str, str]:
     """按 Golden 的用途与审核证据给出「依据 / 结论性质 / 说明」三件套。
 
@@ -833,11 +1534,18 @@ def _selection_story(
     齐全，不代表本次运行真的能在同一张原图上完成比较。
     """
     if golden is None:
+        # 声明了 objectives 时不能再说「不声称某个参数最优」：回执确实按目标
+        # 给出了最优，只是这个最优不构成正式精度（Ticket #7）。
         return (
             SELECTION_EXPLORATION,
             ACCEPTANCE_EXPLORATION,
-            "未提供独立 Golden：只在预算内枚举候选并回放真实指标，"
-            "不声称某个参数最优，也不构成精度验收。",
+            (
+                "未提供独立 Golden：已按声明 objectives 给出候选排序与最优，"
+                "但排序领先不构成精度验收。"
+                if objectives_declared
+                else "未提供独立 Golden：只在预算内枚举候选并回放真实指标，"
+                "不声称某个参数最优，也不构成精度验收。"
+            ),
         )
     if not golden.verified:
         return (
@@ -1217,6 +1925,36 @@ def _evidence_dir(request: SweepRequest, sweep_id: str) -> Path:
     return (Path.cwd() / "tmp" / "m12-sweep").resolve() / sweep_id
 
 
+def _schedule_policy() -> evidence.EvidencePolicy:
+    """sweep 调度使用的空间策略：环境变量优先，最后默认 256 MiB。
+
+    公开 MCP 契约不新增阈值参数（协调者裁决「无额外 ratio」）：MCP 侧只能通过
+    ``HALCON_MCP_MIN_FREE_BYTES`` 调整；CLI 的 ``--min-free-bytes`` 只作用于
+    ``runtime evidence status``。
+    """
+    return evidence.resolve_policy()
+
+
+def _space_refusal(sweep_id: str, shortage: Mapping[str, Any]) -> dict[str, Any]:
+    """空间不足的拒绝回执：与正常 sweep 同形（有 sweep_id/status），但不落盘。"""
+    return {
+        "ok": False,
+        "schema_version": SWEEP_SCHEMA_VERSION,
+        "sweep_id": sweep_id,
+        "status": "rejected",
+        "candidates_total": 0,
+        "candidates_run": 0,
+        "candidates_not_run": [],
+        "stopped_early": True,
+        "stop_reason": "磁盘余量不足，未启动任何候选",
+        "entries": [],
+        "evidence": {"dir": None, "json": None, "csv": None, "written": False},
+        "error": {key: value for key, value in shortage.items() if key != "ok"},
+        "note": "被拒绝的实验不产生证据目录；既有证据保持可读",
+        "finished_at": _now(),
+    }
+
+
 def _sweep_id(name: str | None) -> str:
     import uuid
 
@@ -1227,18 +1965,30 @@ def _sweep_id(name: str | None) -> str:
 
 
 def _write_evidence(evidence_dir: Path, payload: Mapping[str, Any]) -> None:
+    """先写临时文件再原子替换：中途失败不会留下截断的 sweep.json / sweep.csv。"""
     evidence_dir.mkdir(parents=True, exist_ok=True)
-    json_path = evidence_dir / "sweep.json"
-    json_path.write_text(
-        json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
-        encoding="utf-8",
-        newline="\n",
-    )
-    csv_path = evidence_dir / "sweep.csv"
-    # utf-8-sig：Excel 直接打开中文/千分位不会乱码；字节口径由 sha256 固定。
-    csv_path.write_text(
-        entries_to_csv(payload.get("entries") or ()), encoding="utf-8-sig", newline=""
-    )
+    targets = {
+        evidence_dir / "sweep.json": (
+            json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
+            "utf-8",
+        ),
+        # utf-8-sig：Excel 直接打开中文/千分位不会乱码；字节口径由 sha256 固定。
+        evidence_dir / "sweep.csv": (entries_to_csv(payload.get("entries") or ()), "utf-8-sig"),
+    }
+    for target, (text, encoding) in targets.items():
+        # 临时文件必须留在 try 内：硬盘写满时 write_text 本身就会抛 OSError，
+        # 那正是「中途写入故障」最真实的形态。
+        temporary = target.with_suffix(target.suffix + ".tmp")
+        try:
+            temporary.write_text(text, encoding=encoding, newline="")
+            os.replace(temporary, target)
+        except OSError as exc:
+            # 半截临时文件不留：它带着 .tmp 后缀，既不是证据也不该被当成证据。
+            with contextlib.suppress(OSError):
+                temporary.unlink()
+            raise EvidenceWriteError(
+                f"{target.name}: {type(exc).__name__}: {exc}"
+            ) from exc
 
 
 def _file_sha(path: Path) -> str | None:
@@ -1287,6 +2037,139 @@ class CompareRequest:
     evidence_dir: Path | None = None
     # Ticket #3：与 sweep 同一语义——显式声明哪张输入图是 Golden 的来源原图。
     image_path: Path | None = None
+    # Ticket #7：与 sweep 同一份目标契约；排序稳定序号按**输入 run 顺序**。
+    objectives: tuple[Objective, ...] = ()
+
+
+def _compare_metric_reader(item: Mapping[str, Any], verdict: Mapping[str, Any]) -> Any:
+    """compare 侧的同类目标读取器（与 sweep 同口径，数据源是历史 run）。
+
+    ``area_*`` 一律从 ``areas`` 原始值计算：``run.json`` 里的 ``area_mean`` 是
+    落盘时三位小数的展示值，直接拿来排序会让两入口对同一测量给出不同次序。
+    """
+    geometry = verdict.get("geometry") or {}
+    counts = geometry.get("counts") or {}
+    areas = list(item.get("areas") or ())
+
+    def read(metric: str) -> tuple[Any, str | None]:
+        if metric == "count":
+            return item.get("count"), None
+        if metric in ("area_min", "area_max", "area_mean"):
+            if not areas:
+                return None, None
+            if metric == "area_min":
+                return min(areas), None
+            if metric == "area_max":
+                return max(areas), None
+            return sum(areas) / len(areas), None
+        if not counts:
+            return None, KIND_NON_APPLICABLE
+        if metric in ("matched", "missed", "merged", "split", "shifted", "false_positive"):
+            return counts.get(metric), None
+        if metric == "error_count":
+            return geometry.get("error_count"), None
+        return geometry.get(metric), None
+
+    return read
+
+
+def _compare_selection_block(
+    request: CompareRequest,
+    loaded: Sequence[Mapping[str, Any]],
+    verdicts: Sequence[Mapping[str, Any]],
+    *,
+    legacy_best: Mapping[str, Any] | None = None,
+    missing: Sequence[Mapping[str, Any]] = (),
+    golden_basis: str = SELECTION_EXPLORATION,
+    golden_acceptance: str = ACCEPTANCE_EXPLORATION,
+    golden_note: str = "",
+) -> dict[str, Any]:
+    """compare 的 ``selection``：目标、排序、约束、覆盖，与 sweep 同形同口径。"""
+    # 稳定序号取调用方请求顺序（含无法加载的 run），不只取成功加载的那几个。
+    stable_index = [str(run_id) for run_id in request.run_ids]
+    loaded_ids = {str(item.get("run_id")) for item in loaded}
+    base: dict[str, Any] = {
+        "objectives": objectives_block(request.objectives),
+        "ranking": [],
+        "ranking_basis": None,
+        "constraints": [],
+        "stable_index": stable_index,
+        "stable_index_status": [
+            "loaded" if run_id in loaded_ids else "unavailable" for run_id in stable_index
+        ],
+        "stable_index_basis": "按调用方传入的 run_ids 顺序（无法加载的 run 同样占位并标注）",
+        "objective_precision_note": _OBJECTIVE_PRECISION_NOTE,
+        # 与 sweep 同形：正式空间精度的结论不被排序改写。
+        "precision": {
+            "acceptance": golden_acceptance,
+            "basis": golden_basis,
+            "note": golden_note,
+            "affected_by_ranking": False,
+        },
+        "best_index": None,
+        "best_run_id": None,
+        "valid_count": 0,
+        "invalid_count": 0,
+    }
+    # legacy 口径（``rank_key``）的最优 run 始终披露：调用方按同一批运行算出后传入；
+    # 这里只披露，不改写，也不冒充目标排序。
+    base["legacy"] = {
+        "basis": "rank_key",
+        "best_index": None,
+        "best": None if legacy_best is None else dict(legacy_best),
+        "note": "未声明 objectives：排序沿用既有的 rank_key 口径，不产生目标排序",
+    }
+    if not request.objectives:
+        return base
+    # 评价序号取**调用方 run_ids 的下标**，不是成功加载序列的下标：中间某个 run
+    # 无法加载时，若用紧凑下标，排名里的 index 会与 stable_index 错位一位。
+    # 同一 run_id 允许重复，因此按**每次出现的顺序**依次对位，不用 run_id→单一下标
+    # 字典（重复 ID 会互相覆盖，两个条目都落到最后一次出现的下标）。
+    request_positions = iter(
+        position
+        for position in range(1, len(stable_index) + 1)
+        if stable_index[position - 1] in loaded_ids
+    )
+    indexed = [
+        (next(request_positions), item, verdict)
+        for item, verdict in zip(loaded, verdicts, strict=True)
+    ]
+    run_id_by_position = {position: str(item.get("run_id")) for position, item, _ in indexed}
+    ordered, best = rank_candidates(
+        [
+            evaluate_candidate(
+                position,
+                request.objectives,
+                _compare_metric_reader(item, verdict),
+                run_status=str(verdict.get("status") or item.get("status") or ""),
+            )
+            for position, item, verdict in indexed
+        ]
+    )
+    ranking = ranking_block(
+        ordered,
+        best=best,
+        tie_break="调用方 run_ids 顺序",
+        ranking_basis=ranking_basis("调用方 run_ids 顺序"),
+    )
+    # 每个排名项直接带 run_id，调用方不必再用下标反查。
+    for entry in ranking["ranking"]:
+        entry["run_id"] = run_id_by_position.get(int(entry["index"]))
+    base.update(ranking)
+    base["best_run_id"] = (
+        None if best is None else run_id_by_position.get(int(best.index))
+    )
+    base["constraints"] = _constraint_block(ordered, request.objectives)
+    # 无法加载的 run 不进入排序：与 sweep 的「预算未运行」同一实现、同一口径。
+    base["objective_coverage"] = _coverage_block(
+        request,
+        golden_available=any(verdict.get("geometry") for verdict in verdicts),
+        candidates_total=len(request.run_ids),
+        candidates_run=len(loaded),
+    )
+    if best is None:
+        base["best_note"] = "所有 run 在至少一个已声明目标上无效，没有可排序的最优 run"
+    return base
 
 
 def _count_mismatch_note(entry: Mapping[str, Any]) -> str:
@@ -1388,6 +2271,8 @@ def compare_runs(
             shapes_reduced=any(shape.reduced for shape in item.get("shapes") or ()),
             image_sha256=str(item.get("image_sha256") or ""),
             input_images=tuple(item.get("input_images") or ()),
+            truncated_roles=tuple(item.get("output_truncation") or ()),
+            output_error=_hard_diagnostic(item.get("output_diagnostic")),
         )
         verdict = evaluate_against_golden(
             metrics,
@@ -1437,7 +2322,9 @@ def compare_runs(
         if entry.get("count_delta") not in (None, 0)
     ]
     golden_basis, golden_acceptance, golden_note = _selection_story(
-        golden, [str(entry.get("acceptance") or "") for entry in verdicts]
+        golden,
+        [str(entry.get("acceptance") or "") for entry in verdicts],
+        objectives_declared=bool(request.objectives),
     )
     summary = {
         "runs": len(loaded),
@@ -1455,6 +2342,19 @@ def compare_runs(
     }
     identity_summary = summarize_identities(verdicts)
     conflict_error = identity_conflict_error(identity_summary)
+    # 未声明 objectives 时 selection.legacy 要披露既有 rank_key 口径选出的最优 run：
+    # 只取 rank_key 读取的字段（items 在前、verdict 覆盖），序号按输入位置。
+    legacy_candidates = [
+        {
+            "candidate_index": position,
+            "run_id": verdict.get("run_id"),
+            "status": item.get("status"),
+            "geometry": verdict.get("geometry"),
+        }
+        for position, (item, verdict) in enumerate(
+            zip(loaded, verdicts, strict=True), start=1
+        )
+    ]
     payload: dict[str, Any] = {
         "ok": conflict_error is None,
         "status": "ok",
@@ -1476,9 +2376,24 @@ def compare_runs(
                 # （旧记录没有映射时这里是生效的默认案例配置）。
                 "output_mapping": item.get("output_mapping"),
                 "output_diagnostic": item.get("output_diagnostic"),
+                # Ticket #6：历史运行是怎么执行的（Procedure 固定输入随 run.json 保留）。
+                "mode": item.get("mode"),
+                # 旧记录没写 procedure 时如实给 null：旧 run 可能显式调了非 stem 的
+                # 过程名，用文件 stem 反推就是编造。compare 不猜执行事实。
+                "procedure": item.get("procedure"),
+                "parameters": item.get("parameters", {}),
+                "iconic_inputs": item.get("iconic_inputs", {}),
+                # 协调者-1/3：count 来源与采样裁剪在 runs[] 上也必须可见。
+                "count_derived": item.get("count_derived", False),
+                "output_truncation": item.get("output_truncation") or {},
+                "recorded_sample_limit": item.get("recorded_sample_limit"),
             }
             for item in loaded
         ],
+        # 协调者-3 / M10：compare 的采样裁剪同样汇总进 budget（与 sweep 同形）。
+        # 审查：历史 run 各自的采样上限可以不同，回执不能声明一个「本次生效的上限」
+        # ——那会把没裁剪的 run 读成被裁剪到别的上限。按各 run 实际记录披露。
+        "budget": {"recorded_limits": _recorded_limits(loaded), **_sample_budget(loaded)},
         "unavailable_runs": missing,
         "golden": None if golden is None else golden.evidence_block(),
         "golden_source": golden_provenance(request.golden_path),
@@ -1490,6 +2405,19 @@ def compare_runs(
         "comparisons": comparisons,
         "count_only_trap": count_only_trap,
         "count_mismatches": count_mismatches,
+        # Ticket #7：与 sweep_parameters 同一份目标契约与排序依据；稳定序号按
+        # **调用方传入的 run_ids 顺序**给出，不可加载的 run 同样占位并标注。
+        "selection": _compare_selection_block(
+            request,
+            loaded,
+            verdicts,
+            # 未声明目标时沿用既有 rank_key 口径选出的最优 run（既有键值不变）。
+            legacy_best=None if request.objectives else select_best(legacy_candidates),
+            missing=missing,
+            golden_basis=golden_basis,
+            golden_acceptance=golden_acceptance,
+            golden_note=golden_note,
+        ),
         "summary": summary,
         "note": (
             "比较基于原始 Region 几何（游程），不是渲染图；"
@@ -1538,7 +2466,17 @@ def _load_run_geometry(
     record_path = run_dir / "run.json"
     # Ticket #5：不可用的 run 同样给出映射字段（此处确实不知道它用过什么映射，
     # 因此是 null，而不是省略键——调用方按统一形状读 runs[]，不必写分支）。
-    unavailable: dict[str, Any] = {"output_mapping": None, "output_diagnostic": None}
+    unavailable: dict[str, Any] = {
+        # Ticket #6：拿不到执行事实时按 null/空披露，不猜它是不是 Procedure 运行。
+        "mode": None,
+        "procedure": None,
+        "parameters": {},
+        "iconic_inputs": {},
+        "output_mapping": None,
+        "output_diagnostic": None,
+        "count_derived": False,
+        "output_truncation": {},
+    }
     if not record_path.is_file():
         return {
             "ok": False,
@@ -1593,13 +2531,14 @@ def _load_run_geometry(
             ),
         }
     variables = record.get("variables") or {}
+    variable_errors = record.get("variable_errors") or {}
     # Ticket #5：比较与 sweep 用**同一套**映射契约。旧 run.json 没有
     # ``request.output_mapping`` 时按硬币案例配置读取，历史仍然可比；落盘的映射
     # 非法时如实报错，不静默换成硬币配置去冒充「实际生效的映射」。
+    stored_request = record.get("request") or {}
+    stored_mapping = stored_request.get("output_mapping")
     try:
-        mapping = output_mapping_from_dict(
-            (record.get("request") or {}).get("output_mapping")
-        )
+        mapping = output_mapping_from_dict(stored_mapping)
     except ExperimentError as exc:
         return {
             "ok": False,
@@ -1612,8 +2551,16 @@ def _load_run_geometry(
                 "actual": getattr(exc, "actual", None),
             },
         }
-    # 历史记录用非严格模式：旧 run 可能只采集了 count，仍要能披露数量差。
-    values = read_output_values(variables, mapping, strict=False)
+    # ``strict`` 与 sweep 同一条规则：**该 run 是否显式声明过映射**。
+    # 没声明（旧记录）用非严格模式——旧 run 可能只采集了 count，仍要能披露数量差，
+    # count 缺失也照旧由数组长度推导；声明过就必须被验证，缺 count 不推导。
+    # 严格语义看**显式声明身份**，不看映射内容是否非空：旧请求省略映射时 sweep
+    # 也落盘了完整映射，若用「dict 非空」判断，会把隐式旧 sweep 历史误当显式声明，
+    # 缺 count 时不推导、直接报 missing（与 sweep 当时的行为不一致）。
+    declared = is_mapping_declared(stored_mapping, stored_request.get("mapping_declared"))
+    values = read_output_values(
+        variables, mapping, variable_errors=variable_errors, strict=declared
+    )
     count = values.count
     areas = list(values.areas)
     centers = list(values.centers)
@@ -1627,6 +2574,7 @@ def _load_run_geometry(
         "ok": True,
         "run_id": run_id,
         "run_dir": str(run_dir),
+        "script": record.get("script"),
         "status": record.get("status"),
         "count": count,
         "areas": areas,
@@ -1638,10 +2586,36 @@ def _load_run_geometry(
         "input_images": observed,
         "script_sha256": record.get("script_sha256"),
         "source_unchanged": record.get("source_unchanged"),
+        # Ticket #6：历史记录里的执行模式与 Procedure 固定输入（旧记录为 None/空，
+        # 如实表示「当时没有记录」，不冒充 main 或 Procedure）。
+        "mode": record.get("mode"),
+        "procedure": record.get("procedure"),
+        "parameters": dict(stored_request.get("parameters") or {}),
+        "iconic_inputs": dict(stored_request.get("iconic_inputs") or {}),
         # Ticket #5 AC2：compare 同样披露本次实际使用的映射（sweep/compare 一致契约）。
         "output_mapping": mapping.as_dict(),
         "output_diagnostic": values.diagnostic_dict(),
+        # 协调者-1：历史记录里的 count 是否由数组长度推导而来。
+        "count_derived": values.derived_count,
+        # Ticket #5 审查：该 run 落盘时的采样记录（旧记录没有 sample 时为 None）。
+        "recorded_sample_limit": (record.get("sample") or {}).get("limit"),
+        # 协调者-3 / M10：历史记录的采样裁剪事实（persisted 路径同样披露）。
+        "output_truncation": sample_truncation_report(variables, mapping),
     }
+
+
+def _recorded_limits(loaded: Sequence[Mapping[str, Any]]) -> list[int | None]:
+    """compare 回执里的 ``budget.recorded_limits``：按**各 run 实际记录**披露。
+
+    一次 compare 可以读采样上限各不相同的历史 run，回执不能声明一个「本次生效的
+    上限」——那会让人把没裁剪的 run 读成被裁剪到别的上限。这里按 ``runs[]`` 同序
+    给出每条记录自己的上限，旧记录没有 ``sample``/``limit`` 时为 ``None``：不拿
+    常量冒充实际值，也不把某一档冒充全体。
+    """
+    return [
+        int(limit) if isinstance(limit := item.get("recorded_sample_limit"), int) else None
+        for item in loaded
+    ]
 
 
 def _compare_pair(

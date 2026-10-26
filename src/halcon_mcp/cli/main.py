@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import sqlite3
 import sys
 from collections.abc import Sequence
@@ -532,6 +533,55 @@ def build_parser() -> argparse.ArgumentParser:
     runtime_golden.add_argument("--runtime-python", type=Path, default=None)
     runtime_golden.add_argument("--runs-dir", type=Path, default=None)
     runtime_golden.add_argument("--json", action="store_true", help="以 JSON 输出到 stdout")
+
+    # -- Ticket #10：证据保留与清理（CLI 管理入口，不新增 MCP 工具） ----------
+    runtime_evidence = runtime_sub.add_parser(
+        "evidence", help="证据保留管理：查看余量/记录、预览并确认清理（默认不删）"
+    )
+    evidence_sub = runtime_evidence.add_subparsers(dest="evidence_action", required=True)
+
+    evidence_status = evidence_sub.add_parser(
+        "status", help="显示证据目录余量、阈值与是否足以启动新实验"
+    )
+    evidence_status.add_argument("--dir", type=Path, default=None, help="检查的目录（默认 home）")
+    evidence_status.add_argument("--min-free-bytes", type=int, default=None)
+    evidence_status.add_argument("--json", action="store_true", help="以 JSON 输出到 stdout")
+
+    evidence_list = evidence_sub.add_parser(
+        "list", help="列出证据根下的记录及其所有权状态（只读）"
+    )
+    evidence_list.add_argument("--dir", type=Path, required=True, help="证据根目录")
+    evidence_list.add_argument(
+        "--force-stale",
+        action="store_true",
+        help="把「PID 已确认死亡」的 active 记录标为可清理（不解除未知状态）",
+    )
+    evidence_list.add_argument("--json", action="store_true", help="以 JSON 输出到 stdout")
+
+    evidence_clean = evidence_sub.add_parser(
+        "clean",
+        help="清理选中的证据记录：不带 --yes 只预览；带 --yes 需同时给预览指纹",
+    )
+    evidence_clean.add_argument("--dir", type=Path, required=True, help="证据根目录")
+    evidence_clean.add_argument(
+        "--target",
+        action="append",
+        default=None,
+        metavar="NAME",
+        help="要清理的记录目录名（--dir 的直接子目录，可重复）；省略表示 --dir 下全部记录",
+    )
+    evidence_clean.add_argument(
+        "--fingerprint",
+        default=None,
+        help="预览输出的 fingerprint；--yes 时必填，范围变化会被拒绝",
+    )
+    evidence_clean.add_argument(
+        "--force-stale",
+        action="store_true",
+        help="只解除「PID 已确认死亡」的 active 状态；不跳过路径与活跃校验",
+    )
+    evidence_clean.add_argument("--yes", action="store_true", help="确认执行删除")
+    evidence_clean.add_argument("--json", action="store_true", help="以 JSON 输出到 stdout")
     return parser
 
 
@@ -1226,6 +1276,8 @@ def cmd_runtime(args: argparse.Namespace) -> int:
     )
 
     config = _resolve_config(args)
+    if args.runtime_action == "evidence":
+        return _cmd_runtime_evidence(args, config)
     if args.runtime_action == "serve":
         from halcon_mcp.server.runtime_mcp_server import serve
 
@@ -1363,6 +1415,230 @@ def cmd_runtime(args: argparse.Namespace) -> int:
         for note in payload.get("notes") or []:
             _info(f"注意: {note}")
     return 0 if payload.get("ok") else 1
+
+
+def _evidence_policy(args: argparse.Namespace) -> Any:
+    """CLI 的空间策略：``--min-free-bytes`` 优先，其次环境变量，最后默认值。"""
+    from halcon_mcp.runtime import evidence
+
+    return evidence.resolve_policy(getattr(args, "min_free_bytes", None))
+
+
+def _evidence_root(value: Path | None, config: AppConfig) -> Path:
+    """证据根目录：显式 ``--dir`` 优先，否则用安装根（``home``）。
+
+    默认落在安装根而不是 ``Path.cwd()``：MCP 服务进程的 CWD 不保证是项目目录，
+    按 CWD 放证据会让「默认保留在项目目录」失效。
+    """
+    base = value if value is not None else config.home
+    return Path(base).expanduser().resolve()
+
+
+def _evidence_targets(args: argparse.Namespace, root: Path) -> tuple[list[Path], str | None]:
+    """把 ``--target`` 解析成 ``--dir`` 的直接子目录；非法名称返回错误说明。
+
+    只接受单段名称（不含分隔符、不是 ``.``/``..``）：清理永远是「选中的记录」，
+    不允许顺着参数走到别的目录去。
+    """
+    names = getattr(args, "target", None)
+    if not names:
+        if not root.is_dir():
+            return [], f"证据根目录不存在: {root}"
+        return sorted(path for path in root.iterdir() if path.is_dir()), None
+    targets: list[Path] = []
+    for raw in names:
+        name = str(raw).strip()
+        if not name or name in (".", "..") or "/" in name or "\\" in name:
+            return [], f"非法的 --target（只接受 --dir 下的单段目录名）: {raw!r}"
+        candidate = (root / name).resolve()
+        if candidate.parent != root:
+            return [], f"非法的 --target（越出 --dir）: {raw!r}"
+        if not candidate.is_dir():
+            return [], f"清理目标不存在: {candidate}"
+        targets.append(candidate)
+    return targets, None
+
+
+def _emit(payload: Any, as_json: bool) -> None:
+    """``--json`` 时整份打印结果；否则由调用方的文本分支负责显示。"""
+    if as_json:
+        print(json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False))
+
+
+def _cmd_runtime_evidence(args: argparse.Namespace, config: AppConfig) -> int:
+    """``runtime evidence status|list|clean``（Ticket #10）的统一入口。"""
+    action = args.evidence_action
+    if action == "status":
+        return _evidence_status(args, config)
+    if action == "list":
+        return _evidence_list(args, config)
+    return _evidence_clean(args, config)
+
+
+def _evidence_status(args: argparse.Namespace, config: AppConfig) -> int:
+    """只读：报告证据根所在卷的余量与阈值，不做任何删除。"""
+    from halcon_mcp.runtime import evidence
+
+    root = _evidence_root(getattr(args, "dir", None), config)
+    policy = _evidence_policy(args)
+    shortage = evidence.check_space(root, policy)
+    payload: dict[str, Any] = {
+        "ok": shortage is None,
+        "dir": str(root),
+        "min_free_bytes": policy.min_free_bytes,
+        **({"note": policy.note} if policy.note else {}),
+        "free_bytes": None,
+        "total_bytes": None,
+    }
+    try:
+        usage = shutil.disk_usage(evidence.existing_ancestor(root))
+        payload["free_bytes"] = int(usage.free)
+        payload["total_bytes"] = int(usage.total)
+    except OSError as exc:
+        payload["note"] = f"{payload.get('note') or ''} 无法读取余量: {exc}".strip()
+    payload["sufficient"] = shortage is None
+    if shortage is not None:
+        # ``error`` 里只放 code/kind/…，与其余回执一致；``ok`` 是外层字段。
+        payload["error"] = {key: value for key, value in shortage.items() if key != "ok"}
+    if args.json:
+        _emit(payload, True)
+    else:
+        _info(
+            f"证据根: {root}  余量 {payload['free_bytes']} / 总 {payload['total_bytes']} 字节"
+            f"  阈值 {payload['min_free_bytes']}  充足={payload['sufficient']}"
+        )
+        if payload.get("note"):
+            _info(payload["note"])
+    return 0 if payload["ok"] else 1
+
+
+def _evidence_root_checked(args: argparse.Namespace, config: AppConfig) -> tuple[Path, int | None]:
+    """解析证据根并拒绝重解析点；返回 ``(root, 出错时的退出码)``。"""
+    from halcon_mcp.runtime import evidence
+
+    root = _evidence_root(getattr(args, "dir", None), config)
+    if evidence.is_reparse_point(root):
+        _err(f"拒绝把重解析点当作证据根（可能重定向到别处）: {root}")
+        return root, 2
+    return root, None
+
+
+def _evidence_list(args: argparse.Namespace, config: AppConfig) -> int:
+    """只读：逐条列出证据目录的所有权判定与体积。"""
+    from halcon_mcp.runtime import evidence
+
+    root, failure = _evidence_root_checked(args, config)
+    if failure is not None:
+        return failure
+    if not root.is_dir():
+        _err(f"证据根目录不存在: {root}")
+        return 2
+    plan = evidence.plan_cleanup(
+        [path for path in sorted(root.iterdir()) if path.is_dir()],
+        force_stale=args.force_stale,
+    )
+    if args.json:
+        _emit({"ok": True, "dir": str(root), **plan}, True)
+    else:
+        for entry in plan["entries"]:
+            _info(
+                f"{entry['name']}  {entry['state']} ({entry['reason']})  "
+                f"{entry['files']} files / {entry['bytes']} bytes"
+            )
+        _info(
+            f"可清理 {plan['cleanable_count']} 条，拒绝 {plan['refused_count']} 条；"
+            f"fingerprint={plan['fingerprint']}"
+        )
+    return 0
+
+
+def _explain_cleanup(result: dict[str, Any]) -> None:
+    """给「没删成/只删了一部分」补一个结构化原因，退出码 1 时调用方有据可查。
+
+    整理逻辑本身已经把逐条原因写在 ``skipped``/``failed`` 里；这里只在 JSON
+    回执里补一层 ``error``，不改动任何删除判定。
+    """
+    if result.get("error"):
+        return
+    if result.get("failed"):
+        result["error"] = {
+            "code": "cleanup_failed",
+            "kind": "cleanup_failed",
+            "message": "部分或全部选中的记录删除失败；已删除的不会回滚",
+            "paths": [item["path"] for item in result["failed"]],
+            "reasons": sorted({str(item["reason"]) for item in result["failed"]}),
+        }
+    elif not result.get("removed_count"):
+        result["error"] = {
+            "code": "cleanup_nothing_removed",
+            "kind": "cleanup_nothing_removed",
+            "message": "未删除任何记录：全部候选都被保护性拒绝或范围已变化",
+            "paths": [item["path"] for item in result.get("skipped") or []],
+            "reasons": sorted({str(item["reason"]) for item in result.get("skipped") or []}),
+        }
+
+
+def _evidence_clean(args: argparse.Namespace, config: AppConfig) -> int:
+    """两步清理：不带 ``--yes`` 只预览，带 ``--yes`` 必须回传同一预览指纹。"""
+    from halcon_mcp.runtime import evidence
+
+    root, failure = _evidence_root_checked(args, config)
+    if failure is not None:
+        return failure
+    targets, problem = _evidence_targets(args, root)
+    if problem is not None:
+        _err(problem)
+        return 2
+    if not targets:
+        _err(f"没有可清理的记录: {root}")
+        return 1
+
+    if not args.yes:
+        plan = evidence.plan_cleanup(targets, force_stale=args.force_stale)
+        if args.json:
+            _emit({"ok": True, "dir": str(root), **plan}, True)
+        else:
+            for entry in plan["entries"]:
+                _info(
+                    f"{'将删除' if entry['deletable'] else '保留  '} {entry['name']}  "
+                    f"({entry['reason']})  {entry['files']} files / {entry['bytes']} bytes"
+                )
+            _info(
+                f"预览：将删除 {plan['cleanable_count']} 条 / {plan['total_bytes']} 字节；"
+                f"确认请加 --yes --fingerprint {plan['fingerprint']}"
+            )
+        return 0
+
+    if not args.fingerprint:
+        _err("拒绝删除：--yes 必须同时给出预览输出的 --fingerprint（先不带 --yes 预览一次）")
+        return 2
+    result = evidence.execute_cleanup(
+        targets,
+        expected_fingerprint=args.fingerprint,
+        allowed_roots=(root,),
+        force_stale=args.force_stale,
+    )
+    _explain_cleanup(result)
+    if args.json:
+        _emit(result, True)
+    else:
+        for path in result.get("removed") or []:
+            _info(f"已删除: {path}")
+        for item in result.get("skipped") or []:
+            _info(f"保留: {item['path']}（{item['reason']}）")
+        for item in result.get("failed") or []:
+            _err(f"删除失败: {item['path']}（{item['reason']}）")
+        if result.get("error"):
+            _err(f"{result['error'].get('kind')}: {result['error'].get('message')}")
+        elif result.get("removed_count"):
+            _info(
+                f"清理完成：删除 {result['removed_count']} 条 / "
+                f"{result.get('reclaimed_bytes', 0)} 字节"
+            )
+        elif result.get("skipped"):
+            _err("未删除任何记录：全部候选都被保护性拒绝（上面列出的原因）")
+    # 一条都没删成功（全部被拒绝）或有删除失败，都是失败退出，便于脚本区分。
+    return 0 if result.get("removed_count") and not result.get("failed") else 1
 
 
 def _cmd_runtime_inspect(

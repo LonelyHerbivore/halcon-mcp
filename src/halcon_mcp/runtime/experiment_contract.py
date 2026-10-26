@@ -51,6 +51,12 @@ MAX_SWEEP_RUNS = 64
 DEFAULT_MAX_SECONDS = 120.0
 MAX_SWEEP_SECONDS = 3600.0
 DEFAULT_TIMEOUT_PER_RUN = 30.0
+# 实验引擎采集逐对象数组的采样上限。对象多于它时数组会被裁剪，而 count 仍是
+# 真实值——这个事实必须写进 ``budget``（AGENTS.md M10：不得静默截断）。
+SWEEP_SAMPLE_LIMIT = 128
+# 调用方可调高的上限：超过它就不是「采样」而是近似全量搬运，与 M10 的内存预算
+# 相悖。越界直接拒绝，不静默夹到某个值（调用方必须知道自己的请求没生效）。
+MAX_SWEEP_SAMPLE_LIMIT = 1024
 
 # 网格展开上限：超过即拒绝，而不是悄悄截断掉用户没看见的候选。
 MAX_GRID_COMBINATIONS = 256
@@ -311,9 +317,33 @@ def output_mapping_from_dict(
     静默退回硬币配置会让回执把「硬币名」当成该 run 实际生效的映射披露出去
     （AGENTS.md M9：结构化错误与准确的状态披露）——那比直接报错更糟。
     """
-    if not raw:
+    # 历史 ``{}`` 与字段缺失**同义**：``RunRequest.output_mapping`` 的缺省值是
+    # 空 dict，Ticket #5 之前落盘的每一次单次 run 都带着这个 ``{}``。把它判成
+    # 「声明了一个非法空映射」会让所有既有历史无法 compare/identity。
+    #
+    # 判「是否真的声明过」以 :func:`is_mapping_declared` 为准（看 ``mapping_declared``
+    # 这个身份字段，不看 dict 是否非空）；这里只负责把**合法内容**还原成映射。
+    # 非空但内容非法的历史仍然抛错，不静默换成硬币配置去冒充「实际生效的映射」。
+    if raw is None or (isinstance(raw, Mapping) and not raw):
         return default_output_mapping()
     return parse_output_mapping(raw, source=source)
+
+
+def is_mapping_declared(raw: Mapping[str, Any] | None, declared: Any = None) -> bool:
+    """判断一条 run 记录里的映射是否来自**调用方的显式声明**。
+
+    显式声明是一个独立事实，不能从「映射内容是否非空」倒推：
+
+    * 新记录带 ``mapping_declared`` 字段，直接采信。
+    * 旧记录没有该字段（Ticket #5 之前落盘），只有 ``{}`` 这一种历史形态，
+      按未声明处理——那时根本不存在「显式传空映射」被接受的可能，
+      因为当时的入口还没有这个参数。
+    """
+    if isinstance(declared, bool):
+        return declared
+    if raw is None:
+        return False
+    return isinstance(raw, Mapping) and bool(raw)
 
 
 @dataclass(frozen=True)
@@ -414,6 +444,35 @@ def _is_truncated(variables: Mapping[str, Any], name: str) -> bool:
     return isinstance(length, int) and isinstance(returned, int) and length > returned
 
 
+def sample_truncation_report(
+    variables: Mapping[str, Any], mapping: OutputMapping
+) -> dict[str, dict[str, int]]:
+    """本次采集中被采样上限裁剪的角色（AGENTS.md M10）。
+
+    只统计**真的被裁剪**的角色：``returned < length`` 或 Worker 标了
+    ``truncated``。每项给出 ``limit`` / ``returned`` / ``available``，调用方
+    据此知道「对象有多少、看全了多少」，不必从诊断文本里猜。
+    """
+    report: dict[str, dict[str, int]] = {}
+    for role in (OUTPUT_ROLE_AREAS, OUTPUT_ROLE_ROWS, OUTPUT_ROLE_COLUMNS):
+        name = mapping.name_for(role)
+        if not _is_truncated(variables, name):
+            continue
+        raw = variables.get(name)
+        payload = raw if isinstance(raw, Mapping) else {}
+        length = payload.get("length")
+        returned = payload.get("returned")
+        available = length if isinstance(length, int) else 0
+        kept = returned if isinstance(returned, int) else 0
+        limit = payload.get("limit")
+        report[role] = {
+            "limit": limit if isinstance(limit, int) else SWEEP_SAMPLE_LIMIT,
+            "returned": kept,
+            "available": available,
+        }
+    return report
+
+
 def read_output_values(
     variables: Mapping[str, Any],
     mapping: OutputMapping,
@@ -432,10 +491,12 @@ def read_output_values(
     4. **维度不一致**：三个数组长度不等，或与 count 不等；
     5. **空结果**：count 为 0 / 逐对象数组全空（合法运行，但不是可用结果）。
 
-    ``strict=True``（实时运行）：四个角色都必须拿到，缺一个就是硬失败——调用方
-    刚声明的映射必须被真实执行验证。``strict=False``（读取历史 ``run.json``）：
-    逐对象数组缺失降级为 ``missing_roles`` 软缺失，只要 ``count`` 还在就仍可披露
-    数量差，与「旧记录只采集了 CoinCount」的历史证据保持可比。
+    ``strict`` 由**映射是否由调用方显式声明**决定（``is_mapping_declared``），
+    与「实时运行 / 读取历史」无关：``strict=True``（显式声明，含 compare 读历史）
+    时四个角色都必须拿到，缺一个就是硬失败——调用方声明的映射必须被真实验证；
+    ``strict=False``（省略映射，用默认硬币配置，实时与历史都一样）：逐对象数组
+    缺失降级为 ``missing_roles`` 软缺失，只要 ``count`` 还在就仍可披露数量差，
+    与「旧记录只采集了 CoinCount」的历史证据保持可比。
 
     **``count`` 变量缺失但逐对象数组存在**时（旧脚本只做 ``area_center`` 不做
     ``count_obj``，或旧 run.json 只采集了 Area），用数组长度推导对象个数并在
@@ -461,26 +522,58 @@ def read_output_values(
         )
 
     count_present = mapping.count in variables
+    count_missing_error: OutputDiagnostic | None = None
     if not count_present:
         # 旧行为兼容：count 缺失但 areas 有值 → 用数组长度推导（见 docstring）。
         # 只在**读取历史**（strict=False）时这样做：实时运行里调用方刚声明的映射
         # 必须被真实执行验证，缺 count 就是缺，不能拿数组长度悄悄顶替。
+        #
+        # R3：先别急着返回。逐对象数组里可能还藏着 Worker 的读取错误原文
+        # （``variable_errors``），它是比「按数组长度猜」更具体的事实；等下面
+        # 扫完数组再决定——数组齐全时才是真正的旧路径兼容，否则要如实报原因。
         areas_probe = _variable_items(variables, mapping.areas)
         if strict or not areas_probe:
             return OutputValues(mapping=mapping, error=_missing(OUTPUT_ROLE_COUNT))
+        count_missing_error = _missing(OUTPUT_ROLE_COUNT)
 
     missing_roles: list[str] = []
+    array_errors: OutputDiagnostic | None = None
     for role in (OUTPUT_ROLE_AREAS, OUTPUT_ROLE_ROWS, OUTPUT_ROLE_COLUMNS):
         if mapping.name_for(role) not in variables:
             if strict:
                 return OutputValues(mapping=mapping, error=_missing(role))
             missing_roles.append(role)
+            if array_errors is None and errors.get(mapping.name_for(role)):
+                array_errors = _missing(role)
+    if count_missing_error is not None and missing_roles:
+        return OutputValues(
+            mapping=mapping,
+            error=array_errors or count_missing_error,
+            missing_roles=tuple(missing_roles),
+        )
 
     count_items = _variable_items(variables, mapping.count) or []
     area_items = _variable_items(variables, mapping.areas) or []
     row_items = _variable_items(variables, mapping.rows) or []
     column_items = _variable_items(variables, mapping.columns) or []
 
+    # count 是**标量**：采集到多项说明映射指错了变量（例如指向逐对象数组）。
+    # 只读第一项会把后面的值悄悄丢掉，于是「映射错了」被伪装成「一切正常」。
+    if len(count_items) > 1:
+        return OutputValues(
+            mapping=mapping,
+            error=OutputDiagnostic(
+                kind=ERROR_OUTPUT_TYPE_MISMATCH,
+                message=(
+                    f"output_mapping.count 变量 {mapping.count!r} 有 "
+                    f"{len(count_items)} 项；对象个数必须是整数标量，"
+                    "多项说明该变量不是 count（可能指向了逐对象数组）"
+                ),
+                field=f"output_mapping.{mapping.count}",
+                expected="integer scalar",
+                actual=count_items[:5] if len(count_items) > 5 else count_items,
+            ),
+        )
     count = _as_int(count_items[0]) if count_items else None
     if count_items and count is None:
         return OutputValues(
@@ -530,6 +623,28 @@ def read_output_values(
     if count is None and areas:
         count = len(areas)
         derived_count = True
+
+    # ``rows`` / ``columns`` 是 ``area_center`` 的**同一对**输出：要么都有值，
+    # 要么都没值。只给其中一个说明这批结果无法构成坐标——不能因为「非空数组
+    # 长度恰好相等」就放行（``areas=[10]`` + ``columns=[2.0]`` + ``rows=[]``
+    # 会让 ``centers`` 静默变成空元组，评价却看起来成功）。
+    if bool(rows) != bool(columns):
+        return OutputValues(
+            mapping=mapping,
+            count=count,
+            areas=tuple(areas),
+            error=OutputDiagnostic(
+                kind=ERROR_OUTPUT_LENGTH_MISMATCH,
+                message=(
+                    f"逐对象坐标不成对：{mapping.rows}={len(rows)} 项、"
+                    f"{mapping.columns}={len(columns)} 项；"
+                    "row 与 column 必须同时有值，否则无法构成对象中心"
+                ),
+                field="output_mapping",
+                expected="rows 与 columns 同为非空或同为空",
+                actual={OUTPUT_ROLE_ROWS: len(rows), OUTPUT_ROLE_COLUMNS: len(columns)},
+            ),
+        )
 
     # 只比对**非空**数组：空数组表示「这个角色本次没有值」（脚本没赋值、或调用方
     # 只采集了部分角色），与「同一批对象长度不一致」是两件事——后者才是要诊断的
@@ -2163,6 +2278,12 @@ class RunMetrics:
     # Ticket #3：只有拿到明细才能做单图/多图显式映射；``image_sha256`` 是它的
     # 单图汇总视图，保留给 #2 的既有调用方。
     input_images: tuple[dict[str, Any], ...] = ()
+    # Ticket #5 R3：被采样上限裁剪的逐对象角色（空 = 完整）。判定据此降级为
+    # ``unverified``，避免拿「取回的那部分全对上」冒充整体通过。
+    truncated_roles: tuple[str, ...] = ()
+    # Ticket #5 R3：输出不可用于评价的结构化诊断（缺变量/类型不符/维度不一致/
+    # 空结果）。HALCON 退出 0 但拿不到成体系的逐对象结果时，判定不能装作没看见。
+    output_error: OutputDiagnostic | None = None
 
     @property
     def area_mean(self) -> float | None:
@@ -2179,6 +2300,7 @@ class RunMetrics:
             "area_mean": None if self.area_mean is None else round(self.area_mean, 3),
             "centers": [[round(row, 4), round(column, 4)] for row, column in self.centers],
             "shapes_extracted": len(self.shapes),
+            "truncated_roles": list(self.truncated_roles),
             "shapes_reduced": self.shapes_reduced,
             "image_sha256": self.image_sha256,
         }
@@ -2207,6 +2329,9 @@ class Verdict:
     # Ticket #3：``image_identity`` 是给旧调用方的三态字符串；``identity`` 是它的
     # 可诊断版本（为什么没匹配上、冲突时的结构化错误、多图候选清单）。
     identity: ImageIdentity | None = None
+    # Ticket #5 R3：采样裁剪的角色（空表示完整）。裁剪后「候选判 0 错误」只说明
+    # 取回的那部分对象对上了，不覆盖其余对象——判定必须降级为不可评价。
+    truncated_roles: tuple[str, ...] = ()
 
     @property
     def passed(self) -> bool:
@@ -2244,6 +2369,8 @@ class Verdict:
             payload["identity"] = self.identity.as_dict()
         if self.missing_review_fields:
             payload["missing_review_fields"] = list(self.missing_review_fields)
+        if self.truncated_roles:
+            payload["truncated_roles"] = list(self.truncated_roles)
         if self.diff is not None:
             payload["geometry"] = self.diff.as_dict(detail=detail)
         return payload
@@ -2274,10 +2401,17 @@ def evaluate_against_golden(
       Ticket #3 起 ``identity`` 块给出可诊断原因与冲突的结构化错误；
     - ``purpose=mechanism_test``：允许给出几何结论用于验证判定逻辑本身，但
       ``acceptance=mechanism_test``——机制测试永远不冒充正式精度，也不做人工
-      审核证据与同图门禁（它验证的是判定逻辑）。
+      审核证据与同图门禁（它验证的是判定逻辑）；
+    - 采样裁剪（``metrics.truncated_roles`` 非空）：逐对象数组只取回了一部分，
+      「候选 0 错误」只覆盖取回的那部分，结论降级为 ``acceptance=unverified``。
+      该分支排在 Golden 相关判定**之前**：裁剪是输入本身不完整，与 Golden 标注
+      是否可信无关，未审核 Golden 下也不能退回「探索」；
+    - 输出不可用（``metrics.output_error`` 非空，例如声明映射后缺变量）：
+      同样在 Golden 判定之前降级为 ``unverified``，理由原样转发诊断文本。
 
-    分支顺序即优先级：计数 → 无 Golden → 无几何 → 未审核 → 证据不全 → 候选用途
-    → 图像身份 → 几何结论。
+    分支顺序即优先级：计数 → 无 Golden → 无几何 → 差分计算 → 裁剪/输出不可用
+    → 未审核 → 证据不全 → 候选用途 → 图像身份 → 几何结论。裁剪与硬失败两支只改写
+    结论，差分、Golden 计数与用途照常透传（#2-#4 已结算的字段不能因降级丢失）。
     """
     if metrics.count is None:
         return Verdict(
@@ -2290,6 +2424,25 @@ def evaluate_against_golden(
             image_identity=IDENTITY_NOT_APPLICABLE,
         )
     if golden is None:
+        # 没有 Golden 时不存在 diff/identity 可保留，裁剪可以就地降级：输入本身
+        # 不完整，不能把「取回的那部分」当完整结果去探索选优。
+        if metrics.truncated_roles:
+            return Verdict(
+                verdict=VERDICT_NOT_EVALUATED,
+                selection_basis=SELECTION_UNVERIFIED,
+                acceptance=ACCEPTANCE_UNVERIFIED,
+                truncated_roles=metrics.truncated_roles,
+                reason=(
+                    "逐对象输出被采样上限裁剪（"
+                    + "、".join(metrics.truncated_roles)
+                    + f" 只取回部分元素，对象数仍为 {metrics.count}）："
+                    "本次结果不完整，不能据此选优或判通过；"
+                    "缩小对象数或提高 sample_limit 后重跑"
+                ),
+                count=metrics.count,
+                golden_count=None,
+                image_identity=IDENTITY_NOT_APPLICABLE,
+            )
         return Verdict(
             verdict=VERDICT_NOT_EVALUATED,
             selection_basis=SELECTION_EXPLORATION,
@@ -2313,6 +2466,35 @@ def evaluate_against_golden(
         iou_threshold=iou_threshold,
         center_tolerance=center_tolerance,
     )
+    # R3：裁剪与硬失败只改写**结论**（verdict / acceptance / reason），保留 diff、
+    # golden_count 与 golden_purpose——调用方仍需要「看全的那部分差在哪」以及
+    # Golden 的用途/计数口径。因此这两支放在 ``diff`` 算完之后，并透传差分。
+    if metrics.output_error is not None or metrics.truncated_roles:
+        if metrics.output_error is not None:
+            detail = (
+                f"输出不可用于评价（{metrics.output_error.kind}）："
+                f"{metrics.output_error.message}"
+            )
+        else:
+            detail = (
+                "逐对象输出被采样上限裁剪（"
+                + "、".join(metrics.truncated_roles)
+                + f" 只取回部分元素，对象数仍为 {metrics.count}）："
+                "上面的差分只覆盖取回的那一部分，不能据此给出通过结论；"
+                "缩小对象数或提高 sample_limit 后重跑"
+            )
+        return Verdict(
+            verdict=VERDICT_NOT_EVALUATED,
+            selection_basis=SELECTION_UNVERIFIED,
+            acceptance=ACCEPTANCE_UNVERIFIED,
+            golden_purpose=golden.purpose,
+            truncated_roles=metrics.truncated_roles,
+            reason=detail,
+            count=metrics.count,
+            golden_count=len(golden.shapes),
+            diff=diff,
+            image_identity=IDENTITY_NOT_APPLICABLE,
+        )
     if not golden.verified:
         return Verdict(
             verdict=VERDICT_NOT_EVALUATED,

@@ -57,15 +57,19 @@ from halcon_mcp.runtime.experiment_contract import (
     GOLDEN_PURPOSE_CANDIDATE,
     GOLDEN_SCHEMA_VERSION,
     MAX_SWEEP_RUNS,
+    MAX_SWEEP_SAMPLE_LIMIT,
     MAX_SWEEP_SECONDS,
+    SWEEP_SAMPLE_LIMIT,
     ExperimentError,
     parse_output_mapping,
 )
+from halcon_mcp.runtime.objectives import ObjectivesError, parse_objectives
 from halcon_mcp.runtime.sweep import (
     CompareRequest,
     SweepRequest,
     parse_inline_golden,
     run_sweep,
+    validate_procedure_inputs,
 )
 from halcon_mcp.runtime.sweep import (
     compare_runs as _compare_runs,
@@ -146,6 +150,22 @@ def _error(code: str, message: str, **extra: Any) -> dict[str, Any]:
 _ERROR_DETAIL_KEYS = ("field", "expected", "actual", "missing_review_fields")
 
 
+def _objectives_error(exc: ObjectivesError) -> dict[str, Any]:
+    """``objectives`` 声明被拒绝的结构化回执（Ticket #7）。
+
+    未知指标时 ``allowed_metrics`` 放在**顶层**，与 ``inspector`` 既有形状一致
+    （见 ``test_inspect_rejects_unknown_region_stat_metric``）。
+    """
+    return _error(
+        exc.kind,
+        str(exc),
+        **exc.extra,
+        field=exc.field,
+        expected=exc.expected,
+        actual=exc.actual,
+    )
+
+
 def _error_from_exception(exc: Exception, *, fallback: str = "invalid_argument") -> dict[str, Any]:
     """把 ``ExperimentError`` 的字段级信息搬进结构化错误（Ticket #2）。
 
@@ -187,6 +207,26 @@ class RuntimeToolContext:
     runs_dir: Path
     disabled_reason: str | None = None
     lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def space_policy(self) -> Any:
+        """本次调用使用的空间策略（Ticket #10）：环境变量覆盖默认 256 MiB。"""
+        from halcon_mcp.runtime import evidence
+
+        return evidence.policy_from_env()
+
+    def space_refusal(self) -> dict[str, Any] | None:
+        """启动 Worker / 建 run 目录**之前**的余量检查；不足时返回结构化错误。
+
+        与其余工具一致使用 ``ok=false`` + ``error{code,kind,message,...}`` 形状，
+        调用方不必为「磁盘拒绝」单独写分支。
+        """
+        from halcon_mcp.runtime import evidence
+
+        shortage = evidence.check_space(self.runs_dir, self.space_policy())
+        if shortage is None:
+            return None
+        error = {key: value for key, value in shortage.items() if key != "ok"}
+        return {"ok": False, "error": error}
 
     @property
     def enabled(self) -> bool:
@@ -230,6 +270,9 @@ def validate_hdevelop(
         )
     except (ContractError, ValueError, TypeError) as exc:
         return _error("invalid_argument", str(exc))
+    shortage = ctx.space_refusal()
+    if shortage is not None:
+        return shortage
     assert ctx.controller is not None
     with ctx.lock:
         try:
@@ -292,6 +335,9 @@ def run_hdevelop(
         )
     except (ContractError, ValueError, TypeError) as exc:
         return _error("invalid_argument", str(exc))
+    shortage = ctx.space_refusal()
+    if shortage is not None:
+        return shortage
     assert ctx.controller is not None
     with ctx.lock:
         try:
@@ -657,6 +703,7 @@ def sweep_parameters(
     max_runs: int | None = None,
     max_seconds: float | None = None,
     timeout_seconds: float | None = None,
+    sample_limit: int | None = None,
     stop_on_pass: bool = True,
     iou_threshold: float = DEFAULT_IOU_THRESHOLD,
     center_tolerance: float = DEFAULT_CENTER_TOLERANCE,
@@ -665,6 +712,11 @@ def sweep_parameters(
     include_overlay: bool = True,
     input_paths: list[str] | None = None,
     image_path: str | None = None,
+    *,
+    procedure: str | None = None,
+    parameters: Mapping[str, Any] | None = None,
+    iconic_inputs: Mapping[str, str] | None = None,
+    objectives: list[dict[str, Any]] | None = None,
     cancel_event: Any = None,
 ) -> dict[str, Any]:
     """M12：受限网格搜索参数，用真实运行指标 + 独立 Golden 判优。
@@ -679,7 +731,15 @@ def sweep_parameters(
     不会被悄悄当成「第一张图」。
 
     ``output_mapping``（Ticket #5）显式声明评价所需的四个角色各对应程序里的哪个
-    变量名；省略时沿用硬币案例配置，旧请求行为不变。
+    变量名；省略时沿用硬币案例配置，**省略映射的旧请求**行为不变（隐式映射走
+    软缺失）。显式声明即启用严格校验：四个角色缺一即 ``output_variable_missing``，
+    这是 #5 的兼容性变更，见开发报告风险表。
+
+    ``sample_limit`` 是逐对象数组的采样上限（默认 128，范围 1..
+    ``MAX_SWEEP_SAMPLE_LIMIT``）：对象多于它时数组被裁剪，``budget.sample_limit`` /
+    ``budget.trimmed``（种类，本票为 ``["sample_items"]``）/ ``budget.trimmed_outputs``
+    与条目的 ``output_truncated`` 会如实披露，判定随之降级为 ``unverified``。越界
+    直接拒绝，不静默夹值。
     """
     if not ctx.enabled:
         return ctx.disabled()
@@ -689,14 +749,40 @@ def sweep_parameters(
         return _error("invalid_argument", "iou_threshold 必须在 (0, 1]")
     if center_tolerance < 0:
         return _error("invalid_argument", "center_tolerance 必须 >= 0")
+    if sample_limit is not None:
+        # bool 是 int 的子类：``sample_limit=true`` 必须拒绝，不能被读成 1。
+        if isinstance(sample_limit, bool) or not isinstance(sample_limit, int):
+            return _error(
+                "invalid_argument",
+                f"sample_limit 必须是整数，收到 {sample_limit!r}",
+                field="sample_limit",
+                expected=f"1..{MAX_SWEEP_SAMPLE_LIMIT}",
+                actual=sample_limit,
+            )
+        if not 1 <= sample_limit <= MAX_SWEEP_SAMPLE_LIMIT:
+            return _error(
+                "invalid_argument",
+                f"sample_limit 必须在 1..{MAX_SWEEP_SAMPLE_LIMIT}，收到 {sample_limit}",
+                field="sample_limit",
+                expected=f"1..{MAX_SWEEP_SAMPLE_LIMIT}",
+                actual=sample_limit,
+            )
     try:
         mapping_value = parse_output_mapping(output_mapping)
-    except Exception as exc:
+    except ExperimentError as exc:
+        # 只收窄到 ``parse_output_mapping`` 真正会抛的那一种：它内部的编程错误
+        # （AttributeError/TypeError 等）必须冒泡成缺陷，而不是伪装成用户请求非法。
         return _error_from_exception(exc, fallback="output_mapping_invalid")
     try:
         golden_value = parse_inline_golden(golden)
     except Exception as exc:
         return _error_from_exception(exc, fallback="golden_invalid")
+    try:
+        objective_values = parse_objectives(objectives)
+    except ObjectivesError as exc:
+        # Ticket #7：声明非法（未知指标/方向/阈值类型）整单拒绝，附结构化字段与
+        # allowed_metrics；不猜一个默认目标继续跑。
+        return _objectives_error(exc)
     sweep_controller = ctx.controller
     assert sweep_controller is not None
     run_limit = max(1, min(int(max_runs or DEFAULT_MAX_RUNS), MAX_SWEEP_RUNS))
@@ -706,7 +792,11 @@ def sweep_parameters(
         grid=dict(grid or {}),
         base_constants=dict(base_constants or {}),
         output_mapping=mapping_value,
+        # 是否显式声明映射决定缺 count 时的语义：没声明走旧路径（推导），
+        # 声明了必须被真实执行验证。见 ``read_output_values(strict=...)``。
+        mapping_declared=output_mapping is not None,
         outputs=tuple(outputs or ()),
+        sample_limit=SWEEP_SAMPLE_LIMIT if sample_limit is None else sample_limit,
         object_name=object_name,
         image_name=image_name,
         # 不管调用方怎么配，几何比较的两个对象都必须捕获，否则无法判定。
@@ -724,19 +814,29 @@ def sweep_parameters(
         include_overlay=bool(include_overlay),
         input_paths=tuple(Path(path).expanduser() for path in (input_paths or ())),
         image_path=Path(image_path).expanduser() if image_path else None,
+        procedure=procedure or None,
+        parameters=dict(parameters or {}),
+        iconic_inputs={name: Path(value) for name, value in (iconic_inputs or {}).items()},
+        objectives=objective_values,
     )
     if request.golden_path is not None and not request.golden_path.is_file():
         return _error(
             "golden_missing",
             f"golden_path 指向的文件不存在: {request.golden_path}",
         )
+    # Ticket #6：Procedure 输入组合错误必须在**任何副作用之前**拒绝（不建证据目录、
+    # 不写所有权标记、不启动候选），因此和 golden_missing 一样放在锁外的前置校验里。
+    try:
+        validate_procedure_inputs(request)
+    except (ContractError, ExperimentError) as exc:
+        return _error_from_exception(exc)
     with ctx.lock:
         try:
             return run_sweep(sweep_controller, request, cancel_event=cancel_event)
         except ContractError as exc:
             return _error(exc.kind, str(exc))
         except ExperimentError as exc:
-            # 输出映射的结构化诊断在编排深处才可能抛出（例如落盘映射非法）。
+            # 输出映射 / Procedure 输入组合的结构化诊断在编排深处才可能抛出。
             return _error_from_exception(exc)
         except ValueError as exc:
             # golden_path 的文件在 run_sweep 里才被读入，因此字段级诊断必须同样
@@ -756,6 +856,7 @@ def compare_runs(
     evidence_dir: str | None = None,
     timeout_seconds: float | None = None,
     image_path: str | None = None,
+    objectives: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """M12：比较多个 run 的分割轮廓与指标，**拒绝「数量正确即通过」**。
 
@@ -777,6 +878,10 @@ def compare_runs(
         golden_value = parse_inline_golden(golden)
     except Exception as exc:
         return _error_from_exception(exc, fallback="golden_invalid")
+    try:
+        compare_objectives = parse_objectives(objectives)
+    except ObjectivesError as exc:
+        return _objectives_error(exc)
     compare_controller = ctx.controller
     assert compare_controller is not None
     request = CompareRequest(
@@ -790,6 +895,7 @@ def compare_runs(
         timeout_seconds=float(timeout_seconds or DEFAULT_TIMEOUT_PER_RUN),
         evidence_dir=Path(evidence_dir).expanduser() if evidence_dir else None,
         image_path=Path(image_path).expanduser() if image_path else None,
+        objectives=compare_objectives,
     )
     if request.golden_path is not None and not request.golden_path.is_file():
         return _error(
