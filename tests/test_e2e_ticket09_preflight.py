@@ -382,3 +382,54 @@ def test_pairing_requires_the_cut_worker_subtree_marker(
 
     assert payload["ok"] is False
     assert any("cut_worker_subtree" in item for item in payload["missing"]), payload["missing"]
+
+
+# -- 双轴审查增量：采样生命周期与 BFS 盲区 --------------------------------
+
+
+def test_sampling_can_be_restarted_after_stop(e2e: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """stop 之后再次 start 必须真的重新采样（停止信号要复位）。"""
+    import time as _time
+
+    table = {1000: {"pid": 1000, "creation_time": "t0", "parent_pid": 1}}
+    monkeypatch.setattr(e2e, "_process_table", lambda: dict(table))
+
+    guard = e2e.ProcessGuard(sample_interval=0.01)
+    guard.watch(1000, role="runtime-server")
+    guard.start_sampling()
+    for _ in range(500):
+        if guard.samples >= 1:
+            break
+        _time.sleep(0.01)
+    assert guard.stop_sampling() is True
+    first_round = guard.samples
+    assert first_round >= 1
+
+    guard.start_sampling()
+    for _ in range(500):
+        if guard.samples > first_round:
+            break
+        _time.sleep(0.01)
+    assert guard.stop_sampling() is True
+
+    assert guard.samples > first_round, "stop 之后重新 start 必须真的继续采样"
+
+
+def test_sampling_finds_a_child_whose_parent_already_exited(
+    e2e: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """父先退出、子还活着时，子仍必须被采到（taskkill /T 的回收窗口正是这样）。
+
+    原实现只从「本轮仍在进程表里」的已观测节点向下扩展，父一死就再也走不到子，
+    被截止的 Worker 子树会被漏采成「只有一个根」。
+    """
+    worker, child = 2000, 3000
+    previous = {worker: {"pid": worker, "creation_time": "t1", "parent_pid": 1000}}
+    # 本轮进程表：Worker 已退出，只剩它的子进程。
+    table = {child: {"pid": child, "creation_time": "t2", "parent_pid": worker}}
+
+    observed = e2e._observe_tree([], table, previous)
+
+    assert child in observed, f"父已退出时子进程仍要被采到: {observed}"
+    assert observed[child]["parent_pid"] == worker
+    assert e2e._subtree_pids(observed, {worker}) == [worker, child]

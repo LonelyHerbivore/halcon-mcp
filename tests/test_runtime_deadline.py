@@ -333,20 +333,29 @@ class _ScriptedController:
             self.wait_overshoot if (timed_out and deadline_at is not None) else 0.0
         )
         self._n = getattr(self, "_n", 0) + 1
+        worker: dict[str, Any] = {
+            "timing": {
+                "clock": "time.monotonic",
+                "wait_ended_at_monotonic": wait_ended,
+                "wait_elapsed_seconds": round(wait_elapsed, 3),
+                "post_wait_ms": 0.0,
+            }
+        }
+        if deadline_at is not None:
+            # 与真实控制器一致：回报**阻塞等待前**重新算过的生效超时，以及配置值。
+            # 准备耗时正是靠这对数字才能被上层看见（见 ``_dispatch``）。
+            worker["deadline"] = {
+                "deadline_at_monotonic": round(deadline_at, 3),
+                "requested_timeout_seconds": round(float(request.timeout_seconds), 3),
+                "effective_timeout_seconds": round(effective, 3),
+            }
         return {
             "run_id": f"run_scripted_{self._n:03d}",
             "status": "timeout" if timed_out else "ok",
             "exit_status": 124 if timed_out else 0,
             "ok": not timed_out,
             "duration_ms": round(self.run_seconds * 1000, 2),
-            "worker": {
-                "timing": {
-                    "clock": "time.monotonic",
-                    "wait_ended_at_monotonic": wait_ended,
-                    "wait_elapsed_seconds": round(wait_elapsed, 3),
-                    "post_wait_ms": 0.0,
-                }
-            },
+            "worker": worker,
             "halcon_version": "24.11.1.0",
             "script": str(request.script),
             "script_sha256": "a" * 64,
@@ -647,3 +656,146 @@ def test_candidate_starting_with_zero_remaining_budget_is_reported_as_deadline_c
     assert result["stop"]["detail"]["budget"] == "max_seconds"
     assert result["stop"]["detail"]["trigger"] == "deadline_mid_candidate"
     assert result["candidates_not_run"][0]["candidate_index"] == 2
+
+
+# ---------------------------------------------------------------------------
+# 双轴审查发现（Standards B3/M1–M5、Spec F2/F3/F5/F6）
+# ---------------------------------------------------------------------------
+
+
+def test_preparation_time_that_exhausts_the_budget_is_reported_as_total_deadline(
+    tmp_path: Path, clock: _FakeClock
+) -> None:
+    """准备阶段吃掉预算后，真正约束运行的是控制器重算的生效超时。
+
+    派发时还剩 30s（== 配置超时，看起来没被压缩），但准备花了 20s，控制器在阻塞
+    等待前把超时压到 10s 并按总截止中止。原实现只看派发前的值，会报
+    ``clamped=false``/``expired=false``，把总截止记成用户自己的单次超时。
+    """
+    controller = _ScriptedController(clock)
+    controller.prep_seconds = 20.0
+    controller.run_seconds = 60.0
+    request = _request(tmp_path, [3], max_seconds=40.0, timeout_seconds=30.0)
+
+    result = sweep_mod.run_sweep(controller, request)
+
+    entry = result["entries"][0]
+    assert entry["status"] == "timeout"
+    assert entry["deadline"]["expired"] is True, entry["deadline"]
+    assert entry["deadline"]["phase"] == "candidate_run"
+    # 披露的生效值是控制器真正用于等待的那个数（40 − 20 = 20），不是派发前的 30。
+    assert entry["deadline"]["effective_timeout_seconds"] == pytest.approx(20.0, abs=1e-6)
+    assert entry["deadline"]["clamped"] is True
+    assert result["stop"]["detail"]["budget"] == "max_seconds"
+    assert result["stop"]["detail"]["trigger"] == "deadline_mid_candidate"
+
+
+def test_time_budget_wins_when_both_budgets_are_satisfied_at_the_same_moment(
+    tmp_path: Path, clock: _FakeClock
+) -> None:
+    """``max_runs`` 与 ``max_seconds`` 同刻满足时归因总截止（§5.2 明文优先级）。
+
+    实现若先判 ``max_runs``，同刻到达就会漂移到 ``max_runs``，调用方分不清是
+    「时间用完了」还是「候选数用完了」。
+    """
+    controller = _ScriptedController(clock)
+    # 候选跑 0.5s，恰好等于总预算：完成后 elapsed == max_seconds == 0.5，
+    # 同时 len(entries) == max_runs == 1。
+    controller.run_seconds = 0.5
+    request = _request(tmp_path, [3, 5], max_runs=1, max_seconds=0.5)
+
+    result = sweep_mod.run_sweep(controller, request)
+
+    assert result["candidates_run"] == 1
+    assert result["stopped_early"] is True
+    assert result["stop"]["detail"]["budget"] == "max_seconds", result["stop"]
+    assert result["stop"]["detail"]["limit"] == 0.5
+
+
+def test_detection_block_only_appears_for_candidates_cut_by_the_total_deadline(
+    tmp_path: Path, clock: _FakeClock
+) -> None:
+    """正常跑完的候选不出现 ``detection``：否则时延会是负值，被误读成「提前检测」。
+
+    真实证据里出现过 −118578 ms：候选正常完成，但 ``wait_ended`` 早于
+    ``deadline_at`` 很多。字段名写着「检测时延」却是负数，消费者必然误判。
+    """
+    controller = _ScriptedController(clock)
+    controller.run_seconds = 0.1
+    request = _request(tmp_path, [3], max_seconds=10.0, timeout_seconds=30.0)
+
+    result = sweep_mod.run_sweep(controller, request)
+
+    entry = result["entries"][0]
+    assert entry["status"] == "ok"
+    assert entry["deadline"]["expired"] is False
+    assert "detection" not in entry["deadline"], (
+        f"正常完成的候选不该带 detection 块: {entry['deadline']}"
+    )
+
+
+def test_remaining_seconds_never_goes_negative_and_overdraft_is_reported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``remaining_seconds_at_start`` 与 ``effective_timeout_seconds`` 必须同号。
+
+    预算已透支时把负数塞进「剩余」字段，会与同一块里已压到 1ms 下界的生效值
+    互相矛盾；透支量另记 ``remaining_overdraft_seconds``。
+    """
+    monkeypatch.setattr(sweep_mod, "_clock", _DriftClock(1000.0, 0.2))
+    controller = _ScriptedController(_FakeClock())
+    controller.run_seconds = 5.0
+    request = _request(tmp_path, [3], max_seconds=0.5)
+
+    result = sweep_mod.run_sweep(controller, request)
+
+    deadline = result["entries"][0]["deadline"]
+    assert deadline["remaining_seconds_at_start"] >= 0.0, deadline
+    assert deadline["remaining_overdraft_seconds"] >= 0.0, deadline
+    assert deadline["effective_timeout_seconds"] > 0.0, deadline
+
+
+def test_rejected_candidate_keeps_the_same_entry_shape(
+    tmp_path: Path, clock: _FakeClock
+) -> None:
+    """被拒绝的候选同样给出与正常条目同形的 ``deadline`` 块。
+
+    用真实拒绝路径构造：常量名不是合法标识符会让 ``RunRequest`` 抛
+    ``ContractError``，该候选进 ``rejected`` 行。值必须是 dict（不是 None）——
+    下游按 dict 读，给 None 会让循环内判断、历史摘要与消费者各自崩一次。
+    """
+    controller = _ScriptedController(clock)
+    request = _request(tmp_path, [3], base_constants={"not an identifier": 1})
+
+    result = sweep_mod.run_sweep(controller, request)
+
+    entry = result["entries"][0]
+    assert entry["status"] == "rejected", entry
+    deadline = entry.get("deadline")
+    assert isinstance(deadline, dict), f"拒绝的候选也要有同形 deadline 块: {deadline}"
+    assert deadline["expired"] is False
+    assert deadline["kind"] == "total_budget"
+
+
+def test_overlay_deadline_uses_the_existing_timeout_kind(
+    tmp_path: Path, clock: _FakeClock
+) -> None:
+    """叠加图因总截止被跳过时，``error.kind`` 用既有 ``timeout``，不新造取值。"""
+    from halcon_mcp.runtime.contract import KIND_TIMEOUT
+
+    controller = _ScriptedController(clock)
+    controller.run_seconds = 0.1
+    controller.shapes_seconds = 0.1
+    # 几何取完时预算恰好耗尽：叠加图还没开始就该被总截止拦下。
+    controller.shapes_payload = [
+        {"index": 1, "area": 100, "row": 10.0, "column": 10.0,
+         "bbox": [5, 5, 15, 15], "runs": [[10, 5, 15]], "reduced": False, "run_count": 1},
+    ]
+    request = _request(tmp_path, [3], max_seconds=0.2, include_overlay=True)
+
+    result = sweep_mod.run_sweep(controller, request)
+
+    overlay = result["entries"][0].get("overlay") or {}
+    error = overlay.get("error") or {}
+    assert error.get("kind") == KIND_TIMEOUT, overlay
+    assert overlay.get("skipped") == "total_budget"

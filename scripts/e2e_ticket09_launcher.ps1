@@ -340,6 +340,84 @@ Add-Meta "root_killed_by_harness=$rootKilledByHarness"
 Add-Meta "elapsed_ms_total=$([int]$outerWatch.ElapsedMilliseconds)"
 Add-Meta "elapsed_ms_run=$runElapsedMs"
 Add-Meta "elapsed_ms_cleanup=$killElapsedMs"
+
+# ---- 自动配对（只读两份 JSON，不启动任何被测进程） ----
+# 三方配对（归属 PID + 脚本内守卫快照 + 本脚本的 pid-exit.json）是「整棵树退出」
+# 的最终判据，而 pid-exit.json 只有在被测脚本退出后才存在——所以必须由本脚本在
+# 收尾时自动跑一次，不能只写一条命令让人记得手动执行（漏做就等于少一方证据）。
+$PairExit = -1
+$PairNote = ''
+try {
+    $pairArgs = '"' + $E2EScript + '" --workdir "' + $Workdir + '" --pair-outer "' + $Workdir + '"'
+    $pairWatch = [System.Diagnostics.Stopwatch]::StartNew()
+    $pairProc = Start-Process -FilePath $Python -ArgumentList $pairArgs -PassThru -WindowStyle Hidden `
+        -RedirectStandardOutput (Join-Path $Workdir 'pair-stdout.log') `
+        -RedirectStandardError (Join-Path $Workdir 'pair-stderr.log') `
+        -WorkingDirectory $Workdir
+    try { $null = $pairProc.Handle } catch { }
+    if ($pairProc.WaitForExit(120000)) {
+        try { $PairExit = [int]$pairProc.ExitCode } catch { $PairExit = -1 }
+    } else {
+        try { $null = $pairProc.Handle } catch { }
+        [Console]::Error.WriteLine("pairing timed out; leaving it running for diagnosis")
+        $PairNote = 'pairing_timeout'
+    }
+    Add-Meta "pairing_elapsed_ms=$([int]$pairWatch.ElapsedMilliseconds)"
+} catch {
+    $PairNote = "pairing_failed: $($_.Exception.Message)"
+}
+Add-Meta "pairing_exit_code=$PairExit"
+if ($PairNote) { Add-Meta "pairing_note=$PairNote" }
+
+# 退出码 0 不等于配对成立：被测脚本若没走配对分支（或提前返回），仍会以 0 退出
+# 却什么都不写。判据必须落到**产物**上：outer-pairing.json 存在且 ok=true。
+$PairFile = Join-Path $Workdir 'outer-pairing.json'
+$PairOk = $false
+if (Test-Path -LiteralPath $PairFile) {
+    try {
+        $pairPayload = Get-Content -LiteralPath $PairFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        $PairOk = ($pairPayload.ok -eq $true)
+        Add-Meta "pairing_guard_pids=$($pairPayload.guard_pids)"
+        Add-Meta "pairing_outer_pids=$($pairPayload.outer_pids)"
+        Add-Meta "pairing_missing=$(@($pairPayload.missing) -join '; ')"
+    } catch {
+        $PairNote = "pairing_payload_unreadable: $($_.Exception.Message)"
+        $PairOk = $false
+    }
+} else {
+    $PairNote = 'pairing_artifact_missing'
+}
+if (-not $PairOk -and $PairExit -eq 0) {
+    # 退出码说成功、产物说没有：按证据不足处理，不让它静默通过。
+    $PairExit = 3
+    Add-Meta 'pairing_note=exit_zero_but_artifact_missing_or_not_ok'
+}
+# 配对未通过即证据不足：不能让「三方只对了两方」的运行被当成成功。
+if ($PairExit -ne 0) {
+    $evidenceInsufficient = $true
+    Add-Meta 'pairing_verdict=EVIDENCE_INSUFFICIENT'
+} else {
+    Add-Meta 'pairing_verdict=OK'
+}
+
+# 把配对结论写回 pid-exit.json：该文件先于配对写出，若只改内存里的标志，
+# 落盘证据会显示 evidence_insufficient=false 而进程以 3 退出，结论自相矛盾。
+# 只做**追加字段 + 汇总标志**，不修改任何已记录的 PID 与动作。
+try {
+    $exitPayload = Get-Content -LiteralPath $PidExit -Raw -Encoding UTF8 | ConvertFrom-Json
+    $exitPayload | Add-Member -NotePropertyName pairing -NotePropertyValue ([pscustomobject]@{
+        exit_code = $PairExit
+        verdict = $(if ($PairExit -eq 0) { 'OK' } else { 'EVIDENCE_INSUFFICIENT' })
+        note = $PairNote
+        source = (Join-Path $Workdir 'outer-pairing.json')
+    }) -Force
+    $exitPayload.evidence_insufficient = $evidenceInsufficient
+    $exitPayload | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $PidExit -Encoding UTF8
+} catch {
+    Add-Meta "pairing_writeback_error=$($_.Exception.Message)"
+    $evidenceInsufficient = $true
+}
+
 Add-Meta "finished_at=$((Get-Date).ToString('o'))"
 Add-Meta "exit_code=$exitCode"
 

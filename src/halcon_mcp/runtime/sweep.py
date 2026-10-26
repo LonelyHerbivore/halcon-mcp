@@ -268,13 +268,19 @@ def _deadline_block(
     remaining: float,
     expired: bool,
 ) -> dict[str, Any]:
-    """条目级截止证据：生效超时与配置超时的差别必须可复查。"""
+    """条目级截止证据：生效超时与配置超时的差别必须可复查。
+
+    ``remaining_seconds_at_start`` 与 ``effective_timeout_seconds`` 都是「还剩多少
+    预算」的派生量，因此必须同号：剩余为负时按 0 报（预算已耗尽），透支量另记
+    ``remaining_overdraft_seconds``，不让两个字段互相矛盾。
+    """
     return {
         "kind": DEADLINE_KIND_TOTAL_BUDGET,
         "clamped": effective < configured,
         "configured_timeout_seconds": configured,
         "effective_timeout_seconds": round(effective, 3),
-        "remaining_seconds_at_start": round(remaining, 3),
+        "remaining_seconds_at_start": round(max(remaining, 0.0), 3),
+        "remaining_overdraft_seconds": round(max(-remaining, 0.0), 3),
         "detection_max_ms": DEADLINE_DETECTION_MAX_MS,
         "expired": expired,
     }
@@ -725,16 +731,19 @@ def run_sweep(
 
     for position, parameters in enumerate(candidates):
         elapsed = _clock() - started
-        if len(entries) >= request.max_runs:
-            stopped_early = True
-            stop_reason = f"已达到 max_runs={request.max_runs} 的试验预算"
-            stop_block = {"kind": "budget", "reason": stop_reason,
-                          "detail": {"budget": "max_runs", "limit": request.max_runs}}
-        elif elapsed >= request.max_seconds:
+        # 顺序有契约含义：§5.2 明文「max_runs 与 max_seconds 同时满足时归因到总截止」。
+        # 因此先判时间预算、再判候选数预算——反过来会让同刻到达时归因漂移到
+        # ``max_runs``，调用方就分不清「时间用完了」还是「候选数用完了」。
+        if elapsed >= request.max_seconds:
             stopped_early = True
             stop_reason = f"已达到 max_seconds={request.max_seconds} 的时间预算"
             stop_block = {"kind": "budget", "reason": stop_reason,
                           "detail": {"budget": "max_seconds", "limit": request.max_seconds}}
+        elif len(entries) >= request.max_runs:
+            stopped_early = True
+            stop_reason = f"已达到 max_runs={request.max_runs} 的试验预算"
+            stop_block = {"kind": "budget", "reason": stop_reason,
+                          "detail": {"budget": "max_runs", "limit": request.max_runs}}
         if stopped_early:
             unrun = [
                 {"candidate_index": index + 1, "parameters": candidate,
@@ -1211,6 +1220,16 @@ def _run_candidate(
             "output_truncation": {},
             "output_mapping": request.output_mapping.as_dict(),
             "output_diagnostic": None,
+            # 同表字段同形：拒绝的候选同样给出完整的 ``deadline`` 块，只是
+            # ``expired=false``（它没跑，也就谈不上被总截止中止）。值必须是与
+            # 正常条目同形的 dict——下游（循环内的截止判断、历史摘要、消费者）
+            # 都按 dict 读，给 None 会让它们各自崩一次。
+            "deadline": _deadline_block(
+                configured=request.timeout_seconds,
+                effective=effective_timeout,
+                remaining=remaining if remaining is not None else 0.0,
+                expired=False,
+            ),
         }
     result = controller.run(run_request, cancel_event=cancel_event)
     entry = _entry_from_run(
@@ -1224,16 +1243,34 @@ def _run_candidate(
     # 在条目上可辨（``deadline.kind=total_budget``），否则它和「用户自己设的
     # timeout_seconds 到了」看起来一模一样。
     #
-    # 判定用**语义**而不是「墙钟是否已过 deadline」：生效超时被总预算压缩过
-    # （``clamped``）且本次确实超时，就说明是总预算先到。用墙钟比较会在睡眠恰好
-    # 结束于 deadline 边界时漏判（睡眠时长就是剩余预算，醒来时可能还差几微秒）。
-    clamped = effective_timeout < request.timeout_seconds
+    # 判定用**语义**而不是「墙钟是否已过 deadline」：生效超时真的被总预算压缩过
+    # 且本次确实超时，就说明是总预算先到。用墙钟比较会在睡眠恰好结束于
+    # deadline 边界时漏判（睡眠时长就是剩余预算，醒来时可能还差几微秒）。
+    #
+    # 关键：压缩可能发生在**两处**——派发前（本函数算的 ``effective_timeout``），
+    # 以及控制器阻塞等待前按绝对截止再算一次（准备阶段的读脚本/哈希/拉起 Worker
+    # 都消耗总预算）。只看前者会漏掉「派发时还剩 30s、准备花掉 20s、真正只剩
+    # 10s」这一整类：条目会报 ``clamped=false``/``expired=false``，把总截止造成的
+    # 中止误记成用户自己的单次超时。因此以**控制器回报的生效值**为准。
+    worker_deadline = ((result.get("worker") or {}).get("deadline")) or {}
+    dispatch_effective = worker_deadline.get("effective_timeout_seconds")
+    clamped = (
+        float(dispatch_effective) < request.timeout_seconds
+        if isinstance(dispatch_effective, (int, float))
+        else effective_timeout < request.timeout_seconds
+    )
     deadline_phase: str | None = None
     if deadline_at is not None and clamped and entry.get("status") == "timeout":
         deadline_phase = "candidate_run"
     entry["deadline"] = _deadline_block(
         configured=request.timeout_seconds,
-        effective=effective_timeout,
+        # 对外披露的生效值取控制器真正用于阻塞等待的那个数：它才是「这次候选
+        # 实际被允许跑多久」，也是超时归因的依据。
+        effective=(
+            float(dispatch_effective)
+            if isinstance(dispatch_effective, (int, float))
+            else effective_timeout
+        ),
         remaining=remaining if remaining is not None else 0.0,
         expired=deadline_phase is not None,
     )
@@ -1244,9 +1281,17 @@ def _run_candidate(
     # 事件与 ``deadline_at`` 同在 ``time.monotonic`` 坐标系（真实控制器如此）。
     # 受控时钟的纯逻辑用例不提供这些事件，此时不出现 ``detection`` 块，而不是
     # 拿两套坐标系相减算出一个假数。
+    #
+    # ``detection`` **只在本次候选真的被总截止中止时出现**：正常跑完的候选也有
+    # 等待事件，若照样输出，``wait_ended - deadline_at`` 会是负数（例如 −118578 ms），
+    # 消费者按字段名理解就会误读成「检测提前」。未触发时干脆不给这个块。
     timing = ((result.get("worker") or {}).get("timing")) or {}
     wait_ended = timing.get("wait_ended_at_monotonic")
-    if deadline_at is not None and isinstance(wait_ended, (int, float)):
+    if (
+        deadline_phase is not None
+        and deadline_at is not None
+        and isinstance(wait_ended, (int, float))
+    ):
         entry["deadline"]["detection"] = {
             "clock": "time.monotonic",
             "deadline_at_monotonic": round(deadline_at, 3),
@@ -1435,7 +1480,10 @@ def _render_overlay(
     # Ticket #9：叠加图是证据材料，不是判定前提——截止到达后它同样被压缩预算，
     # 失败只影响图片、不影响已取得的几何与判定。
     if _deadline_exhausted(deadline_at):
-        return {"error": {"kind": "total_budget", "message": "总时间预算已耗尽"},
+        # ``error.kind`` 只用既有词表：总截止造成的中止就是一次 timeout，
+        # 「哪类预算先到」看条目级 ``deadline.kind/budget``，不在这里另造取值。
+        return {"error": {"kind": "timeout", "message": "总时间预算已耗尽"},
+                "skipped": DEADLINE_KIND_TOTAL_BUDGET,
                 "note": "叠加图未生成；几何结果仍有效"}
     effective_timeout = _effective_timeout(request.timeout_seconds, deadline_at)
     payload = controller.experiment(

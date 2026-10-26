@@ -1131,12 +1131,16 @@ Worker 重启/释放/逐出后返回 `object_expired`。作业目录：
 | --- | --- |
 | `kind` | 恒为 `"total_budget"` |
 | `clamped` | 生效超时是否被总预算压缩（`effective < configured`） |
-| `configured_timeout_seconds` / `effective_timeout_seconds` | 配置守卫值与真正生效值 |
-| `remaining_seconds_at_start` | 本次候选开始时剩余的总预算 |
+| `configured_timeout_seconds` / `effective_timeout_seconds` | 配置守卫值与真正生效值（取控制器**阻塞等待前重算**的那个值：准备阶段同样消耗总预算） |
+| `remaining_seconds_at_start` | 本次候选开始时剩余的总预算（**不小于 0**） |
+| `remaining_overdraft_seconds` | 已透支的预算（`remaining` 为负时的绝对值），未透支时为 0 |
 | `detection_max_ms` | 检测上限 |
 | `expired` | 本次候选是否**因总截止**被中止 |
 | `phase` | 截止到达的阶段：`candidate_run` / `shape_extraction` / `overlay`（未触发时不出现） |
-| `detection` | 检测时延实测（仅在控制器给出等待事件时出现，见下） |
+| `detection` | 检测时延实测（**仅在本次候选因总截止被中止时**出现，见下） |
+
+被拒绝的候选（`status="rejected"`）同样带一个与正常条目同形的 `deadline` 块，
+其中 `expired=false`——它没有运行，谈不上被总截止中止。调用方按统一形状读表即可。
 
 `entries[].deadline.detection` 用**等待事件**算检测时延，不用总耗时反推：
 
@@ -1152,10 +1156,23 @@ Worker 重启/释放/逐出后返回 `object_expired`。作业目录：
 `worker.kill` 另记 `started_at_monotonic` / `ended_at_monotonic`，用于核对清理耗时。
 `duration_ms` 覆盖整个派发过程（等待 + 收尾），因此**不能**用来反推检测时延。
 
+`detection` **只对因总截止被中止的条目出现**。正常跑完的候选同样有等待事件，
+但那时 `wait_ended` 早于 `deadline_at`，若照样输出就会得到负的
+`detection_latency_ms`（真实证据里出现过 −118578 ms），消费者按字段名理解必然
+误读成「提前检测」。需要判断「预算还剩多少」请看 `remaining_seconds_at_start`。
+
 整批级 `budget.deadline` 记录时钟实现（`time.monotonic`）、起止单调时刻、
 `max_seconds`（配置守卫值）、`deadline_reached`（是否真的到达过）与
 `candidates_cut_by_deadline[]`。**配置守卫值与实测值分开写**：
 `budget.max_seconds` 是配置值，`budget.elapsed_seconds` 是实测经过时间。
+
+**历史读取**（`get_experiment_status(include_history=true)`）的 `result` 摘要同样
+带 `entries[]`（逐条 `candidate_index`/`status`/`run_id`/`deadline`）与
+`budget`（含 `deadline`）。只存 `candidates_not_run` 与 `stop` 会让断连/取消之后
+读不到「哪条候选被截、到达在哪个阶段、检测时延多少」。
+
+叠加图因总截止被跳过时，`overlay.error.kind` 取既有词表里的 `"timeout"`，
+另用 `overlay.skipped="total_budget"` 说明是哪类预算；不新增错误取值。
 
 **两个到达位置**。总截止可能落在候选**内部**（执行 / 几何 / 叠加图，此时该候选
 带 `deadline.expired=true` 与 `deadline.phase`），也可能落在候选**之间**（循环顶部
@@ -1174,7 +1191,12 @@ Worker 重启/释放/逐出后返回 `object_expired`。作业目录：
 
 **优先级**。`max_runs` 与 `max_seconds` 同时满足时，归因到总截止（
 `detail.budget="max_seconds"`）；单次超时与总截止按**最早到达**归因，同刻时总截止
-优先。归因不随检查顺序漂移。
+优先。归因不随检查顺序漂移：实现里时间预算**先判**、候选数预算后判，与本节一致。
+
+**压缩发生在两处**。派发前按剩余预算压一次，控制器在**阻塞等待前**再按同一绝对
+截止压一次（读脚本、算哈希、改写隔离副本、拉起 Worker 都消耗总预算）。条目披露的
+`effective_timeout_seconds` 与 `clamped` 取**后者**——否则「派发时还剩 30s、准备花掉
+20s、真正只剩 10s」这一整类会被报成用户自己的单次超时。
 
 **截止后的恢复**。截止机制在该次实验结束时即终止，不残留到后续调用：用户显式
 发起的新实验照常启动（必要时拉起新 Worker），旧对象引用按既有原因

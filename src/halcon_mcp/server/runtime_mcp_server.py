@@ -1568,6 +1568,55 @@ def _result_summary(result: Any) -> dict[str, Any]:
     evidence = result.get("evidence")
     if isinstance(evidence, dict):
         summary["evidence_dir"] = evidence.get("dir")
+    # Ticket #9：总截止的事实必须在归属记录里也能读到——「哪条候选被截、到达在
+    # 哪个阶段、检测时延多少」只存在于 entries[].deadline，整批起止时刻只存在于
+    # budget.deadline。只存 not_run 与 stop 会让历史读取看不到被截的那一条。
+    entries = result.get("entries")
+    if isinstance(entries, list):
+        summary["entries"] = [
+            {
+                "candidate_index": entry.get("candidate_index"),
+                "status": entry.get("status"),
+                "run_id": entry.get("run_id"),
+                "deadline": _deadline_summary(entry.get("deadline")),
+            }
+            for entry in entries if isinstance(entry, dict)
+        ]
+    budget = result.get("budget")
+    if isinstance(budget, dict):
+        summary["budget"] = {
+            key: budget.get(key)
+            for key in ("max_runs", "max_seconds", "timeout_seconds_per_run",
+                        "elapsed_seconds", "runs_completed")
+        }
+        deadline_block = budget.get("deadline")
+        if isinstance(deadline_block, dict):
+            summary["budget"]["deadline"] = deadline_block
+    return summary
+
+
+def _deadline_summary(deadline: Any) -> dict[str, Any] | None:
+    """条目级截止块的**精简**副本：只留判定与解释所需的字段。
+
+    完整块含探测口径的说明文字，历史摘要里不需要；但 ``expired``/``phase``/
+    ``detection`` 是「这条候选为什么停」的唯一依据，必须带上。
+    """
+    if not isinstance(deadline, dict):
+        return None
+    keep = (
+        "kind", "clamped", "configured_timeout_seconds", "effective_timeout_seconds",
+        "remaining_seconds_at_start", "remaining_overdraft_seconds",
+        "expired", "phase",
+    )
+    summary = {key: deadline.get(key) for key in keep if key in deadline}
+    detection = deadline.get("detection")
+    if isinstance(detection, dict):
+        summary["detection"] = {
+            key: detection.get(key)
+            for key in ("clock", "deadline_at_monotonic", "wait_ended_at_monotonic",
+                        "detection_latency_ms", "wait_elapsed_seconds", "post_wait_ms",
+                        "detection_max_ms")
+        }
     return summary
 
 

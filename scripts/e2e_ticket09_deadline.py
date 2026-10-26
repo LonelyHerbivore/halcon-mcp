@@ -323,7 +323,12 @@ def _pid_alive(pid: int) -> bool:
     探测失败时保守地说「可能还活着」，不伪造 pid_dead。
     """
     if os.name == "nt":
-        table = _process_table()
+        try:
+            table = _process_table()
+        except Exception:
+            # 采样失败时保守地说「可能还活着」，与产品侧口径一致；让收尾阶段
+            # 记 FAIL 并保留现场，而不是把探测故障变成未捕获异常。
+            return True
         if table:
             return pid in table
     from halcon_mcp.runtime.controller import _pid_alive as impl
@@ -422,7 +427,10 @@ def _child_pids(parent_pid: int) -> list[int]:
     if os.name == "nt":
         # 与采样线程同一来源：一次整表快照约 3-16ms，远快于每次起 PowerShell
         # （实测 265ms/次），也不会因为反复起子进程污染被观测的树。
-        table = _process_table()
+        try:
+            table = _process_table()
+        except Exception:
+            table = {}
         if table:
             return sorted(
                 pid for pid, row in table.items() if row.get("parent_pid") == parent_pid
@@ -593,7 +601,11 @@ def _observe_tree(roots: Sequence[dict[str, Any]],
             "creation_time": table[pid].get("creation_time"),
             "parent_pid": table[pid].get("parent_pid"),
         }
-    frontier = [pid for pid in observed if pid in table]
+    # BFS 起点必须是**全部已观测节点**，不能只取「本轮仍在进程表里」的那些：
+    # 父进程先退出、子进程还在时，按存活父节点出发就永远走不到子进程——而被
+    # 截止的 Worker 恰恰处在 ``taskkill /T`` 逐个回收的窗口内（父先死、子稍后死）。
+    # 用累计的 ``parent_pid`` 关系继续向下扩展即可，不需要父进程仍在表里。
+    frontier = list(observed)
     while frontier:
         nxt: list[int] = []
         for pid in frontier:
@@ -653,6 +665,9 @@ class ProcessGuard:
         """在**派发请求之前**启动身份采样，短命后代才有机会被记下身份。"""
         if self._sampler is not None:
             return
+        # 复位停止信号：``stop_sampling`` 会 set()，不复位的话第二次启动会立刻
+        # 退出、静默失去采样能力（失败重试或分段采样时会踩到）。
+        self._stop_event.clear()
 
         def loop() -> None:
             # 采样固定在「起点 + n×周期」上：若先等周期再采，第一次采样会晚一个
@@ -1031,6 +1046,11 @@ def step_worker_tree_exited(
     tree_ok = bool(subtree) and all(
         item["exited"] or item["pid_reused_original_exited"] for item in tree_final.values()
     )
+    # 子树深度门槛：「整棵树退出」至少要看到**一个后代**才算证明。只有根 PID 的
+    # 子树退化成「采样只要在 Worker 存活期采到一次就全绿」，那不构成整树证据。
+    # 采不到后代时如实记 UNVERIFIED，不冒充 PASS。
+    descendants = [pid for pid in subtree if pid != cut_pid]
+    subtree_proves_tree = bool(descendants)
     # 归属记录与候选级证据必须指向同一个 PID：两份证据是同一棵树。
     ownership_matches = bool(own_pids) and cut_pid in own_pids
     candidate_level_ok = kill.get("tree_stopped") is True and kill.get("top_pid_alive_after") is False
@@ -1044,7 +1064,7 @@ def step_worker_tree_exited(
     connection_cleanup = {
         record.get("experiment_id"): record.get("cleanup") for record in own
     }
-    ok = (
+    core_ok = (
         isinstance(cut_pid, int)
         and guard_witnessed
         and bool(subtree)
@@ -1054,6 +1074,18 @@ def step_worker_tree_exited(
         and tree_ok
         and (outer_matches is not False)
     )
+    # 门槛一：子树必须真的看到后代，否则「整棵树」未被证明——只有根 PID 时
+    # 采样只要在 Worker 存活期采到一次就全绿，那不构成整树证据。
+    # 门槛二（外层 pid-exit.json）不能放在主流程里：那份证据在**本脚本退出之后**
+    # 才由 launcher 写出。它由 launcher 退出后自动执行 ``--pair-outer`` 强制，
+    # 失败即判证据不足；这里只如实记录「尚不可见」。
+    unverified_reasons: list[str] = []
+    if not subtree_proves_tree:
+        unverified_reasons.append(
+            "守卫未观测到被截止 Worker 的任何后代：无法证明「整棵树」退出"
+        )
+    ok = core_ok and not unverified_reasons
+    status = "PASS" if ok else ("UNVERIFIED" if core_ok else "FAIL")
     evidence = {
         "evidence_dir_filter": target_dir,
         "matched_experiments": [record.get("experiment_id") for record in own],
@@ -1086,6 +1118,9 @@ def step_worker_tree_exited(
         ),
         "guard_tree_final_state": tree_final,
         "guard_tree_all_exited": tree_ok,
+        "guard_tree_descendant_pids": descendants,
+        "subtree_proves_tree": subtree_proves_tree,
+        "unverified_reasons": unverified_reasons,
         "outer_guard_source": outer.get("source"),
         "outer_guard_pids": outer_pids,
         "outer_guard_matches_guard_tree": outer_matches,
@@ -1096,8 +1131,8 @@ def step_worker_tree_exited(
         ),
         "checked_at": _stamp(),
     }
-    _record("E9-2a 截止后 Worker 树退出", "PASS" if ok else "FAIL", evidence)
-    assert ok, f"被截止 Worker 子树未确认退出: {evidence}"
+    _record("E9-2a 截止后 Worker 树退出", status, evidence)
+    assert ok, f"被截止 Worker 子树未确认退出（{status}）: {evidence}"
     return evidence
 
 
@@ -1770,7 +1805,7 @@ def step_reason_distinction(
 def step_history_readback(
     client: StdioClient, *, connection_id: str, deadline_result: dict[str, Any]
 ) -> dict[str, Any]:
-    """历史读取与客户端原始回执对照：终态、中断原因、未跑候选一致。"""
+    """历史读取与客户端原始回执对照：终态、中断原因、未跑候选、截止证据一致。"""
     status = client.call_tool("get_experiment_status", {"include_history": True})
     experiments = status.get("experiments") or []
     deadline_dir = str((deadline_result.get("evidence") or {}).get("dir") or "")
@@ -1790,6 +1825,24 @@ def step_history_readback(
         )
         for a, b in zip(response_not_run, persisted_not_run, strict=False)
     ]
+    # 条目级截止证据同样要比对：历史读取若读不到「哪条被截、在哪个阶段」，
+    # 断连或取消之后就只剩一个 stop 块，无法回指被中止的那一条。
+    response_entries = deadline_result.get("entries") or []
+    persisted_entries = summary.get("entries") or []
+    entry_pairs = [
+        (
+            (a.get("candidate_index"), a.get("status"),
+             (a.get("deadline") or {}).get("expired"),
+             (a.get("deadline") or {}).get("phase")),
+            (b.get("candidate_index"), b.get("status"),
+             (b.get("deadline") or {}).get("expired"),
+             (b.get("deadline") or {}).get("phase")),
+        )
+        for a, b in zip(response_entries, persisted_entries, strict=False)
+    ]
+    response_budget = deadline_result.get("budget") or {}
+    persisted_budget = summary.get("budget") or {}
+    budget_deadline = persisted_budget.get("deadline") or {}
     ok = (
         status.get("ok") is True
         and status.get("history_persisted") is True
@@ -1800,6 +1853,15 @@ def step_history_readback(
         and summary.get("stopped_early") is True
         and len(persisted_not_run) == len(response_not_run)
         and all(left == right for left, right in pairs)
+        # 条目级：条数与三元组逐条一致，且确实带出一条被截候选。
+        and len(persisted_entries) == len(response_entries)
+        and bool(persisted_entries)
+        and all(left == right for left, right in entry_pairs)
+        and any(item[1][2] is True for item in entry_pairs)
+        # 整批级：配置值与实测值都能在历史里读到，且与原始回执同值。
+        and persisted_budget.get("max_seconds") == response_budget.get("max_seconds")
+        and persisted_budget.get("elapsed_seconds") == response_budget.get("elapsed_seconds")
+        and budget_deadline.get("deadline_reached") is True
     )
     evidence = {
         "connection_id": connection_id,
@@ -1813,6 +1875,14 @@ def step_history_readback(
         "response_not_run": response_not_run,
         "persisted_not_run": persisted_not_run,
         "not_run_pairs_match": all(left == right for left, right in pairs),
+        "response_entries": len(response_entries),
+        "persisted_entries": len(persisted_entries),
+        "entry_pairs_match": all(left == right for left, right in entry_pairs),
+        "entry_pairs": [
+            {"response": list(left), "persisted": list(right)} for left, right in entry_pairs
+        ],
+        "persisted_budget": persisted_budget,
+        "budget_deadline_in_history": budget_deadline or None,
         "raw_rpc_lines": len(client.raw_log),
         "captured_at": _stamp(),
     }

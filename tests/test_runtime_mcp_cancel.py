@@ -1423,3 +1423,68 @@ def test_sweep_cancel_between_candidates_keeps_partial_history(
     assert not_run, f"候选间取消后，后续候选必须标记未执行: {result}"
     assert all(item.get("status") == "not_run" for item in not_run), not_run
     assert record["cleanup"]["started"] is True
+
+
+# ---------------------------------------------------------------------------
+# Ticket #9 双轴审查 F6：历史摘要必须能读到被截候选与总截止证据
+# ---------------------------------------------------------------------------
+
+
+def test_result_summary_keeps_deadline_evidence_for_history_readback() -> None:
+    """归属记录摘要要带 ``entries[].deadline`` 与 ``budget.deadline``。
+
+    只存 ``not_run`` 与 ``stop`` 时，历史读取看不到「哪条候选被截、到达在哪个
+    阶段、检测时延多少」——这三样只存在于条目级 ``deadline``。
+    """
+    from halcon_mcp.server.runtime_mcp_server import _result_summary
+
+    result = {
+        "sweep_id": "sweep_x",
+        "stopped_early": True,
+        "stop": {"kind": "budget", "detail": {"budget": "max_seconds"}},
+        "evidence": {"dir": "D:/x/e9"},
+        "budget": {
+            "max_runs": 12,
+            "max_seconds": 20.0,
+            "timeout_seconds_per_run": 120.0,
+            "elapsed_seconds": 20.266,
+            "runs_completed": 2,
+            "deadline": {
+                "clock": "time.monotonic",
+                "started_at_monotonic": 60138.3,
+                "deadline_at_monotonic": 60158.3,
+                "max_seconds": 20.0,
+                "deadline_reached": True,
+                "candidates_cut_by_deadline": [2],
+            },
+        },
+        "entries": [
+            {"candidate_index": 1, "status": "ok", "run_id": "run_1",
+             "deadline": {"kind": "total_budget", "expired": False}},
+            {"candidate_index": 2, "status": "timeout", "run_id": "run_2",
+             "deadline": {
+                 "kind": "total_budget", "clamped": True, "expired": True,
+                 "phase": "candidate_run",
+                 "configured_timeout_seconds": 120.0,
+                 "effective_timeout_seconds": 19.875,
+                 "remaining_seconds_at_start": 19.875,
+                 "detection": {"clock": "time.monotonic",
+                               "detection_latency_ms": 16.0},
+             }},
+        ],
+    }
+
+    summary = _result_summary(result)
+
+    entries = summary.get("entries")
+    assert entries, f"历史摘要缺少 entries: {summary}"
+    cut = entries[1]
+    assert cut["candidate_index"] == 2
+    assert cut["status"] == "timeout"
+    assert cut["deadline"]["expired"] is True
+    assert cut["deadline"]["phase"] == "candidate_run"
+    assert cut["deadline"]["detection"]["detection_latency_ms"] == 16.0
+    budget = summary.get("budget") or {}
+    assert budget.get("max_seconds") == 20.0
+    assert budget.get("elapsed_seconds") == 20.266
+    assert budget["deadline"]["deadline_reached"] is True
