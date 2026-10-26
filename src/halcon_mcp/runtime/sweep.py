@@ -1148,38 +1148,39 @@ def _sweep_metric_reader(entry: Mapping[str, Any], golden: Golden | None) -> Any
     return read
 
 
-def _metric_of(item: CandidateEvaluation, metric: str) -> Mapping[str, Any] | None:
-    for candidate in item.per_metric:
-        if candidate["metric"] == metric:
-            return candidate
-    return None
+def _metric_at(item: CandidateEvaluation, position: int) -> Mapping[str, Any] | None:
+    """第 ``position`` 个目标的求值结果（``per_metric`` 与 objectives 同序同长）。"""
+    return item.per_metric[position] if position < len(item.per_metric) else None
 
 
 def _constraint_block(
     ordered: Sequence[CandidateEvaluation], objectives: Sequence[Objective]
 ) -> list[dict[str, Any]]:
-    """把逐目标的 ``met`` 汇总成约束结果：只描述达标与否，不参与排序。"""
+    """把逐目标的 ``met`` 汇总成约束结果：只描述达标与否，不参与排序。
+
+    同一 metric 可以以不同阈值声明多次，``per_metric`` 按目标顺序逐项对应，
+    因此汇总必须按**目标出现位置**取第 ``position`` 项，不能按 metric 名查找
+    （那样两次声明都会落到第一条，后一条阈值形同虚设）。
+    """
     result: list[dict[str, Any]] = []
-    for objective in objectives:
+    for position, objective in enumerate(objectives):
         if objective.threshold is None:
             continue
         passed = [
             item.index
             for item in ordered
-            if (metric := _metric_of(item, objective.metric)) is not None
-            and metric.get("met") is True
+            if (metric := _metric_at(item, position)) is not None and metric.get("met") is True
         ]
         failed = [
             item.index
             for item in ordered
-            if (metric := _metric_of(item, objective.metric)) is not None
-            and metric.get("met") is False
+            if (metric := _metric_at(item, position)) is not None and metric.get("met") is False
         ]
         unmet_kinds = sorted(
             {
                 str(metric.get("kind"))
                 for item in ordered
-                if (metric := _metric_of(item, objective.metric)) is not None
+                if (metric := _metric_at(item, position)) is not None
                 and metric.get("kind") != KIND_VALUE
             }
         )

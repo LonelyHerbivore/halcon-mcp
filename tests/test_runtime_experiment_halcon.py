@@ -1354,9 +1354,11 @@ def test_t7_objectives_rank_on_real_halcon_measurements(
     assert boundary.per_metric[0]["met"] is True
 
     # 确定性：同一批真实运行的已落盘测量重复求值，排序逐字段一致
+    run_ids = [entry["run_id"] for entry in declared["entries"] if entry.get("run_id")]
+    assert len(run_ids) >= 2
     repeat = runtime_tools.compare_runs(
         ctx,
-        [entry["run_id"] for entry in declared["entries"] if entry.get("run_id")],
+        run_ids,
         objectives=[
             {"metric": "error_count", "direction": "minimize", "threshold": None},
             {"metric": "mean_iou", "direction": "maximize", "threshold": None},
@@ -1367,7 +1369,7 @@ def test_t7_objectives_rank_on_real_halcon_measurements(
     assert repeat["ok"] is True, repeat.get("error")
     again = runtime_tools.compare_runs(
         ctx,
-        [entry["run_id"] for entry in declared["entries"] if entry.get("run_id")],
+        run_ids,
         objectives=[
             {"metric": "error_count", "direction": "minimize", "threshold": None},
             {"metric": "mean_iou", "direction": "maximize", "threshold": None},
@@ -1379,23 +1381,68 @@ def test_t7_objectives_rank_on_real_halcon_measurements(
     # 逐字段一致，不只比排名首项。
     assert repeat["selection"] == again["selection"]
     assert repeat["selection"]["best_run_id"] == again["selection"]["best_run_id"]
-    # 并列稳定序：同一测量值的组内，序号按输入位置升序。
-    tied = [
-        item
-        for item in repeat["selection"]["ranking"]
-        if item["valid"] and item["sort_key"] == repeat["selection"]["ranking"][0]["sort_key"]
-    ]
-    assert [item["index"] for item in tied] == sorted(item["index"] for item in tied)
-    # 异常候选经公开入口分类：运行失败/不适用/缺失都在 invalid_reason.kind 里。
-    invalid = [item for item in repeat["selection"]["ranking"] if not item["valid"]]
-    for item in invalid:
-        assert item["invalid_reason"]["kind"] in (
-            "missing",
-            "wrong_type",
-            "non_finite",
-            "non_applicable",
-            "run_failed",
-        )
+    # 并列稳定序（非空）：同一真实 run 在请求里出现两次（不去重），两次测量完全
+    # 相同，排序目标键必须相等，组内按请求位置升序——必须是确实存在的并列组。
+    dup_ids = [run_ids[0], run_ids[0], run_ids[1]]
+    dup = runtime_tools.compare_runs(
+        ctx,
+        dup_ids,
+        objectives=[
+            {"metric": "error_count", "direction": "minimize", "threshold": None},
+            {"metric": "mean_iou", "direction": "maximize", "threshold": None},
+        ],
+        golden=golden.as_dict(include_runs=True),
+        image_path=str(COIN_IMAGE),
+    )
+    assert dup["ok"] is True, dup.get("error")
+    dup_ranking = [item for item in dup["selection"]["ranking"] if item["valid"]]
+    assert len(dup_ranking) == 3, dup_ranking
+    # 目标键 = sort_key 去掉末尾的兜底序号（index）；并列组按目标键分组。
+    objective_keys = [item["sort_key"][:-1] for item in dup_ranking]
+    assert objective_keys[0] == objective_keys[1], objective_keys
+    tied_group = [item["index"] for item in dup_ranking if item["sort_key"][:-1] == objective_keys[0]]
+    assert len(tied_group) == 2, tied_group
+    assert tied_group == sorted(tied_group)
+    assert [item["run_id"] for item in dup_ranking][:2] == [run_ids[0], run_ids[0]]
+    # 并列时最优取请求中的第一次出现。
+    assert dup["selection"]["best_index"] == 1
+
+    # 异常候选（非空）：对同一批真实 run 声明几何类目标但不给 Golden，
+    # 几何不可得，公开 compare 必须给出确实的 invalid_reason 分类，而不是空列表。
+    no_golden = runtime_tools.compare_runs(
+        ctx,
+        run_ids,
+        objectives=[{"metric": "error_count", "direction": "minimize", "threshold": None}],
+        image_path=str(COIN_IMAGE),
+    )
+    assert no_golden["ok"] is True, no_golden.get("error")
+    no_golden_ranking = no_golden["selection"]["ranking"]
+    assert no_golden_ranking, no_golden_ranking
+    assert all(not item["valid"] for item in no_golden_ranking)
+    assert no_golden["selection"]["best_index"] is None
+    assert no_golden["selection"]["best_run_id"] is None
+    assert no_golden["selection"]["best_note"]
+    for item in no_golden_ranking:
+        assert item["invalid_reason"]["kind"] == "non_applicable", item["invalid_reason"]
+
+    # 阈值相等含等号，经公开 compare 与真实测量验证：以某项真实 error_count 为
+    # 阈值（minimize），该 run 必须出现在 satisfied_by 里。
+    target = repeat["selection"]["ranking"][0]
+    target_error = target["per_metric"][0]["value"]
+    assert target_error == round(by_index[target["index"]]["geometry"]["error_count"], 6)
+    boundary = runtime_tools.compare_runs(
+        ctx,
+        run_ids,
+        objectives=[
+            {"metric": "error_count", "direction": "minimize", "threshold": target_error}
+        ],
+        golden=golden.as_dict(include_runs=True),
+        image_path=str(COIN_IMAGE),
+    )
+    assert boundary["ok"] is True, boundary.get("error")
+    constraint = boundary["selection"]["constraints"][0]
+    assert constraint["threshold"] == target_error
+    assert target["index"] in constraint["satisfied_by"]
 
     # 原程序与图像字节不变
     assert _sha(COIN_SCRIPT) == source_before

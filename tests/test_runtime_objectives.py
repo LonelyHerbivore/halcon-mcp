@@ -656,6 +656,54 @@ def test_compare_duplicate_run_ids_with_gap_keep_positions(tmp_path: Path) -> No
     ]
 
 
+def test_duplicate_metric_constraints_follow_objective_positions(tmp_path: Path) -> None:
+    """协调者复现：同一 metric 以不同阈值声明两次，约束按目标位置各自汇总。"""
+    result = _sweep(
+        tmp_path,
+        [
+            {"metric": "count", "direction": "maximize", "threshold": 3},
+            {"metric": "count", "direction": "maximize", "threshold": 9},
+        ],
+    )
+
+    assert result["ok"] is True
+    constraints = result["selection"]["constraints"]
+    # 候选 count：offset=3 → 3，offset=5 → 2，offset=7 → 1。
+    assert constraints[0]["threshold"] == 3
+    assert constraints[0]["satisfied_by"] == [1]
+    assert constraints[0]["violated_by"] == [2, 3]
+    assert constraints[1]["threshold"] == 9
+    assert constraints[1]["satisfied_by"] == []
+    assert constraints[1]["violated_by"] == [1, 2, 3]
+    per_metric = {item["index"]: item["per_metric"] for item in result["selection"]["ranking"]}
+    assert [m["met"] for m in per_metric[1]] == [True, False]
+    assert [m["met"] for m in per_metric[2]] == [False, False]
+
+
+def test_duplicate_metric_constraints_through_compare(tmp_path: Path) -> None:
+    """公开 compare：同一 metric 两阈值，同样按目标位置给出各自的约束结果。"""
+    from halcon_mcp.runtime import tools as runtime_tools
+
+    runs_dir = tmp_path / "runs"
+    _write_run(runs_dir, "run_three", areas=[900, 900, 900])
+    _write_run(runs_dir, "run_one", areas=[900])
+    result = runtime_tools.compare_runs(
+        runtime_tools.RuntimeToolContext(controller=_PlanController({}), runs_dir=runs_dir),
+        ["run_three", "run_one"],
+        objectives=[
+            {"metric": "count", "direction": "maximize", "threshold": 1},
+            {"metric": "count", "direction": "maximize", "threshold": 2},
+        ],
+    )
+
+    assert result["ok"] is True, result.get("error")
+    constraints = result["selection"]["constraints"]
+    assert constraints[0]["satisfied_by"] == [1, 2]
+    assert constraints[0]["violated_by"] == []
+    assert constraints[1]["satisfied_by"] == [1]
+    assert constraints[1]["violated_by"] == [2]
+
+
 def test_declared_objectives_without_golden_do_not_deny_ranking(tmp_path: Path) -> None:
     """Spec 复核：声明目标但无 Golden 时，说明不得再写「不声称某个参数最优」。"""
     result = _sweep(tmp_path, [{"metric": "count", "direction": "maximize", "threshold": None}])
