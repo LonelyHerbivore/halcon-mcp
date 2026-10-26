@@ -46,7 +46,8 @@ Knowledge 7 工具、只读分离与 stdout 纯协议均未改动（E9-9 实测�
 | 截止检测上限 | 250 ms（`DEADLINE_DETECTION_MAX_MS`），只覆盖 Worker 内执行段 |
 | 进程树清理上限 | 15 s（`CLEANUP_MAX_SECONDS`） |
 | 与单次超时的关系 | 每次候选的超时取 `min(timeout_seconds, 剩余预算)`，下界 1 ms；被压缩时 `clamped=true`，同时 `status="timeout"` 才判为总截止（`expired=true`） |
-| 两个到达位置 | 候选内（带 `trigger="deadline_mid_candidate"` 与 `phase`）／候选之间（无 trigger，后续候选全 `not_run`） |
+| 生效值来源 | `effective_source`：`controller`（两字段齐全）／`controller_partial`（只回报生效值，剩余量报 `null` + `remaining_source=unknown`）／`dispatch`（完全未回报的回落） |
+| 三个到达位置 | 候选内（`trigger="deadline_mid_candidate"`，条目 `status="timeout"`）／候选之间（无 trigger，后续候选全 `not_run`）／候选准备阶段（`trigger="deadline_during_preparation"`，条目仍 `rejected` 且原启动失败原因保留、`phase="preparation"`） |
 | 中断区分 | 总截止 `stop.kind="budget"`+`detail.budget="max_seconds"`；单次超时 `expired=false`、`stop=null`；取消/断连沿用 `client_cancel`/`disconnect`；Worker 异常沿用 `worker_crashed` |
 
 检测时延口径：`detection_latency_ms = wait_ended_at_monotonic − deadline_at_monotonic`，
@@ -64,7 +65,7 @@ Knowledge 7 工具、只读分离与 stdout 纯协议均未改动（E9-9 实测�
 
 | AC | 结论 | 证据 |
 | --- | --- | --- |
-| AC1 明确总预算起算、截止检测与清理时延上限，可靠经过时间计量，细化与单次超时关系 | **PASS（主路径）／PARTIAL（一条回落分支）** | 起算点、两个上限、经过时间计量成立：最终轮实测检测时延 **16.0 ms**（上限 250）、回收 **250.0 ms**（上限 15 s），§5.2 契约写全。准备耗时场景的归因错位（F2/M1）与同刻优先级（F3/B3）已由 `bada079` 修复并有 RED→GREEN 用例；`c1309b0` 再补 `effective_source` 与 `detection_phase`。**仍存的一条限定**：控制器回报 `effective_timeout_seconds` 但缺 `remaining_seconds_before_wait` 时，回落分支整体退回派发前值（§6.2 N4，边缘路径，当前 `RuntimeController` 不可达） |
+| AC1 明确总预算起算、截止检测与清理时延上限，可靠经过时间计量，细化与单次超时关系 | **PASS** | 起算点、两个上限、经过时间计量成立：最终轮实测检测时延 **16.0 ms**（上限 250）、回收 **250.0 ms**（上限 15 s），§5.2 契约写全。准备耗时场景的归因错位（F2/M1）与同刻优先级（F3/B3）已由 `bada079` 修复并有 RED→GREEN 用例；`c1309b0` 再补 `effective_source` 与 `detection_phase`。**原 PARTIAL 的限定已闭合**：控制器只回报生效值、缺剩余量时不再退回派发前值，改为保留已知生效值并标 `controller_partial` / `remaining_source=unknown`（§13，`67fdc58`，含 RED→GREEN 用例与历史读取用例） |
 | AC2 真实 MCP 客户端启动跨总截止长候选：正在执行的候选被中止、后续候选停止、Worker 整棵进程树退出 | **PASS（最终轮）** | `e2e-20261026T1352Z` E9-2 + E9-2a：候选 2 `status=timeout`/`phase=candidate_run`/`expired=true`/`effective=19.875`，候选 3 `not_run`；被截止 Worker **24236** 与其子 26760 逐 PID 确认退出（`guard_tree_scope=cut_worker_subtree`，runtime-server 等 6 个 PID 明确排除在外），候选级 `run.json.worker.kill.tree_stopped=true`、`top_pid_alive_after=false`；外层 14 个 PID 全 `exited`，三方配对 `ok=true` |
 | AC3 保存已完成候选、已取得结果、总截止原因与实测时间，区别主动取消、单次超时、断连与 Worker 异常 | **PARTIAL** | 三类已验收：E9-2b/E9-5 材料齐全且 `owner.json=settled`；E9-2c 实测时间；E9-7 总截止与单次超时同轮可区分；取消/断连由 #8 真实 stdio 用例覆盖（最终回归 `tests/test_runtime_mcp_cancel.py` 全绿）。**第四类 `worker_crashed` 本票未构造**：引用 #8 的真实 stdio 原件与最终回归结果，本轮不新增破坏性构造（授权明确不含），故该分支记 **UNVERIFIED**。`detection` 负值问题（F5/M2）已在 `bada079` 修复，最终轮正常完成的候选 1 **没有** `detection` 块 |
 | AC4 截止后的新实验可显式启动，引用失效与恢复契约准确；覆盖候选间截止及不同预算先后到达 | **PARTIAL** | E9-6 新 sweep `ok`/`count=16`/新 Worker，旧引用准确报 `object_expired(worker_restarted)`；E9-3 真实样本只得到 `mid_candidate`（脚本已如实记 `sample_kind`），E9-4 覆盖 `max_runs` 先到与单次超时先到。**严格「候选间截止」真实样本不可确定性构造**，仅由受控时钟用例覆盖（§6.1） |
@@ -200,10 +201,11 @@ Knowledge 7 工具、只读分离与 stdout 纯协议均未改动（E9-9 实测�
 
 | 项 | 命令 | 结果 |
 | --- | --- | --- |
-| 全量测试（主 `.venv`，无绑定） | `python -m pytest -q` | **1009 passed, 7 skipped**（`c1309b0` 后；跳过项均为 `No module named 'halcon'`） |
+| 全量测试（主 `.venv`，无绑定） | `python -m pytest -q` | **1013 passed, 7 skipped**（`67fdc58` 后，203.71 s；跳过项均为 `No module named 'halcon'`） |
 | 全量测试（带绑定，最终 HEAD） | 见 §4.7 | **1078 passed**（287.45 s，命令级 `--timeout=400`） |
 | 工程门禁（最终 HEAD） | `bash scripts/check.sh` | **ALL CHECKS PASSED**（212.8 s；含无绑定 1001 passed / 7 skipped、门禁自测 8 passed） |
-| 本票定向用例 | `python -m pytest tests/test_runtime_deadline.py tests/test_e2e_ticket09_preflight.py tests/test_runtime_mcp_cancel.py` | 44 passed；加 `test_runtime_controller.py`、`test_runtime_tools.py` 共 **192 passed** |
+| 本票定向用例 | `python -m pytest tests/test_runtime_deadline.py tests/test_e2e_ticket09_preflight.py tests/test_runtime_mcp_cancel.py` | **50 passed**（`67fdc58` 后，26.41 s；`test_runtime_deadline.py` 单文件 **26 passed**，新增 4 条） |
+| 定向回归（`67fdc58`） | `python -m pytest` 九个相关文件（deadline / cancellation / evidence / experiment / objectives / image_identity / procedure_sweep / tools / mcp_cancel） | **416 passed**（36.93 s） |
 | 类型 | `python -m mypy` | Success: no issues found in 43 source files |
 | 风格 | `python -m ruff check src tests scripts packaging` | All checks passed |
 
@@ -245,8 +247,8 @@ JSON-RPC 离线回放（不启动 HALCON、不启动服务）；证据目录不�
 | m4 | 墙钟用例 `controller.timeouts[0] <= 0.25` 边界偏宽 | 精确断言由受控时钟用例承担，该条只验「确实被压缩」 |
 | m5 | `test_total_budget_takes_precedence_over_run_budget_when_both_apply` 名不副实 | 同刻优先级已由新增用例覆盖，原用例保留原语义 |
 | n1/n2 | launcher 带 BOM；`MIN_EFFECTIVE_TIMEOUT_SECONDS` 定义在用法之后 | 前者是 PowerShell 5.1 解析中文注释的必要条件；后者纯可读性 |
-| N4（增量） | 控制器回报 `effective_timeout_seconds` 但缺 `remaining_seconds_before_wait` 时，回落分支整体退回派发前值 | 边缘路径：内置 `RuntimeController` 两个字段总是一起写；`effective_source=dispatch` 已让回落可辨。修它要改回落判据与协议约定，超出本票最终收尾授权 |
-| N5（增量） | `ensure_worker` 早退且准备阶段已越过截止时，条目仍报 `rejected`、`expired=false` | 数字已可读（透支量、生效值 0）；改归因要动 `rejected` 语义，多候选批次已由循环顶部兜住 |
+| ~~N4（增量）~~ | ~~控制器回报 `effective_timeout_seconds` 但缺 `remaining_seconds_before_wait` 时，回落分支整体退回派发前值~~ | **已修**，见 §13（`67fdc58`） |
+| ~~N5（增量）~~ | ~~`ensure_worker` 早退且准备阶段已越过截止时，条目仍报 `rejected`、`expired=false`~~ | **已修**，见 §13（`67fdc58`） |
 | 增量 A3 门槛范围 | 「子树必须看到后代」的门槛只加在 `step_worker_tree_exited` 一处，其它步骤不做同样门槛 | 门槛是为 E9-2a 的证据强度加的；统一到所有步骤需改各步判定口径，超出本轮授权 |
 | 增量 B2 子项 | `_wait_pid_gone` 对每个 PID 串行等待、无条数上界 | 真实子树只有 2 个 PID，最坏 90 s，远低于 120 s 上限；加显式上界属预防性改动 |
 | N5 措辞（Standards） | A3 的 UNVERIFIED 仍抛 `AssertionError`，摘要读作 FAIL | 退出码非零是对的（未静默通过），只是措辞与 §6 UNVERIFIED 清单不一致 |

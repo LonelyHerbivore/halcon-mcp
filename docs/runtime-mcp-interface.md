@@ -1217,6 +1217,13 @@ Worker 重启/释放/逐出后返回 `object_expired`。作业目录：
 `stop.detail.phase` 与条目级 `deadline.phase` 同值，便于不必回查条目就能判断
 「这次到底是截断了一个跑着的候选、还是它根本没开始跑」。
 
+**顶层 `status` 不随截止改写**：它描述的是「这次 sweep 调用本身走完了」，不是
+「有没有候选被截止」。准备阶段截止的批次顶层仍是 `status="ok"`，但
+`stopped_early=true`、`stop.kind="budget"`、`stop.detail.trigger=
+"deadline_during_preparation"`、`budget.deadline.deadline_reached=true` 与
+`candidates_cut_by_deadline` 同时给出——只看顶层 `status` 会漏掉截止事实，
+这一点在契约里写明，不让读者误以为「ok 就代表没被截」。不为此新增状态词表取值。
+
 **与其它中断的区分**。总截止沿用 `status="timeout"`（退出码 124）以保持兼容，
 但以下三处足以区分：`stop.kind="budget"`、`stop.detail.budget="max_seconds"`、
 `stop.detail.trigger` 与条目级 `deadline.expired`。
