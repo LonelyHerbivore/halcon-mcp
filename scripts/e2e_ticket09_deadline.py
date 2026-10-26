@@ -1543,7 +1543,13 @@ def step_budget_ordering(
     )
     _record("E9-4 预算先后顺序归因", "PASS" if ok else "FAIL", evidence)
     assert ok, f"预算归因不符: {evidence}"
-    return evidence
+    # 原始回执原样带出：下游（E9-7）必须读**产品回执**里的字段，不能读这里
+    # 手工重建的摘要字典——摘要的键名（deadline_expired）与回执的键名
+    # （deadline.expired）不同，重建一次就会把真实值换成 None。
+    return {
+        "evidence": evidence,
+        "raw": {"by_runs": by_runs, "by_timeout": by_timeout},
+    }
 
 
 def step_results_and_originals(
@@ -2043,11 +2049,9 @@ def main(argv: list[str] | None = None) -> int:
             client, quick_script=slow_script, slow_script=slow_script,
             image=DEFAULT_IMAGE, workdir=workdir,
         )
-        timeout_result = {
-            "entries": [{"status": "timeout",
-                         "deadline": ordering["per_run_timeout_first"]}],
-            "stop": None,
-        }
+        # 直接传**原始回执**：手工重建摘要会把 deadline.expired 换成 None
+        # （键名不同），E9-7 的「单次超时先到」判定就失去真实依据。
+        timeout_result = ordering["raw"]["by_timeout"]
         step_results_and_originals(
             client, deadline_result=deadline_result, script=DEFAULT_SCRIPT,
             image=DEFAULT_IMAGE, script_sha_before=script_sha_before,

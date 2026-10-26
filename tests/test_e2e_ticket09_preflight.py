@@ -257,6 +257,88 @@ def test_sampling_interval_is_actually_honoured(e2e: Any) -> None:
     assert cost < 0.1, f"单次整表采样耗时 {cost * 1000:.0f}ms，采样周期会被拖垮"
 
 
+# -- 用真实回执离线回放（不启动 HALCON、不启动服务） -------------------------
+
+REAL_RUN = (
+    Path(__file__).resolve().parent.parent
+    / "tmp" / "local-loop" / "ticket-09" / "e2e-20261026T1122Z"
+)
+
+
+def _real_sweep_receipt(marker: str) -> dict[str, Any] | None:
+    """从 1122Z 的原始 JSON-RPC 行里取出指定证据目录的 sweep 回执。"""
+    path = REAL_RUN / "raw-rpc-lines.jsonl"
+    if not path.is_file():
+        return None
+    for line in path.read_text(encoding="utf-8").splitlines():
+        item = json.loads(line)
+        if item.get("direction") != "server_to_client":
+            continue
+        payload = json.loads(item["line"])
+        content = ((payload.get("result") or {}).get("content") or [{}])[0]
+        text = content.get("text") or ""
+        if not text.strip().startswith("{"):
+            continue
+        try:
+            body = json.loads(text)
+        except json.JSONDecodeError:
+            continue
+        evidence_dir = str((body.get("evidence") or {}).get("dir") or "")
+        if marker in evidence_dir:
+            return body
+    return None
+
+
+@pytest.mark.skipif(not REAL_RUN.is_dir(), reason="1122Z 真实证据不在本机")
+def test_reason_distinction_reads_the_real_receipt_not_a_rebuilt_summary(
+    e2e: Any,
+) -> None:
+    """E9-7 必须能从**真实回执**里读到 expired=false。
+
+    1122Z 就栽在这里：main 用手工重建的摘要字典传给 E9-7，摘要键名
+    ``deadline_expired`` 与回执键名 ``deadline.expired`` 不同，读出来是 None，
+    于是「单次超时先到」被判失败——产品数据其实是对的。
+    """
+    by_timeout = _real_sweep_receipt("e9-order-timeout")
+    deadline_body = _real_sweep_receipt("e9-deadline-mid")
+    assert by_timeout is not None and deadline_body is not None
+
+    saved = list(e2e._results)
+    try:
+        e2e._results.clear()
+        e2e.step_reason_distinction(
+            client=None, deadline_result=deadline_body, timeout_result=by_timeout
+        )
+        recorded = list(e2e._results)
+    finally:
+        e2e._results[:] = saved
+
+    assert recorded and recorded[-1]["status"] == "PASS", recorded
+    detail = recorded[-1]["detail"]
+    assert detail["per_run_timeout"]["entry_status"] == "timeout"
+    assert detail["per_run_timeout"]["deadline_expired"] is False
+    assert detail["total_deadline"]["trigger"] == "deadline_mid_candidate"
+
+
+@pytest.mark.skipif(not REAL_RUN.is_dir(), reason="1122Z 真实证据不在本机")
+def test_evidence_preview_counts_are_ints_not_file_lists(e2e: Any) -> None:
+    """E9-8 的字段转换：``entries[].files`` 是文件数（int），清单在 ``manifest``。"""
+    from halcon_mcp.runtime import evidence as evidence_mod
+
+    sweep_dir = next(
+        (REAL_RUN / "e9-deadline-mid").glob("sweep_*"), None
+    )
+    assert sweep_dir is not None and sweep_dir.is_dir()
+
+    fingerprint = e2e._dir_fingerprint(evidence_mod, sweep_dir)
+
+    assert isinstance(fingerprint["file_count"], int)
+    assert fingerprint["file_count"] > 0
+    assert isinstance(fingerprint["total_bytes"], int)
+    assert fingerprint["manifest_files"] == fingerprint["file_count"]
+    assert fingerprint["fingerprint"]
+
+
 def test_pairing_fails_loudly_when_outer_evidence_is_missing(
     e2e: Any, tmp_path: Path
 ) -> None:
