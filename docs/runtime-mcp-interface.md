@@ -1132,7 +1132,8 @@ Worker 重启/释放/逐出后返回 `object_expired`。作业目录：
 | `kind` | 恒为 `"total_budget"` |
 | `clamped` | 生效超时是否被总预算压缩（`effective < configured`） |
 | `configured_timeout_seconds` / `effective_timeout_seconds` | 配置守卫值与真正生效值（取控制器**阻塞等待前重算**的那个值：准备阶段同样消耗总预算） |
-| `remaining_seconds_at_start` | 本次候选开始时剩余的总预算（**不小于 0**） |
+| `effective_source` | 这组数字的来源：`controller`（控制器阻塞等待前重算，含准备阶段消耗）或 `dispatch`（控制器未回报时的回落，只含派发前的值） |
+| `remaining_seconds_at_start` | 与 `effective_timeout_seconds` **同一时刻、同一来源**的剩余总预算（**不小于 0**） |
 | `remaining_overdraft_seconds` | 已透支的预算（`remaining` 为负时的绝对值），未透支时为 0 |
 | `detection_max_ms` | 检测上限 |
 | `expired` | 本次候选是否**因总截止**被中止 |
@@ -1147,8 +1148,9 @@ Worker 重启/释放/逐出后返回 `object_expired`。作业目录：
 | 字段 | 含义 |
 | --- | --- |
 | `clock` | 恒为 `"time.monotonic"`，与 `deadline_at` 同一坐标系 |
-| `deadline_at_monotonic` / `wait_ended_at_monotonic` | 绝对截止与「等待结束」的单调时刻 |
-| `detection_latency_ms` | `wait_ended − deadline_at`，即检测时延 |
+| `deadline_at_monotonic` / `wait_started_at_monotonic` / `wait_ended_at_monotonic` | 绝对截止、等待开始与等待结束的单调时刻 |
+| `detection_phase` | `wait`（截止落在等待段，时延可比 250 ms）或 `preparation`（准备阶段就已越过截止） |
+| `detection_latency_ms` | `wait_ended − deadline_at`，即检测时延；`detection_phase="preparation"` 时为 `null` |
 | `wait_elapsed_seconds` | 整个等待段耗时（生效超时 + 超出量） |
 | `post_wait_ms` | 等待之后的收尾耗时（读结果、杀进程树、排空输出），**不计入**检测时延 |
 | `detection_max_ms` | 检测上限 |
@@ -1160,6 +1162,12 @@ Worker 重启/释放/逐出后返回 `object_expired`。作业目录：
 但那时 `wait_ended` 早于 `deadline_at`，若照样输出就会得到负的
 `detection_latency_ms`（真实证据里出现过 −118578 ms），消费者按字段名理解必然
 误读成「提前检测」。需要判断「预算还剩多少」请看 `remaining_seconds_at_start`。
+
+截止在**准备阶段**就已越过（读脚本、算哈希、拉起 Worker 花掉的预算）时，
+`wait_started_at_monotonic >= deadline_at_monotonic`，此时 `wait_ended − deadline_at`
+量到的是准备超出的那段时间（实测可达 3050 ms），与 250 ms 上限不可比。
+这种情形标 `detection_phase="preparation"` 并把 `detection_latency_ms` 置 `null`，
+不披露一个看着像违规的假数字；`wait_started_at_monotonic` 一并给出，消费者可自证。
 
 整批级 `budget.deadline` 记录时钟实现（`time.monotonic`）、起止单调时刻、
 `max_seconds`（配置守卫值）、`deadline_reached`（是否真的到达过）与

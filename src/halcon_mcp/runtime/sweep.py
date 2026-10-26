@@ -267,18 +267,26 @@ def _deadline_block(
     effective: float,
     remaining: float,
     expired: bool,
+    effective_source: str = "dispatch",
 ) -> dict[str, Any]:
     """条目级截止证据：生效超时与配置超时的差别必须可复查。
 
     ``remaining_seconds_at_start`` 与 ``effective_timeout_seconds`` 都是「还剩多少
-    预算」的派生量，因此必须同号：剩余为负时按 0 报（预算已耗尽），透支量另记
-    ``remaining_overdraft_seconds``，不让两个字段互相矛盾。
+    预算」的派生量，且必须取自**同一时刻**：正常条目两者都用控制器阻塞等待前的
+    读数，拒绝条目两者都用报告时刻的读数。否则会出现「还剩 20s 却只能跑 0s」这类
+    自相矛盾的数字。剩余为负时按 0 报（预算已耗尽），透支量另记
+    ``remaining_overdraft_seconds``。
+
+    ``effective_source`` 说明这组数字取自哪一侧：``controller`` 是控制器在阻塞
+    等待前重算的（含准备阶段消耗），``dispatch`` 是本函数派发前算的。回落分支
+    必须可辨——只看数值无法区分「没被压缩」与「压缩信息缺失」。
     """
     return {
         "kind": DEADLINE_KIND_TOTAL_BUDGET,
         "clamped": effective < configured,
         "configured_timeout_seconds": configured,
         "effective_timeout_seconds": round(effective, 3),
+        "effective_source": effective_source,
         "remaining_seconds_at_start": round(max(remaining, 0.0), 3),
         "remaining_overdraft_seconds": round(max(-remaining, 0.0), 3),
         "detection_max_ms": DEADLINE_DETECTION_MAX_MS,
@@ -1220,14 +1228,21 @@ def _run_candidate(
             "output_truncation": {},
             "output_mapping": request.output_mapping.as_dict(),
             "output_diagnostic": None,
-            # 同表字段同形：拒绝的候选同样给出完整的 ``deadline`` 块，只是
-            # ``expired=false``（它没跑，也就谈不上被总截止中止）。值必须是与
-            # 正常条目同形的 dict——下游（循环内的截止判断、历史摘要、消费者）
+            # 同表字段同形：拒绝的候选同样给出完整的 ``deadline`` 块。值必须是
+            # 与正常条目同形的 dict——下游（循环内的截止判断、历史摘要、消费者）
             # 都按 dict 读，给 None 会让它们各自崩一次。
+            #
+            # 参数非法被拒（这里）与「预算已到」是两回事：按 ``expired=false`` 报。
+            # 剩余量按**报告时刻**重算，避免披露派发前的旧值（准备阶段可能已经
+            # 把预算吃穿，旧值会让「还剩多少」偏大）。
             "deadline": _deadline_block(
                 configured=request.timeout_seconds,
                 effective=effective_timeout,
-                remaining=remaining if remaining is not None else 0.0,
+                remaining=(
+                    (deadline_at - _clock())
+                    if deadline_at is not None
+                    else (remaining if remaining is not None else 0.0)
+                ),
                 expired=False,
             ),
         }
@@ -1254,11 +1269,25 @@ def _run_candidate(
     # 中止误记成用户自己的单次超时。因此以**控制器回报的生效值**为准。
     worker_deadline = ((result.get("worker") or {}).get("deadline")) or {}
     dispatch_effective = worker_deadline.get("effective_timeout_seconds")
-    clamped = (
-        float(dispatch_effective) < request.timeout_seconds
-        if isinstance(dispatch_effective, (int, float))
-        else effective_timeout < request.timeout_seconds
-    )
+    # 剩余量也取控制器**阻塞等待前**的读数：与上面的生效值同一时刻、同一来源，
+    # 两个字段才能互相印证。沿用派发前的剩余会与已压缩的生效值对不上
+    # （实测出现过「还剩 20s 却只能跑 0s」）。
+    dispatch_remaining = worker_deadline.get("remaining_seconds_before_wait")
+    if isinstance(dispatch_effective, (int, float)) and isinstance(
+        dispatch_remaining, (int, float)
+    ):
+        reported_effective = float(dispatch_effective)
+        reported_remaining = float(dispatch_remaining)
+        effective_source = "controller"
+    else:
+        # 回落：控制器没回报阻塞等待前的读数（第三方 Controller 实现、或协议扩展）。
+        # 只能报派发前的值，因此必须显式标注来源——这组数字**不含**准备阶段的
+        # 消耗，不能与控制器回报值当成同一种证据读。不在这里按报告时刻重算：
+        # 等待结束时剩余预算本来就已耗尽，重算只会把「被允许跑多久」抹成 0。
+        reported_effective = effective_timeout
+        reported_remaining = remaining if remaining is not None else 0.0
+        effective_source = "dispatch"
+    clamped = reported_effective < request.timeout_seconds
     deadline_phase: str | None = None
     if deadline_at is not None and clamped and entry.get("status") == "timeout":
         deadline_phase = "candidate_run"
@@ -1266,13 +1295,10 @@ def _run_candidate(
         configured=request.timeout_seconds,
         # 对外披露的生效值取控制器真正用于阻塞等待的那个数：它才是「这次候选
         # 实际被允许跑多久」，也是超时归因的依据。
-        effective=(
-            float(dispatch_effective)
-            if isinstance(dispatch_effective, (int, float))
-            else effective_timeout
-        ),
-        remaining=remaining if remaining is not None else 0.0,
+        effective=reported_effective,
+        remaining=reported_remaining,
         expired=deadline_phase is not None,
+        effective_source=effective_source,
     )
     # Ticket #9：**检测时延**必须用控制器给出的等待事件算，不能用
     # ``duration_ms - effective_timeout``——``duration_ms`` 里混着杀进程树与排空
@@ -1292,11 +1318,30 @@ def _run_candidate(
         and deadline_at is not None
         and isinstance(wait_ended, (int, float))
     ):
-        entry["deadline"]["detection"] = {
+        # 检测时延只对「截止发生在等待段」有意义。准备阶段（读脚本/哈希/拉起
+        # Worker）就已越过截止时，等待段本身几乎为 0，``wait_ended − deadline_at``
+        # 量到的是准备超出的那段时间（实测可达 3050 ms），与 250 ms 上限不可比。
+        # 这种情形标 ``detection_phase=preparation`` 并把时延置 null，不报一个
+        # 看着像违规的假数字；``wait_started_at_monotonic`` 一并给出，消费者可自证。
+        wait_started = timing.get("wait_started_at_monotonic")
+        started_after_deadline = (
+            isinstance(wait_started, (int, float)) and float(wait_started) >= deadline_at
+        )
+        block: dict[str, Any] = {
             "clock": "time.monotonic",
             "deadline_at_monotonic": round(deadline_at, 3),
+            "wait_started_at_monotonic": (
+                round(float(wait_started), 3)
+                if isinstance(wait_started, (int, float))
+                else None
+            ),
             "wait_ended_at_monotonic": round(float(wait_ended), 3),
-            "detection_latency_ms": round((float(wait_ended) - deadline_at) * 1000.0, 3),
+            "detection_phase": "preparation" if started_after_deadline else "wait",
+            "detection_latency_ms": (
+                None
+                if started_after_deadline
+                else round((float(wait_ended) - deadline_at) * 1000.0, 3)
+            ),
             "wait_elapsed_seconds": timing.get("wait_elapsed_seconds"),
             "post_wait_ms": timing.get("post_wait_ms"),
             "detection_max_ms": DEADLINE_DETECTION_MAX_MS,
@@ -1305,6 +1350,12 @@ def _run_candidate(
                 "（后者单列 post_wait_ms 与 worker.kill 的时刻）"
             ),
         }
+        if started_after_deadline:
+            block["note"] = (
+                "截止在准备阶段就已越过（wait_started ≥ deadline_at），等待段本身"
+                "有时长为 0 的可能；此时不披露检测时延，见 detection_phase"
+            )
+        entry["deadline"]["detection"] = block
     # 与 ``_entry_from_run`` 同一份参数：R3 之前这里漏传 ``variable_errors``，
     # 同一批变量在条目诊断里有 Worker 原文、在几何比较里却没有。
     entry["_areas"] = list(

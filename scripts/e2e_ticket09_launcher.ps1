@@ -333,13 +333,33 @@ $rootKilledByHarness = @($actions | Where-Object { $_.reason -eq 'hard_limit_exc
 
 Add-Meta "harness_exit_code=$harnessExit"
 Add-Meta "timed_out=$timedOut"
-Add-Meta "evidence_insufficient=$evidenceInsufficient"
 Add-Meta "observed_pids=$(@($known.Keys).Count)"
 Add-Meta "residual_killed_after_root_exit=$($residualKilled.Count)"
 Add-Meta "root_killed_by_harness=$rootKilledByHarness"
 Add-Meta "elapsed_ms_total=$([int]$outerWatch.ElapsedMilliseconds)"
 Add-Meta "elapsed_ms_run=$runElapsedMs"
 Add-Meta "elapsed_ms_cleanup=$killElapsedMs"
+
+# ---- 环境跳过判定（必须在配对之前） ----
+# 被测脚本在环境不满足时（例如 Runtime 解释器没有 HALCON 绑定）只写一条 SKIP 并以
+# 0 退出，此时 `guard-tree.json` 根本不会生成，自动配对必然失败。若照常把配对失败
+# 记成「证据不足 + exit 3」，就把一次环境跳过伪装成了失败轮，与本脚本用 exit 2
+# 表示「环境不满足」的约定也冲突。这里先读 evidence.json 把这种轮次认出来。
+$EnvironmentSkip = $false
+$EvidenceFile = Join-Path $Workdir 'evidence.json'
+if (Test-Path -LiteralPath $EvidenceFile) {
+    try {
+        $evidencePayload = Get-Content -LiteralPath $EvidenceFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        $results = @($evidencePayload.results)
+        if ($results.Count -gt 0) {
+            $nonSkip = @($results | Where-Object { $_.status -ne 'SKIP' })
+            $EnvironmentSkip = ($nonSkip.Count -eq 0)
+        }
+    } catch {
+        Add-Meta "evidence_read_error=$($_.Exception.Message)"
+    }
+}
+Add-Meta "environment_skip=$EnvironmentSkip"
 
 # ---- 自动配对（只读两份 JSON，不启动任何被测进程） ----
 # 三方配对（归属 PID + 脚本内守卫快照 + 本脚本的 pid-exit.json）是「整棵树退出」
@@ -366,7 +386,6 @@ try {
 } catch {
     $PairNote = "pairing_failed: $($_.Exception.Message)"
 }
-Add-Meta "pairing_exit_code=$PairExit"
 if ($PairNote) { Add-Meta "pairing_note=$PairNote" }
 
 # 退出码 0 不等于配对成立：被测脚本若没走配对分支（或提前返回），仍会以 0 退出
@@ -379,7 +398,13 @@ if (Test-Path -LiteralPath $PairFile) {
         $PairOk = ($pairPayload.ok -eq $true)
         Add-Meta "pairing_guard_pids=$($pairPayload.guard_pids)"
         Add-Meta "pairing_outer_pids=$($pairPayload.outer_pids)"
-        Add-Meta "pairing_missing=$(@($pairPayload.missing) -join '; ')"
+        $MissingText = @($pairPayload.missing) -join '; '
+        Add-Meta "pairing_missing=$MissingText"
+        # 配对正常跑完但返回非 0 时，$PairNote 不会被赋值；把 missing 摘要补进来，
+        # 让人读 pid-exit.json 就能看到失败原因，不必再翻 outer-pairing.json。
+        if (-not $PairOk -and -not $PairNote -and $MissingText) {
+            $PairNote = "pairing_missing: $MissingText"
+        }
     } catch {
         $PairNote = "pairing_payload_unreadable: $($_.Exception.Message)"
         $PairOk = $false
@@ -390,10 +415,16 @@ if (Test-Path -LiteralPath $PairFile) {
 if (-not $PairOk -and $PairExit -eq 0) {
     # 退出码说成功、产物说没有：按证据不足处理，不让它静默通过。
     $PairExit = 3
-    Add-Meta 'pairing_note=exit_zero_but_artifact_missing_or_not_ok'
+    $PairNote = 'exit_zero_but_artifact_missing_or_not_ok'
 }
 # 配对未通过即证据不足：不能让「三方只对了两方」的运行被当成成功。
-if ($PairExit -ne 0) {
+# 例外：整轮都是 SKIP（环境不满足，脚本根本没跑到配对范围）——此时没有可配对的
+# 对象，按「环境跳过」如实记录并保留原退出码，不伪装成失败轮。
+if ($EnvironmentSkip) {
+    Add-Meta 'pairing_verdict=SKIP_ENVIRONMENT'
+    if (-not $PairNote) { $PairNote = 'environment_skip_no_guard_tree' }
+    $PairExit = 0
+} elseif ($PairExit -ne 0) {
     $evidenceInsufficient = $true
     Add-Meta 'pairing_verdict=EVIDENCE_INSUFFICIENT'
 } else {
@@ -403,11 +434,14 @@ if ($PairExit -ne 0) {
 # 把配对结论写回 pid-exit.json：该文件先于配对写出，若只改内存里的标志，
 # 落盘证据会显示 evidence_insufficient=false 而进程以 3 退出，结论自相矛盾。
 # 只做**追加字段 + 汇总标志**，不修改任何已记录的 PID 与动作。
+$PairVerdict = if ($EnvironmentSkip) { 'SKIP_ENVIRONMENT' }
+               elseif ($PairExit -eq 0) { 'OK' }
+               else { 'EVIDENCE_INSUFFICIENT' }
 try {
     $exitPayload = Get-Content -LiteralPath $PidExit -Raw -Encoding UTF8 | ConvertFrom-Json
     $exitPayload | Add-Member -NotePropertyName pairing -NotePropertyValue ([pscustomobject]@{
         exit_code = $PairExit
-        verdict = $(if ($PairExit -eq 0) { 'OK' } else { 'EVIDENCE_INSUFFICIENT' })
+        verdict = $PairVerdict
         note = $PairNote
         source = (Join-Path $Workdir 'outer-pairing.json')
     }) -Force
@@ -416,10 +450,16 @@ try {
 } catch {
     Add-Meta "pairing_writeback_error=$($_.Exception.Message)"
     $evidenceInsufficient = $true
+    $PairVerdict = 'EVIDENCE_INSUFFICIENT'
 }
 
+# 最终生效退出码必须回写 meta：配对阶段会把它从「脚本退出码」改成 3，
+# 若 meta 仍写配对前的值，人读证据与机器证据会得出相反结论。
+$EffectiveExit = if ($evidenceInsufficient) { 3 } else { $exitCode }
+Add-Meta "evidence_insufficient=$evidenceInsufficient"
+Add-Meta "pairing_verdict_final=$PairVerdict"
+Add-Meta "pairing_exit_code_final=$PairExit"
 Add-Meta "finished_at=$((Get-Date).ToString('o'))"
-Add-Meta "exit_code=$exitCode"
+Add-Meta "exit_code=$EffectiveExit"
 
-if ($evidenceInsufficient) { exit 3 }
-exit $exitCode
+exit $EffectiveExit

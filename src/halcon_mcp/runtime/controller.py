@@ -1041,11 +1041,28 @@ class RuntimeController:
         try:
             worker = self.ensure_worker()
         except (RuntimeUnavailable, WorkerStartError) as exc:
+            # Ticket #9：拉起 Worker 失败也可能发生在准备阶段已把总预算吃穿之后。
+            # 此时同样回报阻塞等待前的读数，否则上层只能看到派发前的旧值，把
+            # 「总截止已到」记成普通的环境不可用。没有截止时不加这个块。
+            start_worker: dict[str, Any] = {
+                "start_error": str(exc),
+                "restarts": self._restarts,
+            }
+            if deadline_at is not None:
+                remaining = deadline_at - time.monotonic()
+                start_worker["deadline"] = {
+                    "deadline_at_monotonic": round(deadline_at, 3),
+                    "remaining_seconds_before_wait": round(remaining, 3),
+                    "requested_timeout_seconds": round(timeout_seconds, 3),
+                    "effective_timeout_seconds": round(
+                        min(timeout_seconds, max(remaining, 0.0)), 3
+                    ),
+                }
             return {
                 "status": STATUS_REJECTED,
                 "result": None,
                 "failure": RuntimeFailure(kind=KIND_INVALID_REQUEST, message=str(exc)),
-                "worker": {"start_error": str(exc), "restarts": self._restarts},
+                "worker": start_worker,
                 "started_at": started_at,
                 "finished_at": _now(),
                 "duration_ms": round((time.perf_counter() - started) * 1000, 2),

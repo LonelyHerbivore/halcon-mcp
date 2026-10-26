@@ -305,6 +305,9 @@ class _ScriptedController:
         self.experiment_deadline_ats: list[tuple[str, float | None]] = []
         # 等待结束相对截止的超出量（秒）：模拟「检测到超时之前又过了这么久」。
         self.wait_overshoot = 0.0
+        # 模拟第三方 Controller 不回报 ``worker.deadline``：用于验证回落分支的
+        # 来源标注（压缩信息缺失时必须可辨）。
+        self.omit_worker_deadline = False
 
     def run(self, request: Any, **kwargs: Any) -> dict[str, Any]:
         self.run_calls += 1
@@ -316,8 +319,13 @@ class _ScriptedController:
         # ``RuntimeController._dispatch``），所以准备耗时会吃掉本次运行预算。
         effective = float(request.timeout_seconds)
         deadline_at = getattr(request, "deadline_at", None)
+        remaining_before_wait: float | None = None
         if deadline_at is not None:
-            effective = min(effective, max(deadline_at - self.clock(), 0.0))
+            # 剩余量与生效超时在同一时刻读出（真实控制器就是这么写的），
+            # 不能等跑完再读，否则两个字段说的不是同一个时刻。
+            remaining_before_wait = deadline_at - self.clock()
+            effective = min(effective, max(remaining_before_wait, 0.0))
+        wait_started = self.clock()
         # 真正用于阻塞等待的超时（准备之后重新算过），对应真实控制器
         # ``_dispatch`` 里的 ``effective_timeout``。
         self.effective_timeouts.append(effective)
@@ -336,16 +344,19 @@ class _ScriptedController:
         worker: dict[str, Any] = {
             "timing": {
                 "clock": "time.monotonic",
+                "wait_started_at_monotonic": wait_started,
                 "wait_ended_at_monotonic": wait_ended,
                 "wait_elapsed_seconds": round(wait_elapsed, 3),
                 "post_wait_ms": 0.0,
             }
         }
-        if deadline_at is not None:
-            # 与真实控制器一致：回报**阻塞等待前**重新算过的生效超时，以及配置值。
-            # 准备耗时正是靠这对数字才能被上层看见（见 ``_dispatch``）。
+        if deadline_at is not None and not self.omit_worker_deadline:
+            # 与真实控制器一致：回报**阻塞等待前**重新算过的生效超时、同一时刻的
+            # 剩余量，以及配置值。准备耗时正是靠这组数字才能被上层看见
+            # （见 ``_dispatch``）。
             worker["deadline"] = {
                 "deadline_at_monotonic": round(deadline_at, 3),
+                "remaining_seconds_before_wait": round(remaining_before_wait or 0.0, 3),
                 "requested_timeout_seconds": round(float(request.timeout_seconds), 3),
                 "effective_timeout_seconds": round(effective, 3),
             }
@@ -599,6 +610,9 @@ class _DriftClock:
         self.now += self.drift
         return value
 
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
 
 def test_budget_exhausted_between_loop_check_and_dispatch_is_not_reported_as_rejected(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -737,22 +751,75 @@ def test_detection_block_only_appears_for_candidates_cut_by_the_total_deadline(
 def test_remaining_seconds_never_goes_negative_and_overdraft_is_reported(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """``remaining_seconds_at_start`` 与 ``effective_timeout_seconds`` 必须同号。
+    """``remaining_seconds_at_start`` 与 ``effective_timeout_seconds`` 必须同源同刻。
 
-    预算已透支时把负数塞进「剩余」字段，会与同一块里已压到 1ms 下界的生效值
-    互相矛盾；透支量另记 ``remaining_overdraft_seconds``。
+    预算已透支时把负数塞进「剩余」字段，会与同一块里的生效值互相矛盾；剩余按 0
+    报，透支量另记 ``remaining_overdraft_seconds``。两个字段都必须取自控制器
+    阻塞等待前的那一次读数（本用例里 sweep 与控制器共用同一个漂移时钟）。
     """
-    monkeypatch.setattr(sweep_mod, "_clock", _DriftClock(1000.0, 0.2))
-    controller = _ScriptedController(_FakeClock())
+    # 同一个漂移时钟既给 sweep 也给控制器：两边读到的时间必须同源，否则
+    # 「控制器阻塞等待前的剩余」和「sweep 的绝对截止」不在一个坐标系里。
+    drift = _DriftClock(1000.0, 0.2)
+    monkeypatch.setattr(sweep_mod, "_clock", drift)
+    controller = _ScriptedController(drift)
     controller.run_seconds = 5.0
     request = _request(tmp_path, [3], max_seconds=0.5)
 
     result = sweep_mod.run_sweep(controller, request)
 
     deadline = result["entries"][0]["deadline"]
-    assert deadline["remaining_seconds_at_start"] >= 0.0, deadline
-    assert deadline["remaining_overdraft_seconds"] >= 0.0, deadline
-    assert deadline["effective_timeout_seconds"] > 0.0, deadline
+    assert deadline["remaining_seconds_at_start"] == 0.0, deadline
+    assert deadline["remaining_overdraft_seconds"] > 0.0, deadline
+    # 剩余与生效值同源：透支时两者都是 0，不再出现「还剩 20s 却只能跑 0s」。
+    assert deadline["effective_timeout_seconds"] == 0.0, deadline
+    assert deadline["effective_source"] == "controller", deadline
+
+
+def test_fallback_without_controller_deadline_is_marked_as_dispatch_sourced(
+    tmp_path: Path, clock: _FakeClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """控制器不回报 ``worker.deadline`` 时，条目必须标明这组数字来自派发前。
+
+    回落分支只能拿到派发前的剩余与生效值（不含准备阶段的消耗）。若不加来源
+    标记，读者无法区分「确实没被压缩」与「压缩信息缺失」，也就没法判断这条
+    超时归因是否可信。
+    """
+    controller = _ScriptedController(clock)
+    controller.run_seconds = 60.0
+    controller.omit_worker_deadline = True
+    request = _request(tmp_path, [3], max_seconds=10.0, timeout_seconds=30.0)
+
+    result = sweep_mod.run_sweep(controller, request)
+
+    deadline = result["entries"][0]["deadline"]
+    assert deadline["effective_source"] == "dispatch", deadline
+    # 派发前剩余 10s < 30s 配置超时，因此仍按总截止归因（不是「没被压缩」）。
+    assert deadline["clamped"] is True, deadline
+    assert deadline["expired"] is True, deadline
+    assert deadline["effective_timeout_seconds"] == pytest.approx(10.0, abs=1e-3)
+
+
+def test_detection_latency_is_withheld_when_the_deadline_passed_during_preparation(
+    tmp_path: Path, clock: _FakeClock
+) -> None:
+    """准备阶段就吃穿预算时，不披露一个看着像违规的检测时延。
+
+    这种情形的 ``wait_ended − deadline_at`` 量到的是准备超出的那段时间（实测
+    可达 3050 ms），与 250 ms 上限不可比。标 ``detection_phase=preparation``
+    并把时延置 null，同时给出 ``wait_started_at_monotonic`` 让消费者自证。
+    """
+    controller = _ScriptedController(clock)
+    controller.prep_seconds = 25.0
+    controller.run_seconds = 1.0
+    request = _request(tmp_path, [3], max_seconds=20.0, timeout_seconds=30.0)
+
+    result = sweep_mod.run_sweep(controller, request)
+
+    detection = result["entries"][0]["deadline"]["detection"]
+    assert detection["detection_phase"] == "preparation", detection
+    assert detection["detection_latency_ms"] is None, detection
+    assert detection["wait_started_at_monotonic"] is not None, detection
+    assert detection["wait_started_at_monotonic"] >= detection["deadline_at_monotonic"]
 
 
 def test_rejected_candidate_keeps_the_same_entry_shape(

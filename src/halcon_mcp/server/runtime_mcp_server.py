@@ -1605,7 +1605,7 @@ def _deadline_summary(deadline: Any) -> dict[str, Any] | None:
         return None
     keep = (
         "kind", "clamped", "configured_timeout_seconds", "effective_timeout_seconds",
-        "remaining_seconds_at_start", "remaining_overdraft_seconds",
+        "effective_source", "remaining_seconds_at_start", "remaining_overdraft_seconds",
         "expired", "phase",
     )
     summary = {key: deadline.get(key) for key in keep if key in deadline}
@@ -1613,7 +1613,8 @@ def _deadline_summary(deadline: Any) -> dict[str, Any] | None:
     if isinstance(detection, dict):
         summary["detection"] = {
             key: detection.get(key)
-            for key in ("clock", "deadline_at_monotonic", "wait_ended_at_monotonic",
+            for key in ("clock", "deadline_at_monotonic", "wait_started_at_monotonic",
+                        "wait_ended_at_monotonic", "detection_phase",
                         "detection_latency_ms", "wait_elapsed_seconds", "post_wait_ms",
                         "detection_max_ms")
         }
