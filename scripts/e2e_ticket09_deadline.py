@@ -56,13 +56,15 @@ DEFAULT_IMAGE = ROOT_MATERIALS / "test img.png"
 EXPECTED_COUNT = 16
 PROTOCOL_VERSION = "2025-06-18"
 RAW_LINE_MAX_CHARS = 20000
-"""原始 JSON-RPC 行留档的单行上限（超出只截断尾部并标记，不重写内容）。"""
+"""摘要副本里单行的显示上限。``raw-rpc-lines.jsonl`` 本身**不截断**。"""
 
-LONG_SPIN = 400000
-"""长候选的空转次数（写入 ``SpinCount``）：真实 HALCON 上远超短总截止。
+LONG_HOLD_SECONDS = 120.0
+"""长候选的**真实等待秒数**（写入隔离副本的 ``HoldSeconds``）。
 
-候选之间靠 ``SpinCount`` 常量区分快/慢，而不是靠墙钟猜同步点：
-``SpinCount=0`` 的候选会快速跑完，``SpinCount=LONG_SPIN`` 的候选必然跨过总截止。
+候选之间靠 ``HoldSeconds`` 常量区分快/慢：``HoldSeconds=0`` 立即返回，
+``HoldSeconds=LONG_HOLD_SECONDS`` 由操作系统计时，必然跨过任何短总截止。
+用真实等待而非空转计数，是因为空转耗时依赖本机性能，没有实测就不能宣称必然
+跨过 8 秒；真实等待的语义确定，不需要性能假设。
 """
 
 _results: list[dict[str, Any]] = []
@@ -295,29 +297,29 @@ def _wait_pid_gone(pid: int, timeout: float) -> bool:
 
 
 def _make_slow_copy(source: Path, target: Path) -> Path:
-    """在**隔离副本**里插一段由常量 ``SpinCount`` 驱动的空转。
+    """在**隔离副本**里插入一段由常量 ``HoldSeconds`` 控制的**有界等待**。
 
-    为什么由常量驱动：候选之间必须能**确定性**区分「快候选」与「跨截止的长
-    候选」，不能靠墙钟猜同步点。``SpinCount := 0`` 是字面量赋值，因此可以被
-    ``grid`` 改写（隔离副本规则）；``SpinCount=0`` 时循环零次迭代，候选照常
-    快速跑完。
+    为什么用 ``wait_seconds`` 而不是空转计数：空转（``for`` 循环）的耗时取决于
+    本机 CPU 与 HALCON 循环开销，没有实测就无法宣称「必然跨过 8 秒」。真实等待
+    由操作系统计时，``HoldSeconds=0`` 时立即返回、``HoldSeconds=N`` 时必然占用
+    至少 N 秒，候选的快/慢因此**按语义确定**，不靠墙钟猜同步点，也不依赖性能
+    假设。``HoldSeconds := 0`` 是字面量赋值，可被 ``grid`` 改写（隔离副本规则）。
 
-    原件只读：副本写到 ``--workdir`` 内，插在 ``read_image`` 之后。空转只用
-    HALCON 自身的循环语句，不引入额外算子，也不修改原件。
+    原件只读：副本写到 ``--workdir`` 内，插在 ``read_image`` 之后；用户原始
+    ``.hdev`` 字节不变。
     """
     text = source.read_text(encoding="utf-8")
     marker = "      <l>read_image (Image, ImagePath)</l>\n"
     assert marker in text, "源脚本里找不到 read_image 锚点"
-    spin = (
-        "      <c>* e2e ticket09: bounded spin driven by SpinCount (0 = no spin)</c>\n"
-        "      <l>SpinCount := 0</l>\n"
-        "      <l>SpinCounter := 0.0</l>\n"
-        "      <l>for SpinIndex := 1 to SpinCount by 1</l>\n"
-        "      <l>SpinCounter := SpinCounter + 1.0</l>\n"
-        "      <l>endfor</l>\n"
+    hold = (
+        "      <c>* e2e ticket09: bounded real wait driven by HoldSeconds (0 = no wait)</c>\n"
+        "      <l>HoldSeconds := 0</l>\n"
+        "      <l>if (HoldSeconds &gt; 0)</l>\n"
+        "      <l>wait_seconds (HoldSeconds)</l>\n"
+        "      <l>endif</l>\n"
     )
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(text.replace(marker, marker + spin, 1), encoding="utf-8", newline="\n")
+    target.write_text(text.replace(marker, marker + hold, 1), encoding="utf-8", newline="\n")
     return target
 
 
@@ -525,14 +527,14 @@ def step_deadline_mid_candidate(
 ) -> dict[str, Any]:
     """第 1 候选完成、第 2 候选跨总截止：已完成结果留存 + 后续候选停止。
 
-    候选由 ``SpinCount`` 常量确定性区分：``[0, LONG_SPIN, 0]`` 中第 1 个快速
+    候选由 ``HoldSeconds`` 常量确定性区分：``[0, LONG_HOLD_SECONDS, 0]`` 中第 1 个快速
     跑完（必须完整留存），第 2 个必然跨过总截止被中止，第 3 个不再调度。
     同步点因此来自**脚本语义**，不靠墙钟猜。
     """
     started = time.monotonic()
     result = client.call_tool("sweep_parameters", {
         "script": str(slow_script),
-        "grid": {"SpinCount": {"values": [0, LONG_SPIN, 0]}},
+        "grid": {"HoldSeconds": {"values": [0, LONG_HOLD_SECONDS, 0]}},
         "base_constants": {},
         # 预算只够跑完第 1 个快候选，不够第 2 个长候选。
         "max_seconds": 8.0,
@@ -573,7 +575,7 @@ def step_deadline_mid_candidate(
         and (stop.get("detail") or {}).get("trigger") == "deadline_mid_candidate"
     )
     evidence = {
-        "grid": {"SpinCount": [0, LONG_SPIN, 0]},
+        "grid": {"HoldSeconds": [0, LONG_HOLD_SECONDS, 0]},
         "configured_max_seconds": 8.0,
         "configured_timeout_seconds": 120.0,
         "measured_elapsed_seconds": round(elapsed, 3),
@@ -984,13 +986,13 @@ def step_deadline_between_candidates(
 ) -> dict[str, Any]:
     """候选之间截止：前序候选跑完后预算耗尽，后续候选标 not_run。
 
-    预算给到「第 1 个快候选跑得完、第 2 个来不及开始」的窗口：``SpinCount=0``
+    预算给到「第 1 个快候选跑得完、第 2 个来不及开始」的窗口：``HoldSeconds=0``
     的第 1 候选完成后，总截止已过，第 2/3 候选必须标 ``not_run`` 且带原因。
     """
     started = time.monotonic()
     result = client.call_tool("sweep_parameters", {
         "script": str(quick_script),
-        "grid": {"SpinCount": {"values": [0, 0, 0]}},
+        "grid": {"HoldSeconds": {"values": [0, 0, 0]}},
         # 请求 0.5s，工具层把总预算下限抬到 1.0s（``max(1.0, ...)``），所以真正
         # 生效的是 1.0s——这里按**生效值**判定，不按请求值假装。
         # 真实 HALCON 上一个快候选（含 Worker 启动）约 1-3s，因此合法结果有两种：
@@ -1055,7 +1057,7 @@ def step_budget_ordering(
     # (a) max_runs 先到：候选数用尽，stop.detail.budget=max_runs。
     by_runs = client.call_tool("sweep_parameters", {
         "script": str(quick_script),
-        "grid": {"SpinCount": {"values": [0, 0]}},
+        "grid": {"HoldSeconds": {"values": [0, 0]}},
         "max_runs": 1,
         "max_seconds": 300.0,
         "timeout_seconds": 120.0,
@@ -1070,7 +1072,7 @@ def step_budget_ordering(
     by_timeout = client.call_tool("sweep_parameters", {
         "script": str(slow_script),
         # 长候选 + 1s 单次超时：单次超时必然先到（总预算 300s 远未耗尽）。
-        "grid": {"SpinCount": {"values": [LONG_SPIN]}},
+        "grid": {"HoldSeconds": {"values": [LONG_HOLD_SECONDS]}},
         "max_runs": 1,
         "max_seconds": 300.0,
         "timeout_seconds": 1.0,
@@ -1244,7 +1246,7 @@ def step_new_experiment_after_deadline(
     """截止后显式新实验成功；截止前有效引用必须报 ``worker_restarted``。"""
     fresh = client.call_tool("sweep_parameters", {
         "script": str(quick_script),
-        "grid": {"SpinCount": {"values": [0]}},
+        "grid": {"HoldSeconds": {"values": [0]}},
         "max_seconds": 120.0,
         "timeout_seconds": 120.0,
         "stop_on_pass": False,
