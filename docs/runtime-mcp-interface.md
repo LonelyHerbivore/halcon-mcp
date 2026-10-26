@@ -9,7 +9,8 @@
 > 版本：M9 定义执行（三工具）；M10 增加统一对象检查与 Region×Image 灰度统计
 > （`inspect_runtime`、`release_runtime_objects`）；M11 增加 Agent Viewport
 > （`open_view`、`update_view`、`capture_view`）；M12 增加实验引擎
-> （`sweep_parameters`、`compare_runs`、`build_golden`）。当前 Runtime 共**十一工具**。
+> （`sweep_parameters`、`compare_runs`、`build_golden`）；Ticket #8 增加连接/实验归属
+> 与取消契约（`get_experiment_status`）。当前 Runtime 共**十二工具**。
 > **M12 只新增工具，原八工具的 schema 与行为一字未改**（兼容性证据见
 > `docs/runtime-acceptance/M12-development.md` §3）；知识 MCP 仍严格**七工具**。
 
@@ -35,7 +36,7 @@
 | 执行未启用 | 全部工具统一返回 `ok=false` + `error.code="runtime_disabled"`，服务本身仍可启动 |
 | 退出清理 | `serve()` 用 `try/finally` 关闭 `RuntimeController`（M9 验收 D2） |
 
-## 2. 十一个工具
+## 2. 十二个工具
 
 ### 2.1 `validate_hdevelop`
 
@@ -1046,6 +1047,42 @@ Worker 重启/释放/逐出后返回 `object_expired`。作业目录：
 
 ## 5. 超时、取消、重启与清理
 
+### 5.1 取消传递、断连检测与清理上限（Ticket #8）
+
+**连接与实验归属**。每次 stdio 连接由服务端分配一个 `connection_id`；每次工具调用
+（`run_hdevelop` / `validate_hdevelop` / `inspect_runtime` / `release_runtime_objects` /
+`sweep_parameters` / `compare_runs` / `build_golden`）登记为一条实验记录，含
+`connection_id`、`experiment_id`、`kind`、`status`、`worker_pid`、`stop`、`cleanup`。
+归属表落在 `<runs_dir>/../ownership.json`，**落盘**，连接断开后仍可复查。
+读取方式：`get_experiment_status`（`include_history=true` 时带历史）。
+归属记录的 `failure` 是可选字段：没有失败时为 `null`；执行路径以异常结束时写入
+`{"exception_type": <异常类名>, "message": <原文>}`（不据此推断终态）。取消/断连与
+异常同时发生时，`stop` 记中断来源、`failure` 记异常来源，两者互不覆盖；失败明细与
+终态分开写入，不改写 `status`/`stop`。工具回执里已有结构化 `failure` 时原样转存。
+`schema_version` 仍为 1；缺少该键的旧归属表照常读取（按 `null` 处理）。
+
+**取消来源必须分开披露**：`stop.kind` 取 `client_cancel`（`notifications/cancelled`）、
+`disconnect`（连接结束）或 sweep 的 `budget` / `passed`；单次运行超时由工具回执的
+`status="timeout"`（退出码 124）与 `failure.kind="timeout"` 表达，Worker 异常由
+`status="worker_crashed"` 表达。归属记录中 `finish` 写入的终态来自工具结果摘要。
+
+**可测上限**（保守值，超时即视为未达标）：
+
+| 项 | 上限 | 常量 |
+| --- | --- | --- |
+| 取消信号从收到到被 Worker 观察到 | 250 ms | `CANCEL_DETECTION_MAX_MS` |
+| 单次实验清理（结束进程树） | 15 s | `CLEANUP_MAX_SECONDS` |
+| 同一连接全部实验的清理扫尾 | 60 s | `CLEANUP_MAX_SWEEP_SECONDS` |
+| 断连检测（读到 EOF 到开始清理） | 5 s | `DISCONNECT_DETECTION_MAX_SECONDS` |
+
+**断连的两条可观测路径**：①stdin 读到 EOF（客户端关闭写端或进程消失）；
+②客户端不再读 stdout、服务端写回执失败导致读循环退出。只关闭读端而服务端尚未
+写任何内容时，服务端侧**没有**可观测事件，该阶段的检测不作承诺。
+
+**本地历史读取**：断连/取消后，新连接可用 `get_experiment_status` 读到旧实验的
+终态、中断原因、已完成结果摘要与清理证据；旧的对象引用在 Worker 重启后按既有
+失效原因（如 `worker_restarted`）披露。
+
 - Worker 是**独立进程**（`CREATE_NEW_PROCESS_GROUP`）。超时/取消时用
   `taskkill /F /T` 结束**整棵进程树**（`Popen.kill()` 只杀直接子进程）。
 - 被杀的 Worker 句柄立即丢弃；下一次运行自动拉起新进程，并累加
@@ -1059,7 +1096,8 @@ Worker 重启/释放/逐出后返回 `object_expired`。作业目录：
 - 知识 MCP 仍是七工具、只读、不执行 `.hdev`；新增 `runtime` 子命令不改动
   `serve` 的任何行为与 schema。
 - Runtime MCP 是**另一个 server**（`halcon-runtime`，M10 起五工具、M11 起八工具、
-  M12 起十一工具），需要单独启动与单独配置；不启用时知识 MCP 的能力与 M8 完全一致。
+  M12 起十一工具、Ticket #8 起十二工具），需要单独启动与单独配置；不启用时知识
+  MCP 的能力与 M8 完全一致。
 - **M11 的兼容性边界**：新增 `open_view` / `update_view` / `capture_view` 三个工具，
   原五工具（`validate_hdevelop` / `run_hdevelop` / `get_run_variables` /
   `inspect_runtime` / `release_runtime_objects`）的名称、参数与返回结构**完全未改**；

@@ -57,6 +57,12 @@ for line in sys.stdin:
     request = json.loads(line)
     job = json.loads(Path(request["job_path"]).read_text(encoding="utf-8"))
     result_path = Path(request["result_path"])
+    # Ticket #8：标记文件是「同一会话里新 Worker」的证据——取消/断连回收整棵树后，
+    # 下一次调用必须拉起**新**进程。延迟一会再写，模拟真实 Worker 的启动耗时。
+    if job.get("kind") == "run" and os.environ.get("FAKE_WORKER_SPAWN_MARK"):
+        time.sleep(float(os.environ.get("FAKE_WORKER_SPAWN_DELAY", "1.0")))
+        with open(os.environ["FAKE_WORKER_SPAWN_MARK"], "a", encoding="utf-8") as mark:
+            mark.write(f"{os.getpid()}\\n")
     base = {"job_id": job["job_id"], "halcon_version": "24.11.1.0",
             "python_version": "fake", "pid": os.getpid(),
             "dev_calls": ["dev_open_window", "dev_close_window"],

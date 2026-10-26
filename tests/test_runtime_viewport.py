@@ -521,9 +521,10 @@ def _server(view_ctx: runtime_tools.RuntimeToolContext) -> Any:
 
 
 def test_runtime_server_exposes_eight_tools(view_ctx: runtime_tools.RuntimeToolContext) -> None:
-    """M11 的 8 个工具全部保留；M12 再追加三个实验工具（共 11 个）。
+    """M11 的 8 个工具全部保留；M12 追加三个实验工具；Ticket #8 追加归属查询（共 12 个）。
 
     M12 只**新增**工具，原八工具的 schema 与行为未改（见 M12 开发报告 §3）；
+    Ticket #8 的 ``get_experiment_status`` 让调用方在取消/断连后读到归属与中断原因；
     知识 MCP 仍严格 7 个工具。
     """
     listed = asyncio.run(_server(view_ctx).list_tools())
@@ -532,6 +533,7 @@ def test_runtime_server_exposes_eight_tools(view_ctx: runtime_tools.RuntimeToolC
         "build_golden",
         "capture_view",
         "compare_runs",
+        "get_experiment_status",
         "get_run_variables",
         "inspect_runtime",
         "open_view",

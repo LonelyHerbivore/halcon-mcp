@@ -35,6 +35,8 @@ TOOLS = [
     "build_golden",
     "capture_view",
     "compare_runs",
+    # Ticket #8 新增的归属与历史读取工具：工具集变化只来自 #8，不是 #10。
+    "get_experiment_status",
     "get_run_variables",
     "inspect_runtime",
     "open_view",

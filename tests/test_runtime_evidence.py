@@ -876,7 +876,9 @@ def test_artifacts_status_counts_written_and_truncated() -> None:
 def test_runtime_tool_set_is_unchanged_by_ticket_10() -> None:
     from tests.test_runtime_tools import RUNTIME_TOOLS
 
-    assert len(RUNTIME_TOOLS) == 11
+    # Ticket #8 的 get_experiment_status 已进清单；#10 自身不得再新增工具。
+    assert len(RUNTIME_TOOLS) == 12
+    assert "get_experiment_status" in RUNTIME_TOOLS
     assert "evidence" not in " ".join(RUNTIME_TOOLS)
     assert "cleanup" not in " ".join(RUNTIME_TOOLS)
 
