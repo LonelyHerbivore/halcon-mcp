@@ -337,18 +337,22 @@ def test_race_between_cancel_replay_and_tool_call_keeps_both(tmp_path: Path) -> 
             replay_started.set()  # 异常路径也不让回放线程空等
 
     thread = threading.Thread(target=tool_thread, name="ticket08-tool", daemon=True)
+    replayer: threading.Thread | None = None
     try:
         thread.start()
         assert entered.wait(5.0), "工具线程未进入 call"
         ownership.cancel_all(source=SOURCE_CLIENT_CANCEL, reason="测试：主线程取消")
-        thread.join(5.0)
-        assert not thread.is_alive(), "工具线程未在有界时间内结束"
     finally:
+        # entered 断言或 cancel_all 失败时，工具线程也必须被回收：先放行回放，
+        # 再 join 工具线程与回放线程（thread 已 start）。
         replay_started.set()
+        thread.join(5.0)
         replayer = replay_thread.get("thread")
         if replayer is not None:
             replayer.join(5.0)
-            assert not replayer.is_alive(), "回放线程未在有界时间内结束"
+    assert not thread.is_alive(), "工具线程未在有界时间内结束"
+    if replayer is not None:
+        assert not replayer.is_alive(), "回放线程未在有界时间内结束"
 
     assert outcome.get("error") is replay_error, "工具调用必须拿到回放线程的同一个异常"
     record = _only(ownership)
