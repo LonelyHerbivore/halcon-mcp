@@ -1524,15 +1524,28 @@ def main(argv: list[str] | None = None) -> int:
         _write(json_path, workdir)
         return 0
 
-    try:
-        from halcon_mcp.runtime.controller import find_worker_python
+    # E9-0 的异常分类必须**精确**：只有「环境里确实没有绑定」才记 SKIP 并以 0 退出；
+    # 脚本自身的编程错误（类型不对、属性不存在）必须记 FAIL 并非零退出，否则一次
+    # 真实的失败会伪装成「环境缺失，跳过」。
+    from halcon_mcp.runtime.controller import RuntimeUnavailable, find_worker_python
 
-        found = find_worker_python(str(runtime_python))
+    try:
+        # 契约是 ``Path | None``：传 str 会在内部 ``candidate.is_file()`` 处抛
+        # AttributeError，而那属于**本脚本的缺陷**，不是环境缺失。
+        found = find_worker_python(runtime_python)
         _record("E9-0 Runtime 解释器", "PASS", f"已找到装了绑定的解释器: {found}")
-    except Exception as exc:
+    except RuntimeUnavailable as exc:
         _record("E9-0 Runtime 解释器", "SKIP", str(exc))
         _write(json_path, workdir)
         return 0
+    except Exception as exc:
+        _record(
+            "E9-0 Runtime 解释器",
+            "FAIL",
+            f"前置检查自身出错（非环境缺失）: {type(exc).__name__}: {exc}",
+        )
+        _write(json_path, workdir)
+        return 1
 
     script_sha_before = _sha256(DEFAULT_SCRIPT)
     image_sha_before = _sha256(DEFAULT_IMAGE)
