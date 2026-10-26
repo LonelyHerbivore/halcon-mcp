@@ -1110,6 +1110,10 @@ Worker 重启/释放/逐出后返回 `object_expired`。作业目录：
 
 子操作因此**不会各自重新获得一份完整预算**。
 
+**生效值**。工具层把 `max_seconds` 收窄到 `[1.0, MAX_SWEEP_SECONDS]`（与 `max_runs`
+的 `[1, MAX_SWEEP_RUNS]` 同形），因此请求 `0.5` 真正生效的是 `1.0`。回执
+`budget.max_seconds` 写的是**生效值**，判定与复现都以它为准，不以请求值为准。
+
 **检测与清理上限**（保守值，超时即视为未达标）：
 
 | 项 | 上限 | 常量 |
@@ -1137,6 +1141,13 @@ Worker 重启/释放/逐出后返回 `object_expired`。作业目录：
 `max_seconds`（配置守卫值）、`deadline_reached`（是否真的到达过）与
 `candidates_cut_by_deadline[]`。**配置守卫值与实测值分开写**：
 `budget.max_seconds` 是配置值，`budget.elapsed_seconds` 是实测经过时间。
+
+**两个到达位置**。总截止可能落在候选**内部**（执行 / 几何 / 叠加图，此时该候选
+带 `deadline.expired=true` 与 `deadline.phase`），也可能落在候选**之间**（循环顶部
+检查发现预算已耗尽，此时没有任何候选被中止，后续候选全部标 `not_run`）。两者
+都以 `stop.kind="budget"`、`stop.detail.budget="max_seconds"` 归因；只有前者带
+`stop.detail.trigger="deadline_mid_candidate"`，因此调用方能分辨「这次是截断了一个
+跑着的候选」还是「后面的候选根本没开始」。
 
 **与其它中断的区分**。总截止沿用 `status="timeout"`（退出码 124）以保持兼容，
 但以下三处足以区分：`stop.kind="budget"`、`stop.detail.budget="max_seconds"`、

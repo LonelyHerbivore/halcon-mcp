@@ -55,8 +55,15 @@ DEFAULT_SCRIPT = ROOT_MATERIALS / "detect_coins.hdev"
 DEFAULT_IMAGE = ROOT_MATERIALS / "test img.png"
 EXPECTED_COUNT = 16
 PROTOCOL_VERSION = "2025-06-18"
-SPIN_ITERATIONS = 40000
-"""隔离慢副本的空转次数：真实 HALCON 上约数秒，足以跨过短总截止。"""
+RAW_LINE_MAX_CHARS = 20000
+"""原始 JSON-RPC 行留档的单行上限（超出只截断尾部并标记，不重写内容）。"""
+
+LONG_SPIN = 400000
+"""长候选的空转次数（写入 ``SpinCount``）：真实 HALCON 上远超短总截止。
+
+候选之间靠 ``SpinCount`` 常量区分快/慢，而不是靠墙钟猜同步点：
+``SpinCount=0`` 的候选会快速跑完，``SpinCount=LONG_SPIN`` 的候选必然跨过总截止。
+"""
 
 _results: list[dict[str, Any]] = []
 
@@ -136,6 +143,9 @@ class StdioClient:
         # 外层进程身份守卫：见 ``ProcessGuard``。
         self.guard = ProcessGuard()
         self.guard_report: dict[str, Any] = {}
+        # 客户端原始 JSON-RPC 行（请求与回执各一行原文）。``evidence_write`` /
+        # ``error`` 只存在于内存回执里，原文必须留下才能复现。
+        self.raw_log: list[dict[str, Any]] = []
 
     def start(self) -> None:
         env = dict(os.environ)
@@ -169,8 +179,16 @@ class StdioClient:
 
     def _write(self, payload: dict[str, Any]) -> None:
         assert self.proc is not None and self.proc.stdin is not None
-        self.proc.stdin.write(json.dumps(payload).encode("utf-8") + b"\n")
+        line = json.dumps(payload, ensure_ascii=False)
+        self.proc.stdin.write(line.encode("utf-8") + b"\n")
         self.proc.stdin.flush()
+        # 请求原文同样留档（只截断超长参数体，不重写内容）。
+        self.raw_log.append({
+            "direction": "client_to_server",
+            "at": _stamp(),
+            "line": line if len(line) <= RAW_LINE_MAX_CHARS else line[:RAW_LINE_MAX_CHARS] + "...",
+            "truncated": len(line) > RAW_LINE_MAX_CHARS,
+        })
 
     def notify(self, method: str, params: dict[str, Any]) -> None:
         self._write({"jsonrpc": "2.0", "method": method, "params": params})
@@ -185,6 +203,14 @@ class StdioClient:
             text = raw.decode("utf-8", "replace").strip()
             if not text:
                 continue
+            # 回执原文留档：``evidence_write`` / ``error`` 只在内存回执里，
+            # 解析后取字段会丢掉原文形态。
+            self.raw_log.append({
+                "direction": "server_to_client",
+                "at": _stamp(),
+                "line": text if len(text) <= RAW_LINE_MAX_CHARS else text[:RAW_LINE_MAX_CHARS] + "...",
+                "truncated": len(text) > RAW_LINE_MAX_CHARS,
+            })
             try:
                 message = json.loads(text)
             except json.JSONDecodeError:
@@ -268,8 +294,13 @@ def _wait_pid_gone(pid: int, timeout: float) -> bool:
     return not _pid_alive(pid)
 
 
-def _make_slow_copy(source: Path, target: Path, *, iterations: int = SPIN_ITERATIONS) -> Path:
-    """在**隔离副本**里插一段有界空转，让真实执行持续足够久以跨过总截止。
+def _make_slow_copy(source: Path, target: Path) -> Path:
+    """在**隔离副本**里插一段由常量 ``SpinCount`` 驱动的空转。
+
+    为什么由常量驱动：候选之间必须能**确定性**区分「快候选」与「跨截止的长
+    候选」，不能靠墙钟猜同步点。``SpinCount := 0`` 是字面量赋值，因此可以被
+    ``grid`` 改写（隔离副本规则）；``SpinCount=0`` 时循环零次迭代，候选照常
+    快速跑完。
 
     原件只读：副本写到 ``--workdir`` 内，插在 ``read_image`` 之后。空转只用
     HALCON 自身的循环语句，不引入额外算子，也不修改原件。
@@ -278,9 +309,10 @@ def _make_slow_copy(source: Path, target: Path, *, iterations: int = SPIN_ITERAT
     marker = "      <l>read_image (Image, ImagePath)</l>\n"
     assert marker in text, "源脚本里找不到 read_image 锚点"
     spin = (
-        "      <c>* e2e ticket09: bounded spin so the total deadline lands mid-candidate</c>\n"
+        "      <c>* e2e ticket09: bounded spin driven by SpinCount (0 = no spin)</c>\n"
+        "      <l>SpinCount := 0</l>\n"
         "      <l>SpinCounter := 0.0</l>\n"
-        f"      <l>for SpinIndex := 1 to {iterations} by 1</l>\n"
+        "      <l>for SpinIndex := 1 to SpinCount by 1</l>\n"
         "      <l>SpinCounter := SpinCounter + 1.0</l>\n"
         "      <l>endfor</l>\n"
     )
@@ -430,15 +462,19 @@ def step_handshake(client: StdioClient) -> str:
 def step_deadline_mid_candidate(
     client: StdioClient, *, slow_script: Path, image: Path, workdir: Path
 ) -> dict[str, Any]:
-    """长候选跨总截止：当前候选被中止、后续候选停止、Worker 树退出。"""
+    """第 1 候选完成、第 2 候选跨总截止：已完成结果留存 + 后续候选停止。
+
+    候选由 ``SpinCount`` 常量确定性区分：``[0, LONG_SPIN, 0]`` 中第 1 个快速
+    跑完（必须完整留存），第 2 个必然跨过总截止被中止，第 3 个不再调度。
+    同步点因此来自**脚本语义**，不靠墙钟猜。
+    """
     started = time.monotonic()
     result = client.call_tool("sweep_parameters", {
         "script": str(slow_script),
-        # 用真实脚本里存在的常量做网格：候选之间有真实差异，同时每个候选都被
-        # 隔离副本里的空转拖到数秒，必然跨过 3s 总截止。
-        "grid": {"DynOffset": {"values": [5, 7, 3]}},
+        "grid": {"SpinCount": {"values": [0, LONG_SPIN, 0]}},
         "base_constants": {},
-        "max_seconds": 3.0,
+        # 预算只够跑完第 1 个快候选，不够第 2 个长候选。
+        "max_seconds": 8.0,
         "timeout_seconds": 120.0,
         "stop_on_pass": False,
         "include_overlay": False,
@@ -447,79 +483,238 @@ def step_deadline_mid_candidate(
     })
     elapsed = time.monotonic() - started
     entries = result.get("entries") or []
-    first = entries[0] if entries else {}
-    deadline = (first.get("deadline") or {})
+    done = entries[0] if entries else {}
+    cut = entries[1] if len(entries) > 1 else {}
+    deadline = (cut.get("deadline") or {})
     budget_deadline = ((result.get("budget") or {}).get("deadline") or {})
     not_run = result.get("candidates_not_run") or []
     stop = result.get("stop") or {}
 
-    # 关键事实：生效超时被压到剩余总预算（远小于配置的 120s），且候选被中止。
     ok = (
-        deadline.get("clamped") is True
+        # 第 1 个候选：真实跑完并留存。
+        done.get("status") == "ok"
+        and done.get("candidate_index") == 1
+        and bool(done.get("run_id"))
+        # 第 2 个候选：被总截止中止，生效超时被压到剩余预算。
+        and cut.get("status") == "timeout"
+        and cut.get("candidate_index") == 2
         and deadline.get("expired") is True
-        and float(deadline.get("effective_timeout_seconds") or 999) <= 5.0
-        and first.get("status") == "timeout"
-        and len(entries) == 1
-        and [item.get("candidate_index") for item in not_run] == [2, 3]
+        and deadline.get("phase") == "candidate_run"
+        and deadline.get("clamped") is True
+        and float(deadline.get("effective_timeout_seconds") or 999) <= 8.0
+        and len(entries) == 2
+        # 第 3 个候选：不再调度，且未跑原因可读。
+        and [item.get("candidate_index") for item in not_run] == [3]
+        and all(item.get("status") == "not_run" for item in not_run)
+        and all(bool(item.get("reason")) for item in not_run)
         and stop.get("kind") == "budget"
         and (stop.get("detail") or {}).get("budget") == "max_seconds"
         and (stop.get("detail") or {}).get("trigger") == "deadline_mid_candidate"
     )
     evidence = {
-        "configured_max_seconds": 3.0,
+        "grid": {"SpinCount": [0, LONG_SPIN, 0]},
+        "configured_max_seconds": 8.0,
         "configured_timeout_seconds": 120.0,
         "measured_elapsed_seconds": round(elapsed, 3),
         "detection_max_ms": DEADLINE_DETECTION_MAX_MS,
-        "overrun_seconds": round(max(0.0, elapsed - 3.0), 3),
-        "entry_status": first.get("status"),
-        "entry_deadline": deadline,
+        "overrun_seconds": round(max(0.0, elapsed - 8.0), 3),
+        "completed_candidate": {
+            "candidate_index": done.get("candidate_index"),
+            "status": done.get("status"),
+            "run_id": done.get("run_id"),
+            "parameters": done.get("parameters"),
+            "count": done.get("count"),
+        },
+        "cut_candidate": {
+            "candidate_index": cut.get("candidate_index"),
+            "status": cut.get("status"),
+            "run_id": cut.get("run_id"),
+            "parameters": cut.get("parameters"),
+            "deadline": deadline,
+        },
         "candidates_run": result.get("candidates_run"),
         "candidates_not_run": not_run,
         "stop": stop,
+        "stop_reason": result.get("stop_reason"),
         "budget_deadline": budget_deadline,
         "evidence_dir": (result.get("evidence") or {}).get("dir"),
         "evidence_write": result.get("evidence_write"),
         "finished_at": result.get("finished_at"),
         "captured_at": _stamp(),
     }
-    _record("E9-2 长候选跨总截止", "PASS" if ok else "FAIL", evidence)
+    _record("E9-2 已完成候选留存 + 下一候选跨总截止", "PASS" if ok else "FAIL", evidence)
     assert ok, f"跨总截止行为不符: {evidence}"
     return result
 
 
 def step_worker_tree_exited(client: StdioClient, *, workdir: Path) -> dict[str, Any]:
-    """截止后 Worker 整棵树退出：按归属记录里的 PID 逐个确认。"""
+    """截止后 Worker 整棵树退出：按归属记录里的 PID 逐个确认。
+
+    ``pids`` 只取**本次 sweep 的那条实验记录**（``evidence_dir`` 匹配），不把
+    其它实验的 Worker 混进来。``tree_stopped`` 参与判定：它来自产品侧的
+    ``taskkill /F /T`` 结果，``False`` 不能记 PASS。
+    """
     records = _load_records(client.runs_dir)
+    target_dir = str(workdir / "e9-deadline-mid")
+    own = [
+        record for record in records.values()
+        if str(record.get("evidence_dir") or "") == target_dir
+    ]
     pids = sorted({
         int(record["worker_pid"])
-        for record in records.values()
+        for record in own
         if isinstance(record.get("worker_pid"), int) and record["worker_pid"] > 0
     })
     exits = {str(pid): _wait_pid_gone(pid, CLEANUP_MAX_SECONDS + 30) for pid in pids}
     tree_stopped = {
         record.get("experiment_id"): (record.get("cleanup") or {}).get("tree_stopped")
-        for record in records.values()
+        for record in own
     }
-    ok = bool(pids) and all(exits.values())
+    ok = (
+        bool(pids)
+        and all(exits.values())
+        and bool(tree_stopped)
+        and all(value is True for value in tree_stopped.values())
+    )
     evidence = {
+        "evidence_dir_filter": target_dir,
+        "matched_experiments": [record.get("experiment_id") for record in own],
         "observed_worker_pids": pids,
         "pid_exit_confirmed": exits,
         "tree_stopped_by_experiment": tree_stopped,
         "checked_at": _stamp(),
     }
-    _record("E9-2a 截止后 Worker 树退出", "PASS" if ok else "UNVERIFIED", evidence)
+    _record("E9-2a 截止后 Worker 树退出", "PASS" if ok else "FAIL", evidence)
+    assert ok, f"Worker 树未确认退出或 tree_stopped 非真: {evidence}"
+    return evidence
+
+
+def step_deadline_timing(
+    *, deadline_result: dict[str, Any], measured_elapsed: float, configured: float
+) -> dict[str, Any]:
+    """检测时延与回收时延的配对实测断言。
+
+    两个时延必须分开算，不能把清理/落盘耗时混进检测时延：
+
+    - **检测时延** = 候选被压到的生效超时（= 到达截止时应剩的预算）到该候选真正
+      结束之间的时间。上限 ``DEADLINE_DETECTION_MAX_MS``。
+    - **整批超调** = 从请求发出到回执返回的总时长 − 配置的总预算。它包含检测 +
+      进程树回收 + 证据落盘，因此只作为上界披露，不与检测上限混为一谈。
+    """
+    entries = deadline_result.get("entries") or []
+    cut = next(
+        (entry for entry in entries if (entry.get("deadline") or {}).get("expired")),
+        {},
+    )
+    deadline = cut.get("deadline") or {}
+    effective = deadline.get("effective_timeout_seconds")
+    duration_ms = cut.get("duration_ms")
+    detection_ms = None
+    if isinstance(effective, (int, float)) and isinstance(duration_ms, (int, float)):
+        # 候选结束时刻 − 截止时刻 = 候选实际运行时长 − 到达截止时剩余预算。
+        detection_ms = round(float(duration_ms) - float(effective) * 1000.0, 3)
+    overrun = round(max(0.0, measured_elapsed - configured), 3)
+    ok = (
+        detection_ms is not None
+        and 0 <= detection_ms <= DEADLINE_DETECTION_MAX_MS
+        and overrun < CLEANUP_MAX_SECONDS
+    )
+    evidence = {
+        "configured_max_seconds": configured,
+        "measured_elapsed_seconds": round(measured_elapsed, 3),
+        "whole_batch_overrun_seconds": overrun,
+        "whole_batch_overrun_note": "含检测 + 进程树回收 + 证据落盘，只作上界披露",
+        "cut_candidate_duration_ms": duration_ms,
+        "cut_candidate_effective_timeout_seconds": effective,
+        "detection_latency_ms": detection_ms,
+        "detection_max_ms": DEADLINE_DETECTION_MAX_MS,
+        "cleanup_max_seconds": CLEANUP_MAX_SECONDS,
+        "clock": "time.monotonic（客户端侧）",
+        "captured_at": _stamp(),
+    }
+    _record("E9-2c 检测时延与回收时延配对实测", "PASS" if ok else "FAIL", evidence)
+    assert ok, f"检测时延超出上限: {evidence}"
+    return evidence
+
+
+def step_completed_candidate_artifacts(
+    *, deadline_result: dict[str, Any], image: Path
+) -> dict[str, Any]:
+    """已完成候选的 run 全套材料仍在、可解析、指纹一致。"""
+    evidence_dir = Path(str((deadline_result.get("evidence") or {}).get("dir") or ""))
+    persisted: dict[str, Any] = {}
+    if (evidence_dir / "sweep.json").is_file():
+        with contextlib.suppress(OSError, json.JSONDecodeError):
+            persisted = json.loads((evidence_dir / "sweep.json").read_text(encoding="utf-8"))
+    persisted_entries = persisted.get("entries") or []
+    done_entry = persisted_entries[0] if persisted_entries else {}
+    run_dir = Path(str(done_entry.get("run_dir") or ""))
+    run_json = run_dir / "run.json"
+    record: dict[str, Any] = {}
+    if run_json.is_file():
+        with contextlib.suppress(OSError, json.JSONDecodeError):
+            record = json.loads(run_json.read_text(encoding="utf-8"))
+    shapes_path = run_dir / "shapes.json"
+    shapes_payload: dict[str, Any] = {}
+    if shapes_path.is_file():
+        with contextlib.suppress(OSError, json.JSONDecodeError):
+            shapes_payload = json.loads(shapes_path.read_text(encoding="utf-8"))
+    # 原件指纹：``run.json`` 记的是**执行脚本**与输入图的 SHA-256。
+    inputs = record.get("inputs") or []
+    input_shas = [
+        item.get("sha256") for item in inputs if isinstance(item, dict) and item.get("sha256")
+    ]
+    image_sha_now = _sha256(image)
+    ok = (
+        bool(done_entry)
+        and done_entry.get("status") == "ok"
+        and run_json.is_file()
+        and bool(record)
+        and record.get("status") == "ok"
+        and bool(record.get("run_id"))
+        and shapes_path.is_file()
+        and bool(shapes_payload.get("shapes") or shapes_payload.get("count") is not None)
+        and bool(record.get("script_sha256"))
+        and image_sha_now in input_shas
+        and bool(record.get("source_unchanged"))
+    )
+    evidence = {
+        "run_dir": str(run_dir),
+        "run_json": run_json.is_file(),
+        "run_status": record.get("status"),
+        "run_id": record.get("run_id"),
+        "script_sha256": record.get("script_sha256"),
+        "source_unchanged": record.get("source_unchanged"),
+        "shapes_json": shapes_path.is_file(),
+        "shapes_count": shapes_payload.get("count"),
+        "input_sha256_recorded": input_shas,
+        "image_sha256_now": image_sha_now,
+        "image_sha_matches_record": image_sha_now in input_shas,
+        "captured_at": _stamp(),
+    }
+    _record("E9-2b 已完成候选 run 全套留存", "PASS" if ok else "FAIL", evidence)
+    assert ok, f"已完成候选材料不完整: {evidence}"
     return evidence
 
 
 def step_deadline_between_candidates(
     client: StdioClient, *, quick_script: Path, image: Path, workdir: Path
 ) -> dict[str, Any]:
-    """候选之间截止：前序候选跑完后预算耗尽，后续候选标 not_run。"""
+    """候选之间截止：前序候选跑完后预算耗尽，后续候选标 not_run。
+
+    预算给到「第 1 个快候选跑得完、第 2 个来不及开始」的窗口：``SpinCount=0``
+    的第 1 候选完成后，总截止已过，第 2/3 候选必须标 ``not_run`` 且带原因。
+    """
     started = time.monotonic()
     result = client.call_tool("sweep_parameters", {
         "script": str(quick_script),
-        "grid": {"DynOffset": {"values": [5, 7, 3]}},
-        "max_seconds": 0.05,
+        "grid": {"SpinCount": {"values": [0, 0, 0]}},
+        # 请求 0.5s，工具层把总预算下限抬到 1.0s（``max(1.0, ...)``），所以真正
+        # 生效的是 1.0s——这里按**生效值**判定，不按请求值假装。
+        # 真实 HALCON 上一个快候选（含 Worker 启动）约 1-3s，因此合法结果有两种：
+        # 「第 1 个跑完后停止」或「第 1 个跑一半被截」，两者都必须归因到
+        # ``max_seconds`` 且后续候选带 not_run 原因。判定只依赖后者。
+        "max_seconds": 0.5,
         "timeout_seconds": 120.0,
         "stop_on_pass": False,
         "include_overlay": False,
@@ -530,23 +725,44 @@ def step_deadline_between_candidates(
     stop = result.get("stop") or {}
     detail = stop.get("detail") or {}
     not_run = result.get("candidates_not_run") or []
+    ran = int(result.get("candidates_run") or 0)
+    # 归因细分：``trigger=deadline_mid_candidate`` 说明截止在候选**内部**到达；
+    # 没有 trigger 说明是在候选**之间**到达（循环顶部检查）。两者都要如实记录，
+    # 不把「候选内截断」冒充成「候选间截止」。
+    observed_trigger = detail.get("trigger")
+    sample_kind = "mid_candidate" if observed_trigger == "deadline_mid_candidate" else (
+        "between_candidates" if stop.get("kind") == "budget" else "none"
+    )
     ok = (
         result.get("stopped_early") is True
         and stop.get("kind") == "budget"
         and detail.get("budget") == "max_seconds"
-        and result.get("candidates_run") == 0
-        and [item.get("candidate_index") for item in not_run] == [1, 2, 3]
+        # 生效总预算来自回执，不来自请求值：工具层会抬高下限。
+        and float((result.get("budget") or {}).get("max_seconds") or 0) >= 1.0
+        and 0 <= ran <= 1
+        and [item.get("candidate_index") for item in not_run] == list(range(ran + 1, 4))
+        and all(item.get("status") == "not_run" for item in not_run)
+        and all(bool(item.get("reason")) for item in not_run)
     )
     evidence = {
-        "configured_max_seconds": 0.05,
+        "requested_max_seconds": 0.5,
+        "effective_max_seconds": (result.get("budget") or {}).get("max_seconds"),
         "measured_elapsed_seconds": round(elapsed, 3),
-        "candidates_run": result.get("candidates_run"),
+        "candidates_run": ran,
         "candidates_not_run": not_run,
         "stop": stop,
+        "stop_reason": result.get("stop_reason"),
+        "observed_trigger": observed_trigger,
+        "sample_kind": sample_kind,
+        "note": (
+            "本项断言的是「总预算耗尽后不再调度后续候选、且每个未跑候选带原因」；"
+            "sample_kind 如实记录截止是在候选内部还是候选之间到达。严格 between "
+            "样本在真实 HALCON 上不可确定性构造（见报告已知风险）。"
+        ),
         "captured_at": _stamp(),
     }
-    _record("E9-3 候选之间截止", "PASS" if ok else "FAIL", evidence)
-    assert ok, f"候选间截止行为不符: {evidence}"
+    _record("E9-3 预算耗尽后停止调度后续候选", "PASS" if ok else "FAIL", evidence)
+    assert ok, f"预算耗尽后停止调度行为不符: {evidence}"
     return result
 
 
@@ -557,7 +773,7 @@ def step_budget_ordering(
     # (a) max_runs 先到：候选数用尽，stop.detail.budget=max_runs。
     by_runs = client.call_tool("sweep_parameters", {
         "script": str(quick_script),
-        "grid": {"DynOffset": {"values": [5, 7]}},
+        "grid": {"SpinCount": {"values": [0, 0]}},
         "max_runs": 1,
         "max_seconds": 300.0,
         "timeout_seconds": 120.0,
@@ -571,7 +787,8 @@ def step_budget_ordering(
     # (b) 单次超时先到：条目 status=timeout 但 deadline.expired=false。
     by_timeout = client.call_tool("sweep_parameters", {
         "script": str(slow_script),
-        "grid": {"DynOffset": {"values": [5]}},
+        # 长候选 + 1s 单次超时：单次超时必然先到（总预算 300s 远未耗尽）。
+        "grid": {"SpinCount": {"values": [LONG_SPIN]}},
         "max_runs": 1,
         "max_seconds": 300.0,
         "timeout_seconds": 1.0,
@@ -641,6 +858,13 @@ def step_results_and_originals(
             owner = json.loads(owner_json.read_text(encoding="utf-8"))
     script_sha_after = _sha256(script)
     image_sha_after = _sha256(image)
+    # ``evidence_write`` 只在内存回执里（不落盘）：写入是否完整必须从**客户端
+    # 收到的原始回执**判断，不能只看磁盘上的 sweep.json。
+    evidence_write = deadline_result.get("evidence_write") or {}
+    written = list(evidence_write.get("written") or [])
+    artifacts = (deadline_result.get("evidence") or {}).get("artifacts_status") or {}
+    # 源脚本指纹：sweep 记的是**执行脚本**（慢副本）与输入图，原件与副本都要核。
+    source_integrity = persisted.get("source_integrity") or {}
     ok = (
         sweep_json.is_file()
         and sweep_csv.is_file()
@@ -649,6 +873,16 @@ def step_results_and_originals(
         and all(run_json_readable)
         and script_sha_before == script_sha_after
         and image_sha_before == image_sha_after
+        # 写入完整性：两文件都在 written 里，且 artifacts_status 无缺失。
+        and evidence_write.get("complete") is True
+        and any("sweep.json" in str(item) for item in written)
+        and any("sweep.csv" in str(item) for item in written)
+        and artifacts.get("complete") is True
+        # 所有权：截止后 owner.json 必须落到 settled（不是残留 active）。
+        and owner_json.is_file()
+        and owner.get("state") == "settled"
+        # 原件指纹在 sweep 自己的核对里也成立。
+        and source_integrity.get("unchanged") is True
     )
     evidence = {
         "evidence_dir": str(evidence_dir),
@@ -659,6 +893,10 @@ def step_results_and_originals(
         "persisted_entries": len(persisted.get("entries") or []),
         "persisted_stopped_early": persisted.get("stopped_early"),
         "persisted_stop": persisted.get("stop"),
+        "persisted_stop_reason": persisted.get("stop_reason"),
+        "evidence_write": evidence_write,
+        "artifacts_status": artifacts,
+        "source_integrity": source_integrity,
         "run_json_readable": run_json_readable,
         "run_dirs": [str(path) for path in run_dirs],
         "script_sha256_before": script_sha_before,
@@ -672,14 +910,59 @@ def step_results_and_originals(
     return evidence
 
 
+def step_capture_live_reference(
+    client: StdioClient, *, script: Path, image: Path
+) -> dict[str, Any]:
+    """截止**之前**取得一个真实有效的对象引用，并当场验证它可读。
+
+    这一步是 E9-6 的前提：只有先证明「引用在截止前确实有效」，截止后它的失效
+    原因才有鉴别力。用 ``run_hdevelop`` + ``capture_iconic`` 留下
+    ``SelectedRegions``，再 ``inspect_runtime`` 读一次。
+    """
+    run = client.call_tool("run_hdevelop", {
+        "path": str(script),
+        "input_paths": [str(image)],
+        "capture_iconic": ["SelectedRegions", "Image"],
+        "capture_control": ["CoinCount"],
+        "outputs": ["CoinCount", "Area", "Row", "Column"],
+    })
+    run_id = str(run.get("run_id") or "")
+    inspected: dict[str, Any] = {"attempted": False}
+    if run_id:
+        inspected = client.call_tool("inspect_runtime", {
+            "run_id": run_id,
+            "object_ref": f"{run_id}:SelectedRegions",
+            "metrics": ["count", "area"],
+        })
+        inspected["attempted"] = True
+    ok = (
+        run.get("status") == "ok"
+        and bool(run_id)
+        and inspected.get("ok") is True
+        and (inspected.get("object_type") or "region") in ("region", "Region", None)
+    )
+    evidence = {
+        "run_id": run_id,
+        "run_status": run.get("status"),
+        "worker_pid": (run.get("worker") or {}).get("pid"),
+        "inspect_ok": inspected.get("ok"),
+        "inspect_status": inspected.get("status"),
+        "inspect_count": inspected.get("count"),
+        "captured_at": _stamp(),
+    }
+    _record("E9-6a 截止前取得有效对象引用", "PASS" if ok else "FAIL", evidence)
+    assert ok, f"未能取得有效的截止前引用: {evidence}"
+    return evidence
+
+
 def step_new_experiment_after_deadline(
     client: StdioClient, *, quick_script: Path, image: Path, workdir: Path,
-    stale_run_id: str | None,
+    live_reference: dict[str, Any],
 ) -> dict[str, Any]:
-    """截止后显式新实验成功；旧对象引用给出 worker_restarted。"""
+    """截止后显式新实验成功；截止前有效引用必须报 ``worker_restarted``。"""
     fresh = client.call_tool("sweep_parameters", {
         "script": str(quick_script),
-        "grid": {"DynOffset": {"values": [5]}},
+        "grid": {"SpinCount": {"values": [0]}},
         "max_seconds": 120.0,
         "timeout_seconds": 120.0,
         "stop_on_pass": False,
@@ -690,11 +973,10 @@ def step_new_experiment_after_deadline(
     fresh_entry = (fresh.get("entries") or [{}])[0]
     fresh_deadline = fresh_entry.get("deadline") or {}
 
-    # 旧引用：截止时被杀的那次运行的 run_id 已不可访问，必须给出准确失效原因。
+    # 截止前有效的那条引用：Worker 已被截止清理杀过，必须准确报 worker_restarted。
+    stale_run_id = str(live_reference.get("run_id") or "")
     expired: dict[str, Any] = {"attempted": False}
     if stale_run_id:
-        # ``object_ref`` 的形式是 ``<run_id>:<名字>``，名字必须是合法标识符
-        # （见 contract.split_object_ref）；``metrics`` 是数组，不是单数。
         expired = client.call_tool("inspect_runtime", {
             "run_id": stale_run_id,
             "object_ref": f"{stale_run_id}:SelectedRegions",
@@ -707,20 +989,18 @@ def step_new_experiment_after_deadline(
         and fresh_entry.get("status") == "ok"
         and fresh_deadline.get("expired") is False
         and fresh.get("stopped_early") is False
-        and (
-            not stale_run_id
-            or (
-                expired.get("status") == "expired"
-                and expired.get("reason") in ("worker_restarted", "not_in_worker")
-                and (expired.get("error") or {}).get("kind") == "object_expired"
-            )
-        )
+        and expired.get("status") == "expired"
+        # 只接受 worker_restarted：not_in_worker 说明引用从未真正落在 Worker 里，
+        # 那样就证明不了「截止前有效、截止后因重启失效」这条生命周期。
+        and expired.get("reason") == "worker_restarted"
+        and (expired.get("error") or {}).get("kind") == "object_expired"
     )
     evidence = {
         "fresh_sweep_id": fresh.get("sweep_id"),
         "fresh_entry_status": fresh_entry.get("status"),
         "fresh_deadline": fresh_deadline,
         "fresh_count": fresh_entry.get("count"),
+        "reference_valid_before_deadline": live_reference,
         "stale_run_id": stale_run_id,
         "stale_reference": expired,
         "captured_at": _stamp(),
@@ -764,55 +1044,151 @@ def step_reason_distinction(
     return reasons
 
 
+def step_history_readback(
+    client: StdioClient, *, connection_id: str, deadline_result: dict[str, Any]
+) -> dict[str, Any]:
+    """历史读取与客户端原始回执对照：终态、中断原因、未跑候选一致。"""
+    status = client.call_tool("get_experiment_status", {"include_history": True})
+    experiments = status.get("experiments") or []
+    deadline_dir = str((deadline_result.get("evidence") or {}).get("dir") or "")
+    own = [
+        item for item in experiments
+        if str((item.get("result") or {}).get("evidence_dir") or "") == deadline_dir
+    ]
+    record = own[0] if own else {}
+    summary = record.get("result") or {}
+    persisted_not_run = summary.get("candidates_not_run") or []
+    response_not_run = deadline_result.get("candidates_not_run") or []
+    # 逐条比对：候选序号、状态、原因三者必须与客户端原始回执一致。
+    pairs = [
+        (
+            (a.get("candidate_index"), a.get("status"), a.get("reason")),
+            (b.get("candidate_index"), b.get("status"), b.get("reason")),
+        )
+        for a, b in zip(response_not_run, persisted_not_run, strict=False)
+    ]
+    ok = (
+        status.get("ok") is True
+        and status.get("history_persisted") is True
+        and bool(record)
+        and record.get("status") not in (None, "running", "cleaning")
+        and (summary.get("stop") or {}).get("kind") == "budget"
+        and (summary.get("stop") or {}).get("detail", {}).get("budget") == "max_seconds"
+        and summary.get("stopped_early") is True
+        and len(persisted_not_run) == len(response_not_run)
+        and all(left == right for left, right in pairs)
+    )
+    evidence = {
+        "connection_id": connection_id,
+        "history_persisted": status.get("history_persisted"),
+        "history_path": status.get("history_path"),
+        "matched_experiments": [item.get("experiment_id") for item in own],
+        "record_status": record.get("status"),
+        "record_stop": record.get("stop"),
+        "record_result_stop": summary.get("stop"),
+        "record_stopped_early": summary.get("stopped_early"),
+        "response_not_run": response_not_run,
+        "persisted_not_run": persisted_not_run,
+        "not_run_pairs_match": all(left == right for left, right in pairs),
+        "raw_rpc_lines": len(client.raw_log),
+        "captured_at": _stamp(),
+    }
+    _record("E9-9b 历史读取与原始回执一致", "PASS" if ok else "FAIL", evidence)
+    assert ok, f"历史读取与回执不一致: {evidence}"
+    return evidence
+
+
+def _dir_fingerprint(evidence_mod: Any, path: Path) -> dict[str, Any]:
+    """单个目录的逐文件清单 + 字节数 + 范围指纹（只读）。
+
+    ``directory_stats`` 返回 ``(文件数, 总字节)`` 元组，不是字典。
+    """
+    manifest = evidence_mod.directory_manifest(path)
+    file_count, total_bytes = evidence_mod.directory_stats(path, manifest)
+    entries = evidence_mod.plan_cleanup([path]).get("entries") or []
+    return {
+        "path": str(path),
+        "file_count": file_count,
+        "total_bytes": total_bytes,
+        "manifest_files": len(manifest),
+        "fingerprint": evidence_mod.fingerprint(entries) if entries else None,
+        "plan_state": (entries[0].get("state") if entries else None),
+        "plan_reason": (entries[0].get("reason") if entries else None),
+        "plan_deletable": (entries[0].get("deletable") if entries else None),
+    }
+
+
 def step_evidence_retention(
     *, deadline_result: dict[str, Any], workdir: Path, before_snapshot: dict[str, Any]
 ) -> dict[str, Any]:
-    """截止后证据保留：#10 只读预览与目录清单/指纹一致（只读，不删除）。"""
+    """截止后证据保留：#10 只读预览覆盖 sweep 与已完成 run 目录，前后一致。
+
+    ``plan_cleanup`` 的范围**必须包含**截止前已完成候选的 run 目录——只预览
+    sweep 目录无法证明「截止没有让 run 目录消失」。指纹用
+    ``evidence.fingerprint`` 对**实际条目**重算，并与预览返回的指纹比对。
+    """
     from halcon_mcp.runtime import evidence as evidence_mod
 
     evidence_dir = Path(str((deadline_result.get("evidence") or {}).get("dir") or ""))
-    manifest = evidence_mod.directory_manifest(evidence_dir)
-    stats = evidence_mod.directory_stats(evidence_dir, manifest)
-    plan = evidence_mod.plan_cleanup([evidence_dir])
-    after = {
-        "file_count": stats.get("file_count"),
-        "total_bytes": stats.get("total_bytes"),
-    }
-    # 截止完成后固定材料的前后只读一致性：owner.json 由 active→settled 的正常
-    # 写入发生在快照之前，之后不应再变化。
-    unchanged = (
-        after["file_count"] == before_snapshot.get("file_count")
-        and after["total_bytes"] == before_snapshot.get("total_bytes")
-    )
+    run_dirs = [
+        Path(str(entry.get("run_dir")))
+        for entry in (deadline_result.get("entries") or [])
+        if entry.get("run_dir") and Path(str(entry["run_dir"])).is_dir()
+    ]
+    targets = [evidence_dir, *run_dirs]
+    plan = evidence_mod.plan_cleanup(targets)
     entries = plan.get("entries") or []
+    # 用同一批条目重算指纹：与预览返回值比对，而不是只检查「非空」。
+    recomputed = evidence_mod.fingerprint(entries)
+    after = {
+        "targets": [_dir_fingerprint(evidence_mod, path) for path in targets],
+    }
+    before_targets = {
+        item.get("path"): item for item in (before_snapshot.get("targets") or [])
+    }
+    per_target_unchanged = {}
+    for item in after["targets"]:
+        prior = before_targets.get(item.get("path"))
+        per_target_unchanged[str(item.get("path"))] = bool(prior) and (
+            prior.get("file_count") == item.get("file_count")
+            and prior.get("total_bytes") == item.get("total_bytes")
+        )
+    covered = {
+        str(item.get("path")): {
+            "state": item.get("state"),
+            "reason": item.get("reason"),
+            "deletable": item.get("deletable"),
+            "file_count": len(item.get("files") or []),
+        }
+        for item in entries
+    }
     ok = (
-        bool(manifest)
-        and unchanged
-        and bool(entries)
-        and all(entry.get("deletable") in (True, False) for entry in entries)
-        and bool(plan.get("fingerprint"))
+        # 预览覆盖 sweep 目录与每一个已完成 run 目录。
+        len(entries) == len(targets)
+        and all(str(item.get("path")) in covered for item in after["targets"])
+        # 指纹重算与预览返回值一致（有鉴别力，不是「非空即通过」）。
+        and bool(recomputed)
+        and recomputed == plan.get("fingerprint")
+        # 截止完成后固定材料前后一致（不是毫秒级快照，而是整批材料）。
+        and all(per_target_unchanged.values())
+        # 预览只读：每个条目都必须带可判定的 state。
+        and all(item.get("state") for item in entries)
     )
     evidence = {
         "evidence_dir": str(evidence_dir),
-        "file_count": after["file_count"],
-        "total_bytes": after["total_bytes"],
-        "before_snapshot": before_snapshot,
-        "unchanged_since_snapshot": unchanged,
-        "plan_entries": [
-            {
-                "path": entry.get("path"),
-                "state": entry.get("state"),
-                "reason": entry.get("reason"),
-                "deletable": entry.get("deletable"),
-                "file_count": len(entry.get("files") or []),
-            }
-            for entry in entries
-        ],
+        "run_dirs": [str(path) for path in run_dirs],
+        "targets": [str(path) for path in targets],
+        "per_target": after["targets"],
+        "per_target_unchanged": per_target_unchanged,
+        "covered_by_preview": covered,
         "plan_fingerprint": plan.get("fingerprint"),
+        "recomputed_fingerprint": recomputed,
+        "fingerprint_matches": recomputed == plan.get("fingerprint"),
         "note": "只读预览：plan_cleanup 不删除任何文件；删除由用户显式发起",
         "captured_at": _stamp(),
     }
-    _record("E9-8 截止后证据保留与只读清理预览", "PASS" if ok else "UNVERIFIED", evidence)
+    _record("E9-8 截止后证据保留与只读清理预览", "PASS" if ok else "FAIL", evidence)
+    assert ok, f"证据保留或预览不符: {evidence}"
     return evidence
 
 
@@ -866,17 +1242,32 @@ def main(argv: list[str] | None = None) -> int:
     exit_code = 0
     try:
         client.start()
-        step_handshake(client)
+        connection_id = step_handshake(client)
+
+        # 先取得一个**截止前有效**的对象引用：E9-6 的失效原因才有鉴别力。
+        live_reference = step_capture_live_reference(
+            client, script=DEFAULT_SCRIPT, image=DEFAULT_IMAGE
+        )
 
         deadline_result = step_deadline_mid_candidate(
             client, slow_script=slow_script, image=DEFAULT_IMAGE, workdir=workdir
         )
         step_worker_tree_exited(client, workdir=workdir)
+        step_deadline_timing(
+            deadline_result=deadline_result,
+            measured_elapsed=float(
+                (deadline_result.get("budget") or {}).get("elapsed_seconds") or 0.0
+            ),
+            configured=8.0,
+        )
+        step_completed_candidate_artifacts(
+            deadline_result=deadline_result, image=DEFAULT_IMAGE
+        )
         step_deadline_between_candidates(
-            client, quick_script=DEFAULT_SCRIPT, image=DEFAULT_IMAGE, workdir=workdir
+            client, quick_script=slow_script, image=DEFAULT_IMAGE, workdir=workdir
         )
         ordering = step_budget_ordering(
-            client, quick_script=DEFAULT_SCRIPT, slow_script=slow_script,
+            client, quick_script=slow_script, slow_script=slow_script,
             image=DEFAULT_IMAGE, workdir=workdir,
         )
         timeout_result = {
@@ -889,31 +1280,31 @@ def main(argv: list[str] | None = None) -> int:
             image=DEFAULT_IMAGE, script_sha_before=script_sha_before,
             image_sha_before=image_sha_before, workdir=workdir,
         )
-        stale_run_id = next(
-            (
-                str(entry.get("run_id"))
-                for entry in (deadline_result.get("entries") or [])
-                if entry.get("run_id")
-            ),
-            None,
-        )
         step_new_experiment_after_deadline(
-            client, quick_script=DEFAULT_SCRIPT, image=DEFAULT_IMAGE,
-            workdir=workdir, stale_run_id=stale_run_id,
+            client, quick_script=slow_script, image=DEFAULT_IMAGE,
+            workdir=workdir, live_reference=live_reference,
         )
         step_reason_distinction(
             client, deadline_result=deadline_result, timeout_result=timeout_result
         )
+        step_history_readback(
+            client, connection_id=connection_id, deadline_result=deadline_result
+        )
 
-        # 证据保留：先做一次「截止完成后」快照，再核对只读预览前后一致。
+        # 证据保留：先对**sweep 目录 + 已完成 run 目录**做一次快照，再核对只读
+        # 预览前后一致（只预览 sweep 目录证明不了 run 目录还在）。
         from halcon_mcp.runtime import evidence as evidence_mod
 
         evidence_dir = Path(str((deadline_result.get("evidence") or {}).get("dir") or ""))
-        manifest = evidence_mod.directory_manifest(evidence_dir)
-        stats = evidence_mod.directory_stats(evidence_dir, manifest)
+        run_dirs = [
+            Path(str(entry.get("run_dir")))
+            for entry in (deadline_result.get("entries") or [])
+            if entry.get("run_dir") and Path(str(entry["run_dir"])).is_dir()
+        ]
         before_snapshot = {
-            "file_count": stats.get("file_count"),
-            "total_bytes": stats.get("total_bytes"),
+            "targets": [
+                _dir_fingerprint(evidence_mod, path) for path in [evidence_dir, *run_dirs]
+            ],
         }
         step_evidence_retention(
             deadline_result=deadline_result, workdir=workdir, before_snapshot=before_snapshot
@@ -929,6 +1320,17 @@ def main(argv: list[str] | None = None) -> int:
         exit_code = 1
     finally:
         client.stop()
+        # 原始 JSON-RPC 行单独落盘：``evidence_write`` / ``error`` 只在内存回执
+        # 里，解析后取字段会丢掉原文形态。
+        raw_path = workdir / "raw-rpc-lines.jsonl"
+        with contextlib.suppress(OSError):
+            raw_path.write_text(
+                "".join(
+                    json.dumps(item, ensure_ascii=False) + "\n" for item in client.raw_log
+                ),
+                encoding="utf-8",
+                newline="\n",
+            )
         # 外层守卫的回收结果一并入证：正常路径下这里是空报告（已 release），
         # 出现内容即说明有残留被定向回收。
         if client.guard_report:
@@ -937,13 +1339,15 @@ def main(argv: list[str] | None = None) -> int:
                 "PASS" if client.guard_report.get("all_gone") else "FAIL",
                 client.guard_report,
             )
-        _write(json_path, workdir)
+        _write(json_path, workdir, raw_lines=len(client.raw_log), raw_path=raw_path)
 
     failures = [entry for entry in _results if entry["status"] == "FAIL"]
     return 1 if failures else exit_code
 
 
-def _write(path: Path, workdir: Path) -> None:
+def _write(
+    path: Path, workdir: Path, *, raw_lines: int | None = None, raw_path: Path | None = None
+) -> None:
     payload = {
         "ticket": "09",
         "generated_at": _stamp(),
@@ -952,6 +1356,8 @@ def _write(path: Path, workdir: Path) -> None:
         "workdir": str(workdir),
         "script_sha256": _sha256(DEFAULT_SCRIPT) if DEFAULT_SCRIPT.is_file() else None,
         "image_sha256": _sha256(DEFAULT_IMAGE) if DEFAULT_IMAGE.is_file() else None,
+        "raw_rpc_lines": raw_lines,
+        "raw_rpc_path": str(raw_path) if raw_path is not None else None,
         "results": _results,
     }
     path.parent.mkdir(parents=True, exist_ok=True)

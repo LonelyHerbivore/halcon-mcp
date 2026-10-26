@@ -481,3 +481,35 @@ def test_exhausted_budget_stops_cleanly_without_dispatching_a_new_candidate(
     statuses = [entry["status"] for entry in result["entries"]]
     assert "rejected" not in statuses, f"预算耗尽被误报成 rejected: {statuses}"
     assert result["stop"]["kind"] == "budget"
+    assert result["stop"]["detail"]["budget"] == "max_seconds"
+    assert all(item["status"] == "not_run" for item in result["candidates_not_run"])
+    assert all(item["reason"] for item in result["candidates_not_run"])
+
+
+def test_deadline_reached_between_candidates_dispatches_no_candidate(
+    tmp_path: Path, clock: _FakeClock
+) -> None:
+    """预算在第一个候选开始前已耗尽：一个都不派，全部标 not_run 且带原因。
+
+    这是循环顶部那条「候选之间」分支的直接入口。候选内的截止（执行 / 几何 /
+    叠加图）走另一条分支并带 ``trigger=deadline_mid_candidate``；两者都以
+    ``stop.kind="budget"`` 归因，但条目状态不同：这里没有任何条目。
+    """
+    controller = _ScriptedController(clock)
+    request = _request(tmp_path, [3, 5], max_seconds=0.0)
+
+    result = sweep_mod.run_sweep(controller, request)
+
+    assert controller.run_calls == 0, "预算已耗尽时不得派候选"
+    assert result["candidates_run"] == 0
+    assert result["entries"] == []
+    assert [item["candidate_index"] for item in result["candidates_not_run"]] == [1, 2]
+    assert all(item["status"] == "not_run" for item in result["candidates_not_run"])
+    assert all(item["reason"] for item in result["candidates_not_run"])
+    assert result["stopped_early"] is True
+    assert result["stop"]["kind"] == "budget"
+    detail = result["stop"]["detail"]
+    assert detail["budget"] == "max_seconds"
+    # 候选之间的截止不冒充「候选内被中止」。
+    assert "trigger" not in detail, f"候选间截止不应带候选内 trigger: {detail}"
+    assert result["budget"]["deadline"]["candidates_cut_by_deadline"] == []
