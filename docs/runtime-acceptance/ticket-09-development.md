@@ -3,10 +3,12 @@
 - 日期：2026-10-26（+08:00）
 - Issue：[#9 参数实验总时限硬截止](https://github.com/LonelyHerbivore/halcon-mcp/issues/9)，父规格 #1
 - 开发前 base_sha：`ba71636b0a71108c569587397f3ea6e831843ebb`（完整 SHA；`git merge-base ba71636 HEAD` 与之一致，已实测）
-- 真实验收冻结点：`7fdc830ac63573bcf0572d574840ffb028a579c8`
-  （`e2e-20261026T1128Z` 的 `main_root_head` 与之一致；实测脚本 SHA-256 与 HEAD blob 相同）
-- 双轴审查后的修复提交：`bada079`（12 处产品/脚本缺陷，见 §11）
-- 最终产品 tip / 审查 HEAD：`bada079`
+- 首轮真实验收冻结点：`7fdc830ac63573bcf0572d574840ffb028a579c8`
+  （`e2e-20261026T1128Z` 的 `main_root_head` 与之一致）
+- 双轴审查后的修复提交：`bada079`（12 处，见 §11.1）、`c1309b0`（增量复核 9 处，见 §12）
+- **最终验收点 / 最终 HEAD**：`0e31f03490b0e031be93e6724fa56eec7f4bee0c`
+  （`e2e-20261026T1352Z` 的 `main_root_head` 与之一致；验收脚本 SHA-256
+  `41694c46…062ec93e` 与 HEAD blob 相同）
 - 分支：`implement/local-loop-m12`；工作树：`D:/Halcon MCP`
 - 报告提交：本文件所在提交
 - 依据：Issue #9 六条 AC、`docs/runtime-mcp-interface.md` §5.2、ADR-0003 §「首轮运行预算」
@@ -54,22 +56,24 @@ Knowledge 7 工具、只读分离与 stdout 纯协议均未改动（E9-9 实测�
 
 ## 3. 验收标准对照
 
-结论口径：真实证据来自冻结点 `7fdc830` 的 `e2e-20261026T1128Z`；双轴审查后又在
-`bada079` 修了 12 处产品/脚本缺陷（§11）。因此凡受这些修复影响的条目，报告同时写
-「冻结点实测」与「修复后状态」，不把修复后的代码说成已被真实槽验证。
+结论口径：首轮真实证据来自冻结点 `7fdc830` 的 `e2e-20261026T1128Z`；双轴审查后又在
+`bada079` 修了 12 处、`c1309b0` 修了 9 处（§11、§12）。**最终 HEAD `0e31f03` 已重跑
+真实 e2e（`e2e-20261026T1352Z`，15/15 PASS，配对 `ok=true`）**，因此下文凡标注
+「最终轮」的数字都来自修复后的代码；标注「冻结点」的数字保留为历史对照。
+`1128Z` 那一轮是修复前实证，不再作为当前代码行为依据。
 
 | AC | 结论 | 证据 |
 | --- | --- | --- |
-| AC1 明确总预算起算、截止检测与清理时延上限，可靠经过时间计量，细化与单次超时关系 | **PARTIAL → 已由 bada079 补齐** | 起算点、两个上限、经过时间计量在冻结点即成立（§5.2 契约 + 实测 16.0 ms / 234.0 ms）；但审查发现准备耗时场景会把总截止误记成单次超时（F2/M1）、同刻优先级与文档相反（F3/B3），两者在 `bada079` 修复并有 RED→GREEN 用例 |
-| AC2 真实 MCP 客户端启动跨总截止长候选：正在执行的候选被中止、后续候选停止、Worker 整棵进程树退出 | PASS | `e2e-20261026T1128Z` E9-2 + E9-2a：候选 2 `status=timeout`/`phase=candidate_run`/`expired=true`/`effective=19.875`，候选 3 `not_run`；被截止 Worker **13352** 与其子 13740 逐 PID 确认退出，候选级 `run.json.worker.kill.tree_stopped=true`、`top_pid_alive_after=false`；外层 14 个 PID 全 `exited`，三方配对 `ok=true` |
-| AC3 保存已完成候选、已取得结果、总截止原因与实测时间，区别主动取消、单次超时、断连与 Worker 异常 | **PARTIAL** | 三类已验收：E9-2b/E9-5 材料齐全且 `owner.json=settled`；E9-2c 实测时间；E9-7 总截止与单次超时同轮可区分；取消/断连由 #8 真实 stdio 用例覆盖。**第四类 `worker_crashed` 本票未构造（UNVERIFIED）**，授权明确不含该破坏性场景；`detection` 负值问题（F5/M2）已在 `bada079` 修复 |
-| AC4 截止后的新实验可显式启动，引用失效与恢复契约准确；覆盖候选间截止及不同预算先后到达 | **PARTIAL** | E9-6 新 sweep `ok`/`count=16`/新 Worker，旧引用准确报 `object_expired(worker_restarted)`；E9-3 真实样本只得到 `mid_candidate`（脚本已如实记 `sample_kind`），E9-4 覆盖 `max_runs` 先到与单次超时先到。**严格「候选间截止」真实样本不可确定性构造**，仅由受控时钟用例覆盖（§6.2） |
-| AC5 单次实验总预算与 Claude Code 首轮有效开发预算分别记录，公开 MCP 响应与历史读取一致 | **PARTIAL → 已由 bada079 补齐** | `budget.max_seconds`（配置）与 `budget.elapsed_seconds`（实测）分列，两套预算不混记（§7）。冻结点上历史摘要**丢** `entries[].deadline` 与 `budget.deadline`（F6），即「公开响应与历史读取一致」当时不成立；`bada079` 已补并加 RED→GREEN 用例，E9-9b 也扩为逐条比对 entries 与 budget |
-| AC6 新 A 开发、新 B 独立真实 HALCON 验收；交付中文报告、时延与恢复证据、源码基线、带时区时间、本地提交 | 按本轮实际授权方式达成 | 本轮授权为「单 Claude 开发 + 内部双轴审查」，因此**不设**独立 B 会话，由内部双轴（Standards / Spec）承担独立复核；交付本报告 + 证据索引 + `tmp/local-loop/ticket-09/e2e-20261026T1128Z/` 全套原件；base/final SHA 见页首；所有时间戳带 `+08:00`；本地提交 `3042f32…bada079` |
+| AC1 明确总预算起算、截止检测与清理时延上限，可靠经过时间计量，细化与单次超时关系 | **PASS（主路径）／PARTIAL（一条回落分支）** | 起算点、两个上限、经过时间计量成立：最终轮实测检测时延 **16.0 ms**（上限 250）、回收 **250.0 ms**（上限 15 s），§5.2 契约写全。准备耗时场景的归因错位（F2/M1）与同刻优先级（F3/B3）已由 `bada079` 修复并有 RED→GREEN 用例；`c1309b0` 再补 `effective_source` 与 `detection_phase`。**仍存的一条限定**：控制器回报 `effective_timeout_seconds` 但缺 `remaining_seconds_before_wait` 时，回落分支整体退回派发前值（§6.2 N4，边缘路径，当前 `RuntimeController` 不可达） |
+| AC2 真实 MCP 客户端启动跨总截止长候选：正在执行的候选被中止、后续候选停止、Worker 整棵进程树退出 | **PASS（最终轮）** | `e2e-20261026T1352Z` E9-2 + E9-2a：候选 2 `status=timeout`/`phase=candidate_run`/`expired=true`/`effective=19.875`，候选 3 `not_run`；被截止 Worker **24236** 与其子 26760 逐 PID 确认退出（`guard_tree_scope=cut_worker_subtree`，runtime-server 等 6 个 PID 明确排除在外），候选级 `run.json.worker.kill.tree_stopped=true`、`top_pid_alive_after=false`；外层 14 个 PID 全 `exited`，三方配对 `ok=true` |
+| AC3 保存已完成候选、已取得结果、总截止原因与实测时间，区别主动取消、单次超时、断连与 Worker 异常 | **PARTIAL** | 三类已验收：E9-2b/E9-5 材料齐全且 `owner.json=settled`；E9-2c 实测时间；E9-7 总截止与单次超时同轮可区分；取消/断连由 #8 真实 stdio 用例覆盖（最终回归 `tests/test_runtime_mcp_cancel.py` 全绿）。**第四类 `worker_crashed` 本票未构造**：引用 #8 的真实 stdio 原件与最终回归结果，本轮不新增破坏性构造（授权明确不含），故该分支记 **UNVERIFIED**。`detection` 负值问题（F5/M2）已在 `bada079` 修复，最终轮正常完成的候选 1 **没有** `detection` 块 |
+| AC4 截止后的新实验可显式启动，引用失效与恢复契约准确；覆盖候选间截止及不同预算先后到达 | **PARTIAL** | E9-6 新 sweep `ok`/`count=16`/新 Worker，旧引用准确报 `object_expired(worker_restarted)`；E9-3 真实样本只得到 `mid_candidate`（脚本已如实记 `sample_kind`），E9-4 覆盖 `max_runs` 先到与单次超时先到。**严格「候选间截止」真实样本不可确定性构造**，仅由受控时钟用例覆盖（§6.1） |
+| AC5 单次实验总预算与 Claude Code 首轮有效开发预算分别记录，公开 MCP 响应与历史读取一致 | **实验预算部分 PASS；Claude 首轮计时部分未执行（用户暂停）** | `budget.max_seconds`（配置 20.0）与 `budget.elapsed_seconds`（实测 20.266）分列，两套预算不混记（§7）。**历史读取一致性已在最终轮真实验证**：E9-9b 逐条比对 `entry_pairs_match=true`（候选 1 `ok`、候选 2 `timeout+expired+phase=candidate_run` 两侧逐字段相同），`budget_deadline_in_history` 与公开回执一致。Claude Code 首轮 30 分钟有效开发预算**本轮未启动该测试**（用户暂停），因此不产生计时，属未执行而非缺口 |
+| AC6 新 A 开发、新 B 独立真实 HALCON 验收；交付中文报告、时延与恢复证据、源码基线、带时区时间、本地提交 | 按本轮实际授权方式达成 | 本轮授权为「单 Claude 开发 + 内部双轴审查」，因此**不设**独立 B 会话，由内部双轴（Standards / Spec）承担独立复核，两轴结论另存 `review/standards-final.md`、`review/spec-final.md`；交付本报告 + 证据索引 + `e2e-20261026T1352Z/` 全套原件（前六轮原件全部保留）；base `ba71636` / 最终 HEAD `0e31f03` 见页首；所有时间戳带 `+08:00`；本地提交 `3042f32…0e31f03` |
 
 ## 4. 真实 HALCON 证据
 
-### 4.1 运行矩阵（五轮，全部原件保留，逐轮分开记账）
+### 4.1 运行矩阵（七轮，全部原件保留，逐轮分开记账）
 
 | 轮次目录 | HEAD | 结果 | 结论 |
 | --- | --- | --- | --- |
@@ -77,24 +81,27 @@ Knowledge 7 工具、只读分离与 stdout 纯协议均未改动（E9-9 实测�
 | `e2e-20261026T1034Z` | `904e71b` | exit=1，E9-2 `invalid_request` | 授权根缺失：只传了 `halcon test`，隔离慢副本在 workdir 内被 `_check_allowed` 拒绝。该轮 E9-2a…E9-9 未执行，**未验证** |
 | `e2e-20261026T1051Z` | `d4c96e8` | exit=1，E9-2 PASS / E9-2a FAIL | 取证缺陷：快照晚于 sweep 返回、范围混入服务本身、依赖只在取消路径写入的 `cleanup.tree_stopped`。该轮 E9-2c…E9-9 未执行，**未验证** |
 | `e2e-20261026T1122Z` | `4243e73` | exit=1，E9-0…E9-6 PASS / E9-7 FAIL | E9-7 读的是手工重建的摘要字典（键名不同），真实回执里 `expired=false`。该轮 E9-8/E9-9/E9-9b 未执行，**未验证** |
-| `e2e-20261026T1128Z` | `7fdc830` | **exit=0，15 项全 PASS** | 最终验收轮（唯一完整轮） |
+| `e2e-20261026T1128Z` | `7fdc830` | exit=0，15 项全 PASS | 首轮完整轮，作为**修复前实证**保留；其中的 `detection` 负值与历史摘要缺字段等行为已被 `bada079`/`c1309b0` 改掉，不作为当前代码依据 |
+| `bound-verify-20261026T1310Z` | `0e31f03` | 带绑定全量 pytest `1078 passed`，外层守卫 exit=3 | **守卫 exit=3 如实保留**：4 个 PID 出现「同一 PID 换了 StartTime」（`identity_mismatch_stop_and_report`），守卫按设计判证据不足、不杀。属守卫契约的正常表现，**不是** pytest 失败；见 §4.7 |
+| `e2e-20261026T1352Z` | `0e31f03` | **exit=0，15 项全 PASS，配对 `ok=true`** | **最终验收轮（最终 HEAD 上重跑）** |
 
-四轮失败都出在**验收脚本**，产品行为在每一轮都是正确的；对应修复分别是
-`904e71b`、`d4c96e8`、`4243e73`、`7fdc830`，产品 `src/` 自 `917be93` 之后未再改动
-（`git diff 917be93..HEAD -- src/` 为空）。
+前四轮失败都出在**验收脚本**，产品行为在每一轮都是正确的；对应修复分别是
+`904e71b`、`d4c96e8`、`4243e73`、`7fdc830`。
 
 ### 4.2 最终轮运行条件
 
 - 命令：`powershell.exe -NoProfile -File scripts/e2e_ticket09_launcher.ps1 -Workdir <dir> -RuntimePython .venv-runtime\Scripts\python.exe -HardLimitSeconds 900`
-  （`-ExecutionPolicy Bypass` 被权限分类器拒绝，按裁决保持省略，未绕过）
-- 开始 2026-10-26T19:28:57+08:00，结束 19:29:27+08:00，整轮 29.78 s（硬限 900 s）
-- 外层守卫：`timed_out=false`、`evidence_insufficient=false`、观测 14 PID 全 `exited`、
-  `residual_killed_after_root_exit=0`、`root_killed_by_harness=0`
-- 身份采样：144 次采样、周期 0.2 s、`sampler_stopped=true`、错误 0、累计观测 17 PID
-- 原始 JSON-RPC：25 行全量落盘（`raw-rpc-lines.jsonl`），摘要在 `raw-rpc-summary.json`
+  （`-ExecutionPolicy Bypass` 被权限分类器拒绝，按裁决保持省略，未绕过；
+  `PYTHONDONTWRITEBYTECODE=1` 防止被测进程往 workdir 写 `__pycache__` 破坏「非空即拒」）
+- 开始 2026-10-26T21:50:52+08:00，结束 21:51:22+08:00，被测脚本 29.45 s、整轮 29.76 s（硬限 900 s）
+- 外层守卫：`timed_out=false`、`evidence_insufficient=false`、观测 **14** PID 全 `exited`、
+  `residual_killed_after_root_exit=0`、`root_killed_by_harness=0`、清理 98 ms
+- 原始 JSON-RPC 全量落盘（`raw-rpc-lines.jsonl`），摘要在 `raw-rpc-summary.json`
 - **验收脚本** `scripts/e2e_ticket09_deadline.py` SHA-256：
-  `6ca166fddf6146b0e9e0cef39d9e1edd9c6087d0fb89fabd91d50493a2173f86`
-  （与 HEAD blob 逐字节相同，实测核对）
+  `41694c46dd86a4f5b001bb0f190d7f1f0617dac7830c92f758db9316062ec93e`
+  （与 HEAD blob 逐字节相同，已用 `git cat-file` 复核）
+- **启动器** `scripts/e2e_ticket09_launcher.ps1` SHA-256：
+  `7551dfc780606b6ac239b39bec29b82ae08e4a5e3f858aa9bc6a10ed447666ae`（同样与 HEAD blob 相同）
 - **输入 HDEV** `halcon test/detect_coins.hdev` 派生慢副本 SHA-256：
   `3bc61d8afeadb580e9bb8a76d579e114dd14c0e6d1ef0340c0b707fff5f09832`
 - **输入图** `halcon test/test img.png` SHA-256：
@@ -103,57 +110,102 @@ Knowledge 7 工具、只读分离与 stdout 纯协议均未改动（E9-9 实测�
 
 ### 4.3 时延实测（配置值与实测值分列）
 
+最终轮（`e2e-20261026T1352Z`）：
+
 | 指标 | 配置上限 | 实测 | 来源 |
 | --- | --- | --- | --- |
-| 总截止检测 | 250 ms | **16.0 ms** | `detection.detection_latency_ms = 60158.578 − 60158.562` |
-| 进程树回收 | 15 s | **234.0 ms** | `worker.kill` `60158.578 → 60158.812` |
-| 整批超调 | 披露用 | **0.250 s** | 客户端总时长 20.250 s − 配置 20.0 s（含检测+回收+落盘） |
-| 等待段 | — | 19.891 s | 生效超时 19.875 s + 超出量 |
-| 对照：错误口径 | — | 253.72 ms | `duration_ms 20128.72 − 19875`，**不参与判定**，仅证明反推会失真 |
+| 总截止检测 | 250 ms | **16.0 ms** | `detection.detection_latency_ms = 68673.859 − 68673.843` |
+| 进程树回收 | 15 s | **250.0 ms** | `worker.kill` `68673.859 → 68674.109` |
+| 整批超调 | 披露用 | **0.266 s** | 客户端总时长 20.266 s − 配置 20.0 s（含检测+回收+落盘） |
+| 等待段 | — | 19.891 s | 生效超时 19.875 s + 超出量 16 ms |
+| 对照：错误口径 | — | 262.65 ms | `duration_ms − 19875`，**不参与判定**，仅证明反推会失真 |
 
-回执与落盘一致：`entries[].deadline.detection.wait_ended_at_monotonic = 60158.578`
-与 `runs/run_20261026T112900672048_6446b0b7/run.json` 的
+首轮完整轮（`1128Z`，修复前）对照：16.0 ms / 234.0 ms / 0.250 s。两轮量级一致。
+
+回执与落盘一致：最终轮 `entries[].deadline.detection.wait_ended_at_monotonic = 68673.859`
+与 `runs/run_20261026T135056146043_8cb3fd4c/run.json` 的
 `worker.timing.wait_ended_at_monotonic` 同值（容差 1 ms）。
+
+**`detection` 形状（最终 HEAD 实测）**：候选 1 正常完成，块里**没有** `detection`；
+候选 2 被截，块内有 `detection_phase="wait"`、`wait_started_at_monotonic=68653.968`、
+时延 `16.0 ms`。`1128Z` 那种负值不再出现。
 
 ### 4.4 预算与中断归因
 
+最终轮：
+
 | 样本 | 配置 | 实测/归因 |
 | --- | --- | --- |
-| E9-2 跨总截止 | `max_seconds=20`、`timeout_seconds=120`、`grid=[0,120,0]` | 候选 1 `ok`（16 个圆），候选 2 `timeout`/`candidate_run`/`expired=true`/`effective=19.875`，候选 3 `not_run`；`stop.detail.trigger=deadline_mid_candidate` |
-| E9-3 预算耗尽后停调度 | 请求 `max_seconds=0.5` → 生效 `1.0` | 候选 1 被中止，候选 2/3 `not_run` 带原因；`sample_kind=mid_candidate` |
-| E9-4 预算先后 | `max_runs=1` / `timeout_seconds=1.0` | `max_runs` 先到：`run=1`；单次超时先到：`expired=false`、`clamped=false`、`effective=1.0` |
+| E9-2 跨总截止 | `max_seconds=20`、`timeout_seconds=120`、`grid=[0,120,0]` | 候选 1 `ok`（16 个圆，`effective_source=controller`），候选 2 `timeout`/`candidate_run`/`expired=true`/`effective=19.875`，候选 3 `not_run`；`stop.detail.trigger=deadline_mid_candidate` |
+| E9-3 预算耗尽后停调度 | 请求 `max_seconds=0.5` → 生效 `1.0` | 候选 1 被中止（`effective_timeout_seconds=1.0`），候选 2/3 `not_run` 带原因；`sample_kind=mid_candidate`；实测经过 1.297 s |
+| E9-4 预算先后 | `max_runs=1` / `timeout_seconds=1.0` | `max_runs` 先到：`stop_budget=max_runs`、`run=1`；单次超时先到：`expired=false`、`clamped=false`、`effective=1.0` |
 | E9-7 中断区分 | — | 总截止：`budget`/`max_seconds`/`deadline_mid_candidate`；单次超时：`timeout`+`expired=false`+`stop=null` |
 
 ### 4.5 进程树与配对（三方）
 
+最终轮：
+
 | 证据 | 内容 |
 | --- | --- |
-| 归属记录 | `exp_fc4c88afafa7`，`worker_pid=13352` |
-| 候选级 `run.json.worker.kill` | `tree_stopped=true`、`top_pid_alive_after=false`、`taskkill=true` |
-| 守卫累计快照 | 被截止子树 `[13352, 13740]` 逐 PID `exited`；`runtime-server` 等 7 个 PID 明确排除（截止后客户端仍连着，服务本就该存活） |
+| 归属记录 | `exp_00f8e101569c`，`worker_pid=24236`，`ownership_matches_cut_worker=true` |
+| 候选级 `run.json.worker.kill` | `tree_stopped=true`、`top_pid_alive_after=false`、`taskkill=true`、`68673.859 → 68674.109` |
+| 守卫累计快照 | 范围 `cut_worker_subtree`，子树 `[24236, 26760]` 逐 PID `exited`、`creation_time` 稳定；`runtime-server` 等 **6** 个 PID 明确排除（截止后客户端仍连着，服务本就该存活） |
 | 外层 `pid-exit.json` | 14 个 PID 全 `exited`，`evidence_insufficient=false` |
-| `--pair-outer` 配对 | `ok=true`，`missing=[]`；被截止子树两个 PID 双方均 `exited` 且 `consistent=true`；4 个极短命后代外层未观测到，已披露且不计失败（不在被截止子树内） |
+| `--pair-outer` 配对 | `ok=true`，`missing=[]`，`guard_pids=8`、`outer_pids=14`，被截止子树两个 PID 双方均 `exited` 且 `consistent=true` |
 
 ### 4.6 恢复与证据保留
 
-- E9-6：截止后显式新 sweep `sweep_sweep_20261026T192924_aff53d`，`ok`、`count=16`、
-  新 Worker；截止前有效引用 `run_20261026T112859057536_3fdb8e98` 准确报
-  `expired`/`worker_restarted`/`object_expired`。
+最终轮：
+
+- E9-6：截止后显式新 sweep `sweep_sweep_20261026T215120_2edfd7`，`ok`、`count=16`、
+  `effective_source=controller`；截止前有效引用 `run_20261026T135054578254_b1af327a`
+  准确报 `expired`/`worker_restarted`/`object_expired`（新 Worker pid 12072，`restarts=3`）。
 - E9-5：`sweep.json`、`sweep.csv`、`owner.json`（`state=settled`）齐全，
   `evidence_write.complete=true`，`source_integrity.unchanged=true`，原件 SHA 前后相同。
 - E9-8：`plan_cleanup` 只读预览覆盖 sweep 目录 + 两个已完成 run 目录共 3 个目标，
-  指纹重算 `7b2b0b76…` 与预览返回一致，前后文件数/字节数不变；三项目前 `refused`
-  （截至运行时刻所有权仍在保护期内），删除需用户显式发起。
+  指纹重算 `cffaa985…2fd618` 与预览返回一致，前后文件数/字节数不变；三项均 `refused`
+  （`owner_writer_alive` / `owner_active`，所有权仍在保护期内），删除需用户显式发起。
 - E9-9：stdout 纯协议违规 0。
+
+### 4.7 最终验证槽（`check.sh` 与带绑定全量 pytest）
+
+按裁决，`scripts/check.sh` **只跑一次**、不重复；带绑定全量 pytest 用命令级
+`--timeout=400`（pyproject 与测试用例保持原样）。两次都在外层身份守卫下运行。
+
+| 槽目录 | 内容 | 结果 |
+| --- | --- | --- |
+| `final-verify-20261026T1241Z` | `bash scripts/check.sh` | **exit 0，212.8 s，ALL CHECKS PASSED**（日志 `check-sh.log`） |
+| 同上 | 带绑定全量 pytest（无命令级 timeout） | exit 1，124.8 s：`tests/test_check_gate.py::test_check_sh_end_to_end_fails_without_uv_and_still_runs_static_checks` 被 per-test `--timeout=120` 打断 |
+| `bound-verify-20261026T1310Z` | 带绑定全量 pytest `--timeout=400` | **1078 passed，287.45 s，pytest exit 0** |
+
+两个槽的**外层守卫 exit=3 如实保留，未改写成 PASS**：
+
+- `final-verify-20261026T1241Z`：被测脚本 exit 1（上述用例超时）→ 配对判证据不足 → exit 3。
+- `bound-verify-20261026T1310Z`：被测脚本 exit 0、`verify_verdict=PASS`，但守卫记录到
+  4 个 PID 在运行期间换过 StartTime（`identity_mismatch_stop_and_report`），按
+  `GUARD-SELFTEST.md` 第 2 条「取不到同一身份就不动手，按证据不足处理」判 exit 3。
+  守卫**没有杀掉任何进程**（`root_killed_by_harness=0`、`residual_killed_after_root_exit=0`），
+  4 个 PID 最终状态均为 `pid_reused_original_exited`。
+- `check.sh` 自身退出码 0 来自被测脚本的记录（`final-verify.json` 的 `check-sh.exit_code=0`
+  与 `check-sh.log` 的 `ALL CHECKS PASSED` 两处一致），与守卫的 exit 3 分属两层。
+
+**两类配对契约单列**（不可混读）：
+
+| 配对 | 判据 | 含义 |
+| --- | --- | --- |
+| e2e 三方配对（`e2e-*/outer-pairing.json`） | 归属 PID + 脚本内守卫快照 + 外层 `pid-exit.json` 三方逐 PID 比对，要求被截止子树出现在外层证据里 | 「Worker 整棵树退出」的验收判据 |
+| 验证槽配对（`bound-verify-*/outer-pairing.json`，`kind=guard_artifact_selfcheck`） | 外层观测 PID 全部 `exited` 且该步 `ok=true` | 只作守卫自检，不构成 e2e 意义上的三方配对 |
 
 ## 5. 纯测试与静态检查
 
 | 项 | 命令 | 结果 |
 | --- | --- | --- |
-| 全量测试（主 `.venv`，无绑定） | `python -m pytest -q` | **1007 passed, 7 skipped**（跳过项均为 `No module named 'halcon'`）；`bada079` 后再跑一次仍为 1007 passed / 7 skipped（201.65 s），§6.3 的偶发未复现 |
-| 本票定向用例 | `python -m pytest tests/test_runtime_deadline.py tests/test_e2e_ticket09_preflight.py tests/test_runtime_mcp_cancel.py -q` | 44 passed |
+| 全量测试（主 `.venv`，无绑定） | `python -m pytest -q` | **1009 passed, 7 skipped**（`c1309b0` 后；跳过项均为 `No module named 'halcon'`） |
+| 全量测试（带绑定，最终 HEAD） | 见 §4.7 | **1078 passed**（287.45 s，命令级 `--timeout=400`） |
+| 工程门禁（最终 HEAD） | `bash scripts/check.sh` | **ALL CHECKS PASSED**（212.8 s；含无绑定 1001 passed / 7 skipped、门禁自测 8 passed） |
+| 本票定向用例 | `python -m pytest tests/test_runtime_deadline.py tests/test_e2e_ticket09_preflight.py tests/test_runtime_mcp_cancel.py` | 44 passed；加 `test_runtime_controller.py`、`test_runtime_tools.py` 共 **192 passed** |
 | 类型 | `python -m mypy` | Success: no issues found in 43 source files |
-| 风格 | `python -m ruff check scripts/e2e_ticket09_deadline.py tests/test_e2e_ticket09_preflight.py tests/test_runtime_deadline.py` | All checks passed |
+| 风格 | `python -m ruff check src tests scripts packaging` | All checks passed |
 
 `tests/test_e2e_ticket09_preflight.py` 中有 2 条用 `e2e-20261026T1122Z` 的原始
 JSON-RPC 离线回放（不启动 HALCON、不启动服务）；证据目录不在本机时自动 skip。
@@ -162,9 +214,12 @@ JSON-RPC 离线回放（不启动 HALCON、不启动服务）；证据目录不�
 
 ### 6.1 证据缺口（本轮无法取得，如实标 UNVERIFIED）
 
-1. **`worker_crashed` 未在真实 HALCON 中构造**（E9-7 如实记 UNVERIFIED）。构造需要
-   外部强杀 Worker，授权明确不含该破坏性场景；产品路径由 `tests/test_runtime_mcp_cancel.py`
-   的受控 stdio 用例覆盖，但不属于本票真实证据链。因此 AC3 记 PARTIAL。
+1. **`worker_crashed` 未在本轮 HALCON 中构造**（E9-7 如实记 UNVERIFIED）。构造需要
+   外部强杀 Worker，授权明确不含该破坏性场景。**可引用的既有证据**：#8 的真实 stdio
+   原件（`tmp/local-loop/ticket-08/` 下的断连与取消轮）证明该分支在产品里可被触发并
+   落盘；本票最终回归 `tests/test_runtime_mcp_cancel.py` 与带绑定全量（1078 passed）
+   覆盖其代码路径。**未做的**是「在 #9 的真实 HALCON 槽里主动制造 Worker 崩溃」，
+   因此 AC3 记 PARTIAL。
 2. **严格「候选间截止」在真实 HALCON 上不可确定性构造**：快候选墙钟约 1–3 s，无法
    保证预算恰好在两次候选之间耗尽。真实样本只得到 `mid_candidate`（E9-3 如实记
    `sample_kind`）；严格 between 由受控时钟用例
@@ -172,7 +227,10 @@ JSON-RPC 离线回放（不启动 HALCON、不启动服务）；证据目录不�
    AC4 记 PARTIAL。
 3. **250 ms 检测上限只覆盖 Worker 内执行段**：纯本地的准备与评价步骤由截止前置检查
    拦截，不承诺 250 ms（§5.2 与回执均披露）。
-4. **带绑定的全量 pytest 与 `scripts/check.sh`** 尚未在真实槽内执行，待下一验证槽。
+4. **带绑定的全量 pytest 与 `scripts/check.sh`** 已在最终 HEAD 执行（§4.7）：
+   `check.sh` exit 0 / ALL CHECKS PASSED，带绑定全量 **1078 passed**。两个槽的外层
+   守卫都记 exit 3，原因已如实保留（§4.7），不构成验证失败。**AC5 的 Claude Code
+   首轮 30 分钟有效开发预算未执行**：该测试由用户暂停，属未执行，不属证据缺口。
 
 ### 6.2 审查发现但本轮未修（已明确记为已知风险，不写成已闭合）
 
@@ -187,6 +245,11 @@ JSON-RPC 离线回放（不启动 HALCON、不启动服务）；证据目录不�
 | m4 | 墙钟用例 `controller.timeouts[0] <= 0.25` 边界偏宽 | 精确断言由受控时钟用例承担，该条只验「确实被压缩」 |
 | m5 | `test_total_budget_takes_precedence_over_run_budget_when_both_apply` 名不副实 | 同刻优先级已由新增用例覆盖，原用例保留原语义 |
 | n1/n2 | launcher 带 BOM；`MIN_EFFECTIVE_TIMEOUT_SECONDS` 定义在用法之后 | 前者是 PowerShell 5.1 解析中文注释的必要条件；后者纯可读性 |
+| N4（增量） | 控制器回报 `effective_timeout_seconds` 但缺 `remaining_seconds_before_wait` 时，回落分支整体退回派发前值 | 边缘路径：内置 `RuntimeController` 两个字段总是一起写；`effective_source=dispatch` 已让回落可辨。修它要改回落判据与协议约定，超出本票最终收尾授权 |
+| N5（增量） | `ensure_worker` 早退且准备阶段已越过截止时，条目仍报 `rejected`、`expired=false` | 数字已可读（透支量、生效值 0）；改归因要动 `rejected` 语义，多候选批次已由循环顶部兜住 |
+| 增量 A3 门槛范围 | 「子树必须看到后代」的门槛只加在 `step_worker_tree_exited` 一处，其它步骤不做同样门槛 | 门槛是为 E9-2a 的证据强度加的；统一到所有步骤需改各步判定口径，超出本轮授权 |
+| 增量 B2 子项 | `_wait_pid_gone` 对每个 PID 串行等待、无条数上界 | 真实子树只有 2 个 PID，最坏 90 s，远低于 120 s 上限；加显式上界属预防性改动 |
+| N5 措辞（Standards） | A3 的 UNVERIFIED 仍抛 `AssertionError`，摘要读作 FAIL | 退出码非零是对的（未静默通过），只是措辞与 §6 UNVERIFIED 清单不一致 |
 
 ### 6.3 其他
 
@@ -195,12 +258,20 @@ JSON-RPC 离线回放（不启动 HALCON、不启动服务）；证据目录不�
 - **全量套件偶发**：一次全量运行中 `tests/test_index_publish.py::test_cleanup_keeps_live_temp_but_reports_dead_ones`
   失败，单跑与连跑两次均 27 passed；该用例走 `knowledge/publish`，与本票改动的
   模块无交集，判为并发下的偶发。`bada079` 后重跑全量未复现（1007 passed / 7 skipped）。
+- **带绑定全量唯一红灯是门禁自测用例超时**：`tests/test_check_gate.py::test_check_sh_end_to_end_fails_without_uv_and_still_runs_static_checks`
+  端到端调用 `check.sh`，`check.sh` 内部又跑一次 pytest；带绑定后单跑 141.8 s，
+  跨过 pyproject 的 per-test `--timeout=120`。按裁决保持 pyproject 与用例原样，
+  最终验证用命令级 `--timeout=400`，结果 1078 passed（§4.7）。这是**既有用例与绑定
+  环境的交互**，与本票改动无交集。
+- **`check.sh` 已通过但不重复**：最终 `check.sh` 在 `final-verify-20261026T1241Z` 跑过
+  一次（exit 0 / 212.8 s），其内部已包含无绑定全量 pytest（1001 passed / 7 skipped）
+  与门禁自测（8 passed）。
 
 ## 7. 预算记账（两套预算分开记录）
 
 | 预算 | 口径 | 本轮记录 |
 | --- | --- | --- |
-| 单次实验总预算 | `run_sweep` 的 `max_seconds`，生效值落在 `[1.0, MAX_SWEEP_SECONDS]`，从入口单调时钟起算 | 配置 20.0 s / 实测 20.250 s（E9-2c）；被测样本请求 0.5 s → 生效 1.0 s（E9-3） |
+| 单次实验总预算 | `run_sweep` 的 `max_seconds`，生效值落在 `[1.0, MAX_SWEEP_SECONDS]`，从入口单调时钟起算 | 最终轮：配置 20.0 s / 实测 20.266 s（E9-2c）；被测样本请求 0.5 s → 生效 1.0 s、实测 1.297 s（E9-3）。首轮 `1128Z` 对照：20.0 s / 20.250 s |
 | Claude Code 首轮有效开发预算（ADR-0003） | 30 分钟有效开发时间，环境故障与等待授权单独计时；正式的新 Claude 硬币测试**当前暂停** | 本票未启动该测试，因此不产生首轮有效开发计时；本报告只记录实验预算，两者不混记 |
 
 ## 8. 失败、恢复与过程偏差（如实披露）
@@ -225,36 +296,47 @@ JSON-RPC 离线回放（不启动 HALCON、不启动服务）；证据目录不�
 6. **E9-8 字段转换缺陷（自核发现，未进真实槽）**：`plan_cleanup` 的
    `entries[].files` 是文件数（int），原脚本按清单列表读会得到 0；已改为按 int 读并
    保留 `manifest` 长度对照。该修正随 `7fdc830` 一并提交。
-7. 四轮失败现场全部保留在各 `e2e-*` 目录，未删改、未同名覆盖；每轮目录内均有
-   `evidence.json`、`raw-rpc-lines.jsonl`、`pid-tree.json`、`pid-exit.json`、`run-meta.txt`。
+7. **验证槽过程偏差（三次启动尝试）**：`1238Z` 与 `1239Z` 两个 workdir 因预置了
+   `runner.py` / `RUN-PLAN.md` 被 launcher 的「非空即拒」以 exit 2 拦下，**没有运行任何
+   步骤**。由此把空目录判定改成「只豁免 `-ScriptPath` 指向的文件与 `workdir/RUN-PLAN.md`
+   两个绝对路径」（提交 `0e31f03`），`1241Z` 启动成功。三次尝试都只发生在前置检查
+   阶段，不构成重复验证。
+8. **`bound-verify-20261026T1310Z` 守卫 exit=3**：被测脚本与 pytest 都成功
+   （`verify_verdict=PASS`、`1078 passed`），但守卫在 237 个观测 PID 中发现 4 个换过
+   StartTime，按设计判证据不足并 exit 3。已原样保留，未改写成 PASS（§4.7）。
+9. 七轮现场全部保留在各 `e2e-*` / `*-verify-*` 目录，未删改、未同名覆盖；每个 e2e
+   目录内均有 `evidence.json`、`raw-rpc-lines.jsonl`、`pid-tree.json`、`pid-exit.json`、`run-meta.txt`。
 
-## 9. 提交清单（`ba71636..bada079`，24 个）
+## 9. 提交清单（`ba71636..0e31f03`，27 个）
 
 产品：`3042f32` 单一绝对截止 · `c651232` 三条截止路径 + §5.2 契约 + 受控时钟断言 ·
 `aaf259d` 派发前再判一次 · `1fbf498` 子作业穿透截止 · `63b95b9` 零剩余预算用 1 ms 下界 ·
 `c06e4ef` 检测时延改用等待事件 · `4937d8b` 工具层协议同步 · `b3208d5` 恢复 sweep.py CRLF ·
-`3d04633` 接口文档补 detection 字段 · `bada079` 双轴审查修复
+`3d04633` 接口文档补 detection 字段 · `bada079` 双轴审查修复 ·
+`c1309b0` 增量复核修复（9 处）
 
 测试侧：`89fc1ee` 验收脚本初版 · `eb9935c` 外层守卫身份回收 · `2e3e7e5` 守卫与六项预核 ·
 `ec9a99e` 有界真实等待 · `c64f605` 具名预算常量 · `3286f45` meta 写配对命令 ·
 `917be93` 跨截止样本预算 20 s · `904e71b` preflight 分类修复 · `d4c96e8` 双授权根 ·
-`4243e73` 采样与断言范围 · `7fdc830` E9-7 读原始回执
+`4243e73` 采样与断言范围 · `7fdc830` E9-7 读原始回执 · `0e31f03` 守卫种子豁免
 
 文档：`35fc11b` 本中文开发报告 · `1126ddc` 报告纠正 + 证据索引
 
 ## 10. 未决项
 
-1. 带绑定的全量测试套件（`.venv-runtime` 下）与 `scripts/check.sh`：已获批独占下一
-   最终验证槽，待执行；本轮只在主 `.venv` 跑过 1007 passed / 7 skipped。
-2. 双轴审查（Standards / Spec）对 `bada079` 的增量复核结论：两份原文与聚合结果已
-   回收并保留在 `tmp/local-loop/ticket-09/review/`，§11 已逐条处置；增量复核意见
-   到达后继续追加，原意见不覆盖。
-3. #10 需在本票固定证据上核对「截止后证据保留」：证据目录
-   `tmp/local-loop/ticket-09/e2e-20261026T1128Z/`，`owner.json` 均为 `settled`。
-4. `worker_crashed` 真实构造：本票授权明确不含该破坏性场景，保持 UNVERIFIED。
-5. 冻结点 `7fdc830` 的 `detection` 负值问题已在 `bada079` 修复（§11 M2/F5），但
-   `1128Z` 那轮真实回执是修复前产物，重跑真实槽才能拿到修复后的 detection 形状；
-   本轮不再消耗真实槽，该形状由受控时钟用例覆盖。
+1. **已闭合**：带绑定全量与 `scripts/check.sh` 已在最终 HEAD 执行（§4.7），
+   `check.sh` exit 0、带绑定 1078 passed。
+2. **已闭合**：双轴审查对 `bada079` / `c1309b0` 的增量复核结论已落盘
+   （`review/standards-r1.md`、`spec-r1.md`、`standards-final.md`、`spec-final.md`），
+   两轴判定均为 PASS-WITH-NOTES，处置见 §11、§12，遗留项见 §6.2。
+3. #10 需在本票固定证据上核对「截止后证据保留」：优先用最终轮
+   `tmp/local-loop/ticket-09/e2e-20261026T1352Z/`（`owner.json` 均为 `settled`），
+   首轮 `1128Z` 保留作为修复前对照。
+4. `worker_crashed` 真实构造：本票授权明确不含该破坏性场景，保持 UNVERIFIED
+   （既有证据见 §6.1 第 1 条）。
+5. **已闭合**：`1128Z` 的 `detection` 负值形状，最终轮 `e2e-20261026T1352Z` 已拿到
+   修复后的真实回执（候选 1 无 `detection` 块，候选 2 `detection_phase="wait"`、
+   16.0 ms，见 §4.3）。
 
 ## 11. 双轴审查发现与修复（`bada079`）
 
@@ -284,6 +366,31 @@ JSON-RPC 离线回放（不启动 HALCON、不启动服务）；证据目录不�
 各跑一次，确认前者 exit 3、后者 exit 0。新增用例 9 条（`test_runtime_deadline.py` 6 条、
 `test_e2e_ticket09_preflight.py` 2 条、`test_runtime_mcp_cancel.py` 1 条）。
 
-### 11.2 已记录不修（9 处）
+### 11.2 已记录不修
 
-见 §6.2 表格（F4/D6、F7、M6、m1–m5、n1/n2），均写明不修理由，不写成已闭合。
+见 §6.2 表格（F4/D6、F7、M6、m1–m5、n1/n2 共 10 项），均写明不修理由，不写成已闭合。
+
+## 12. 增量复核发现与修复（`c1309b0`）
+
+两轴对 `bada079` 做增量复核后，又发现以下真实缺陷，全部在 `c1309b0` 修复：
+
+| 编号 | 缺陷 | 修复 |
+| --- | --- | --- |
+| N4 / M3 | `remaining_seconds_at_start` 取派发前剩余、`effective_timeout_seconds` 取派发后，两个字段不同刻，实测出现「还剩 20 s 却只能跑 0 s」 | 两者都取控制器阻塞等待前的 `remaining_seconds_before_wait` 与 `effective_timeout_seconds` |
+| N6 / F2 回落 | 控制器不回报 `worker.deadline` 时无法区分「没被压缩」与「压缩信息缺失」 | 新增 `effective_source`（`controller` / `dispatch`） |
+| Spec 第 3 条 | 准备阶段越过截止时，`detection_latency_ms` 把准备超出的时间（实测 3050 ms）当检测时延报出 | 新增 `detection_phase`（`wait` / `preparation`）与 `wait_started_at_monotonic`；准备期越过截止时时延置 `null` |
+| Spec 第 2 条 | `ensure_worker` 早退时完全不回报 `worker.deadline`，拉起 Worker 前的准备超预算在条目上不可见 | `_dispatch` 在 `deadline_at` 存在时同样回报阻塞等待前的读数 |
+| 拒绝条目 | 剩余量披露派发前的旧值 | 按报告时刻重算 |
+| N1 | launcher 的 `evidence_insufficient` / `exit_code` 写在配对判定之前，实测 meta 说 exit 0 而进程 exit 3 | 两条 meta 移到配对之后，新增 `pairing_verdict_final` / `pairing_exit_code_final` |
+| N2 | 环境缺失的 SKIP 轮被判成 `EVIDENCE_INSUFFICIENT` 并 exit 3 | 配对前先读 `evidence.json`，整轮全 SKIP 记 `SKIP_ENVIRONMENT` 并保留原退出码 |
+| N3 | 配对返回非 0 时 `pairing.note` 为空 | 把 `missing` 摘要并入 note |
+| 历史摘要 | `_deadline_summary` 未带新字段 | 补 `effective_source`、`wait_started_at_monotonic`、`detection_phase` |
+
+验证方式：三条新用例（回落分支来源标注、准备阶段不披露时延、透支时来源为
+`controller`）用**回退法**确认修复前变红；launcher 四条路径用自检替身实测
+（环境跳过 exit 0、无产物 exit 3、配对通过 exit 0、硬限 exit 3），meta 与
+`pid-exit.json` 两处一致。**注意**：`harness/selftest-0*/` 那批目录早于本次改动，
+不能当作 `c1309b0` 的实证，实证用的是 `selftest-2x-*`。
+
+两轴最终短正文：`tmp/local-loop/ticket-09/review/standards-final.md`、
+`spec-final.md`（均由原审查者只读撰写，引用各自的 `r1`，未重跑整轮）。
