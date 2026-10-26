@@ -7,7 +7,7 @@
   终端 `term_0b63ddf1-d03d-4279-a3d0-0cb7a9d4368d`。
 - 报告时间：2026-10-26 04:05（+0800，本机 `date +%z` 实测 `+0800`）；对应冻结 HEAD 见 §8。
 - 证据目录：`tmp/local-loop/ticket-06/`（`preparation/`、`tdd/`、`real-halcon/`、`review-r1/`、`review-r2/`）。
-- **人工 Golden 与正式精度结论不在本票范围**，继续 UNVERIFIED。
+- **人工 Golden 与正式精度结论归 #11 与用户**，不在本票 AC6 范围。
 
 ---
 
@@ -20,7 +20,7 @@
 | AC3 | 真实外部 Procedure 覆盖引用失效、缺输入、错误类型/维度、加载/调用失败的准确诊断 | **PASS** | `real-halcon/run-final3.log` 6 passed：缺图标参数 `input_not_initialized`(#21060, body_line 1)、类型错误 `operator_param`、未知过程 `param_not_found`(#4)、grid 维度 `invalid_request`、缺图 `input_missing`+`field`、**引用失效 `released` + Worker 重启 `worker_restarted`**（旧 5 passed 日志 `run-public-final2.log` 保留原 SHA） |
 | AC4 | 实验前后核对原程序、过程库及图像指纹；改常量只在隔离副本；输入身份与来源留存 | **PASS** | `controller.py:431/435` 对 `request.script` 本身取 SHA，`533` 执行后核同一文件——`.hdvp` 时即过程库自身；Procedure 模式候选 `constants_applied` 恒空；真实 HALCON 用例核对过程库与图像前后 SHA；条目 `input_images` 带 `source=iconic_input` 与前后指纹 |
 | AC5 | 保留 main 实验与单次运行兼容回归；额外矩形完整案例继续暂缓 | **PASS** | `test_sweep_main_mode_discloses_no_procedure_inputs` 逐字段核对 main 路径；相关纯单测 337 passed；未做额外矩形案例 |
-| AC6 | 中文报告、源码基线、时区与本地提交；审查按用户最新授权由本票同一 Claude 执行 | **PASS（审查项）** | 本票由单个 Claude Worker 完成 `/implement`，真实 `Skill(code-review)` 内部以 Standards/Spec 两个并行 subagent（`model=opus`，后台）复核完整 `33d966c...HEAD`，r1/r2 两轮全文见 §5 与 `review-r1/`、`review-r2/`；不另设 Orca 独立 B Worker |
+| AC6 | 中文报告、源码基线、时区与本地提交；审查按用户最新授权由本票同一 Claude 执行（人工 Golden 归 #11，不计入本票 AC6） | **PASS（审查项）** | 本票由单个 Claude Worker 完成 `/implement`，真实 `Skill(code-review)` 内部以 Standards/Spec 两个并行 subagent（`model=opus`，后台）复核完整 `33d966c...HEAD`，r1/r2 两轮全文见 §5 与 `review-r1/`、`review-r2/`，r3 增量复核见 §5.4 与 `review-r3/`；不另设 Orca 独立 B Worker |
 
 ---
 
@@ -171,6 +171,28 @@
 | Spec | **AC4 撤回成立**：`controller.py:435/533` 在 Procedure 模式下核对的即 `.hdvp` 过程库本身，`sweep.py` 整轮前后亦核对；返修合规、无旧记录反推；预合无 #6 语义回归；AC2/AC3/AC6 的 UNVERIFIED 标注与证据一致 | 唯一问题同 Standards H1 → **已修** |
 | 合并语义 | 两轴均确认 `validate_procedure_inputs` 与 #10 盘前/候选间余量检查并存，`ContractError`/`ExperimentError` 出口与 `field` 透出均未丢失 | — |
 
+### 5.4 review-r3（`2c85ff2` 前置校验增量）
+
+对本票唯一的产品改动增量做只读复核：单 Claude 内置双轴同一方式，`Agent`（`model=opus`）后台
+只读子代理、未运行测试，耗时约 57 s。完整正文原样落盘：
+`tmp/local-loop/ticket-06/review-r3/consistency-fix.md`。
+
+| 轴 | 结论 | 处置 |
+| --- | --- | --- |
+| 既有错误码兼容 | 五个错误码 `code/kind/field` 与改动前一致（校验函数未动，两次调用抛同一批异常） | — |
+| 锁语义 | 前置校验在 `ctx.lock` 外，与 `golden_missing` 前置位置一致；失败不建目录、不启 Worker、不占锁；锁内校验保留为纵深防御 | — |
+| main 与 `run_hdevelop` | 行为不变 | — |
+| 判断性 1 | 受拒用例只覆盖 `input_missing` 的「不遗留证据目录」 | **已处置**：参数化覆盖 `parameter_conflict` |
+| 判断性 2 | 引用失效用例断言偏弱 | **已处置**：补同 Worker 新引用可用与 `ensure_worker()` 重建后核 `worker_restarted`；`3aa548d` 实跑通过 |
+
+### 5.5 全部审查正文路径
+
+| 轮次 | 路径 |
+| --- | --- |
+| r1（`33d966c..c3fd7c8`） | `tmp/local-loop/ticket-06/review-r1/standards-axis.md`、`review-r1/spec-axis.md` |
+| r2（`c3fd7c8..1fdb963`） | `tmp/local-loop/ticket-06/review-r2/standards-axis.md`、`review-r2/spec-axis.md` |
+| r3（`2c85ff2`/`3aa548d` 增量） | `tmp/local-loop/ticket-06/review-r3/consistency-fix.md` |
+
 ---
 
 ## 6. 预合（#10）
@@ -236,7 +258,8 @@
 | 缺图前是否留下副作用 | 原先 `run_sweep` 先建证据目录/写所有权标记再校验，失败会留下空目录 | `sweep_parameters` 在取锁与建目录前先调 `validate_procedure_inputs`；`run_sweep` 内保留二次校验；新增纯单测守住 |
 
 产品代码只做这一处前置校验调整，错误码/字段与既有契约不变。按协调者要求另对本段增量做了
-只读复核（单 Claude 内置双轴同一方式，`model=opus` 子代理，未运行测试）：结论为既有五个错误码的
+只读复核（单 Claude 内置双轴同一方式，`model=opus` 子代理，未运行测试；复核正文原样落盘于
+`tmp/local-loop/ticket-06/review-r3/`，文件索引见 §5.1）：结论为既有五个错误码的
 `code/kind/field` 与改动前一致、锁外前置校验无竞态且失败不占锁/不建目录/不启动 Worker、main 与
 `run_hdevelop` 行为不变；两条判断性意见已处置——受拒用例改为参数化覆盖 `missing_image` 与
 `parameter_conflict` 的「不遗留证据目录」，引用失效用例补「同 Worker 新引用可用、`ensure_worker()`
@@ -272,7 +295,15 @@ test_runtime_experiment.py test_runtime_tools.py` = 205 passed；ruff/mypy 通�
   **改判 PASS**。本轮产品与测试零改动，纯单元 13 / 205 passed 维持。
 - 后续纯文档：重复空间简表已改为指向 §7.2 的引用，并合入主根 `1ee6cd7`（仅 #10 文档）。
 
-### 8.2 待槽执行清单（协调者批准「等 #7 归还后通知」，未启动）
+### 8.4 证据边界（如实区分）
+
+| 项 | 现有证据 | 边界 |
+| --- | --- | --- |
+| stdio 往返 | 真实 `ClientSession` + `stdio_client` 会话：初始化、`tools/list`、`tools/call` 全链路，回执 14 项检查全 true | **未**逐行捕获原始 stdout。客户端把协议流独占，本脚本只看结构化回执；「stdout 逐行纯 JSON-RPC」的原始审计按协调裁决留主根统一（同 `tests/test_runtime_evidence_stdio.py` 的既有做法），本票不为它再占槽 |
+| 真实 HALCON | `run-final3.log` 6 passed（`pytest -v`，退出码 0） | 只跑本票定向文件，未跑全集/`check.sh` |
+| 审查 | r1/r2/r3 全文路径见 §5.5 | r3 为单 Claude 内置双轴只读子代理，未运行测试 |
+
+### 8.2 待槽执行清单（历史计划：当时「等 #7 归还后通知」，**已按此执行**，结果见 §8.3）
 
 命令（均显式本树 `src` 与 Runtime 解释器，超时 300 s/条，失败即停不重试）：
 
@@ -288,7 +319,7 @@ PYTHONPATH="$(cygpath -w "$PWD/src")" "D:/Halcon MCP/.venv/Scripts/python.exe" \
   2>&1 | tee tmp/local-loop/ticket-06/stdio/run.log
 ```
 
-已就绪但**未运行**的产物：`tests/test_runtime_procedure_sweep_halcon.py::test_procedure_sweep_public_diagnostics_for_expired_reference`
+当时已就绪、随后执行的产物：`tests/test_runtime_procedure_sweep_halcon.py::test_procedure_sweep_public_diagnostics_for_expired_reference`
 （公开运行产生 `Coins` 引用 → `release_runtime_objects` → `inspect_runtime` 核 `released`；另一 run 后
-`Worker` 重启核 `worker_restarted`）；`tmp/local-loop/ticket-06/stdio/acceptance_stdio.py`（`py_compile`
-与 ruff 通过）。运行后把最终 SHA 与结果并列在 §8.3，旧 5 passed 日志保持原 SHA 不动。
+`Worker` 重启核 `worker_restarted`）与 `tmp/local-loop/ticket-06/stdio/acceptance_stdio.py`。
+两者已于 `3aa548d` 在同一短槽内执行，结果见 §8.3；旧 5 passed 日志保持原 SHA 不动。

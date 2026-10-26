@@ -403,8 +403,9 @@ def create_server(
             "判定降级为 unverified，不会把取回的那部分当完整结果。"
             "Procedure 输入（Ticket #6）：procedure 显式指定被调过程（.hdvp 省略时取"
             "文件 stem），parameters 是每个候选都送进 Procedure 的固定控制输入，"
-            "iconic_inputs 是固定的图标输入 {名称: 本机图像路径}；grid 在此基础上逐"
-            "候选覆盖同名控制输入，候选真正送出的值见 entries[].effective_parameters。"
+            "iconic_inputs 是固定的图标输入 {名称: 本机图像路径}；每个候选把固定参数与"
+            "本次 grid 值合并送出（grid 名不得与 parameters 重名），候选真正送出的值"
+            "见 entries[].effective_parameters。"
             "parameters 与 grid 同名、procedure 模式再传 base_constants、或对 main "
             "程序传 parameters/iconic_inputs 都会在执行前返回结构化错误。"
         )

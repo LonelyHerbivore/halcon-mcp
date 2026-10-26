@@ -114,8 +114,9 @@ class SweepRequest:
     base_constants: Mapping[str, Any] = field(default_factory=dict)
     # Ticket #6：复用 ``run_hdevelop`` 的 Procedure 输入契约。``procedure`` 显式
     # 指定被调用的过程（``.hdvp`` 省略时取文件 stem）；``parameters`` 是每个候选
-    # 都送进 Procedure 的**固定控制输入**，``grid`` 里的键在此基础上逐候选覆盖
-    # （候选真正送出的控制输入见条目 ``effective_parameters``）；
+    # 都送进 Procedure 的**固定控制输入**；每个候选把它与本次 ``grid`` 值合并送出，
+    # ``grid`` 名不得与 ``parameters`` 重名（候选真正送出的控制输入见条目
+    # ``effective_parameters``）；
     # ``iconic_inputs`` 是固定的图标输入（名称 → 本机图像路径）。
     # 是否走 Procedure 路径由 ``targets_procedure`` 统一判定，与单次运行一致。
     procedure: str | None = None
