@@ -306,6 +306,9 @@ class ExperimentRecord:
     cleanup: dict[str, Any] | None = None
     result: dict[str, Any] | None = None
     """执行终态摘要（run_id / status / 证据目录）：中断后仍能回指已取得的结果。"""
+    failure: dict[str, Any] | None = None
+    """失败明细（可选）。来源是真实异常的类型与消息，或工具回执里已有的结构化
+    ``failure``；取消/断连与异常同时发生时，``stop`` 记中断来源、这里记异常来源。"""
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -484,6 +487,8 @@ class ExperimentRegistry:
                     run_id=raw.get("run_id") if isinstance(raw.get("run_id"), str) else None,
                     cleanup=raw.get("cleanup") if isinstance(raw.get("cleanup"), dict) else None,
                     result=raw.get("result") if isinstance(raw.get("result"), dict) else None,
+                    # 旧归属文件没有这个键：缺失按 None 读回，其余字段不受影响。
+                    failure=raw.get("failure") if isinstance(raw.get("failure"), dict) else None,
                 )
             except Exception:  # 单条坏记录不拖垮整表
                 continue

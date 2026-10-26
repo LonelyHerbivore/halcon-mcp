@@ -1055,6 +1055,11 @@ Worker 重启/释放/逐出后返回 `object_expired`。作业目录：
 `connection_id`、`experiment_id`、`kind`、`status`、`worker_pid`、`stop`、`cleanup`。
 归属表落在 `<runs_dir>/../ownership.json`，**落盘**，连接断开后仍可复查。
 读取方式：`get_experiment_status`（`include_history=true` 时带历史）。
+归属记录的 `failure` 是可选字段：没有失败时为 `null`；执行路径以异常结束时写入
+`{"exception_type": <异常类名>, "message": <原文>}`（不据此推断终态）。取消/断连与
+异常同时发生时，`stop` 记中断来源、`failure` 记异常来源，两者互不覆盖；失败明细与
+终态分开写入，不改写 `status`/`stop`。工具回执里已有结构化 `failure` 时原样转存。
+`schema_version` 仍为 1；缺少该键的旧归属表照常读取（按 `null` 处理）。
 
 **取消来源必须分开披露**：`stop.kind` 取 `client_cancel`（`notifications/cancelled`）、
 `disconnect`（连接结束）或 sweep 的 `budget` / `passed`；单次运行超时由工具回执的

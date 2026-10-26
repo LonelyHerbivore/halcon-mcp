@@ -6,10 +6,10 @@
 - 原双轴审查基点（base_sha）：`687b49954c4a2726eaafde20aff5fd5377d09fbd`；原双轴审查 HEAD：`1672234`
 - 增量复核范围：`1672234...HEAD`；最终产品 tip：`5af5347`（`peer→client_cancel` 修复），
   其后仅文档提交
-- 真实验收冻结点：`83dda18`（真实 HALCON stdio 运行 `e2e-final-83dda18` 的代码状态）
-- 最终产品 tip：`5af5347`（`peer→client_cancel` 修复）；其后的提交只改文档与报告
-- 最终报告提交：本文件所在提交，见分支 tip
-- 增量复核审查 HEAD：`83dda18`；第二轮两轴对最终修复（`5af5347`）与修正后报告做了只读复核
+- 真实验收冻结点：`83dda18`（真实 HALCON stdio 运行 `e2e-final-83dda18` 的代码状态；与下面的审查 HEAD 是两件事）
+- 最终产品 tip（审查 HEAD）：`3b83620` 之后新增「并发失败历史」检查点，见 §4.1 末尾提交
+- 增量复核审查 HEAD：原为 `83dda18`；第二轮只读复核 `5af5347`；本轮（并发失败历史修复）以 `3b83620` 为固定原 base 做增量双轴复审
+- 报告提交：本文件所在提交，见分支 tip
 - 工作树：`D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/local-loop-ticket-08`（分支 `local-loop-ticket-08`）
 - 依据：Issue #8 六条 AC、ADR-0006、`docs/runtime-mcp-interface.md` §5.1
 
@@ -57,7 +57,7 @@
 | AC1 归属/取消/断连/客户端响应/历史读取契约与时延上限 | PASS | §5.1（`be44569`）；常量 `cancellation.py`；`get_experiment_status` 回执含 `latency_bounds`；真实运行 E8-1 工具数 12、`history_persisted=true` |
 | AC2 真实 stdio 客户端在候选运行中及候选间取消；当前执行结束、后续候选停止、整棵进程树退出 | PASS | `e2e-final-83dda18/evidence.json`：E8-2 `stop.kind=client_cancel`、`tree_stopped=true`、settled 0.406 s；E8-3 `cancel_observed=true`、`released_by=cancel_event`、放行 94 ms、`candidates_entered=1`、`candidates_not_run=[2..6]`；E8-4a 三 PID 全部退出 |
 | AC3 真实断连结束所属实验并保存证据，核对归属与清理范围 | PASS | E8-4：断连前 `exp_996cf47f67e1` 为 `running` 且 `active_experiment` 匹配（11:04:42），断连后 `status=disconnected`、`stop.kind=disconnect`、`cleanup.started/tree_stopped=true`、settled 0.406 s、服务 exit 0；`ownership.json` 落盘 |
-| AC4 已完成候选、结果与中断原因留存；主动取消/断连/超时/Worker 异常分别披露 | PASS（两类真实：主动取消、断连；两类纯测试：超时、Worker 异常） | 真实：E8-2（运行中取消）与 E8-3（候选间取消）同为**主动取消** `stop.kind=client_cancel`，E8-4 为**断连** `stop.kind=disconnect`；纯测试：`tests/test_runtime_mcp_cancel.py::test_interrupt_kinds_are_distinguishable_in_result_and_history` 断言 `timeout`（`failure.kind="timeout"`、`exit_status=124`）与 `worker_crashed` 分别披露，且与取消/断连互不相同。真实运行未构造超时与 Worker 崩溃 |
+| AC4 已完成候选、结果与中断原因留存；主动取消/断连/超时/Worker 异常分别披露 | PASS（两类真实：主动取消、断连；两类纯测试：超时、Worker 异常；失败明细进归属历史：纯测试） | 真实：E8-2（运行中取消）与 E8-3（候选间取消）同为**主动取消** `stop.kind=client_cancel`，E8-4 为**断连** `stop.kind=disconnect`。工具回执层（`tests/test_runtime_mcp_cancel.py::test_interrupt_kinds_are_distinguishable_in_result_and_history`）：断言**工具回执** `crashed["status"]=="worker_crashed"` 且带 `failure`、超时回执 `status="timeout"`（`failure.kind="timeout"`、`exit_status=124`）。归属记录层（同一测试的 registry 断言）：`crashed_record.stop is None`、`timeout_record.stop is None`，**未**断言归属记录的 `status`；"谁也别覆盖谁"由 `stop.kind` 区分。真实运行未构造超时与 Worker 崩溃。并发与失败明细（§4.4）：`tests/test_runtime_failure_history.py` 9 项纯测试覆盖直接异常、取消后异常、回放异常、断连后异常、仅取消无异常、已失败后再取消、结构化失败原样、`finally` 合并不覆盖、旧文件兼容与重载 |
 | AC5 重连/取消后新实验创建新 Worker；旧引用准确披露失效原因；串行与 stdout 纯协议 | PASS | E8-5b：新连接 `conn_f6f832e63a34`、新 Worker 6188 ≠ 旧 19404、旧引用 `worker_restarted`、历史可见旧实验；E8-6 stdout 0 violations；串行为既有设计（HDevEngine 进程级 singleton） |
 | AC6 开发、真实 HALCON 验收、进程退出与恢复证据、中文报告、基线、带时区时间、本地提交 | 开发与真实验收 PASS；审查**待结算** | 开发：本票在同一 Claude Worker 内以 `Skill(implement)` + TDD 完成，`Skill(code-review)` 派生 Standards/Spec 双轴（原审查者属上一会话、已不可寻址，后续增量复核由本 Worker 内两个独立只读子代理承担，未新增 Orca Worker）；真实验收：`e2e-final-83dda18/`（`generated_at 2026-10-26T11:04:50+0800`）；进程退出与恢复：E8-4/E8-5b；报告：本文件；基线：§1/§3；本地提交：§4.1。审查结论以协调者核验为准，本报告不代结 |
 
@@ -73,7 +73,8 @@
 ### 4.1 本地提交（base 之后，本票相关）
 
 `95195be` → `1b05617` → `1672234` → `ea4aec3` → `be44569` → `2a008f4`（合入 #5/#6/#7/#10 集成基线）
-→ `88db8d1` → `196ed19` → `4c9c94e` → `31951d8` → `7495bca` → `83dda18`
+→ `88db8d1` → `196ed19` → `4c9c94e` → `31951d8` → `7495bca` → `83dda18` → … → `5af5347` → `3b83620`
+→ 本轮「并发失败历史」检查点（归属记录新增 `failure`，见 §4.4）
 
 ### 4.2 纯单元与真实运行
 
@@ -150,6 +151,50 @@ D:/Halcon MCP/.venv/Scripts/python.exe scripts/e2e_ticket08_cancellation.py \
 - **登记 PID 的 StartTime 未采集**：本轮验收夹具只采集 wrapper 与 sleeper 的
   StartTime，登记 PID 的创建时间在两次 `get_experiment_status` 查询之间没有被采样。
   这是夹具采样范围所致，不对产品的进程元数据能力作结论；报告按实际字段列示，不外推。
+
+### 4.4 并发失败历史补丁（`3b83620` 之后）
+
+**缺口**：取消/断连线程与执行路径并发时，Worker 崩溃的明细只出现在客户端异常文本里，
+归属记录只剩「已取消」；直接异常路径的归属记录也没有失败明细。契约允许给归属记录
+新增可选 `failure`，不改 schema 版本。
+
+**产品改动**（最小兼容，3 个文件 +58/−3）：
+
+| 位置 | 改动 |
+| --- | --- |
+| `ExperimentRecord` | 新增 `failure: dict \| None = None`；`_load` 缺键按 `None` 读回；`schema_version` 仍为 1 |
+| `_Ownership._record_failure` | 只写 `failure`，**不**决定终态；`stop` 与 `failure` 两份证据互不覆盖 |
+| `execute` | 直接异常、回放异常两处真实异常调用 `_record_failure`；终态与结果收尾完全沿用原流程（未新增取消分流） |
+| `_settle` | 在原状态门**之前**保存回执里可靠的结构化 `failure`，再走原有状态/结果收尾 |
+| `_failure_of` / `_structured_failure` | 只记 `exception_type` + `message`（原文，不裁剪），不据此推断 `worker_crashed` 等终态；结构化失败原样转存 |
+| `docs/runtime-mcp-interface.md` §5.1 | 补 5 行 `failure` 契约 |
+
+**测试**：`tests/test_runtime_failure_history.py`，9 项纯内存单元（无 stdio/HALCON/子进程）。
+
+**回归证明口径（如实）**：
+
+- `green-v3-converged.log`：定稿后唯一一次 GREEN，9 passed / 0.88 s，exit 0；日志头带
+  被测源与测试文件 SHA-256。
+- `ruff-v3.log`、`mypy-v3.log`：两个受改源文件，均 exit 0。
+- RED 的**基线不可考**：`red-v2.log` 头部写「恢复 HEAD `3b83620`」，但同轮备份
+  `impl-v2/` 为 75330 字节（HEAD 版不在盘上），恢复进 `src` 的实际是含 `failure` 的
+  中间态；被测源指纹未落盘。故该次运行**不构成「旧产品 RED」证明**，基线记
+  **UNVERIFIED**（见 `concurrent-fix/ANNOTATION-red-v2-and-runs.txt`）。更早的
+  `red-final.log` 有同样的错误标签，一并撤回。真实自洽的旧产品反向证据只到「新测试
+  首次在未完成实现上 7 failed」（`red-1.log`/`red-2.log`/`red-3.log`，夹具问题已并入
+  披露，见下）。
+- **夹具偏差**：早期测试用「无人放行的 `wait(5)` + 手工 `_Context`」造取消、用「普通
+  抛错」冒充回放、用 `failed=True` 强迫产品扩参数、`finally` 用例只手工调
+  `merge_cleanup`。协调者核对后重写为：`call` 内同步置位取消、回放用
+  `_CallInterrupted` + `attempts==2` 证明真走回放、`finally` 走真实 `execute`、
+  断连用例在 `call` 内造 disconnected 并置位断连来源。
+- **过程顺序偏差**：本轮先改产品、后建 RED，末轮的重跑不能写成「最初即遵循 TDD」。
+- `green-v2.log` 被同名覆盖 3 次（首跑 2 failed、二次 1 failed），内容未保留，已在旁注披露；
+  自此每次运行使用唯一文件名。
+
+**对既有结论的影响**：`tests/test_runtime_mcp_cancel.py` 中「Worker 异常」用例只断言
+工具回执 `status="worker_crashed"` 与归属记录 `stop is None`，不断言归属记录 `status`；
+本次新增的 `failure` 不改变该断言，也不改变取消/断连的终态与 `stop.kind`。
 
 ## 5. 偏差与风险
 
@@ -261,6 +306,13 @@ D:/Halcon MCP/.venv/Scripts/python.exe scripts/e2e_ticket08_cancellation.py \
     `failed`；纯测试 `test_interrupt_kinds_are_distinguishable_in_result_and_history`
     断言崩溃记录 `status="worker_crashed"`、`stop is None`，与判断一致。真实运行未构造
     Worker 崩溃，此点**未获真实证据**，两方结论并存，交由协调者裁决。
+  - **该争议的后续（协调者裁决 `msg_6e669e21041c`）**：并发前提下「两分支互斥」的论证
+    不成立——先取消、后异常时 `status=cancelled`、`stop.kind=client_cancel`，(A)「取消后
+    回放抛异常」的失败明细在归属记录里不可读；协调者批准最小兼容修复，见 §4.4。
+    `concurrent-fix/concurrent-crash-*` 为当时的纯内存探针与原始输出。
+  - **本轮增量双轴复审**：固定原 base `687b49954c4a2726eaafde20aff5fd5377d09fbd`，
+    增量范围 `3b83620...<新 HEAD>`，Standards/Spec 两个独立只读子代理并行，原文与聚合
+    另存 `concurrent-fix/code-review/`。
 
 ## 8. 建议后续
 

@@ -998,7 +998,13 @@ class _Ownership:
                 if self._active is active:
                     self._active = None
             if runner.replayed:
-                result = runner.wait()
+                try:
+                    result = runner.wait()
+                except BaseException as exc:
+                    # 回放（清理路径上重跑）抛错：失败明细进归属记录，终态与结果
+                    # 收尾仍走原有流程——两份证据分开保存。
+                    self._record_failure(active, _failure_of(exc))
+                    raise
                 self._settle(active, fallback_status="ok", result=result)
             else:
                 # 发起请求的那一端已经不在了（例如断连），不会再有人接这个回执。
@@ -1006,10 +1012,13 @@ class _Ownership:
                 self.settle_active(active, None)
                 result = None
             settled = True
-        except BaseException:
+        except BaseException as exc:
             with self._lock:
                 if self._active is active:
                     self._active = None
+            # 直接异常（含取消置位后 ``call`` 抛错）：只补记失败明细，终态与
+            # 结果收尾保持原有流程。
+            self._record_failure(active, _failure_of(exc))
             self._settle(active, fallback_status="failed")
             raise
         finally:
@@ -1045,6 +1054,15 @@ class _Ownership:
     def track_replay(self, active: ActiveExperiment) -> None:
         """取消线程回放 ``call`` 时登记位置（不写终态）。"""
         self.registry.merge_cleanup(active.experiment_id, replay=True)
+
+    def _record_failure(self, active: ActiveExperiment, failure: dict[str, Any]) -> None:
+        """把失败明细单独写进归属记录，**不**决定终态。
+
+        终态与中断来源仍由 ``_settle`` / ``settle_active`` 按原流程写；失败明细
+        与 ``stop`` 是两份互不覆盖的证据。记录不存在时什么都不做。
+        """
+        if self.registry.get(active.experiment_id) is not None:
+            self.registry.update(active.experiment_id, failure=failure)
 
     def settle_active(
         self, active: ActiveExperiment, result: dict[str, Any] | None
@@ -1098,12 +1116,19 @@ class _Ownership:
         """把记录落成终态；取消过就记 cancelled 与中断来源，否则记本次结果。
 
         结果摘要（run_id / status / 证据目录）一并落表：中断后调用方仍能回指
-        「已取得的结果在哪里」，不必依赖丢失的响应。
+        「已取得的结果在哪里」，不必依赖丢失的响应。失败明细不在这里决定终态：
+        真实异常由 ``_record_failure`` 独立先写；回执里已有的结构化 ``failure``
+        在状态门之前原样转存，其余终态与结果收尾保持原流程。
         """
         summary = _result_summary(result) if result is not None else None
+        failure = _structured_failure(result)
         record = self.registry.get(active.experiment_id)
         if record is None:
             return record
+        if failure is not None:
+            # 工具回执里已有的结构化失败先落表：不依赖下面允许的状态门，
+            # 也不改变终态与结果收尾。
+            self.registry.update(active.experiment_id, failure=failure)
         if active.cancelled:
             # 中断后仍要留下「进程树是否退出」与「已取得的结果」：清理证据在这里
             # 一次性写全（取消记录可能已由断连路径标成 disconnected）。
@@ -1495,6 +1520,26 @@ def _kind_of(tool: str) -> str:
     if tool == "release_runtime_objects":
         return "release"
     return "run"
+
+
+def _failure_of(exc: BaseException) -> dict[str, Any]:
+    """把真实异常落成归属记录的 ``failure`` 明细（只在确有异常时调用）。
+
+    只记异常的**类型**与消息（原文，不裁剪），不从文本推断终态：``stop.kind``
+    与工具回执的 ``status`` 才有权说明「为什么停」，这里只回答「执行路径为什么
+    没有走完」。
+    """
+    return {"exception_type": type(exc).__name__, "message": str(exc)}
+
+
+def _structured_failure(result: Any) -> dict[str, Any] | None:
+    """工具回执里已有的结构化 ``failure``（控制器给出的 kind/message 等）。"""
+    if not isinstance(result, dict):
+        return None
+    failure = result.get("failure")
+    if not isinstance(failure, dict) or not failure:
+        return None
+    return dict(failure)
 
 
 def _result_summary(result: Any) -> dict[str, Any]:
