@@ -1292,7 +1292,6 @@ def test_t7_objectives_rank_on_real_halcon_measurements(
     )
     assert legacy["ok"] is True, legacy.get("error")
     assert legacy["selection"]["objectives"]["mode"] == "legacy"
-    by_index = {entry["candidate_index"]: entry for entry in legacy["entries"]}
 
     declared = runtime_tools.sweep_parameters(
         ctx,
@@ -1311,14 +1310,18 @@ def test_t7_objectives_rank_on_real_halcon_measurements(
         **common,
     )
     assert declared["ok"] is True, declared.get("error")
+    # declared 这一批的条目：下面的目标测量都按同一批核对，不跨批次假设身份。
+    declared_by_index = {
+        entry["candidate_index"]: entry for entry in declared["entries"]
+    }
     selection = declared["selection"]
     assert selection["objectives"]["mode"] == "declared"
     ranking = selection["ranking"]
     assert len(ranking) == len(declared["entries"])
 
-    # 每个排名项的目标值必须等于同序号条目的真实测量（来源可核对）
+    # 每个排名项的目标值必须等于**同一批**（declared）同序号条目的真实测量。
     for item in ranking:
-        entry = by_index[item["index"]]
+        entry = declared_by_index[item["index"]]
         per_metric = {m["metric"]: m for m in item["per_metric"]}
         ok_entry = entry.get("geometry") is not None
         if item["valid"]:
@@ -1344,14 +1347,19 @@ def test_t7_objectives_rank_on_real_halcon_measurements(
     zero_constraint = constraints[0]
     assert zero_constraint["threshold"] == 0
     zero_satisfied = [
-        item["index"] for item in valid if item["per_metric"][1]["value"] == 0
+        item["index"] for item in valid if item["per_metric"][2]["value"] == 0
     ]
     assert zero_constraint["satisfied_by"] == zero_satisfied
     assert set(zero_satisfied) | set(zero_constraint["violated_by"]) == {
         item["index"] for item in valid
     }
+    # 按目标位置对：第 1、2 项无阈值 → met 为 null；第 3 项（阈值 0）→ met 即等号判断。
     for item in valid:
-        assert item["per_metric"][1]["met"] == (item["per_metric"][1]["value"] == 0)
+        assert item["per_metric"][0]["met"] is None
+        assert item["per_metric"][1]["met"] is None
+        assert item["per_metric"][2]["met"] == (item["per_metric"][2]["value"] == 0)
+        # 同一 metric 的三项读取的是同一测量。
+        assert item["per_metric"][0]["value"] == item["per_metric"][2]["value"]
 
     # 确定性：同一批真实运行的已落盘测量重复求值，排序逐字段一致
     run_ids = [entry["run_id"] for entry in declared["entries"] if entry.get("run_id")]
@@ -1435,26 +1443,36 @@ def test_t7_objectives_rank_on_real_halcon_measurements(
     measured_run = next(
         item for item in repeat["selection"]["ranking"] if item["valid"]
     )
-    measured_iou = measured_run["per_metric"][3]["value"]
-    assert measured_iou == round(
-        by_index[measured_run["index"]]["geometry"]["mean_iou"], 6
-    )
+    # repeat 用的是两项目标（error_count、mean_iou），mean_iou 在第 2 项；
+    # 与上面 declared 的四项目标是两次不同请求，索引不可混用。
+    assert [m["metric"] for m in measured_run["per_metric"]] == ["error_count", "mean_iou"]
+    measured_iou = measured_run["per_metric"][1]["value"]
+    # 边界阈值取**公开回执里的同义测量**：repeat 的 ranking 项（compare 读取器）。
+    # 阈值与边界必须指向同一个真实 run——用 measured_run 自己的 run_id 两次，
+    # 不再假设它就是 run_ids[0]（ranking 是排序后的序列，首项未必是请求首项）。
+    raw_iou = measured_iou
+    assert raw_iou == measured_run["per_metric"][1]["value"]
+    measured_run_id = measured_run["run_id"]
+    assert measured_run_id in run_ids
+    assert round(
+        declared_by_index[measured_run["index"]]["geometry"]["mean_iou"], 6
+    ) == raw_iou
     boundary = runtime_tools.compare_runs(
         ctx,
-        [run_ids[0], run_ids[0]],
+        [measured_run_id, measured_run_id],
         objectives=[
-            {"metric": "mean_iou", "direction": "maximize", "threshold": measured_iou},
-            {"metric": "mean_iou", "direction": "maximize", "threshold": measured_iou + 1e-6},
+            {"metric": "mean_iou", "direction": "maximize", "threshold": raw_iou},
+            {"metric": "mean_iou", "direction": "maximize", "threshold": raw_iou + 1e-6},
         ],
         golden=golden.as_dict(include_runs=True),
         image_path=str(COIN_IMAGE),
     )
     assert boundary["ok"] is True, boundary.get("error")
     equal_constraint, above_constraint = boundary["selection"]["constraints"]
-    assert equal_constraint["threshold"] == measured_iou
+    assert equal_constraint["threshold"] == raw_iou
     assert equal_constraint["satisfied_by"] == [1, 2]
     assert equal_constraint["violated_by"] == []
-    assert above_constraint["threshold"] == measured_iou + 1e-6
+    assert above_constraint["threshold"] == raw_iou + 1e-6
     assert above_constraint["satisfied_by"] == []
     assert above_constraint["violated_by"] == [1, 2]
 
