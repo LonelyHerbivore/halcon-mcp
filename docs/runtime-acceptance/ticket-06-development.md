@@ -16,8 +16,8 @@
 | AC | 内容 | 状态 | 依据 |
 | --- | --- | --- | --- |
 | AC1 | sweep 复用 `run_hdevelop` 的过程选择、控制输入与 iconic 输入契约；参数搜索与固定输入组合及校验 | **PASS** | `SweepRequest`/`sweep_parameters`/MCP schema 新增 `procedure`/`parameters`/`iconic_inputs`；`validate_procedure_inputs` 在启动 Worker 前拒绝五类组合误用；纯单测 `tests/test_runtime_procedure_sweep.py` |
-| AC2 | 公开 MCP 真实 HALCON 证明控制参数与 iconic 输入影响结果；映射输出进入 sweep/compare 与历史 | **部分 PASS（stdio 未跑）** | 真实 HALCON：Offset=12/5 计数不同、换图后计数与几何改变、自定义映射四个角色全部读出；**完整 MCP stdio 按协调裁决留最终主根统一执行，本票未跑 → UNVERIFIED** |
-| AC3 | 真实外部 Procedure 覆盖引用失效、缺输入、错误类型/维度、加载/调用失败的准确诊断 | **PASS（引用失效 UNVERIFIED）** | `real-halcon/run-public-final2.log` 5 passed：缺图标参数 `input_not_initialized`(#21060, body_line 1)、类型错误 `operator_param`、未知过程 `param_not_found`(#4)、grid 维度 `invalid_request`、缺图 `input_missing`+`field`；**Procedure 下对象引用失效未有独立实跑证据 → UNVERIFIED** |
+| AC2 | 公开 MCP 真实 HALCON 证明控制参数与 iconic 输入影响结果；映射输出进入 sweep/compare 与历史 | **PASS** | 真实 HALCON：Offset=12/5 计数不同、换图后计数与几何改变、自定义映射四个角色全部读出；**完整 MCP stdio 已于 `3aa548d` 实跑**：`tools/list` 暴露三新参数，`tools/call sweep_parameters` 真实 Procedure `count=[5,16]`，`stdio/run.log` 14 项检查全 true |
+| AC3 | 真实外部 Procedure 覆盖引用失效、缺输入、错误类型/维度、加载/调用失败的准确诊断 | **PASS** | `real-halcon/run-final3.log` 6 passed：缺图标参数 `input_not_initialized`(#21060, body_line 1)、类型错误 `operator_param`、未知过程 `param_not_found`(#4)、grid 维度 `invalid_request`、缺图 `input_missing`+`field`、**引用失效 `released` + Worker 重启 `worker_restarted`**（旧 5 passed 日志 `run-public-final2.log` 保留原 SHA） |
 | AC4 | 实验前后核对原程序、过程库及图像指纹；改常量只在隔离副本；输入身份与来源留存 | **PASS** | `controller.py:431/435` 对 `request.script` 本身取 SHA，`533` 执行后核同一文件——`.hdvp` 时即过程库自身；Procedure 模式候选 `constants_applied` 恒空；真实 HALCON 用例核对过程库与图像前后 SHA；条目 `input_images` 带 `source=iconic_input` 与前后指纹 |
 | AC5 | 保留 main 实验与单次运行兼容回归；额外矩形完整案例继续暂缓 | **PASS** | `test_sweep_main_mode_discloses_no_procedure_inputs` 逐字段核对 main 路径；相关纯单测 337 passed；未做额外矩形案例 |
 | AC6 | 中文报告、源码基线、时区与本地提交；审查按用户最新授权由本票同一 Claude 执行 | **PASS（审查项）** | 本票由单个 Claude Worker 完成 `/implement`，真实 `Skill(code-review)` 内部以 Standards/Spec 两个并行 subagent（`model=opus`，后台）复核完整 `33d966c...HEAD`，r1/r2 两轮全文见 §5 与 `review-r1/`、`review-r2/`；不另设 Orca 独立 B Worker |
@@ -97,7 +97,7 @@
 | 预合后纯单测 | 合并 `f14b38e` | `pytest` 上述 5 个模块 + `test_runtime_evidence.py` | 337 passed |
 | 预合后全集 | `f14b38e` | `pytest tests/ --ignore=test_check_gate --ignore=*_halcon --ignore=*_stdio` | **876 passed / 5 failed / 7 skipped**；5 failed 全为本树固定环境门 |
 | ruff / mypy | `f14b38e` | `ruff check src tests` / `mypy` | 全通过；mypy 41 files |
-| 完整 MCP stdio | — | 未执行（协调裁决留最终主根统一） | **UNVERIFIED** |
+| 完整 MCP stdio | — | 见 §8.3（`3aa548d` 实跑） | PASS |
 | `scripts/check.sh` | — | 未执行（同上） | **UNVERIFIED** |
 
 **5 项环境门（如实保留，不笼统全 PASS）**：`test_lock_sync::test_venv_is_synchronized_with_lockfile_and_dev_extra`、
@@ -153,7 +153,7 @@
 1. AC4「过程库指纹」缺口 → **撤回**：`controller.py:431/435` 对 `request.script`（`.hdvp`
    时即过程库本身）取 SHA，`533` 执行后核同一文件；真实 HALCON 用例亦核对过程库前后 SHA。
    **本报告保留 r1 原文，并以本条为原 Spec 轴的明确撤回。**
-2. AC2 完整 stdio → 范围外未完成，如实 UNVERIFIED（AC6 审查项已按最新授权改由同一 Claude + 内置双轴记录）；
+2. AC2 完整 stdio → 当时范围外未完成，如实标 UNVERIFIED；后于 `3aa548d` 短槽实跑并改判 PASS（见 §8.3）（AC6 审查项已按最新授权改由同一 Claude + 内置双轴记录）；
 3. 范围蔓延：`failure_detail` 与 `ContractError.field` → **裁决保留（最小加法）**；全局
    code/kind 重映射 → **裁决撤回**，`tools.py` 已恢复既有出口，`code==kind` 且各入口既有值不变；
 4. `_load_run_geometry` 新增 `script` 字段 → 披露于 §2.1；
@@ -167,7 +167,7 @@
 
 | 轴 | 结论 | 处置 |
 | --- | --- | --- |
-| Standards | r1 六项**全部处置**；新增 2 条硬性、2 条判断性 | H1 `input_missing` 文档表述与实际代码不符 → **已修**（§2.9 改为只写 `sweep` 侧，并加 `run_hdevelop` 差异注记）；H2 预合 #10 的公开字段无契约 → **已修**（§2.9 新增「空间与证据字段」表）；J1 `_space_refusal.candidates_total=0`、J2 `space_policy`/`_schedule_policy` 路径 → **不修**，属 #10 代码面，超出本票范围，转入报告 §7 |
+| Standards | r1 六项**全部处置**；新增 2 条硬性、2 条判断性 | H1 `input_missing` 文档表述与实际代码不符 → **已修**（§2.9 改为只写 `sweep` 侧，并加 `run_hdevelop` 差异注记）；H2 预合 #10 的公开字段无契约 → **已修**（§2.9 先补简表，合入主根 `1ee6cd7` 后按协调者分工改为指向 §7.2 的引用，避免两份契约漂移）；J1 `_space_refusal.candidates_total=0`、J2 `space_policy`/`_schedule_policy` 路径 → **不修**，属 #10 代码面，超出本票范围，转入报告 §7 |
 | Spec | **AC4 撤回成立**：`controller.py:435/533` 在 Procedure 模式下核对的即 `.hdvp` 过程库本身，`sweep.py` 整轮前后亦核对；返修合规、无旧记录反推；预合无 #6 语义回归；AC2/AC3/AC6 的 UNVERIFIED 标注与证据一致 | 唯一问题同 Standards H1 → **已修** |
 | 合并语义 | 两轴均确认 `validate_procedure_inputs` 与 #10 盘前/候选间余量检查并存，`ContractError`/`ExperimentError` 出口与 `field` 透出均未丢失 | — |
 
@@ -189,9 +189,9 @@
 
 | 项 | 状态 | 说明 |
 | --- | --- | --- |
-| 完整 MCP stdio | **UNVERIFIED** | 协调裁决留最终主根统一；`sweep_parameters` 的 stdio 往返与 stdout 纯协议本票未实跑 |
-| `scripts/check.sh` / 全量 pytest | **UNVERIFIED** | 同上；本树只跑纯单测全集（876 passed / 5 env-gate failed） |
-| Procedure 下对象引用失效 | **UNVERIFIED** | AC3 的「引用失效」本票只有 main 路径既有测试，无 Procedure 实跑证据 |
+| 完整 MCP stdio | **已实跑（`3aa548d`）** | `stdio/run.log` 退出码 0、14 项检查全 true；stdout 由 MCP SDK 客户端独占 |
+| `scripts/check.sh` / 全量 pytest | **UNVERIFIED** | 协调裁决留最终主根统一；本树只跑纯单测全集（876 passed / 5 env-gate failed） |
+| Procedure 下对象引用失效 | **已实跑（`3aa548d`）** | `released` 与 `worker_restarted` 均经公开入口验证（`run-final3.log`） |
 | 审查编排 | 已按授权落地 | 单 Claude 完成开发，真实 `Skill(code-review)` 内置 Standards/Spec 双轴并行；不另设独立 B Worker |
 | `mode` 术语 | 已披露 | 新增 `sweep.mode=procedure|program`，未登记 GLOSSARY（裁决） |
 | editable `.pth` 指向主根 | 已披露 | §4.1；所有本票命令显式前置本树 `src` |
@@ -215,6 +215,10 @@
 
 | `1fdb963` | 文档：§2.9 Procedure 输入契约与 ticket-06 中文开发报告 |
 | `a18c3a9` | 文档：§2.9 空间/证据字段表、`input_missing` 表述修正；报告 review-r2 结果 |
+| `2c85ff2` | review-r3 证据一致性：缺图/维度错误期望按公开实测修正，输入校验前置到副作用之前 |
+| `efd866b` | 准备：AC3 `released`/`worker_restarted` 真实用例、AC2 stdio 脚本与待槽清单 |
+| `3aa548d` | 复核处置：受拒用例覆盖 `parameter_conflict` 无副作用，引用失效补 Worker 重建事实 |
+| `e1e8143` | 合入主根 `1ee6cd7`（#10 文档；重复空间表改为 §7.2 引用）与 §8.3 最终真实结果 |
 
 最终提交 SHA 以 worker_done 给出为准，避免自引用提交循环。
 
@@ -242,7 +246,31 @@
 `tests/test_runtime_procedure_sweep.py tests/test_runtime_procedure_sweep_halcon.py`
 = 16 passed（含真实 HALCON 5 项，运行槽为本票既有定向授权；补强后的引用失效用例属待槽清单，尚未运行）；`test_runtime_procedure_sweep.py
 test_runtime_experiment.py test_runtime_tools.py` = 205 passed；ruff/mypy 通过。
-旧日志 `run-public-final2.log` 的 5 passed 及其 SHA 仍对应当时提交，保留原文，不回改。
+旧日志 `run-public-final2.log` 的 5 passed 及其 SHA 仍对应当时提交，保留原文，不回改
+（原件保留在主根 `D:/Halcon MCP/tmp/local-loop/ticket-06/real-halcon/`，本树同名文件未复制）。
+
+### 8.3 最终真实结果（HEAD `3aa548d`，短槽已由协调者放行）
+
+| 项 | 命令 | 结果 | 证据 |
+| --- | --- | --- | --- |
+| 真实 HALCON 定向（6 项） | `pytest tests/test_runtime_procedure_sweep_halcon.py -v`（`timeout 300`） | **6 passed，退出码 0，5.84 s** | `real-halcon/run-final3.log`（SHA `cbe486d7…`） |
+| 完整 MCP stdio（AC2） | `acceptance_stdio.py --out tmp/local-loop/ticket-06/stdio/run`（`timeout 300`） | **退出码 0，14 项检查全 true** | `stdio/run.log`、`run/stdio-summary.json`、`run/stdio-session.json` |
+| 首次 stdio 失败原件 | 同上 | 退出码 1：脚本误用 `Tool.inputSchema`（SDK 字段为 `input_schema`）→ `AttributeError`；仅改脚本字段名后重跑 | `stdio/run-attempt1.log`（SHA `49ae3e6c…`，**保留不改**） |
+
+- 真实 HALCON：原 5 项诊断（缺图 `input_missing` + `field`、缺图标参数
+  `input_not_initialized` #21060 body_line 1、类型错误 `operator_param`、grid 维度
+  `invalid_request`、未知过程 `param_not_found` #4）全部通过，**新增
+  `released` / `worker_restarted`** 也通过。
+- stdio：`tools/list` 暴露 `procedure` / `parameters` / `iconic_inputs`；`tools/call`
+  真实执行 Procedure 两候选 `count=[5, 16]`（Offset=12/5），自定义映射
+  `FoundCount` 全命中，`applied_iconic_inputs` 来自 Worker 回执，
+  `source_integrity.unchanged=true`。
+- 指纹：原图 SHA `e18532cfa51c…` 与旧证据一致，过程库 SHA `903b136e…`；本树
+  `src/halcon_mcp/runtime/tools.py` 的 `__file__` 解析到本工作树；Python 3.12.10。
+  汇总见 `real-halcon/final3-manifest.json`。
+- AC2 由「stdio 未跑 UNVERIFIED」**改判 PASS**；AC3 的「引用失效 UNVERIFIED」
+  **改判 PASS**。本轮产品与测试零改动，纯单元 13 / 205 passed 维持。
+- 后续纯文档：重复空间简表已改为指向 §7.2 的引用，并合入主根 `1ee6cd7`（仅 #10 文档）。
 
 ### 8.2 待槽执行清单（协调者批准「等 #7 归还后通知」，未启动）
 

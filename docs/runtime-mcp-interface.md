@@ -699,17 +699,11 @@ Procedure 运行产出的对象引用在实验**之后**失效（`release_runtim
 
 #### 实验回执里的空间与证据字段（Ticket #10，预合 `a7c33f3`）
 
-以下字段来自 #10 的证据保留能力，与本票的 Procedure 输入并存、互不覆盖：
-
-| 字段 | 位置 | 含义 |
-|---|---|---|
-| `budget.min_free_bytes` | `sweep_parameters` / `compare_runs` | 本次使用的磁盘余量阈值（默认 256 MiB，MCP 用 `HALCON_MCP_MIN_FREE_BYTES` 覆盖） |
-| `space` | `sweep_parameters` | `{policy, stopped_for_space, detail}`：候选**之间**余量不足时停止调度，已完成候选照常留存 |
-| `status="rejected"` | `sweep_parameters` | 建证据目录**之前**余量不足：不落盘、`candidates_total=0`、`error.kind=disk_space_insufficient` |
-| `evidence.artifacts_status` | `sweep_parameters` | `{written, missing, truncated, complete, recovery}`：叠加图 / `shapes.json` 的整批落盘状态 |
-| `evidence.images_error` / `owner_error` | `sweep_parameters` | 叠加图目录 / 所有权标记写失败时的原文；失败不阻断测量，但必须披露 |
-| `evidence_write` | `sweep_parameters` | `{complete, written, missing, truncated, partial, error, recovery}`；不完整时顶层同时给 `error.kind=evidence_write_failed` |
-| `space_refusal` 形状 | `run_hdevelop` 等工具 | `{ok:false, error}`，`error.kind=disk_space_insufficient`；启动 Worker 前的统一拒绝 |
+空间与证据相关字段的权威契约以 **§7.2「Ticket #10：空间拒绝与写入失败披露」** 为准
+（入口差异与拒绝回执、`disk_space_insufficient` / `disk_space_unknown` 错误对象、
+`status="rejected"` 回执、`space` / `budget.min_free_bytes`、
+`evidence.artifacts_status`、`evidence_write` 与 `evidence_write_failed`）。
+这些能力与本票的 Procedure 输入并存、互不覆盖；此处不再重复列字段，避免两份契约漂移。
 
 Procedure 模式下候选
 **不写隔离副本**（`constants_applied` 恒为空）；源脚本就是被调过程库本身，
