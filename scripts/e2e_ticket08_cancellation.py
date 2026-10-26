@@ -115,7 +115,8 @@ class StdioClient:
     def __init__(self, *, python: Path, runtime_python: Path, workdir: Path,
                  allow_root: Path | tuple[Path, ...], runs_dir: Path,
                  stderr_path: Path, extra_pythonpath: Path | None = None,
-                 bootstrap_module: str | None = None) -> None:
+                 bootstrap_module: str | None = None,
+                 worker_module: str | None = None) -> None:
         # ``python`` 跑服务端本身（需要 mcp/anyio），``runtime_python`` 只跑 HALCON Worker。
         self.python = python
         self.runtime_python = runtime_python
@@ -123,6 +124,8 @@ class StdioClient:
         self.extra_pythonpath = extra_pythonpath
         # 测试侧服务入口模块；省略时用产品 CLI（``halcon_mcp.cli.main runtime serve``）。
         self.bootstrap_module = bootstrap_module
+        # 运行时替换 Worker 模块名（E8-4a 的包装器）；只影响该服务进程的 Controller。
+        self.worker_module = worker_module
         self.workdir = workdir
         self.allow_roots = (
             (allow_root,) if isinstance(allow_root, Path) else tuple(allow_root)
@@ -151,6 +154,8 @@ class StdioClient:
             # 测试侧入口不解析命令行：参数经环境变量传，避免复制 CLI 逻辑。
             env["TICKET08_ALLOW_ROOTS"] = os.pathsep.join(str(root) for root in self.allow_roots)
             env["TICKET08_RUNS_DIR"] = str(self.runs_dir)
+            if self.worker_module:
+                env["TICKET08_WORKER_MODULE"] = self.worker_module
         stderr_handle = open(self.stderr_path, "wb")  # noqa: SIM115 - 与子进程同生命周期
         self._stderr_handle = stderr_handle
         root_flags: list[str] = []
@@ -472,19 +477,37 @@ PID_FILE = Path(r"%(pid_file)s")
 REPORT_FILE = Path(r"%(report_file)s")
 
 
+_POWERSHELL = r"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+
+
 def _start_time(pid):
+    """创建时间（带时区）；查不到如实记 unknown，不猜。"""
     try:
         import subprocess as sp
         out = sp.run(
-            [r"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
-             "-NoProfile", "-NonInteractive", "-Command",
-             f"$p = Get-Process -Id {pid} -ErrorAction SilentlyContinue; "
-             "if ($p) { $p.StartTime.ToString('o') } else { '' }"],
+            [_POWERSHELL, "-NoProfile", "-NonInteractive", "-Command",
+             "$p = Get-Process -Id %%d -ErrorAction SilentlyContinue; "
+             "if ($p) { $p.StartTime.ToString('o') } else { '' }" %% pid],
             capture_output=True, text=True, timeout=20,
         ).stdout.strip()
         return out or "unknown"
     except Exception:
         return "unknown"
+
+
+def _query_parent(pid):
+    """OS 实采父进程 PID：Get-Process 没有可靠的 Parent 属性，改用 CIM。"""
+    try:
+        import subprocess as sp
+        out = sp.run(
+            [_POWERSHELL, "-NoProfile", "-NonInteractive", "-Command",
+             "$c = Get-CimInstance Win32_Process -Filter 'ProcessId=%%d'; "
+             "if ($c) { [string]$c.ParentProcessId } else { '' }" %% pid],
+            capture_output=True, text=True, timeout=20,
+        ).stdout.strip()
+        return int(out) if out.isdigit() else None
+    except Exception:
+        return None
 
 
 def main():
@@ -502,11 +525,12 @@ def main():
             break
         except OSError:
             time.sleep(0.05)
+    # 父 PID 由 OS 实采：中间层是否介入以实测为准，不预设 sleeper 的直接父就是 Worker。
     REPORT_FILE.write_text(json.dumps({
         "worker_pid": worker_pid,
         "worker_start_time": _start_time(worker_pid),
         "sleeper_pid": sleeper.pid,
-        "sleeper_parent_pid": worker_pid,
+        "sleeper_parent_pid_observed": _query_parent(sleeper.pid),
         "sleeper_start_time": _start_time(sleeper.pid),
         "captured_at": time.strftime("%%Y-%%m-%%dT%%H:%%M:%%S%%z"),
     }, ensure_ascii=False), encoding="utf-8")
@@ -586,50 +610,58 @@ def main():
         runs_dir=os.environ.get("TICKET08_RUNS_DIR") or None,
         allowed_roots=allow_roots,
     )
+    # E8-4a：把 Worker 模块换成受监督包装器（Controller 原样 ``python -m X`` 拉起它，
+    # 它在同一进程内先起 sleeper 再 runpy 原 Worker）。只改运行时模块名，不改产品。
+    worker_module = os.environ.get("TICKET08_WORKER_MODULE")
+    if worker_module:
+        controller_mod.WORKER_MODULE = worker_module
+
     original_run = controller_mod.RuntimeController.run
     state = {"entered": 0, "synced": False}
 
     def run_with_sync(self, request, **kwargs):
+        """第一候选真实跑完后停在**返回边界**，等 cancel_event 置位再放行。
+
+        同步只在第一候选发生一次；其余候选照常执行（若真的跑到，就是回归）。
+        ``cancel_event`` 取自调用方的同一个对象——不是另造的代理，因此
+        ``is_set()`` 为真就代表服务端已经收到 ``notifications/cancelled``。
+        """
         state["entered"] += 1
-        entry = {
-            "seq": state["entered"],
-            "constants": dict(getattr(request, "constants", {}) or {}),
-            "at": time.strftime("%%Y-%%m-%%dT%%H:%%M:%%S%%z"),
-        }
-        _log({"event": "candidate_enter", **entry})
+        seq = state["entered"]
+        constants = dict(getattr(request, "constants", {}) or {})
+        _log({"event": "candidate_enter", "seq": seq, "constants": constants,
+              "at": time.strftime("%%Y-%%m-%%dT%%H:%%M:%%S%%z")})
         result = original_run(self, request, **kwargs)
-        sync_here = SYNC_TOOL == "run" and not state["synced"]
-        if sync_here:
-            state["synced"] = True
-            cancel_event = kwargs.get("cancel_event")
-            READY_FILE.write_text(json.dumps(entry, ensure_ascii=False), encoding="utf-8")
-            _log({"event": "candidate_ready", **entry})
-            deadline = time.monotonic() + MAX_WAIT_SECONDS
+        if state["synced"] or seq != SYNC_CANDIDATE_INDEX:
+            return result
+        state["synced"] = True
+        cancel_event = kwargs.get("cancel_event")
+        READY_FILE.write_text(
+            json.dumps({"seq": seq, "constants": constants,
+                        "at": time.strftime("%%Y-%%m-%%dT%%H:%%M:%%S%%z")}),
+            encoding="utf-8",
+        )
+        _log({"event": "candidate_ready", "seq": seq, "constants": constants})
+        # 轮询同一个 cancel_event：客户端发取消后，服务端会把该通知桥接到它上面。
+        deadline = time.monotonic() + MAX_WAIT_SECONDS
+        observed = False
+        while time.monotonic() < deadline:
+            if cancel_event is not None and getattr(cancel_event, "is_set", lambda: False)():
+                observed = True
+                break
+            time.sleep(POLL_SECONDS)
+        _log({"event": "cancel_observed", "seq": seq, "observed": observed,
+              "at": time.strftime("%%Y-%%m-%%dT%%H:%%M:%%S%%z")})
+        if observed:
+            # 等待方放行信号（测试侧确认后写入），避免与 sweep 的取消判定赛跑。
             while time.monotonic() < deadline and not GO_FILE.exists():
                 time.sleep(POLL_SECONDS)
-            cancelled = bool(
-                getattr(cancel_event, "is_set", lambda: False)()
-            ) if cancel_event is not None else False
-            _log({"event": "released", "seq": entry["seq"],
-                  "cancel_event_is_set_at_release": cancelled,
-                  "at": time.strftime("%%Y-%%m-%%dT%%H:%%M:%%S%%z")})
+        _log({"event": "released", "seq": seq, "cancel_observed": observed,
+              "released_by": "go_file" if GO_FILE.exists() else "timeout",
+              "at": time.strftime("%%Y-%%m-%%dT%%H:%%M:%%S%%z")})
         return result
 
-    def run_for_sweep(self, request, **kwargs):
-        # sweep 的候选执行同样计数，但**不在**每个候选后停住：
-        # 同步点只给显式的单次 run（见 SYNC_TOOL），候选计数用于独立核对
-        # 「第一条完成之后没有第二条进入」。
-        state["entered"] += 1
-        _log({"event": "candidate_enter", "tool": "sweep_candidate",
-              "seq": state["entered"],
-              "constants": dict(getattr(request, "constants", {}) or {}),
-              "at": time.strftime("%%Y-%%m-%%dT%%H:%%M:%%S%%z")})
-        return original_run(self, request, **kwargs)
-
-    if SYNC_TOOL == "sweep_candidate":
-        controller_mod.RuntimeController.run = run_for_sweep
-    else:
-        controller_mod.RuntimeController.run = run_with_sync
+    controller_mod.RuntimeController.run = run_with_sync
     sys.exit(runtime_mcp_server.serve(config, allow_roots=allow_roots))
 
 
@@ -714,7 +746,7 @@ def step_disconnect(client: StdioClient, *, script: Path, image: Path,
             pid=sleeper_pid,
             worker_pid=pid,
             alive_before=_pid_alive(sleeper_pid),
-            parent_pid_observed=tree.get("sleeper_parent_pid"),
+            parent_pid_observed=tree.get("sleeper_parent_pid_observed"),
             worker_reported_pid=tree.get("worker_pid"),
             worker_start_time=tree.get("worker_start_time"),
             sleeper_start_time=tree.get("sleeper_start_time"),
@@ -804,7 +836,8 @@ def step_sweep_cancel_between_candidates(
         with contextlib.suppress(FileNotFoundError):
             stale.unlink()
     _write_server_bootstrap(workdir, ready_file=sync_ready, go_file=sync_go,
-                            log_file=sync_log, sync_tool="sweep_candidate")
+                            log_file=sync_log, sync_tool="sweep_candidate",
+                            sync_index=1)
 
     stderr_path = workdir / "server-sweep.stderr.log"
     client = StdioClient(python=sys.executable, runtime_python=python, workdir=workdir,
@@ -878,7 +911,7 @@ def step_sweep_cancel_between_candidates(
                 break
             time.sleep(0.1)
         assert released_at is not None, "bootstrap 未观察到 cancel_event 置位后放行"
-        assert sync_release.get("cancel_event_is_set_at_release") is True, sync_release
+        assert sync_release.get("cancel_observed") is True, sync_release
 
         records = _wait_settled(
             runs_dir, connection_id,
@@ -914,9 +947,7 @@ def step_sweep_cancel_between_candidates(
                 "released_at": round(released_at, 3),
                 "cancel_after_ready_ms": round((cancelled_at - ready_at) * 1000, 1),
                 "release_after_cancel_ms": round((released_at - cancelled_at) * 1000, 1),
-                "cancel_event_is_set_at_release": sync_release.get(
-                    "cancel_event_is_set_at_release"
-                ),
+                "cancel_observed": sync_release.get("cancel_observed"),
                 "candidates_entered": len(enters),
                 "sync_log": str(sync_log),
             },
@@ -1178,6 +1209,8 @@ def main(argv: list[str] | None = None) -> int:
         allow_root=allow_root, runs_dir=runs_dir,
         stderr_path=workdir / "server-disconnect.stderr.log",
         extra_pythonpath=workdir,
+        bootstrap_module=SERVER_BOOTSTRAP_MODULE,
+        worker_module=SLEEPER_WRAPPER_MODULE,
     )
     disconnect_client.start()
     try:
