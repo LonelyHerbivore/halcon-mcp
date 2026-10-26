@@ -3,7 +3,8 @@
 - 日期：2026-10-26（+08:00）
 - Issue：[#8 MCP 取消与断连恢复](https://github.com/LonelyHerbivore/halcon-mcp/issues/8)，父规格 #1，ADR-0006 T07/T09
 - 开发前 base_sha：`687b49954c4a2726eaafde20aff5fd5377d09fbd`（完整 SHA；`git merge-base 687b499 HEAD` 与之一致）
-- 审查基点（原双轴审查）：`1672234`；增量复核基点：`1672234...HEAD`
+- 原双轴审查基点（base_sha）：`687b49954c4a2726eaafde20aff5fd5377d09fbd`；原双轴审查 HEAD：`1672234`
+- 增量复核范围：`1672234...HEAD`（最终 HEAD 见提交号）
 - 报审 HEAD：`83dda18db7255e688b3867d2e4ac621dc2e245a5`
 - 工作树：`D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/local-loop-ticket-08`（分支 `local-loop-ticket-08`）
 - 依据：Issue #8 六条 AC、ADR-0006、`docs/runtime-mcp-interface.md` §5.1
@@ -52,9 +53,9 @@
 | AC1 归属/取消/断连/客户端响应/历史读取契约与时延上限 | PASS | §5.1（`be44569`）；常量 `cancellation.py`；`get_experiment_status` 回执含 `latency_bounds`；真实运行 E8-1 工具数 12、`history_persisted=true` |
 | AC2 真实 stdio 客户端在候选运行中及候选间取消；当前执行结束、后续候选停止、整棵进程树退出 | PASS | `e2e-final-83dda18/evidence.json`：E8-2 `stop.kind=client_cancel`、`tree_stopped=true`、settled 0.406 s；E8-3 `cancel_observed=true`、`released_by=cancel_event`、放行 94 ms、`candidates_entered=1`、`candidates_not_run=[2..6]`；E8-4a 三 PID 全部退出 |
 | AC3 真实断连结束所属实验并保存证据，核对归属与清理范围 | PASS | E8-4：断连前 `exp_996cf47f67e1` 为 `running` 且 `active_experiment` 匹配（11:04:42），断连后 `status=disconnected`、`stop.kind=disconnect`、`cleanup.started/tree_stopped=true`、settled 0.406 s、服务 exit 0；`ownership.json` 落盘 |
-| AC4 已完成候选、结果与中断原因留存；主动取消/断连/超时/Worker 异常分别披露 | PASS（前三类真实证据，超时与 Worker 异常为纯测试证据） | E8-2/E8-3/E8-4 三类真实；`tests/test_runtime_mcp_cancel.py::test_interrupt_kinds_are_distinguishable_in_result_and_history` 断言 `timeout`（`failure.kind`、`exit_status=124`）与 `worker_crashed` 分别披露且与取消/断连互不相同 |
+| AC4 已完成候选、结果与中断原因留存；主动取消/断连/超时/Worker 异常分别披露 | PASS（两类真实：主动取消、断连；两类纯测试：超时、Worker 异常） | 真实：E8-2（运行中取消）与 E8-3（候选间取消）同为**主动取消** `stop.kind=client_cancel`，E8-4 为**断连** `stop.kind=disconnect`；纯测试：`tests/test_runtime_mcp_cancel.py::test_interrupt_kinds_are_distinguishable_in_result_and_history` 断言 `timeout`（`failure.kind="timeout"`、`exit_status=124`）与 `worker_crashed` 分别披露，且与取消/断连互不相同。真实运行未构造超时与 Worker 崩溃 |
 | AC5 重连/取消后新实验创建新 Worker；旧引用准确披露失效原因；串行与 stdout 纯协议 | PASS | E8-5b：新连接 `conn_f6f832e63a34`、新 Worker 6188 ≠ 旧 19404、旧引用 `worker_restarted`、历史可见旧实验；E8-6 stdout 0 violations；串行为既有设计（HDevEngine 进程级 singleton） |
-| AC6 开发、真实 HALCON 验收、进程退出与恢复证据、中文报告、基线、带时区时间、本地提交 | PASS（见 §5 偏差） | 本报告；`e2e-final-83dda18/`（`generated_at 2026-10-26T11:04:50+0800`）；`run-meta.txt`；本地提交序列见 §4.1 |
+| AC6 开发、真实 HALCON 验收、进程退出与恢复证据、中文报告、基线、带时区时间、本地提交 | 开发与真实验收 PASS；审查**待结算** | 开发：本票在同一 Claude Worker 内以 `Skill(implement)` + TDD 完成，`Skill(code-review)` 派生 Standards/Spec 双轴（原审查者属上一会话、已不可寻址，后续增量复核由本 Worker 内两个独立只读子代理承担，未新增 Orca Worker）；真实验收：`e2e-final-83dda18/`（`generated_at 2026-10-26T11:04:50+0800`）；进程退出与恢复：E8-4/E8-5b；报告：本文件；基线：§1/§3；本地提交：§4.1。审查结论以协调者核验为准，本报告不代结 |
 
 **保持 UNVERIFIED（按既定裁决，不扩产品）**：
 
@@ -82,7 +83,9 @@
 | 定向回归（`test_runtime_mcp_cancel.py` + `test_runtime_cancellation.py`） | — | `e2e-final-83dda18/regression-pytest.log` 25 passed / 25.89 s，exit 0 |
 | 静态检查 | — | `light-check-tip.txt`（ruff 两文件全过）、`e2e-final-83dda18/mypy-src.log`（`Success: no issues found in 43 source files`，exit 0） |
 
-真实运行命令（逐字）：
+真实运行命令分三种口径记录，三者不互相替代：
+
+**（1）计划命令**（启动前经 status 报告、也是协调者授权中的形态）：
 
 ```
 cwd = D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/local-loop-ticket-08
@@ -91,6 +94,25 @@ D:/Halcon MCP/.venv/Scripts/python.exe scripts/e2e_ticket08_cancellation.py \
   --workdir tmp/local-loop/ticket-08/wave-03/e2e-final-83dda18 \
   --runtime-python D:/Halcon MCP/.venv-runtime/Scripts/python.exe
 ```
+
+**（2）实际展开命令**（首次探测包装脚本的变量在后台子 shell 中为空，`--workdir`
+参数值为空串；脚本因此回落到默认 workdir）：
+
+```
+cwd = D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/local-loop-ticket-08
+PYTHONPATH = <本树>/src;<本树>/tests
+D:/Halcon MCP/.venv/Scripts/python.exe scripts/e2e_ticket08_cancellation.py \
+  --workdir "" \
+  --runtime-python D:/Halcon MCP/.venv-runtime/Scripts/python.exe
+```
+
+脚本把结果写进了 `e2e-final-83dda18/`（`evidence.json` 的 `workdir` 字段即该目录，
+`generated_at 2026-10-26T11:04:50+0800`），与计划目录一致，证据未被覆盖。
+
+**（3）原始包装路径与 exit 来源**：包装命令为一次性内联 shell 片段，运行日志保存在
+`run-meta.txt`（**后补性质**，不是逐时日志），其中 `cmd:` 行如实记录了展开后为空串的
+`--workdir`；`exit=` 行取自包装脚本对后台进程 `wait` 的返回值。原始包装片段未另存文件，
+其内容即 `run-meta.txt` 的 `cmd:` 行与本文第（2）段。
 
 - 主进程/服务解释器：`D:/Halcon MCP/.venv/Scripts/python.exe`；Runtime Worker 解释器：
   `D:/Halcon MCP/.venv-runtime/Scripts/python.exe`（Python 3.12.10，
@@ -111,7 +133,9 @@ D:/Halcon MCP/.venv/Scripts/python.exe scripts/e2e_ticket08_cancellation.py \
 - wrapper 的父 PID = 19404、sleeper 的父 PID = 19252，`chain_mode=via_parent`，
   即 `.venv` 启动层介入；`registered_pid_matches_wrapper=false`。
 - 断连后三个 PID 逐一确认退出（`exit_confirmed` 三项均 true）。
-- **登记 PID 的 StartTime 当前产品未采集**，报告按实际字段列示，不外推。
+- **登记 PID 的 StartTime 未采集**：本轮验收夹具只采集 wrapper 与 sleeper 的
+  StartTime，登记 PID 的创建时间在两次 `get_experiment_status` 查询之间没有被采样。
+  这是夹具采样范围所致，不对产品的进程元数据能力作结论；报告按实际字段列示，不外推。
 
 ## 5. 偏差与风险
 
@@ -127,24 +151,35 @@ D:/Halcon MCP/.venv/Scripts/python.exe scripts/e2e_ticket08_cancellation.py \
    服务端 stderr 记 `marked_disconnected: []`、`cancelled: []`）；同轮还暴露出树链
    等待判据拿登记 PID 直接比 wrapper PID，导致白等 120 s。修正见 `7495bca`、`83dda18`。
    原件未覆盖。
-3. **E8-2 的时延未与 250 ms 上限对照**：E8-2 记录 settled 0.406 s，它涵盖检测、清理与
-   落盘，不能直接对 250 ms（取消传递）或 15 s（清理）逐项判定；真实证据证明「取消
-   生效且整树退出」，上限的逐项符合性仍由常量与 §5.1 契约表达。增量复核指出 250 ms
-   尚无实测断言覆盖，此处如实记为已知偏差，不在本票扩改。
-8. **断连场景只覆盖「在途实验被中断」**：E8-4 断连时进行中的实验被标为 `disconnected`
+3. **上限的实测口径**（分开记，不混写）：
+   - **250 ms 取消传递：UNVERIFIED**。§5.1 与常量只证明「已规定上限」；本轮没有独立
+     测得「取消从收到到被 Worker 观察」的耗时，增量复核也指出该上限无实测断言。
+   - **15 s 清理上限：有保守上界证据，但不是逐项测量**。E8-2 的 0.406 s 是取消后的
+     端到端完成时间（检测 + 结束进程树 + 落盘），可作为「本轮清理 ≤ 15 s」的保守上界，
+     其中各项耗时未被单独分离。
+   - **候选间取消的 94 ms**：实测值是「测试侧发出 `notifications/cancelled` 到 bootstrap
+     观察到同一个 `cancel_event` 置位并写下 `released`」的间隔，属该观察点上的测量，
+     不推广为 250 ms 上限的通过证据。
+4. **断连场景只覆盖「在途实验被中断」**：E8-4 断连时进行中的实验被标为 `disconnected`
    并清理，属中断路径；「其它连接的实验不受影响」由纯测试
    （`test_client_disconnect_cleans_only_own_experiments` 的 `conn_other`）覆盖，
    stdio 单连接脚本无法真实覆盖。
-4. **超时与 Worker 异常仅为纯测试证据**：真实运行未构造这两类中断（硬造会引入
+5. **超时与 Worker 异常仅为纯测试证据**：真实运行未构造这两类中断（硬造会引入
    额外故障注入），AC4 对应结论依赖 `test_runtime_mcp_cancel.py` 的纯测试。
-5. **过程性命令偏离**：e2e 生成器纯测试的几次探索运行中，有一次在前一进程未结束时
-   重复启动导致超时堆栈，最后一次干净运行为 11 passed / 0.95 s；未触发重负载，
-   `light-check-tip.txt` 保留全部过程记录（含失败与超时），每次重跑前以
-   「runN time」行分隔，最后一次为定稿结果。
-6. **`mypy` 只覆盖 `src`**：`pyproject.toml` 的 `[tool.mypy] files = ["src"]`，
+6. **过程性命令偏离与原始路径**：
+   - `e2e-final-7495bca/`：失败原件（E8-4 FAIL）。当轮 `main()` 在某个场景捕获
+     FAIL 后**继续执行后续场景**，所以同一份日志里 E8-4 FAIL 之后仍有 E8-7/E8-6/E8-3
+     的 PASS——这些 PASS 不属于失败前的同一场景，报告按条分列，不改写原件。
+   - `light-check-tip.txt`：e2e 生成器纯测试的多次探索运行（含一次前一进程未结束时
+     重复启动导致的超时堆栈）原样保留，每次重跑前以「runN time」行分隔，末次为定稿
+     结果（11 passed / 0.95 s）；增量复核处置后的相交回归 153 passed 记在同文件
+     「recheck-fix」段。
+   - 监测包装失效：原始包装为一次性内联片段，其展开后的空 `--workdir` 与 exit 来源
+     见 §4.2 第（2）（3）段与 `run-meta.txt`；`run-meta.txt` 为后补补充，不当作逐时日志。
+7. **`mypy` 只覆盖 `src`**：`pyproject.toml` 的 `[tool.mypy] files = ["src"]`，
    `tests/` 与 `scripts/` 不在严格检查范围内；对这两目录曾单独跑过，存在
    `type: ignore` 未使用等与严格模式相关的告警，未纳入门禁口径。
-7. **合并带入的非本票代码**：`2a008f4` 合入 #5/#6/#7/#10 的集成基线，`sweep.py`、
+8. **合并带入的非本票代码**：`2a008f4` 合入 #5/#6/#7/#10 的集成基线，`sweep.py`、
    `tools.py`、`runtime_mcp_server.py` 的大段 diff 来自合并；本票相关 hunk 为取消桥、
    归属、清理、stop 块与 e2e 夹具。
 
