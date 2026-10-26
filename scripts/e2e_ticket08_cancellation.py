@@ -114,12 +114,15 @@ class StdioClient:
 
     def __init__(self, *, python: Path, runtime_python: Path, workdir: Path,
                  allow_root: Path | tuple[Path, ...], runs_dir: Path,
-                 stderr_path: Path, extra_pythonpath: Path | None = None) -> None:
+                 stderr_path: Path, extra_pythonpath: Path | None = None,
+                 bootstrap_module: str | None = None) -> None:
         # ``python`` 跑服务端本身（需要 mcp/anyio），``runtime_python`` 只跑 HALCON Worker。
         self.python = python
         self.runtime_python = runtime_python
         # 运行时覆盖 Worker 模块用：目录进服务进程的 PYTHONPATH，``python -m X`` 可见。
         self.extra_pythonpath = extra_pythonpath
+        # 测试侧服务入口模块；省略时用产品 CLI（``halcon_mcp.cli.main runtime serve``）。
+        self.bootstrap_module = bootstrap_module
         self.workdir = workdir
         self.allow_roots = (
             (allow_root,) if isinstance(allow_root, Path) else tuple(allow_root)
@@ -144,16 +147,25 @@ class StdioClient:
         env["PYTHONIOENCODING"] = "utf-8"
         env["PYTHONUNBUFFERED"] = "1"
         env["HALCON_MCP_RUNTIME_PYTHON"] = str(self.runtime_python)
+        if self.bootstrap_module:
+            # 测试侧入口不解析命令行：参数经环境变量传，避免复制 CLI 逻辑。
+            env["TICKET08_ALLOW_ROOTS"] = os.pathsep.join(str(root) for root in self.allow_roots)
+            env["TICKET08_RUNS_DIR"] = str(self.runs_dir)
         stderr_handle = open(self.stderr_path, "wb")  # noqa: SIM115 - 与子进程同生命周期
         self._stderr_handle = stderr_handle
         root_flags: list[str] = []
         for root in self.allow_roots:
             root_flags += ["--allow-root", str(root)]
+        if self.bootstrap_module:
+            # 测试侧入口：参数从环境变量读，再调用产品 ``serve()``，不复制 CLI 解析。
+            command = [str(self.python), "-m", self.bootstrap_module]
+        else:
+            command = [str(self.python), "-m", "halcon_mcp.cli.main", "runtime", "serve",
+                       *root_flags,
+                       "--runs-dir", str(self.runs_dir),
+                       "--runtime-python", str(self.runtime_python)]
         self.proc = subprocess.Popen(
-            [str(self.python), "-m", "halcon_mcp.cli.main", "runtime", "serve",
-             *root_flags,
-             "--runs-dir", str(self.runs_dir),
-             "--runtime-python", str(self.runtime_python)],
+            command,
             cwd=str(self.workdir),
             env=env,
             stdin=subprocess.PIPE,
@@ -527,6 +539,141 @@ def _write_sleeper_wrapper(workdir: Path, *, real_module: str, pid_file: Path,
     return wrapper
 
 
+SERVER_BOOTSTRAP_MODULE = "ticket08_sync_server"
+
+SERVER_BOOTSTRAP_SOURCE = '''"""Ticket #8 e2e：测试侧服务入口，给真实 Controller.run 加受控同步点。
+
+只替换**服务进程的入口**（等价于 ``halcon_mcp.cli.main runtime serve``），
+产品代码不动。包装的是 Controller 实例上的 ``run`` 方法：
+
+1. 原 ``run`` 真实跑完（第一条候选已执行完毕、尚未返回调度方）；
+2. 写 ready 文件并记录进入序号（独立计数）；
+3. 阻塞等待放行文件——放行之前测试客户端必须已发 ``notifications/cancelled``，
+   且测试侧已观察到服务端 cancel_event 置位（由客户端经 get_experiment_status
+   读到归属表的 stop 之前不满足），因此「第一候选已完成之后」才发生取消；
+4. 放行后原样返回结果，让 sweep 去看 cancel_event，从而停止后续候选。
+"""
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+READY_FILE = Path(r"%(ready_file)s")
+GO_FILE = Path(r"%(go_file)s")
+LOG_FILE = Path(r"%(log_file)s")
+MAX_WAIT_SECONDS = %(max_wait)s
+POLL_SECONDS = 0.1
+SYNC_CANDIDATE_INDEX = %(sync_index)d
+SYNC_TOOL = "%(sync_tool)s"
+
+
+def _log(payload):
+    with open(LOG_FILE, "a", encoding="utf-8") as handle:
+        handle.write(json.dumps(payload, ensure_ascii=False) + chr(10))
+
+
+def main():
+    from halcon_mcp.runtime import controller as controller_mod
+    from halcon_mcp.server import runtime_mcp_server
+
+    allow_roots = tuple(
+        Path(item) for item in os.environ.get("TICKET08_ALLOW_ROOTS", "").split(os.pathsep) if item
+    )
+    runtime_python = os.environ.get("HALCON_MCP_RUNTIME_PYTHON") or None
+    config = controller_mod.RuntimeWorkerConfig(
+        python=runtime_python,
+        runs_dir=os.environ.get("TICKET08_RUNS_DIR") or None,
+        allowed_roots=allow_roots,
+    )
+    original_run = controller_mod.RuntimeController.run
+    state = {"entered": 0, "synced": False}
+
+    def run_with_sync(self, request, **kwargs):
+        state["entered"] += 1
+        entry = {
+            "seq": state["entered"],
+            "constants": dict(getattr(request, "constants", {}) or {}),
+            "at": time.strftime("%%Y-%%m-%%dT%%H:%%M:%%S%%z"),
+        }
+        _log({"event": "candidate_enter", **entry})
+        result = original_run(self, request, **kwargs)
+        sync_here = SYNC_TOOL == "run" and not state["synced"]
+        if sync_here:
+            state["synced"] = True
+            cancel_event = kwargs.get("cancel_event")
+            READY_FILE.write_text(json.dumps(entry, ensure_ascii=False), encoding="utf-8")
+            _log({"event": "candidate_ready", **entry})
+            deadline = time.monotonic() + MAX_WAIT_SECONDS
+            while time.monotonic() < deadline and not GO_FILE.exists():
+                time.sleep(POLL_SECONDS)
+            cancelled = bool(
+                getattr(cancel_event, "is_set", lambda: False)()
+            ) if cancel_event is not None else False
+            _log({"event": "released", "seq": entry["seq"],
+                  "cancel_event_is_set_at_release": cancelled,
+                  "at": time.strftime("%%Y-%%m-%%dT%%H:%%M:%%S%%z")})
+        return result
+
+    def run_for_sweep(self, request, **kwargs):
+        # sweep 的候选执行同样计数，但**不在**每个候选后停住：
+        # 同步点只给显式的单次 run（见 SYNC_TOOL），候选计数用于独立核对
+        # 「第一条完成之后没有第二条进入」。
+        state["entered"] += 1
+        _log({"event": "candidate_enter", "tool": "sweep_candidate",
+              "seq": state["entered"],
+              "constants": dict(getattr(request, "constants", {}) or {}),
+              "at": time.strftime("%%Y-%%m-%%dT%%H:%%M:%%S%%z")})
+        return original_run(self, request, **kwargs)
+
+    if SYNC_TOOL == "sweep_candidate":
+        controller_mod.RuntimeController.run = run_for_sweep
+    else:
+        controller_mod.RuntimeController.run = run_with_sync
+    sys.exit(runtime_mcp_server.serve(config, allow_roots=allow_roots))
+
+
+if __name__ == "__main__":
+    main()
+'''
+
+
+def _read_sync_log(path: Path) -> list[dict[str, Any]]:
+    """读 bootstrap 落的同步日志（每行一个 JSON 事件）；文件不存在时返回空表。"""
+    if not path.is_file():
+        return []
+    events: list[dict[str, Any]] = []
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        with contextlib.suppress(json.JSONDecodeError):
+            payload = json.loads(line)
+            if isinstance(payload, dict):
+                events.append(payload)
+    return events
+
+
+def _write_server_bootstrap(workdir: Path, *, ready_file: Path, go_file: Path,
+                            log_file: Path, sync_tool: str,
+                            max_wait: float = 60.0, sync_index: int = 1) -> Path:
+    """生成测试侧服务入口；服务以 ``python -m ticket08_sync_server`` 启动。"""
+    bootstrap = workdir / f"{SERVER_BOOTSTRAP_MODULE}.py"
+    bootstrap.write_text(
+        SERVER_BOOTSTRAP_SOURCE % {
+            "ready_file": str(ready_file),
+            "go_file": str(go_file),
+            "log_file": str(log_file),
+            "max_wait": max_wait,
+            "sync_tool": sync_tool,
+            "sync_index": sync_index,
+        },
+        encoding="utf-8",
+        newline="\n",
+    )
+    return bootstrap
+
+
 def step_disconnect(client: StdioClient, *, script: Path, image: Path,
                     runs_dir: Path, connection_id: str,
                     sleeper_pid_file: Path | None = None,
@@ -643,11 +790,26 @@ def step_sweep_cancel_between_candidates(
 
     这里只用候选 Golden（``verified=false``）做**生命周期**验收；空间精度是独立
     项，仍为 UNVERIFIED，不因本项通过而升级。
+
+    **受控同步（协调裁决 msg_daa688cc29e3）**：不在 HALCON 脚本里等待——那仍属于
+    当前候选执行，取消会先杀 Worker，证明不了「第一候选完成后的调度间隙」。改为在
+    测试侧服务 bootstrap 里包装 ``Controller.run``：第一条候选**真实跑完**后写
+    ready 并阻塞；客户端发 ``notifications/cancelled`` 后，bootstrap 观察到同一个
+    ``cancel_event.is_set()`` 才放行；候选进入次数由 bootstrap 独立计数落日志。
     """
+    sync_ready = workdir / "sweep-sync.ready"
+    sync_go = workdir / "sweep-sync.go"
+    sync_log = workdir / "sweep-sync.log"
+    for stale in (sync_ready, sync_go, sync_log):
+        with contextlib.suppress(FileNotFoundError):
+            stale.unlink()
+    _write_server_bootstrap(workdir, ready_file=sync_ready, go_file=sync_go,
+                            log_file=sync_log, sync_tool="sweep_candidate")
 
     stderr_path = workdir / "server-sweep.stderr.log"
     client = StdioClient(python=sys.executable, runtime_python=python, workdir=workdir,
-                         allow_root=allow_root, runs_dir=runs_dir, stderr_path=stderr_path)
+                         allow_root=allow_root, runs_dir=runs_dir, stderr_path=stderr_path,
+                         bootstrap_module=SERVER_BOOTSTRAP_MODULE)
     client.start()
     try:
         connection_id = step_handshake(client)
@@ -670,13 +832,11 @@ def step_sweep_cancel_between_candidates(
             "evidence_dir": str(workdir / "sweep-evidence"),
             "timeout_seconds": 600,
         }
-        started_at = time.time()
         request_id = client.start_tool_call("sweep_parameters", arguments)
 
         # 先确认请求真的被受理并进入运行态；入口参数错误会立刻回错误回执，
         # 此时继续等只会白等到超时（协调要求 fail-fast）。
         experiment_id = None
-        first_candidate_done = 0
         deadline = time.monotonic() + 900
         while time.monotonic() < deadline:
             error = _pending_rpc_error(client, request_id)
@@ -687,17 +847,38 @@ def step_sweep_cancel_between_candidates(
             ]
             if running and status.get("active_experiment"):
                 experiment_id = running[-1]["experiment_id"]
-                # 第一候选完成 = 运行目录里已经落下至少一条有结论的候选 run。
-                first_candidate_done = _candidate_runs_count(runs_dir, started_at)
-                if first_candidate_done >= 1:
-                    break
+                break
             time.sleep(0.1)
         assert experiment_id is not None, "sweep 未进入运行态（可能入口参数被拒）"
-        assert first_candidate_done >= 1, "没有等到第一条候选完成，无法证明是候选间取消"
+
+        # 受控同步点（bootstrap 包装 Controller.run）：第一条候选**真实跑完**后写
+        # ready 并停住，此时第二条还没开始。ready 出现即「第一候选完成」。
+        ready_deadline = time.monotonic() + 900
+        while time.monotonic() < ready_deadline and not sync_ready.is_file():
+            error = _pending_rpc_error(client, request_id)
+            assert error is None, f"sweep 请求中途失败: {error}"
+            time.sleep(0.1)
+        assert sync_ready.is_file(), "第一条候选没有到达受控同步点（Controller 返回边界）"
+        ready_at = time.monotonic()
 
         client.notify("notifications/cancelled",
                       {"requestId": request_id, "reason": "e2e ticket08 sweep cancel"})
         cancelled_at = time.monotonic()
+        # 等 bootstrap 观察到服务端的同一个 cancel_event 已置位并写下 released 事件，
+        # 才认定「取消已令 cancel_event 生效」；不靠 cleanup.started 代替。
+        released_at = None
+        release_deadline = time.monotonic() + 120
+        while time.monotonic() < release_deadline:
+            for event in _read_sync_log(sync_log):
+                if event.get("event") == "released":
+                    released_at = time.monotonic()
+                    sync_release = event
+                    break
+            if released_at is not None:
+                break
+            time.sleep(0.1)
+        assert released_at is not None, "bootstrap 未观察到 cancel_event 置位后放行"
+        assert sync_release.get("cancel_event_is_set_at_release") is True, sync_release
 
         records = _wait_settled(
             runs_dir, connection_id,
@@ -721,7 +902,24 @@ def step_sweep_cancel_between_candidates(
         assert all(item.get("run_id") for item in entries), f"留存候选缺 run_id: {entries}"
         assert not_run, f"取消后后续候选必须标记未执行: {result}"
         assert all(item.get("status") == "not_run" for item in not_run), not_run
+        # 独立计数（bootstrap 日志）：只有第一条候选进入过 Controller.run。
+        events = _read_sync_log(sync_log)
+        enters = [e for e in events if e.get("event") == "candidate_enter"]
+        assert len(enters) == 1, f"取消后仍有候选进入执行: {enters}"
+        assert enters[0].get("seq") == 1, enters
         _record("E8-3 sweep 候选间取消", "PASS", {
+            "sync": {
+                "ready_at": round(ready_at, 3),
+                "cancelled_at": round(cancelled_at, 3),
+                "released_at": round(released_at, 3),
+                "cancel_after_ready_ms": round((cancelled_at - ready_at) * 1000, 1),
+                "release_after_cancel_ms": round((released_at - cancelled_at) * 1000, 1),
+                "cancel_event_is_set_at_release": sync_release.get(
+                    "cancel_event_is_set_at_release"
+                ),
+                "candidates_entered": len(enters),
+                "sync_log": str(sync_log),
+            },
             "experiment_id": experiment_id,
             "request_id": request_id,
             "golden_verified": golden.get("verified"),

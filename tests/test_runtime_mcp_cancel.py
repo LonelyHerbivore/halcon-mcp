@@ -1112,6 +1112,157 @@ def test_stdout_write_failure_after_detach_stops_own_experiment(tmp_path: Path) 
         _cleanup_tracked_client()
 
 
+def test_interrupt_kinds_are_distinguishable_in_result_and_history(
+    fake_worker: Path, workdir: Path
+) -> None:
+    """AC4：超时 / Worker 异常 / 取消 / 断连四类中断必须各自可辨（纯测试）。
+
+    只断言**既有公开字段**的组合，不改源码：
+
+    - 单次超时：工具回执 ``status="timeout"`` + ``failure.kind="timeout"`` +
+      ``exit_status=124``，归属历史里 ``stop`` 为 None（不是取消路径）；
+    - Worker 异常：回执 ``status="worker_crashed"`` 且带 ``failure``；
+    - 主动取消与断连共享 ``cancelled`` 终态，区别只在归属历史的 ``stop.kind``
+      （``client_cancel`` 与 ``disconnect``）——这正是「分别披露」要保证的。
+    """
+    from mcp.client.session import ClientSession
+    from mcp.shared.memory import create_client_server_memory_streams
+
+    server, registry = _build(fake_worker)
+
+    async def run_once(name: str, **arguments: Any) -> dict[str, Any]:
+        script = _slow_script(workdir, name)
+        captured: dict[str, Any] = {}
+
+        async def scenario() -> None:
+            async with create_client_server_memory_streams() as (client_streams, server_streams):
+                client_read, client_write = client_streams
+
+                async def client() -> None:
+                    async with ClientSession(client_read, client_write) as session:
+                        await session.initialize()
+                        captured["result"] = json.loads(
+                            _text(
+                                await session.call_tool(
+                                    "run_hdevelop", {"path": str(script), **arguments}
+                                )
+                            )
+                        )
+
+                async with anyio.create_task_group() as tg:
+                    tg.start_soon(_serve, server, server_streams)
+                    tg.start_soon(client)
+
+        await scenario()
+        return captured["result"]
+
+    # 1) 单次超时：慢脚本 + 1 秒上限，必然走 TimeoutExpired 分支。
+    timed_out = _run_once_blocking(run_once, "slow_timeout_kind.hdev", timeout_seconds=1.0)
+    assert timed_out["status"] == "timeout", timed_out
+    assert (timed_out.get("failure") or {}).get("kind") == "timeout", timed_out
+    assert timed_out["exit_status"] == 124, timed_out
+    timeout_record = _record_by_run_id(registry, timed_out.get("run_id"))
+    assert timeout_record is not None, ("超时终态必须落归属历史", timed_out)
+    assert timeout_record.stop is None, "超时不是取消路径，不得写 stop"
+
+    # 2) Worker 异常：crash 脚本让 Worker 直接退出。
+    crashed = _run_once_blocking(run_once, "crash_kind.hdev", timeout_seconds=60)
+    assert crashed["status"] == "worker_crashed", crashed
+    assert crashed.get("failure"), crashed
+    crashed_record = _record_by_run_id(registry, crashed.get("run_id"))
+    assert crashed_record is not None, crashed
+    assert crashed_record.stop is None, "Worker 异常不是取消路径"
+
+    # 3) 主动取消：真实内存 stdio 会话里取消在途请求。
+    cancel_record = _cancel_record_in_session(server, registry, workdir)
+    assert (cancel_record.stop or {}).get("kind") == "client_cancel", cancel_record
+    assert cancel_record.status == "cancelled", cancel_record
+
+    # 4) 断连：另一条连接直接关闭 stdin（不发取消通知）。
+    disconnect_record = _disconnect_record_in_session(workdir)
+    assert (disconnect_record.stop or {}).get("kind") == "disconnect", disconnect_record
+    assert disconnect_record.status in ("cancelled", "disconnected"), disconnect_record
+    # 四类必须真正可分：取消与断连终态相同，唯一区别就是 stop.kind。
+    assert cancel_record.stop["kind"] != disconnect_record.stop["kind"]
+
+
+def _run_once_blocking(run_once: Any, *args: Any, **kwargs: Any) -> Any:
+    """``anyio.run`` 不接受关键字；协程工厂的参数用闭包带进去。"""
+    return anyio.run(lambda: run_once(*args, **kwargs))
+
+
+def _cancel_record_in_session(
+    server: Any, registry: ExperimentRegistry, workdir: Path
+) -> Any:
+    """真实内存 stdio：取消在途 run_hdevelop，返回该实验的归属记录。"""
+    from mcp.client.session import ClientSession
+    from mcp.shared.memory import create_client_server_memory_streams
+
+    slow = _slow_script(workdir, "slow_cancel_kind.hdev")
+
+    async def scenario() -> None:
+        async with create_client_server_memory_streams() as (client_streams, server_streams):
+            client_read, client_write = client_streams
+
+            async def client() -> None:
+                async with ClientSession(client_read, client_write) as session:
+                    await session.initialize()
+                    async with anyio.create_task_group() as tg:
+
+                        async def invoke() -> None:
+                            with contextlib.suppress(Exception):
+                                await session.call_tool(
+                                    "run_hdevelop",
+                                    {"path": str(slow), "timeout_seconds": 120},
+                                )
+
+                        async with anyio.create_task_group() as inner:
+                            inner.start_soon(invoke)
+                            await anyio.sleep(0.5)
+                            inner.cancel_scope.cancel()
+                        await _wait_status(
+                            session,
+                            lambda payload: any(
+                                item["status"] not in ("running", "cleaning")
+                                for item in payload["experiments"]
+                            ),
+                        )
+                        tg.cancel_scope.cancel()
+
+            async with anyio.create_task_group() as tg:
+                tg.start_soon(_serve, server, server_streams)
+                tg.start_soon(client)
+
+    anyio.run(scenario)
+    records = [item for item in registry.all() if item.stop is not None]
+    assert records, "取消后必须留下带中断来源的记录"
+    return records[-1]
+
+
+def _disconnect_record_in_session(workdir: Path) -> Any:
+    """真实 stdio 子进程：关 stdin 触发断连，返回该实验的归属记录。"""
+    registry = _write_stdio_server(workdir, registry_mode="server")
+    _start_stdio_experiment(workdir)
+    client = _STDIO_CLIENT
+    assert client is not None
+    client.close_stdin()
+    own = _wait_own_experiments_settled(registry)
+    assert own, "断连后必须留下本连接的实验记录"
+    _cleanup_tracked_client()
+    return own[-1]
+
+
+def _record_by_run_id(registry: ExperimentRegistry, run_id: Any) -> Any:
+    """按 run_id 找归属记录：终态摘要里的 ``result.run_id`` 或独立字段均可。"""
+    if not isinstance(run_id, str):
+        return None
+    for item in registry.all():
+        recorded = (item.result or {}).get("run_id") or item.run_id
+        if recorded == run_id:
+            return item
+    return None
+
+
 def test_packaged_tools_accept_forwarded_arguments(fake_worker: Path, workdir: Path) -> None:
     """被 ownership 包装的工具，公开调用不得因参数转发报 TypeError。
 
