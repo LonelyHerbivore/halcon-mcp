@@ -182,12 +182,12 @@ class StdioClient:
         line = json.dumps(payload, ensure_ascii=False)
         self.proc.stdin.write(line.encode("utf-8") + b"\n")
         self.proc.stdin.flush()
-        # 请求原文同样留档（只截断超长参数体，不重写内容）。
+        # 请求原文完整留档；截断只用于单独写出的摘要副本（见 ``_write_summary``）。
         self.raw_log.append({
             "direction": "client_to_server",
             "at": _stamp(),
-            "line": line if len(line) <= RAW_LINE_MAX_CHARS else line[:RAW_LINE_MAX_CHARS] + "...",
-            "truncated": len(line) > RAW_LINE_MAX_CHARS,
+            "line": line,
+            "chars": len(line),
         })
 
     def notify(self, method: str, params: dict[str, Any]) -> None:
@@ -203,13 +203,13 @@ class StdioClient:
             text = raw.decode("utf-8", "replace").strip()
             if not text:
                 continue
-            # 回执原文留档：``evidence_write`` / ``error`` 只在内存回执里，
-            # 解析后取字段会丢掉原文形态。
+            # 回执原文完整留档：``evidence_write`` / ``error`` 只在内存回执里，
+            # 解析后取字段会丢掉原文形态。raw 文件不截断，截断只用于摘要副本。
             self.raw_log.append({
                 "direction": "server_to_client",
                 "at": _stamp(),
-                "line": text if len(text) <= RAW_LINE_MAX_CHARS else text[:RAW_LINE_MAX_CHARS] + "...",
-                "truncated": len(text) > RAW_LINE_MAX_CHARS,
+                "line": text,
+                "chars": len(text),
             })
             try:
                 message = json.loads(text)
@@ -338,6 +338,20 @@ def _load_records(runs_dir: Path) -> dict[str, dict[str, Any]]:
 _POWERSHELL = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
 
 
+def _child_pids(parent_pid: int) -> list[int]:
+    """按 ``ParentProcessId`` 查直接子进程；查询失败返回空列表（不猜）。"""
+    try:
+        out = subprocess.run(
+            [_POWERSHELL, "-NoProfile", "-NonInteractive", "-Command",
+             f"Get-CimInstance Win32_Process -Filter 'ParentProcessId={parent_pid}' "
+             "| ForEach-Object { [string]$_.ProcessId }"],
+            capture_output=True, text=True, timeout=20,
+        ).stdout
+    except Exception:
+        return []
+    return [int(line.strip()) for line in out.splitlines() if line.strip().isdigit()]
+
+
 def _process_identity(pid: int) -> dict[str, Any]:
     """按 PID 实采创建时间与父 PID；查不到如实记 ``unknown``，不猜。"""
     try:
@@ -365,6 +379,10 @@ class ProcessGuard:
     硬限或用户中断把脚本本身强杀，``finally`` 不会跑，服务与 Worker 可能残留。
     守卫因此独立记录每个自己拉起的 PID 的**创建时间与父 PID**，在退出时只对
     「身份仍匹配」的 PID 执行定向结束——不做命令行关键词匹配，也不自匹配。
+
+    Ticket #9 补充：守卫不只看根 PID。它按 ``ParentProcessId`` 快照后代（服务 →
+    Worker → Worker 的子进程），逐 PID 记下创建时间与父子关系，并在回收后逐 PID
+    复核最终状态。只核对 Worker 根 PID 无法证明「整棵树」退出。
     """
 
     #: 永不参与回收的 PID：本进程与它的父进程（守卫本身跑在这里）。
@@ -386,13 +404,37 @@ class ProcessGuard:
         """正常路径已经收掉的根，不再参与守卫。"""
         self.roots.pop(pid, None)
 
+    def snapshot_tree(self, *, roles: dict[int, str] | None = None) -> dict[int, dict[str, Any]]:
+        """按 ``ParentProcessId`` 快照所有已登记根的整棵后代树。
+
+        只记**当时仍存活**的 PID（含创建时间与父 PID）；已退出且从未被观测到的
+        进程无法事后补记，如实缺席，不编造。
+        """
+        roles = roles or {}
+        seen: dict[int, dict[str, Any]] = {}
+        frontier = [pid for pid in self.roots if _pid_alive(pid)]
+        while frontier:
+            nxt: list[int] = []
+            for pid in frontier:
+                identity = dict(self.roots.get(pid) or _process_identity(pid))
+                if pid in roles:
+                    identity["role"] = roles[pid]
+                seen[pid] = identity
+                for child in _child_pids(pid):
+                    if child in seen or child in self._SELF_PROTECTED:
+                        continue
+                    nxt.append(child)
+            frontier = nxt
+        return seen
+
     def reap(self, *, timeout: float = CLEANUP_MAX_SECONDS + 30) -> dict[str, Any]:
         """定向结束仍存活的根及其子树，并逐个确认退出。
 
-        只处理**显式登记过**的 PID，且要求创建时间与登记时一致（防 PID 复用）；
-        本进程与其父进程永不参与。
+        只处理**显式登记过**的根及其按父子关系快照到的后代，且要求创建时间与登记
+        时一致（防 PID 复用）；本进程与其父进程永不参与。
         """
-        report: dict[str, Any] = {"roots": {}, "all_gone": True}
+        tree = self.snapshot_tree()
+        report: dict[str, Any] = {"roots": {}, "tree": {}, "all_gone": True}
         for pid, identity in list(self.roots.items()):
             if pid in self._SELF_PROTECTED:
                 report["roots"][str(pid)] = {
@@ -427,6 +469,25 @@ class ProcessGuard:
             gone = _wait_pid_gone(pid, timeout)
             report["roots"][str(pid)]["exit_confirmed"] = gone
             report["all_gone"] = report["all_gone"] and gone
+        # 逐 PID 复核整棵树：每个快照到的后代都要能证明「已退出」。
+        for pid, identity in tree.items():
+            gone = _wait_pid_gone(pid, timeout)
+            current = None if gone else _process_identity(pid)
+            reused = bool(
+                current
+                and identity.get("creation_time") not in (None, "unknown")
+                and current.get("creation_time") != identity.get("creation_time")
+            )
+            report["tree"][str(pid)] = {
+                "role": identity.get("role"),
+                "parent_pid": identity.get("parent_pid"),
+                "creation_time": identity.get("creation_time"),
+                "exit_confirmed": gone,
+                "pid_reused_original_exited": reused,
+                "self_protected": pid in self._SELF_PROTECTED,
+            }
+            if not gone and not reused:
+                report["all_gone"] = False
         return report
 
 
@@ -547,12 +608,24 @@ def step_deadline_mid_candidate(
     return result
 
 
-def step_worker_tree_exited(client: StdioClient, *, workdir: Path) -> dict[str, Any]:
-    """截止后 Worker 整棵树退出：按归属记录里的 PID 逐个确认。
+def step_worker_tree_exited(
+    client: StdioClient,
+    *,
+    workdir: Path,
+    live_tree: dict[int, dict[str, Any]],
+    outer_guard_dir: Path | None = None,
+) -> dict[str, Any]:
+    """截止后 Worker 整棵树退出：归属 PID + 父子关系快照逐 PID 确认。
 
-    ``pids`` 只取**本次 sweep 的那条实验记录**（``evidence_dir`` 匹配），不把
-    其它实验的 Worker 混进来。``tree_stopped`` 参与判定：它来自产品侧的
-    ``taskkill /F /T`` 结果，``False`` 不能记 PASS。
+    只核对归属记录里的 Worker 根 PID 不足以证明「整棵树退出」。这里把三份证据
+    配对：
+
+    1. **归属记录**（``ownership.json``）里的 ``worker_pid`` 与 ``cleanup.tree_stopped``；
+    2. **守卫在运行期按 ParentProcessId 快照到的树**（服务 → Worker → 子进程），
+       逐个 PID 复核已退出；
+    3. **外层 harness** 的 ``pid-exit.json``（若提供）：同一批 PID 的最终状态。
+
+    ``tree_stopped`` 来自产品侧 ``taskkill /F /T``，``False`` 不能记 PASS。
     """
     records = _load_records(client.runs_dir)
     target_dir = str(workdir / "e9-deadline-mid")
@@ -570,11 +643,44 @@ def step_worker_tree_exited(client: StdioClient, *, workdir: Path) -> dict[str, 
         record.get("experiment_id"): (record.get("cleanup") or {}).get("tree_stopped")
         for record in own
     }
+    # 守卫快照：逐 PID 复核最终状态（已退出，或 PID 被复用说明原进程已退出）。
+    tree_final = {}
+    for pid, identity in live_tree.items():
+        gone = _pid_alive(pid) is False
+        current = None if gone else _process_identity(pid)
+        reused = bool(
+            current
+            and identity.get("creation_time") not in (None, "unknown")
+            and current.get("creation_time") != identity.get("creation_time")
+        )
+        tree_final[str(pid)] = {
+            "role": identity.get("role"),
+            "parent_pid": identity.get("parent_pid"),
+            "creation_time": identity.get("creation_time"),
+            "exited": gone,
+            "pid_reused_original_exited": reused,
+        }
+    tree_ok = bool(live_tree) and all(
+        item["exited"] or item["pid_reused_original_exited"] for item in tree_final.values()
+    )
+    # 归属记录里的 Worker PID 必须出现在守卫快照里：两份证据指向同一棵树。
+    worker_pids_in_tree = [pid for pid in pids if pid in live_tree]
+    ownership_matches_tree = len(worker_pids_in_tree) == len(pids) and bool(pids)
+    outer = _load_outer_guard_evidence(outer_guard_dir or workdir)
+    outer_pids = outer.get("pids") or {}
+    outer_matches = all(
+        str(pid) in outer_pids
+        and outer_pids[str(pid)].get("final_state") in ("exited", "pid_reused_original_exited")
+        for pid in live_tree
+    ) if outer_pids else None
     ok = (
         bool(pids)
         and all(exits.values())
         and bool(tree_stopped)
         and all(value is True for value in tree_stopped.values())
+        and tree_ok
+        and ownership_matches_tree
+        and (outer_matches is not False)
     )
     evidence = {
         "evidence_dir_filter": target_dir,
@@ -582,6 +688,19 @@ def step_worker_tree_exited(client: StdioClient, *, workdir: Path) -> dict[str, 
         "observed_worker_pids": pids,
         "pid_exit_confirmed": exits,
         "tree_stopped_by_experiment": tree_stopped,
+        "guard_tree_snapshot_size": len(live_tree),
+        "guard_tree_final_state": tree_final,
+        "guard_tree_all_exited": tree_ok,
+        "worker_pids_present_in_guard_tree": worker_pids_in_tree,
+        "ownership_matches_guard_tree": ownership_matches_tree,
+        "outer_guard_source": outer.get("source"),
+        "outer_guard_pids": outer_pids,
+        "outer_guard_matches_guard_tree": outer_matches,
+        "outer_guard_note": (
+            None
+            if outer_pids
+            else "未提供外层 harness 证据（--outer-guard-dir）：本项只由脚本内守卫核对"
+        ),
         "checked_at": _stamp(),
     }
     _record("E9-2a 截止后 Worker 树退出", "PASS" if ok else "FAIL", evidence)
@@ -589,17 +708,131 @@ def step_worker_tree_exited(client: StdioClient, *, workdir: Path) -> dict[str, 
     return evidence
 
 
+def pair_with_outer(workdir: Path, outer_dir: Path) -> dict[str, Any]:
+    """把脚本内守卫快照与外层 harness 的 ``pid-exit.json`` 逐 PID 配对。
+
+    外层证据只有在被测脚本退出之后才写出来，所以这一步**不能**在脚本主流程里做：
+    它由 harness 结束后单独调用（``--pair-outer <outer_dir>``），只读两份 JSON。
+    """
+    guard_path = workdir / "guard-tree.json"
+    outer_path = outer_dir / "pid-exit.json"
+    guard = json.loads(guard_path.read_text(encoding="utf-8")) if guard_path.is_file() else {}
+    outer = (
+        json.loads(outer_path.read_text(encoding="utf-8-sig"))
+        if outer_path.is_file()
+        else {}
+    )
+    guard_pids = guard.get("pids") or {}
+    outer_states = {
+        str(item.get("pid")): item
+        for item in (outer.get("final_states") or [])
+        if isinstance(item, dict) and item.get("pid") is not None
+    }
+    pairs = {}
+    for pid, info in guard_pids.items():
+        outer_item = outer_states.get(pid) or {}
+        pairs[pid] = {
+            "guard_role": info.get("role"),
+            "guard_parent_pid": info.get("parent_pid"),
+            "outer_final_state": outer_item.get("final_state"),
+            "outer_recorded_start_utc": outer_item.get("recorded_start_utc"),
+            "consistent": outer_item.get("final_state")
+            in ("exited", "pid_reused_original_exited"),
+        }
+    ok = (
+        bool(guard_pids)
+        and bool(outer_states)
+        and all(item["consistent"] for item in pairs.values())
+        and outer.get("evidence_insufficient") is False
+        and outer.get("timed_out") is False
+    )
+    payload = {
+        "guard_tree": str(guard_path),
+        "outer_pid_exit": str(outer_path),
+        "guard_pids": len(guard_pids),
+        "outer_pids": len(outer_states),
+        "pairs": pairs,
+        "outer_timed_out": outer.get("timed_out"),
+        "outer_evidence_insufficient": outer.get("evidence_insufficient"),
+        "ok": ok,
+        "paired_at": _stamp(),
+    }
+    (workdir / "outer-pairing.json").write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    return payload
+
+
+def _write_guard_tree(workdir: Path, live_tree: dict[int, dict[str, Any]]) -> None:
+    """把运行期守卫快照落盘，供外层 harness 退出后做配对（脚本自己看不到那份）。"""
+    payload = {
+        "captured_at": _stamp(),
+        "source": "ProcessGuard.snapshot_tree（ParentProcessId 遍历，运行期采集）",
+        "pids": {
+            str(pid): {
+                "role": identity.get("role"),
+                "parent_pid": identity.get("parent_pid"),
+                "creation_time": identity.get("creation_time"),
+            }
+            for pid, identity in live_tree.items()
+        },
+    }
+    with contextlib.suppress(OSError):
+        (workdir / "guard-tree.json").write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+
+
+def _load_outer_guard_evidence(workdir: Path) -> dict[str, Any]:
+    """读外层 harness 的 ``pid-exit.json``；不存在时返回空证据（不猜）。"""
+    for candidate in (
+        workdir / "pid-exit.json",
+        workdir.parent / "pid-exit.json",
+    ):
+        if not candidate.is_file():
+            continue
+        try:
+            payload = json.loads(candidate.read_text(encoding="utf-8-sig"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        pids = {
+            str(item.get("pid")): {
+                "final_state": item.get("final_state"),
+                "recorded_start_utc": item.get("recorded_start_utc"),
+            }
+            for item in (payload.get("final_states") or [])
+            if isinstance(item, dict) and item.get("pid") is not None
+        }
+        return {
+            "source": str(candidate),
+            "timed_out": payload.get("timed_out"),
+            "evidence_insufficient": payload.get("evidence_insufficient"),
+            "pids": pids,
+        }
+    return {"source": None, "pids": {}}
+
+
 def step_deadline_timing(
     *, deadline_result: dict[str, Any], measured_elapsed: float, configured: float
 ) -> dict[str, Any]:
-    """检测时延与回收时延的配对实测断言。
+    """检测时延与回收时延的配对实测断言（都用**事件**算，不用总耗时反推）。
 
-    两个时延必须分开算，不能把清理/落盘耗时混进检测时延：
+    三个量必须分开，且各自有独立的计时事件：
 
-    - **检测时延** = 候选被压到的生效超时（= 到达截止时应剩的预算）到该候选真正
-      结束之间的时间。上限 ``DEADLINE_DETECTION_MAX_MS``。
-    - **整批超调** = 从请求发出到回执返回的总时长 − 配置的总预算。它包含检测 +
-      进程树回收 + 证据落盘，因此只作为上界披露，不与检测上限混为一谈。
+    - **检测时延** = ``wait_ended_at_monotonic − deadline_at_monotonic``，两者同属
+      ``time.monotonic`` 坐标系。上限 ``DEADLINE_DETECTION_MAX_MS``。
+    - **回收时延** = ``kill.ended_at_monotonic − kill.started_at_monotonic``。上限
+      ``CLEANUP_MAX_SECONDS``。
+    - **整批超调** = 客户端从请求发出到回执返回的总时长 − 配置总预算。它包含检测
+      + 回收 + 证据落盘，只作上界披露。
+
+    为什么不能用 ``duration_ms − effective_timeout``：``duration_ms`` 覆盖整个派发
+    过程（等待 + 读结果 + 杀进程树 + 排空 stdout/stderr），减出来的值会把收尾动作
+    算成检测延迟，从而把「250ms 内检测到」误报成超标。
     """
     entries = deadline_result.get("entries") or []
     cut = next(
@@ -609,14 +842,47 @@ def step_deadline_timing(
     deadline = cut.get("deadline") or {}
     effective = deadline.get("effective_timeout_seconds")
     duration_ms = cut.get("duration_ms")
-    detection_ms = None
-    if isinstance(effective, (int, float)) and isinstance(duration_ms, (int, float)):
-        # 候选结束时刻 − 截止时刻 = 候选实际运行时长 − 到达截止时剩余预算。
-        detection_ms = round(float(duration_ms) - float(effective) * 1000.0, 3)
+    detection_block = deadline.get("detection") or {}
+    detection_ms = detection_block.get("detection_latency_ms")
+    post_wait_ms = detection_block.get("post_wait_ms")
+
+    # 落盘核对：run.json 里的等待事件必须与回执一致（公开响应与持久化读一致）。
+    run_dir = Path(str(cut.get("run_dir") or ""))
+    persisted_worker: dict[str, Any] = {}
+    if run_dir.is_dir() and (run_dir / "run.json").is_file():
+        with contextlib.suppress(OSError, json.JSONDecodeError):
+            persisted_worker = (
+                json.loads((run_dir / "run.json").read_text(encoding="utf-8")).get("worker")
+                or {}
+            )
+    persisted_timing = persisted_worker.get("timing") or {}
+    persisted_kill = persisted_worker.get("kill") or {}
+    persisted_wait_ended = persisted_timing.get("wait_ended_at_monotonic")
+    response_wait_ended = detection_block.get("wait_ended_at_monotonic")
+    response_matches_persisted = (
+        isinstance(persisted_wait_ended, (int, float))
+        and isinstance(response_wait_ended, (int, float))
+        and abs(float(persisted_wait_ended) - float(response_wait_ended)) <= 1e-3
+    )
+
+    cleanup_ms = None
+    kill_started = persisted_kill.get("started_at_monotonic")
+    kill_ended = persisted_kill.get("ended_at_monotonic")
+    if isinstance(kill_started, (int, float)) and isinstance(kill_ended, (int, float)):
+        cleanup_ms = round((float(kill_ended) - float(kill_started)) * 1000.0, 3)
+
     overrun = round(max(0.0, measured_elapsed - configured), 3)
+    # 用总耗时反推会得到的（错误）值：只作对照披露，绝不参与判定。
+    naive_ms = None
+    if isinstance(effective, (int, float)) and isinstance(duration_ms, (int, float)):
+        naive_ms = round(float(duration_ms) - float(effective) * 1000.0, 3)
+
     ok = (
-        detection_ms is not None
-        and 0 <= detection_ms <= DEADLINE_DETECTION_MAX_MS
+        isinstance(detection_ms, (int, float))
+        and 0 <= float(detection_ms) <= DEADLINE_DETECTION_MAX_MS
+        and response_matches_persisted
+        and isinstance(cleanup_ms, (int, float))
+        and 0 <= float(cleanup_ms) <= CLEANUP_MAX_SECONDS * 1000.0
         and overrun < CLEANUP_MAX_SECONDS
     )
     evidence = {
@@ -628,12 +894,28 @@ def step_deadline_timing(
         "cut_candidate_effective_timeout_seconds": effective,
         "detection_latency_ms": detection_ms,
         "detection_max_ms": DEADLINE_DETECTION_MAX_MS,
+        "detection_clock": detection_block.get("clock"),
+        "deadline_at_monotonic": detection_block.get("deadline_at_monotonic"),
+        "wait_ended_at_monotonic": response_wait_ended,
+        "wait_elapsed_seconds": detection_block.get("wait_elapsed_seconds"),
+        "post_wait_ms": post_wait_ms,
+        "cleanup_latency_ms": cleanup_ms,
         "cleanup_max_seconds": CLEANUP_MAX_SECONDS,
-        "clock": "time.monotonic（客户端侧）",
+        "kill_started_at_monotonic": kill_started,
+        "kill_ended_at_monotonic": kill_ended,
+        "persisted_run_json": str(run_dir / "run.json") if run_dir.is_dir() else None,
+        "persisted_wait_ended_at_monotonic": persisted_wait_ended,
+        "response_matches_persisted_events": response_matches_persisted,
+        "naive_duration_minus_effective_ms": naive_ms,
+        "naive_note": (
+            "duration_ms 含杀树与排空输出，减生效超时得到的值只作对照，"
+            "不参与判定（这正是本项要避免的口径）"
+        ),
+        "clock": "time.monotonic（服务端等待事件）",
         "captured_at": _stamp(),
     }
     _record("E9-2c 检测时延与回收时延配对实测", "PASS" if ok else "FAIL", evidence)
-    assert ok, f"检测时延超出上限: {evidence}"
+    assert ok, f"检测或回收时延超出上限，或回执与落盘事件不一致: {evidence}"
     return evidence
 
 
@@ -1202,6 +1484,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--python", type=Path, default=None, help="服务端解释器（默认当前）")
     parser.add_argument("--runtime-python", type=Path, default=None, help="HALCON Worker 解释器")
     parser.add_argument("--json", type=Path, default=None, help="写 JSON 证据")
+    parser.add_argument(
+        "--pair-outer", type=Path, default=None,
+        help="只做配对：把 --workdir/guard-tree.json 与外层 harness 的 pid-exit.json 对照",
+    )
     # 中文帮助/回执在非 UTF-8 控制台上会触发 UnicodeEncodeError：先切流再解析。
     _force_utf8_stdio()
     args = parser.parse_args(argv)
@@ -1211,6 +1497,15 @@ def main(argv: list[str] | None = None) -> int:
     json_path = args.json or (workdir / "evidence.json")
     server_python = args.python or Path(sys.executable)
     runtime_python = args.runtime_python or (PROJECT_ROOT / ".venv-runtime" / "Scripts" / "python.exe")
+
+    if args.pair_outer is not None:
+        # 配对模式：外层证据在脚本退出后才写，因此单独跑一次。
+        pairing = pair_with_outer(workdir, args.pair_outer.resolve())
+        print(
+            json.dumps(pairing, ensure_ascii=False, indent=2),
+            flush=True,
+        )
+        return 0 if pairing["ok"] else 1
 
     if not runtime_python.is_file():
         _record("E9-0 Runtime 解释器", "SKIP", f"未找到 {runtime_python}")
@@ -1252,7 +1547,17 @@ def main(argv: list[str] | None = None) -> int:
         deadline_result = step_deadline_mid_candidate(
             client, slow_script=slow_script, image=DEFAULT_IMAGE, workdir=workdir
         )
-        step_worker_tree_exited(client, workdir=workdir)
+        # 截止发生前后，守卫按 ParentProcessId 快照整棵树（服务 → Worker → 子进程）。
+        # 归属记录只有 Worker 根 PID，单靠它证明不了「整棵树」。
+        live_tree = client.guard.snapshot_tree(
+            roles={client.proc.pid: "runtime-server"} if client.proc else {}
+        )
+        step_worker_tree_exited(
+            client, workdir=workdir, live_tree=live_tree,
+        )
+        # 守卫快照落盘：外层 harness 的 pid-exit.json 在脚本退出后才写，因此两者
+        # 的配对由 ``--pair-outer`` 在运行结束后单独做（见 ``pair_with_outer``）。
+        _write_guard_tree(workdir, live_tree)
         step_deadline_timing(
             deadline_result=deadline_result,
             measured_elapsed=float(
@@ -1322,12 +1627,40 @@ def main(argv: list[str] | None = None) -> int:
         client.stop()
         # 原始 JSON-RPC 行单独落盘：``evidence_write`` / ``error`` 只在内存回执
         # 里，解析后取字段会丢掉原文形态。
+        #
+        # ``raw-rpc-lines.jsonl`` **不截断**：它是复现用的原始证据。
+        # ``raw-rpc-summary.json`` 是便于人读的摘要副本，超长行在那里才截尾。
         raw_path = workdir / "raw-rpc-lines.jsonl"
         with contextlib.suppress(OSError):
             raw_path.write_text(
                 "".join(
                     json.dumps(item, ensure_ascii=False) + "\n" for item in client.raw_log
                 ),
+                encoding="utf-8",
+                newline="\n",
+            )
+        summary_path = workdir / "raw-rpc-summary.json"
+        with contextlib.suppress(OSError):
+            summary_path.write_text(
+                json.dumps(
+                    {
+                        "lines": len(client.raw_log),
+                        "max_chars": RAW_LINE_MAX_CHARS,
+                        "items": [
+                            {
+                                **{k: v for k, v in item.items() if k != "line"},
+                                "line": item["line"]
+                                if len(item["line"]) <= RAW_LINE_MAX_CHARS
+                                else item["line"][:RAW_LINE_MAX_CHARS] + "...",
+                                "truncated_in_summary": len(item["line"]) > RAW_LINE_MAX_CHARS,
+                            }
+                            for item in client.raw_log
+                        ],
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                )
+                + "\n",
                 encoding="utf-8",
                 newline="\n",
             )
@@ -1339,14 +1672,25 @@ def main(argv: list[str] | None = None) -> int:
                 "PASS" if client.guard_report.get("all_gone") else "FAIL",
                 client.guard_report,
             )
-        _write(json_path, workdir, raw_lines=len(client.raw_log), raw_path=raw_path)
+        _write(
+            json_path,
+            workdir,
+            raw_lines=len(client.raw_log),
+            raw_path=raw_path,
+            summary_path=summary_path,
+        )
 
     failures = [entry for entry in _results if entry["status"] == "FAIL"]
     return 1 if failures else exit_code
 
 
 def _write(
-    path: Path, workdir: Path, *, raw_lines: int | None = None, raw_path: Path | None = None
+    path: Path,
+    workdir: Path,
+    *,
+    raw_lines: int | None = None,
+    raw_path: Path | None = None,
+    summary_path: Path | None = None,
 ) -> None:
     payload = {
         "ticket": "09",
@@ -1358,6 +1702,11 @@ def _write(
         "image_sha256": _sha256(DEFAULT_IMAGE) if DEFAULT_IMAGE.is_file() else None,
         "raw_rpc_lines": raw_lines,
         "raw_rpc_path": str(raw_path) if raw_path is not None else None,
+        "raw_rpc_summary_path": str(summary_path) if summary_path is not None else None,
+        "raw_rpc_truncation_policy": (
+            "raw-rpc-lines.jsonl 完整不截断；raw-rpc-summary.json 是摘要副本，"
+            f"单行超过 {RAW_LINE_MAX_CHARS} 字符才截尾"
+        ),
         "results": _results,
     }
     path.parent.mkdir(parents=True, exist_ok=True)
