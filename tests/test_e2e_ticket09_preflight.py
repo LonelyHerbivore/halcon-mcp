@@ -111,3 +111,52 @@ def test_missing_binding_is_reported_as_skip_with_zero_exit(
     assert exit_code == 0
     payload = json.loads((workdir / "evidence.json").read_text(encoding="utf-8"))
     assert payload["results"][0]["status"] == "SKIP"
+
+
+def test_serve_command_passes_every_allow_root(e2e: Any, tmp_path: Path) -> None:
+    """``--allow-root`` 是 append 语义：两个根必须各传一次，一个都不能丢。
+
+    丢掉 workdir 根会让隔离慢副本被服务以 ``invalid_request`` 拒绝（真实槽已
+    因此浪费过一次），丢掉原件根会让只读输入越界。
+    """
+    materials = tmp_path / "materials"
+    workdir = tmp_path / "wd"
+    command = e2e.serve_command(
+        python=Path("python.exe"),
+        allow_roots=(materials, workdir),
+        runs_dir=tmp_path / "runs",
+        runtime_python=Path("runtime-python.exe"),
+    )
+
+    roots = [command[i + 1] for i, token in enumerate(command) if token == "--allow-root"]
+    assert roots == [str(materials), str(workdir)]
+    assert command.count("--allow-root") == 2
+
+
+def test_authorized_inputs_check_rejects_paths_outside_the_roots(
+    e2e: Any, tmp_path: Path
+) -> None:
+    """启动前的静态核对必须拦住越界路径（不启动任何进程）。"""
+    materials = tmp_path / "materials"
+    workdir = tmp_path / "wd"
+    outside = tmp_path / "outside"
+    for directory in (materials, workdir, outside):
+        directory.mkdir()
+    inside_script = materials / "a.hdev"
+    inside_script.write_text("x", encoding="utf-8")
+    outside_script = outside / "b.hdev"
+    outside_script.write_text("x", encoding="utf-8")
+
+    e2e.assert_inputs_authorized(
+        allow_roots=(materials, workdir),
+        scripts=(inside_script,),
+        images=(),
+    )
+
+    with pytest.raises(AssertionError) as excinfo:
+        e2e.assert_inputs_authorized(
+            allow_roots=(materials, workdir),
+            scripts=(inside_script, outside_script),
+            images=(),
+        )
+    assert "不在授权根内" in str(excinfo.value)

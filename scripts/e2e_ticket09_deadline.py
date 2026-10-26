@@ -39,6 +39,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -134,15 +135,34 @@ class _LineReader:
             raise TimeoutError("等待服务端 stdio 回执超时") from None
 
 
+def serve_command(*, python: Path, allow_roots: Sequence[Path],
+                  runs_dir: Path, runtime_python: Path) -> list[str]:
+    """构造 ``runtime serve`` 命令行。
+
+    授权根可以有多个：``--allow-root`` 是 ``action="append"``。本脚本需要两个精确
+    的根——官方原件目录（只读输入）与本次 workdir（隔离慢副本），少传一个就会
+    让后续 sweep 被 ``_check_allowed`` 以 ``invalid_request`` 拒绝。
+    """
+    command = [str(python), "-m", "halcon_mcp.cli.main", "runtime", "serve"]
+    for root in allow_roots:
+        command.extend(["--allow-root", str(root)])
+    command.extend([
+        "--runs-dir", str(runs_dir),
+        "--runtime-python", str(runtime_python),
+    ])
+    return command
+
+
 class StdioClient:
     """按 JSON-RPC 行与真实 ``runtime serve`` 子进程通信。"""
 
     def __init__(self, *, python: Path, runtime_python: Path, workdir: Path,
-                 allow_root: Path, runs_dir: Path, stderr_path: Path) -> None:
+                 allow_roots: Sequence[Path], runs_dir: Path,
+                 stderr_path: Path) -> None:
         self.python = python
         self.runtime_python = runtime_python
         self.workdir = workdir
-        self.allow_root = allow_root
+        self.allow_roots = tuple(allow_roots)
         self.runs_dir = runs_dir
         self.stderr_path = stderr_path
         self.proc: subprocess.Popen[bytes] | None = None
@@ -167,12 +187,12 @@ class StdioClient:
         env["PYTHONUNBUFFERED"] = "1"
         env["HALCON_MCP_RUNTIME_PYTHON"] = str(self.runtime_python)
         self._stderr_handle = open(self.stderr_path, "wb")  # noqa: SIM115
-        command = [
-            str(self.python), "-m", "halcon_mcp.cli.main", "runtime", "serve",
-            "--allow-root", str(self.allow_root),
-            "--runs-dir", str(self.runs_dir),
-            "--runtime-python", str(self.runtime_python),
-        ]
+        command = serve_command(
+            python=self.python,
+            allow_roots=self.allow_roots,
+            runs_dir=self.runs_dir,
+            runtime_python=self.runtime_python,
+        )
         self.proc = subprocess.Popen(
             command,
             cwd=str(self.workdir),
@@ -330,6 +350,39 @@ def _make_slow_copy(source: Path, target: Path) -> Path:
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(text.replace(marker, marker + hold, 1), encoding="utf-8", newline="\n")
     return target
+
+
+def _is_under(path: Path, roots: Sequence[Path]) -> bool:
+    """与 ``controller._check_allowed`` 同口径：绝对化后按 ``relative_to`` 判定。"""
+    resolved = Path(os.path.abspath(path))
+    for root in roots:
+        try:
+            resolved.relative_to(Path(root).resolve())
+            return True
+        except ValueError:
+            continue
+    return False
+
+
+def assert_inputs_authorized(*, allow_roots: Sequence[Path],
+                             scripts: Sequence[Path],
+                             images: Sequence[Path]) -> None:
+    """启动前一次性核对：所有脚本与图像都落在传给服务的授权根内。
+
+    真实槽很贵，路径越界只能在**静态核对**阶段暴露，不能靠跑起来逐项试错。
+    这里的判定与 ``controller._check_allowed`` 完全同口径（绝对化 + relative_to），
+    且只做本地路径比较，不启动任何进程。
+    """
+    missing: list[str] = []
+    for label, items in (("脚本", scripts), ("图像", images)):
+        for item in items:
+            if not Path(item).is_file():
+                missing.append(f"{label}不存在: {item}")
+                continue
+            if not _is_under(item, allow_roots):
+                allowed = ", ".join(str(root) for root in allow_roots)
+                missing.append(f"{label}不在授权根内: {item}（允许的根: {allowed}）")
+    assert not missing, "授权根静态核对失败:\n" + "\n".join(missing)
 
 
 def _load_records(runs_dir: Path) -> dict[str, dict[str, Any]]:
@@ -1551,11 +1604,19 @@ def main(argv: list[str] | None = None) -> int:
     image_sha_before = _sha256(DEFAULT_IMAGE)
     slow_script = _make_slow_copy(DEFAULT_SCRIPT, workdir / "detect_coins_slow.hdev")
     runs_dir = workdir / "runs"
+    # 两个精确授权根：官方原件（只读输入）+ 本次 workdir（隔离慢副本）。
+    # 场景里用到的每个脚本/图像都必须落在其中之一，见 ``assert_inputs_authorized``。
+    allow_roots = (ROOT_MATERIALS, workdir)
+    assert_inputs_authorized(
+        allow_roots=allow_roots,
+        scripts=(DEFAULT_SCRIPT, slow_script),
+        images=(DEFAULT_IMAGE,),
+    )
     client = StdioClient(
         python=server_python,
         runtime_python=runtime_python,
         workdir=workdir,
-        allow_root=ROOT_MATERIALS,
+        allow_roots=allow_roots,
         runs_dir=runs_dir,
         stderr_path=workdir / "server.stderr.log",
     )
