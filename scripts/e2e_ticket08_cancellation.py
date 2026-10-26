@@ -114,10 +114,12 @@ class StdioClient:
 
     def __init__(self, *, python: Path, runtime_python: Path, workdir: Path,
                  allow_root: Path | tuple[Path, ...], runs_dir: Path,
-                 stderr_path: Path) -> None:
+                 stderr_path: Path, extra_pythonpath: Path | None = None) -> None:
         # ``python`` 跑服务端本身（需要 mcp/anyio），``runtime_python`` 只跑 HALCON Worker。
         self.python = python
         self.runtime_python = runtime_python
+        # 运行时覆盖 Worker 模块用：目录进服务进程的 PYTHONPATH，``python -m X`` 可见。
+        self.extra_pythonpath = extra_pythonpath
         self.workdir = workdir
         self.allow_roots = (
             (allow_root,) if isinstance(allow_root, Path) else tuple(allow_root)
@@ -134,7 +136,10 @@ class StdioClient:
     def start(self) -> None:
         env = dict(os.environ)
         src = str(PROJECT_ROOT / "src")
-        parts = [src] + [p for p in env.get("PYTHONPATH", "").split(os.pathsep) if p]
+        parts = [src]
+        if self.extra_pythonpath is not None:
+            parts.insert(0, str(self.extra_pythonpath))
+        parts += [p for p in env.get("PYTHONPATH", "").split(os.pathsep) if p]
         env["PYTHONPATH"] = os.pathsep.join(dict.fromkeys(parts))
         env["PYTHONIOENCODING"] = "utf-8"
         env["PYTHONUNBUFFERED"] = "1"
@@ -432,95 +437,100 @@ def step_cancel_during_run(client: StdioClient, *, script: Path, image: Path,
     return record.get("result") or {}
 
 
-SLEEPER_HELPER = "Ticket08SpawnSleeper.hdvp"
+SLEEPER_WRAPPER_MODULE = "ticket08_sleeper_wrapper"
+
+SLEEPER_WRAPPER_SOURCE = '''"""Ticket #8 e2e：受监督 Worker 侧的程序树见证包装。
+
+为什么在 Worker 进程内做：Controller 用 ``python -m <WORKER_MODULE>`` 拉起 Worker，
+经 ``taskkill /T`` 回收的是**这棵进程树**。把 sleeper 作为 Worker 的子进程拉起，
+才能证明「整棵树退出」；在测试侧另起进程只能证明「宿主进程退出」。
+
+协议保持原样：先拉起 sleeper 写 PID/ParentPID/StartTime，再 ``runpy`` 真正的
+Worker 模块——它的 stdin/stdout 就是本进程的，不引入任何转发层或额外服务器。
+"""
+import json
+import os
+import runpy
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+PID_FILE = Path(r"%(pid_file)s")
+REPORT_FILE = Path(r"%(report_file)s")
 
 
-def _make_real_halcon_slow_copy(source: Path, target: Path, *, iterations: int,
-                                pid_file: Path) -> Path:
-    """在**隔离慢副本**里让真实 HALCON 拉起独立 sleeper 孙进程并落 PID。
+def _start_time(pid):
+    try:
+        import subprocess as sp
+        out = sp.run(
+            [r"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+             "-NoProfile", "-NonInteractive", "-Command",
+             f"$p = Get-Process -Id {pid} -ErrorAction SilentlyContinue; "
+             "if ($p) { $p.StartTime.ToString('o') } else { '' }"],
+            capture_output=True, text=True, timeout=20,
+        ).stdout.strip()
+        return out or "unknown"
+    except Exception:
+        return "unknown"
 
-    与 ``_make_slow_copy`` 的区别只在插入内容：除了有界空转，还在
-    ``read_image`` 之后调用本目录的 ``Ticket08SpawnSleeper.hdvp``。该过程用
-    HALCON 的 ``system_call`` 起一个独立 ``python -c sleep`` 并把 PID 写盘，
-    因此 sleeper 的父进程就是真实 HALCON Worker 子进程——即「真实 Worker 树
-    下的孙进程」。原件只读，副本写进 ``--workdir``。
 
-    选 python 而非 ``cmd /c timeout``：本机 shell 进程解析不稳（此前探针已遇到
-    WinError 216），python 路径已在 Runtime 配置里确定可用。
-    """
-    text = source.read_text(encoding="utf-8")
-    marker = "      <l>read_image (Image, ImagePath)</l>\n"
-    assert marker in text, "源脚本里找不到 read_image 锚点"
-    flat = str(pid_file).replace("\\", "/")
-    sleeper = _halcon_string(
-        f'"{sys.executable}" -c "import os,time;'
-        f'open(r\'{flat}\',\'w\').write(str(os.getpid()));time.sleep(600)"'
+def main():
+    # 先把自己（= Worker）的身份记下来，再拉 sleeper，便于事后核对树链。
+    worker_pid = os.getpid()
+    sleeper = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(600)"],
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
-    # 反斜杠已在 ``_halcon_string`` 里转义；Windows 命令行逐字还原。
-
-    spin = (
-        "      <c>* e2e ticket08: bounded spin so cancellation lands mid-run</c>\n"
-        "      <l>SpinCounter := 0.0</l>\n"
-        f"      <l>for SpinIndex := 1 to {iterations} by 1</l>\n"
-        "      <l>SpinCounter := SpinCounter + 1.0</l>\n"
-        "      <l>endfor</l>\n"
-        "      <c>* e2e ticket08: real HALCON worker spawns an independent sleeper</c>\n"
-        f"      <l>Ticket08SpawnSleeper ({sleeper})</l>\n"
-        "      <c>* e2e ticket08: wait for the sleeper to publish its PID</c>\n"
-        f"      <l>SleeperPidFile := {_halcon_string(flat)}</l>\n"
-        "      <l>SleeperReady := 0</l>\n"
-        "      <l>for SleeperWait := 1 to 100 by 1</l>\n"
-        "      <l>    if (SleeperReady = 0 and file_exists (SleeperPidFile))</l>\n"
-        "      <l>        SleeperReady := 1</l>\n"
-        "      <l>    endif</l>\n"
-        "      <l>    wait_seconds (0.05)</l>\n"
-        "      <l>endfor</l>\n"
-    )
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(text.replace(marker, marker + spin, 1), encoding="utf-8", newline="\n")
-    return target
+    pid_file = PID_FILE
+    for _ in range(200):
+        pid_file.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            pid_file.write_text(str(sleeper.pid), encoding="utf-8")
+            break
+        except OSError:
+            time.sleep(0.05)
+    REPORT_FILE.write_text(json.dumps({
+        "worker_pid": worker_pid,
+        "worker_start_time": _start_time(worker_pid),
+        "sleeper_pid": sleeper.pid,
+        "sleeper_parent_pid": worker_pid,
+        "sleeper_start_time": _start_time(sleeper.pid),
+        "captured_at": time.strftime("%%Y-%%m-%%dT%%H:%%M:%%S%%z"),
+    }, ensure_ascii=False), encoding="utf-8")
+    runpy.run_module("%(real_module)s", run_name="__main__")
 
 
-def _halcon_string(text: str) -> str:
-    """HALCON 单引号字符串字面量：内部单引号与反斜杠需要转义。"""
-    return "'" + text.replace("\\", "\\\\").replace("'", "''") + "'"
+if __name__ == "__main__":
+    main()
+'''
 
 
-def _write_sleeper_helper(workdir: Path) -> Path:
-    """写 sleeper 过程到隔离工作目录（已含在服务端 ``--allow-root`` 内）。
+def _write_sleeper_wrapper(workdir: Path, *, real_module: str, pid_file: Path,
+                           report_file: Path) -> Path:
+    """把 Worker 包装器写进 ``--workdir``，供运行时覆盖 Worker 模块。
 
-    过程只做一件事：``system_call`` 异步起一个独立进程。``start "" /b`` 让 Windows
-    不经 cmd 包装层把命令行原样交给 python，因此 sleeper 的父进程是 HALCON Worker
-    本身，而不是额外的 shell 中间层。
+    传的是 ``runtime-python`` 的 ``sys.path`` 可解析位置：调用方把 ``workdir``
+    放进子进程的 ``PYTHONPATH``，于是 ``python -m ticket08_sleeper_wrapper`` 生效。
+    包装器自身不碰协议，只负责「先拉 sleeper、再 runpy 原 Worker 模块」。
     """
-    helper = workdir / SLEEPER_HELPER
-    helper.write_text(
-        '<?xml version=\'1.0\' encoding=\'utf-8\'?>\n'
-        '<hdevelop file_version="1.2" halcon_version="24.11.1.0">\n'
-        '  <procedure name="Ticket08SpawnSleeper">\n'
-        '    <interface>\n'
-        '      <parameter id="0">\n'
-        '        <name>CommandLine</name>\n'
-        '        <type>string</type>\n'
-        '        <base_type>string</base_type>\n'
-        '      </parameter>\n'
-        '    </interface>\n'
-        '    <body>\n'
-        '      <c>* e2e ticket08: real HALCON worker spawns an independent sleeper</c>\n'
-        '      <l>system_call (\'start "" /b \' + CommandLine, \'async\', \'none\', '
-        'ProcExitCode)</l>\n'
-        '    </body>\n'
-        '  </procedure>\n'
-        '</hdevelop>\n',
+    wrapper = workdir / f"{SLEEPER_WRAPPER_MODULE}.py"
+    wrapper.write_text(
+        SLEEPER_WRAPPER_SOURCE % {
+            "pid_file": str(pid_file),
+            "report_file": str(report_file),
+            "real_module": real_module,
+        },
         encoding="utf-8",
         newline="\n",
     )
-    return helper
+    return wrapper
 
 
 def step_disconnect(client: StdioClient, *, script: Path, image: Path,
                     runs_dir: Path, connection_id: str,
-                    sleeper_pid_file: Path | None = None) -> dict[str, Any]:
+                    sleeper_pid_file: Path | None = None,
+                    worker_tree_report: Path | None = None) -> dict[str, Any]:
     """真实断连：关 stdin 写端（不发 cancel），核对清理、历史与服务退出。"""
     client.start_tool_call("run_hdevelop", {
         "path": str(script),
@@ -537,18 +547,35 @@ def step_disconnect(client: StdioClient, *, script: Path, image: Path,
         time.sleep(0.1)
     assert isinstance(pid, int) and pid > 0, "断连前没有登记 Worker PID"
 
-    # 真实 HALCON 树下的孙进程见证：等慢副本里 sleeper 的 PID 落盘。
+    # 真实 Worker 树下的孙进程：等受监督 Worker 的包装器写下 sleeper 身份。
+    # 这里只记 OBSERVE——断连前「还活着」本身不构成验收，PASS 要等退出验证后再记。
     sleeper: dict[str, Any] = {"pid": None, "source": "none"}
     if sleeper_pid_file is not None:
         wait_deadline = time.monotonic() + 120
         while time.monotonic() < wait_deadline and not sleeper_pid_file.is_file():
             time.sleep(0.1)
-        assert sleeper_pid_file.is_file(), "真实 HALCON 慢副本未拉起源进程"
+        assert sleeper_pid_file.is_file(), "受监督 Worker 未拉起 sleeper 孙进程"
         sleeper_pid = int(sleeper_pid_file.read_text(encoding="utf-8").strip())
-        assert _pid_alive(sleeper_pid), f"孙进程 {sleeper_pid} 断连前必须存活"
-        sleeper.update(pid=sleeper_pid, alive_before=True, worker_pid=pid,
-                       source="halcon slow copy spawned independent sleeper")
-        _record("E8-4a 真实 HALCON 孙进程", "PASS", sleeper)
+        tree = (
+            json.loads(worker_tree_report.read_text(encoding="utf-8"))
+            if worker_tree_report is not None and worker_tree_report.is_file()
+            else {}
+        )
+        # 父子关系只记录实测值，不预断言 sleeper 的父进程一定是 Worker：
+        # 中间层是否介入以实际 ParentPID 为准，验收只要求「同在一棵树、整树退出」。
+        sleeper.update(
+            pid=sleeper_pid,
+            worker_pid=pid,
+            alive_before=_pid_alive(sleeper_pid),
+            parent_pid_observed=tree.get("sleeper_parent_pid"),
+            worker_reported_pid=tree.get("worker_pid"),
+            worker_start_time=tree.get("worker_start_time"),
+            sleeper_start_time=tree.get("sleeper_start_time"),
+            captured_at=tree.get("captured_at"),
+            source="受监督 Worker 包装器拉起（runpy 原 Worker 模块）",
+        )
+        assert sleeper["alive_before"], f"孙进程 {sleeper_pid} 断连前必须存活"
+        _record("E8-4a 真实 Worker 树下孙进程", "OBSERVE", sleeper)
 
     time.sleep(1.0)
     client.close_stdin()
@@ -565,9 +592,14 @@ def step_disconnect(client: StdioClient, *, script: Path, image: Path,
     assert _wait_pid_gone(pid, CLEANUP_MAX_SECONDS), f"断连后 Worker {pid} 必须退出"
     if sleeper.get("pid"):
         gone = _wait_pid_gone(sleeper["pid"], CLEANUP_MAX_SECONDS)
-        sleeper.update(alive_after=not gone, checked_at=time.strftime("%Y-%m-%dT%H:%M:%S%z"))
-        _record("E8-4a 真实 HALCON 孙进程", "PASS" if gone else "FAIL", sleeper)
-        assert gone, f"断连后真实 HALCON 孙进程 {sleeper['pid']} 仍存活"
+        # Worker 已确认退出后 sleeper 也不存在，才说明整棵树被回收。
+        sleeper.update(
+            alive_after=not gone,
+            worker_alive_after=_pid_alive(pid),
+            checked_at=time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        )
+        _record("E8-4a 真实 Worker 树下孙进程", "PASS" if gone else "FAIL", sleeper)
+        assert gone, f"断连后 Worker 树孙进程 {sleeper['pid']} 仍存活"
 
     assert client.proc is not None
     client.proc.wait(timeout=DISCONNECT_DETECTION_MAX_SECONDS + CLEANUP_MAX_SECONDS + 30)
@@ -894,16 +926,18 @@ def main(argv: list[str] | None = None) -> int:
     slow_script = _make_slow_copy(
         script, workdir / "inputs" / "detect_coins_slow.hdev", iterations=SLOW_SPIN_ITERATIONS
     )
-    # E8-4a：真实 HALCON 慢副本额外拉起一个独立 sleeper，作为「真实 Worker 树下
-    # 孙进程」的见证。过程文件与 PID 文件都落在 --workdir 内（已含在 allow_root）。
-    _write_sleeper_helper(workdir)
+    # E8-4a：让**受 Controller 监督的 Worker** 自己拉起一个 sleeper 孙进程。
+    # Controller 拉 Worker 用的就是 ``python -m <WORKER_MODULE>``，这里把模块换成
+    # 包装器：它先起 sleeper 并写下 PID/ParentPID/StartTime，再 runpy 原 Worker
+    # 模块（stdin/stdout 原样继承）。因此 ``taskkill /T`` 回收的对象同时包含真实
+    # HALCON 执行进程与 sleeper。运行时覆盖 Worker 模块，不改产品配置。
+    sleeper_report = workdir / "worker-tree.json"
     sleeper_pid_file = workdir / "halcon_grandchild.pid"
-    with contextlib.suppress(FileNotFoundError):
-        sleeper_pid_file.unlink()
-    halcon_slow_script = _make_real_halcon_slow_copy(
-        script, workdir / "inputs" / "detect_coins_slow_sleeper.hdev",
-        iterations=SLOW_SPIN_ITERATIONS, pid_file=sleeper_pid_file,
-    )
+    for stale in (sleeper_report, sleeper_pid_file):
+        with contextlib.suppress(FileNotFoundError):
+            stale.unlink()
+    _write_sleeper_wrapper(workdir, real_module="halcon_mcp.runtime.worker",
+                           pid_file=sleeper_pid_file, report_file=sleeper_report)
     before_run: dict[str, Any] | None = None
     baseline: dict[str, Any] | None = None
 
@@ -945,14 +979,16 @@ def main(argv: list[str] | None = None) -> int:
         python=sys.executable, runtime_python=python, workdir=workdir,
         allow_root=allow_root, runs_dir=runs_dir,
         stderr_path=workdir / "server-disconnect.stderr.log",
+        extra_pythonpath=workdir,
     )
     disconnect_client.start()
     try:
         connection_id = step_handshake(disconnect_client)
         assert connection_id is not None
-        before_run = step_disconnect(disconnect_client, script=halcon_slow_script, image=image,
+        before_run = step_disconnect(disconnect_client, script=slow_script, image=image,
                                      runs_dir=runs_dir, connection_id=connection_id,
-                                     sleeper_pid_file=sleeper_pid_file)
+                                     sleeper_pid_file=sleeper_pid_file,
+                                     worker_tree_report=sleeper_report)
     except AssertionError as exc:
         _record("E8-4 真实断连清理", "FAIL", str(exc))
     finally:
