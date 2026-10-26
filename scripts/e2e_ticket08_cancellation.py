@@ -305,6 +305,9 @@ def _wait_pid_gone(pid: int, timeout: float) -> bool:
     return not _pid_alive(pid)
 
 
+# 断连前置门禁用：实验一旦落到这些状态，断连就无从验证（没有在途实验可回收）。
+TERMINAL_STATUSES = ("ok", "error", "failed", "cancelled", "timeout", "interrupted")
+
 # Worker 树报告里构成「树链」的最小字段集：缺任何一个都不足以判整树。
 TREE_REQUIRED_FIELDS = (
     "worker_pid",
@@ -315,12 +318,48 @@ TREE_REQUIRED_FIELDS = (
 )
 
 
-def _wait_tree_report(path: Path | None, *, worker_pid: int, timeout: float = 120.0) -> dict[str, Any]:
-    """等 wrapper 的报告「存在且可完整解析」——它比 PID 文件晚写。
+def check_tree_report(payload: dict[str, Any], *, registered_pid: int) -> dict[str, Any]:
+    """核对 wrapper 报告：字段齐全 + 合法启动层链。
 
-    只读一次会在「文件已建、内容未落」时读到半截 JSON；这里要求解析成功、
-    ``worker_pid`` 与 ownership 登记一致才返回。超时则返回已解析到的那部分，
-    由调用方按缺失字段记 UNVERIFIED。
+    合法链有两种（启动层是否存在以实测为准）：
+    ``wrapper == registered``，或 ``wrapper.parent == registered``；
+    两种情况下都要求 ``sleeper.parent == wrapper``。父 PID 缺失照实记为缺失，
+    不当成通过。
+    """
+    missing = sorted(key for key in TREE_REQUIRED_FIELDS if payload.get(key) in (None, ""))
+    wrapper_pid = payload.get("worker_pid")
+    wrapper_parent = payload.get("worker_parent_pid_observed")
+    sleeper_parent = payload.get("sleeper_parent_pid_observed")
+    direct = wrapper_pid == registered_pid
+    # 只有实测到父 PID 才判「经启动层衔接」；None 不参与匹配。
+    via_parent = isinstance(wrapper_parent, int) and wrapper_parent == registered_pid
+    sleeper_links = (
+        isinstance(sleeper_parent, int) and isinstance(wrapper_pid, int)
+        and sleeper_parent == wrapper_pid
+    )
+    return {
+        "missing_fields": missing,
+        "registered_pid": registered_pid,
+        "wrapper_pid": wrapper_pid,
+        "wrapper_parent_pid_observed": wrapper_parent,
+        "sleeper_pid": payload.get("sleeper_pid"),
+        "sleeper_parent_pid_observed": sleeper_parent,
+        "wrapper_start_time": payload.get("worker_start_time"),
+        "sleeper_start_time": payload.get("sleeper_start_time"),
+        "chain_mode": "direct" if direct else "via_parent" if via_parent else "unlinked",
+        "registered_pid_matches_wrapper": direct,
+        "wrapper_parent_links_registered": via_parent,
+        "sleeper_parent_links_wrapper": sleeper_links,
+        "chain_verified": not missing and (direct or via_parent) and sleeper_links,
+    }
+
+
+def _wait_tree_report(path: Path | None, *, registered_pid: int, timeout: float = 30.0) -> dict[str, Any]:
+    """等 wrapper 的报告「存在、可完整解析、且链合法」——它比 PID 文件晚写。
+
+    判据是 ``check_tree_report`` 的 ``chain_verified``：带启动层时 wrapper 的
+    PID 与 ownership 登记的不相等，仍算合法；只有拿登记 PID 直接比对才会白等。
+    超时返回最后一次解析到的内容，缺失事实留给调用方如实记录。
     """
     if path is None:
         return {}
@@ -332,7 +371,7 @@ def _wait_tree_report(path: Path | None, *, worker_pid: int, timeout: float = 12
                 payload = json.loads(path.read_text(encoding="utf-8"))
                 if isinstance(payload, dict):
                     parsed = payload
-                    if payload.get("worker_pid") == worker_pid:
+                    if check_tree_report(payload, registered_pid=registered_pid)["chain_verified"]:
                         return payload
         time.sleep(0.05)
     return parsed
@@ -765,24 +804,42 @@ def step_disconnect(client: StdioClient, *, script: Path, image: Path,
                     runs_dir: Path, connection_id: str,
                     sleeper_pid_file: Path | None = None,
                     worker_tree_report: Path | None = None) -> dict[str, Any]:
-    """真实断连：关 stdin 写端（不发 cancel），核对清理、历史与服务退出。"""
-    client.start_tool_call("run_hdevelop", {
+    """真实断连：关 stdin 写端（不发 cancel），核对清理、历史与服务退出。
+
+    断连时机必须是「实验**仍在 running**」：shutdown 只回收在途实验，实验已经
+    正常结束再断连，本连接就没有 disconnect 记录，也就证明不了断连路径。
+    """
+    request_id = client.start_tool_call("run_hdevelop", {
         "path": str(script),
         "input_paths": [str(image)],
         "timeout_seconds": 600,
     })
     pid = None
+    experiment_id = None
     deadline = time.monotonic() + 120
     while time.monotonic() < deadline:
         status = client.call_tool("get_experiment_status", {})
         pid = status.get("worker_pid")
         if isinstance(pid, int) and pid > 0:
-            break
+            running = [i for i in status.get("experiments", []) if i.get("status") == "running"]
+            if running:
+                experiment_id = running[-1].get("experiment_id")
+                break
+        # 请求已结束（成功或失败）就别再白等：没有在途实验，断连路径无从验证。
+        if pid is not None:
+            error = _pending_rpc_error(client, request_id)
+            assert error is None, error
+            finished = [
+                i for i in status.get("experiments", [])
+                if i.get("status") in TERMINAL_STATUSES
+            ]
+            assert not finished, f"断连前实验已结束，无法验证断连路径: {finished}"
         time.sleep(0.1)
     assert isinstance(pid, int) and pid > 0, "断连前没有登记 Worker PID"
+    assert experiment_id is not None, "断连前实验未进入 running（已结束或失败）"
 
     # 真实 Worker 树下的孙进程：等受监督 Worker 的包装器写下 sleeper 身份。
-    # 这里只记 OBSERVE——断连前「还活着」本身不构成验收，PASS 要等退出验证后再记。
+    # 这里只记快照——断连前「还活着」本身不构成验收，PASS 要等退出验证后再记。
     sleeper: dict[str, Any] = {"pid": None, "source": "none"}
     if sleeper_pid_file is not None:
         wait_deadline = time.monotonic() + 120
@@ -790,43 +847,37 @@ def step_disconnect(client: StdioClient, *, script: Path, image: Path,
             time.sleep(0.1)
         assert sleeper_pid_file.is_file(), "受监督 Worker 未拉起 sleeper 孙进程"
         sleeper_pid = int(sleeper_pid_file.read_text(encoding="utf-8").strip())
-        # 报告在 PID 文件之后才写（wrapper 先落 PID 再做 OS 查询），必须等到「存在
-        # 且可完整解析」才能断连，否则树链证据会缺字段。
-        tree = _wait_tree_report(worker_tree_report, worker_pid=pid)
-        # 父子关系只记录实测值，不预断言 sleeper 的父进程一定是 Worker：
-        # 中间层是否介入以实际 ParentPID 为准，验收只要求「同在一棵树、整树退出」。
+        # 报告在 PID 文件之后才写（wrapper 先落 PID 再做 OS 查询），要等到链合法
+        # 才能断连；判据见 check_tree_report（带启动层时 wrapper PID ≠ 登记 PID）。
+        tree = _wait_tree_report(worker_tree_report, registered_pid=pid)
+        chain = check_tree_report(tree, registered_pid=pid)
         sleeper.update(
             pid=sleeper_pid,
-            worker_pid=pid,
             alive_before=_pid_alive(sleeper_pid),
-            parent_pid_observed=tree.get("sleeper_parent_pid_observed"),
-            sleeper_parent_links_worker=tree.get("sleeper_parent_pid_observed") == pid,
-            worker_reported_pid=tree.get("worker_pid"),
-            worker_parent_pid_observed=tree.get("worker_parent_pid_observed"),
-            # wrapper 若被 venv 启动层包住，它的父链要能接到 ownership 登记的 PID。
-            wrapper_parent_links_registered=(
-                pid
-                if tree.get("worker_parent_pid_observed") in (pid, None)
-                else tree.get("worker_parent_pid_observed")
-            )
-            == pid,
-            registered_pid_matches_wrapper=(
-                tree.get("worker_pid") == pid if tree.get("worker_pid") is not None else None
-            ),
-            worker_start_time=tree.get("worker_start_time"),
-            sleeper_start_time=tree.get("sleeper_start_time"),
-            missing_fields=sorted(
-                key for key in TREE_REQUIRED_FIELDS if tree.get(key) in (None, "")
-            ),
             captured_at=tree.get("captured_at"),
             source="受监督 Worker 包装器拉起（runpy 原 Worker 模块）",
+            **chain,
         )
         assert sleeper["alive_before"], f"孙进程 {sleeper_pid} 断连前必须存活"
-        # 断连前快照：字段齐全才算树链就绪；缺字段如实保留，不补默认值。
-        _record("E8-4a 断连前树链快照", "PASS" if not sleeper["missing_fields"] else "UNVERIFIED",
-                sleeper)
+        # 断连前快照：链合法才算就绪；缺字段/父链缺失如实保留，不补默认值。
+        _record("E8-4a 断连前树链快照",
+                "PASS" if sleeper["chain_verified"] else "UNVERIFIED", sleeper)
 
-    time.sleep(1.0)
+    # 在途前置门禁：同一连接、同一实验仍 running 且是活动实验，才关 stdin。
+    status = client.call_tool("get_experiment_status", {})
+    still_running = [
+        i for i in status.get("experiments", [])
+        if i.get("experiment_id") == experiment_id and i.get("status") == "running"
+    ]
+    gate = {
+        "request_id": request_id,
+        "experiment_id": experiment_id,
+        "active_experiment": status.get("active_experiment"),
+        "status_now": still_running[0].get("status") if still_running else None,
+        "checked_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+    }
+    assert still_running, f"断连前实验已结束，无法验证断连路径: {gate}"
+    assert status.get("active_experiment") == experiment_id, gate
     client.close_stdin()
     eof_at = time.monotonic()
 
@@ -838,23 +889,32 @@ def step_disconnect(client: StdioClient, *, script: Path, image: Path,
     assert all(r["status"] not in ("running", "cleaning") for r in own), own
     assert all((r.get("stop") or {}).get("kind") in ("disconnect", "client_cancel") for r in own), own
     assert all((r.get("cleanup") or {}).get("finished") is True for r in own), own
-    assert _wait_pid_gone(pid, CLEANUP_MAX_SECONDS), f"断连后 Worker {pid} 必须退出"
     if sleeper.get("pid"):
-        gone = _wait_pid_gone(sleeper["pid"], CLEANUP_MAX_SECONDS)
+        # 逐一验证报告里观测到的**唯一** PID 全部退出（登记 PID、wrapper PID、
+        # sleeper PID），不只看其中两个。
+        observed = {
+            name: value
+            for name, value in (
+                ("registered_pid", pid),
+                ("wrapper_pid", sleeper.get("wrapper_pid")),
+                ("sleeper_pid", sleeper["pid"]),
+            )
+            if isinstance(value, int) and value > 0
+        }
+        exits = {
+            name: _wait_pid_gone(value, CLEANUP_MAX_SECONDS) for name, value in observed.items()
+        }
+        all_gone = all(exits.values())
         sleeper.update(
-            alive_after=not gone,
+            observed_pids=observed,
+            exit_confirmed=exits,
             worker_alive_after=_pid_alive(pid),
             checked_at=time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         )
-        assert gone, f"断连后 Worker 树孙进程 {sleeper['pid']} 仍存活"
-        # 两个 PID 都退出只是必要条件：树链本身没核实，就记 UNVERIFIED，不记 PASS。
-        chain_verified = (
-            not sleeper["missing_fields"]
-            and sleeper["sleeper_parent_links_worker"] is True
-            and sleeper["registered_pid_matches_wrapper"] is True
-        )
+        assert all_gone, f"断连后仍有树内进程存活: {exits}"
+        # PID 全部退出只是必要条件：链本身没核实，就记 UNVERIFIED，不记 PASS。
         _record("E8-4a 真实 Worker 树下孙进程",
-                "PASS" if chain_verified else "UNVERIFIED", sleeper)
+                "PASS" if sleeper["chain_verified"] else "UNVERIFIED", sleeper)
 
     assert client.proc is not None
     client.proc.wait(timeout=DISCONNECT_DETECTION_MAX_SECONDS + CLEANUP_MAX_SECONDS + 30)
@@ -864,6 +924,7 @@ def step_disconnect(client: StdioClient, *, script: Path, image: Path,
     stopped = {r["experiment_id"]: (r.get("cleanup") or {}).get("tree_stopped") for r in own}
     _record("E8-4 真实断连清理", "PASS", {
         "worker_pid": pid,
+        "disconnect_gate": gate,
         "settled_after_seconds": round(settled_after, 3),
         "server_exit_code": exit_code,
         "experiments": [

@@ -185,3 +185,155 @@ def test_bootstrap_stub_runs_with_path_config(tmp_path: Path, monkeypatch: objec
         sys.modules.pop(e2e.SERVER_BOOTSTRAP_MODULE, None)  # type: ignore[attr-defined]
 
 
+
+
+# -- 树链判定与断连前置门禁（纯逻辑，不启动任何进程）----------------------
+
+
+def _report(**overrides: object) -> dict[str, object]:
+    base: dict[str, object] = {
+        "worker_pid": 120,
+        "worker_start_time": "2026-10-26T10:38:04.7352825+08:00",
+        "worker_parent_pid_observed": 100,
+        "sleeper_pid": 200,
+        "sleeper_parent_pid_observed": 120,
+        "sleeper_start_time": "2026-10-26T10:38:04.7990228+08:00",
+        "captured_at": "2026-10-26T10:38:05+0800",
+    }
+    base.update(overrides)
+    return base
+
+
+def test_tree_chain_direct_pid() -> None:
+    e2e = _load_e2e()
+    result = e2e.check_tree_report(  # type: ignore[attr-defined]
+        _report(worker_pid=100, worker_parent_pid_observed=50, sleeper_parent_pid_observed=100),
+        registered_pid=100,
+    )
+    assert result["chain_mode"] == "direct"
+    assert result["chain_verified"] is True
+    assert result["registered_pid_matches_wrapper"] is True
+
+
+def test_tree_chain_via_venv_launcher_layer() -> None:
+    """实测形态：登记 9164 → wrapper 13552 → sleeper 2432，父链衔接合法。"""
+    e2e = _load_e2e()
+    result = e2e.check_tree_report(  # type: ignore[attr-defined]
+        _report(worker_pid=13552, worker_parent_pid_observed=9164,
+                sleeper_parent_pid_observed=13552),
+        registered_pid=9164,
+    )
+    assert result["chain_mode"] == "via_parent"
+    assert result["chain_verified"] is True
+    assert result["registered_pid_matches_wrapper"] is False
+    assert result["wrapper_parent_links_registered"] is True
+
+
+def test_tree_chain_rejects_half_report_and_missing_parent() -> None:
+    e2e = _load_e2e()
+    half = {"worker_pid": 13552, "sleeper_pid": 2432}
+    result = e2e.check_tree_report(half, registered_pid=13552)  # type: ignore[attr-defined]
+    assert result["chain_verified"] is False
+    assert result["missing_fields"]
+
+    # 父 PID 缺失：保留缺失事实，不把 None 判成「未出现启动层所以通过」。
+    no_parent = _report(worker_pid=13552, worker_parent_pid_observed=None)
+    result = e2e.check_tree_report(no_parent, registered_pid=9164)  # type: ignore[attr-defined]
+    assert result["chain_verified"] is False
+    assert result["chain_mode"] == "unlinked"
+    assert result["wrapper_parent_pid_observed"] is None
+
+
+def test_tree_chain_rejects_unrelated_chain() -> None:
+    e2e = _load_e2e()
+    result = e2e.check_tree_report(  # type: ignore[attr-defined]
+        _report(worker_pid=777, worker_parent_pid_observed=555, sleeper_parent_pid_observed=666),
+        registered_pid=9164,
+    )
+    assert result["chain_verified"] is False
+    assert result["chain_mode"] == "unlinked"
+    assert result["sleeper_parent_links_wrapper"] is False
+
+
+def test_wait_tree_report_accepts_launcher_layer_without_waiting_full_timeout(
+    tmp_path: Path,
+) -> None:
+    """带启动层时 wrapper PID ≠ 登记 PID，也必须立刻认定为就绪。"""
+    import time
+
+    e2e = _load_e2e()
+    path = tmp_path / "worker-tree.json"
+    path.write_text(json.dumps(_report(worker_pid=13552, worker_parent_pid_observed=9164,
+                                       sleeper_parent_pid_observed=13552)), encoding="utf-8")
+    started = time.monotonic()
+    payload = e2e._wait_tree_report(path, registered_pid=9164, timeout=10.0)  # type: ignore[attr-defined]
+    assert time.monotonic() - started < 2.0
+    assert payload["worker_pid"] == 13552
+
+
+def _fake_status(experiment_id: str, status: str, active: str | None) -> dict[str, object]:
+    return {
+        "worker_pid": 9164,
+        "active_experiment": active,
+        "experiments": [{"experiment_id": experiment_id, "status": status}],
+    }
+
+
+class _FakeClient:
+    def __init__(self, statuses: list[dict[str, object]]) -> None:
+        self.statuses = statuses
+        self.closed = 0
+
+    def start_tool_call(self, name: str, arguments: dict[str, object]) -> int:
+        return 7
+
+    def call_tool(self, name: str, arguments: dict[str, object]) -> dict[str, object]:
+        # 轮询阶段会反复查；末条状态重放，模拟「一直就是这个终态」。
+        return self.statuses.pop(0) if len(self.statuses) > 1 else self.statuses[0]
+
+    def close_stdin(self) -> None:
+        self.closed += 1
+
+    def poll_messages(self, max_seconds: float = 0.0) -> list[dict[str, object]]:
+        return []  # 没有错误回执
+
+
+def test_disconnect_requires_experiment_still_running(tmp_path: Path) -> None:
+    """实验已结束才断连 → 本次 FAIL 且不关 stdin（7495bca 的真实失败形态）。"""
+    e2e = _load_e2e()
+    client = _FakeClient([_fake_status("exp_done", "ok", None)])
+    with pytest.raises(AssertionError):
+        e2e.step_disconnect(  # type: ignore[attr-defined]
+            client, script=tmp_path / "a.hdev", image=tmp_path / "a.png",
+            runs_dir=tmp_path, connection_id="conn",
+        )
+    assert client.closed == 0
+
+
+def test_disconnect_gate_passes_when_running_then_closes_stdin(tmp_path: Path) -> None:
+    """running 且为活动实验 → 关 stdin；之后记录非 running 即无法完成清理断言。"""
+    e2e = _load_e2e()
+    client = _FakeClient([
+        _fake_status("exp_live", "running", "exp_live"),
+        _fake_status("exp_live", "running", "exp_live"),
+    ])
+    e2e.CLEANUP_MAX_SECONDS = 0.1  # type: ignore[attr-defined]
+    e2e.DISCONNECT_DETECTION_MAX_SECONDS = 0.1  # type: ignore[attr-defined]
+    e2e._wait_settled = lambda *a, **kw: {  # type: ignore[attr-defined]
+        "exp_live": {"experiment_id": "exp_live", "status": "interrupted",
+                     "stop": {"kind": "disconnect"}, "cleanup": {"finished": True}}
+    }
+
+    class _Proc:
+        returncode = 0
+
+        def wait(self, timeout: float | None = None) -> int:
+            return 0
+
+    client.proc = _Proc()  # type: ignore[attr-defined]
+    result = e2e.step_disconnect(  # type: ignore[attr-defined]
+        client, script=tmp_path / "a.hdev", image=tmp_path / "a.png",
+        runs_dir=tmp_path, connection_id="conn",
+    )
+    assert client.closed == 1
+    assert result["sleeper"] == {"pid": None, "source": "none"}
