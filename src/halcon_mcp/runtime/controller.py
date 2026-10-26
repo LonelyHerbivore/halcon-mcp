@@ -506,6 +506,10 @@ class RuntimeController:
             run_dir=run_dir,
             timeout_seconds=request.timeout_seconds,
             cancel_event=cancel_event,
+            # Ticket #9：把**绝对截止**传下去，而不是只在调用方算一次剩余预算。
+            # 准备阶段（脚本读取、哈希、隔离改写、ensure_worker）都在 ``_dispatch``
+            # 里、在阻塞等待之前发生，只有这里重新取剩余时间才能把它们计入预算。
+            deadline_at=request.deadline_at,
         )
         payload = outcome["result"] or {}
         status = outcome["status"]
@@ -1019,6 +1023,7 @@ class RuntimeController:
         timeout_seconds: float,
         cancel_event: Any = None,
         result_name: str = "worker-result.json",
+        deadline_at: float | None = None,
     ) -> dict[str, Any]:
         job_path = run_dir / "job.json"
         result_path = run_dir / result_name
@@ -1047,13 +1052,30 @@ class RuntimeController:
         )
         status: str = STATUS_WORKER_CRASHED
         failure: RuntimeFailure | None = None
+        # Ticket #9：真正阻塞等待前，按**绝对截止**重新算一次可用时间。准备阶段
+        # （读脚本、算哈希、改写隔离副本、``ensure_worker`` 拉起 Worker）已经消耗
+        # 了总预算，不能让它以「调用方先算好的那份剩余预算」重新开始计时。
+        effective_timeout = timeout_seconds
+        if deadline_at is not None:
+            remaining = deadline_at - time.monotonic()
+            worker_info["deadline"] = {
+                "deadline_at_monotonic": round(deadline_at, 3),
+                "remaining_seconds_before_wait": round(remaining, 3),
+                "requested_timeout_seconds": round(timeout_seconds, 3),
+            }
+            effective_timeout = min(timeout_seconds, max(remaining, 0.0))
+            worker_info["deadline"]["effective_timeout_seconds"] = round(
+                effective_timeout, 3
+            )
         try:
             assert worker.proc.stdin is not None and worker.proc.stdout is not None
             worker.proc.stdin.write(request_line.encode("utf-8") + b"\n")
             worker.proc.stdin.flush()
             done_line = _read_line_with_timeout(
                 worker.proc,
-                timeout=timeout_seconds,
+                # 截止已耗尽时给一个极小正值：这里必然立刻超时，而
+                # ``_read_line_with_timeout`` 不接受非正超时。
+                timeout=max(effective_timeout, 1e-6),
                 job_id=str(job["job_id"]),
                 cancel_event=cancel_event,
             )
@@ -1067,7 +1089,9 @@ class RuntimeController:
             status = STATUS_TIMEOUT
             failure = RuntimeFailure(
                 kind=KIND_TIMEOUT,
-                message=f"运行超过 {timeout_seconds:.1f}s 未完成，已强制结束 Worker 进程树",
+                message=(
+                    f"运行超过 {effective_timeout:.1f}s 未完成，已强制结束 Worker 进程树"
+                ),
                 process_alive=False,
             )
             worker_info["timeout"] = True

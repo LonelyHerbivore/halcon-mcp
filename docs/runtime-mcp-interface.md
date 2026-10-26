@@ -660,8 +660,8 @@ HALCON 可能正常跑完，只是评价输入不成立：
 | `outputs` | list[str] | `[]` | **额外**要采集的控制变量（映射名之外的变量；去重追加） |
 | `object_name` / `image_name` | str | `SelectedRegions` / `Image` | 参与几何比较的对象；**无论是否传都会并入 `capture_iconic`** |
 | `golden` / `golden_path` | object / str | — | 独立 Golden（内联或文件）；都没有则为探索模式 |
-| `max_runs` / `max_seconds` | int / float | 12 / 120 | 双预算；超出的候选标 `not_run` |
-| `timeout_seconds` | float | 30 | 单次运行超时（超时后 Worker 进程树被杀并自动重启） |
+| `max_runs` / `max_seconds` | int / float | 12 / 120 | 双预算：`max_runs` 是**候选调度门**，`max_seconds` 是**总时限硬截止**（覆盖正在执行的候选，见 §5.2）；超出的候选标 `not_run` |
+| `timeout_seconds` | float | 30 | 单次运行超时（超时后 Worker 进程树被杀并自动重启）；受 `max_seconds` 压缩，见 §5.2 |
 | `stop_on_pass` | bool | true | 命中 `pass` 后提前结束 |
 | `iou_threshold` / `center_tolerance` | float | 0.5 / 3.0 | 匹配门槛 |
 | `evidence_dir` | str | `tmp/m12-sweep` | 证据根目录（实际写入 `<dir>/<sweep_id>/`） |
@@ -1090,6 +1090,75 @@ Worker 重启/释放/逐出后返回 `object_expired`。作业目录：
 - `RuntimeController.close()` 先关 stdin 让 Worker 自然退出，超时不退再杀树。
 - 会话内串行执行：HDevEngine 配置是**进程级 singleton**（M8 T8-4），并发执行
   无法保证互不干扰。
+
+### 5.2 单次参数实验总时限硬截止（Ticket #9）
+
+`sweep_parameters` 的 `max_seconds` 是**总时限硬截止**，不是「候选之间的软检查」：
+预算到达时**正在执行的候选被中止**，后续候选不再调度，已取得的结果照常保存。
+`max_runs` 只是**候选调度门**，不得掩盖运行中的总截止。
+
+**单一绝对截止**。起算点是 `run_sweep` 入口的单调时钟读数，早于网格展开、Golden
+解析、空间检查与证据目录创建——准备阶段同样消耗总预算。整个实验只有一个
+`deadline_at = started + max_seconds`，它贯穿：
+
+| 阶段 | 如何受约束 |
+| --- | --- |
+| 准备（网格展开、Golden 解析、空间检查、建目录） | 由截止前置检查拦截；耗尽即不派新候选 |
+| 候选执行（含 Controller 的脚本读取、哈希、隔离改写、`ensure_worker`） | `RunRequest.deadline_at` 传到 `_dispatch`，**阻塞等待前**按剩余预算重新压缩超时 |
+| 几何提取 | 同一绝对截止压缩子作业超时；耗尽则不再派作业 |
+| 叠加图渲染 | 同上；叠加图是证据材料，失败不影响已取得的几何与判定 |
+
+子操作因此**不会各自重新获得一份完整预算**。
+
+**检测与清理上限**（保守值，超时即视为未达标）：
+
+| 项 | 上限 | 常量 |
+| --- | --- | --- |
+| 总截止检测（Worker 内执行段） | 250 ms | `DEADLINE_DETECTION_MAX_MS` |
+| 结束整棵 Worker 进程树 | 15 s | `CLEANUP_MAX_SECONDS` |
+
+检测实现方式是把剩余预算压进子作业的 `timeout_seconds`，控制器按 50 ms 轮询后
+超时并杀树。该 250 ms **只覆盖 Worker 内执行段**；纯本地的准备与评价步骤由截止
+前置检查拦截，不承诺 250 ms——这一点在回执里如实披露，不夸大。
+
+**回执字段**。条目级 `entries[].deadline`：
+
+| 字段 | 含义 |
+| --- | --- |
+| `kind` | 恒为 `"total_budget"` |
+| `clamped` | 生效超时是否被总预算压缩（`effective < configured`） |
+| `configured_timeout_seconds` / `effective_timeout_seconds` | 配置守卫值与真正生效值 |
+| `remaining_seconds_at_start` | 本次候选开始时剩余的总预算 |
+| `detection_max_ms` | 检测上限 |
+| `expired` | 本次候选是否**因总截止**被中止 |
+| `phase` | 截止到达的阶段：`candidate_run` / `shape_extraction` / `overlay`（未触发时不出现） |
+
+整批级 `budget.deadline` 记录时钟实现（`time.monotonic`）、起止单调时刻、
+`max_seconds`（配置守卫值）、`deadline_reached`（是否真的到达过）与
+`candidates_cut_by_deadline[]`。**配置守卫值与实测值分开写**：
+`budget.max_seconds` 是配置值，`budget.elapsed_seconds` 是实测经过时间。
+
+**与其它中断的区分**。总截止沿用 `status="timeout"`（退出码 124）以保持兼容，
+但以下三处足以区分：`stop.kind="budget"`、`stop.detail.budget="max_seconds"`、
+`stop.detail.trigger="deadline_mid_candidate"` 与条目级 `deadline.expired`。
+单次运行超时先到时：条目 `status="timeout"` 但 `deadline.expired=false`、
+`stop=null`，后续候选照常调度。主动取消与断连沿用 §5.1 的 `client_cancel` /
+`disconnect`，Worker 异常沿用 `status="worker_crashed"`。**不新增状态词表取值，
+也不新增工具**。
+
+**优先级**。`max_runs` 与 `max_seconds` 同时满足时，归因到总截止（
+`detail.budget="max_seconds"`）；单次超时与总截止按**最早到达**归因，同刻时总截止
+优先。归因不随检查顺序漂移。
+
+**截止后的恢复**。截止机制在该次实验结束时即终止，不残留到后续调用：用户显式
+发起的新实验照常启动（必要时拉起新 Worker），旧对象引用按既有原因
+（`worker_restarted` / `not_in_worker`）披露。截止后的证据（`sweep.json` /
+`sweep.csv` / `owner.json` / 已完成候选的 run 目录）保持可读，清理仍由用户经
+`runtime evidence` 显式发起（§7.1）。
+
+**预算口径分离**。本节的 `max_seconds` 是**Runtime 参数实验**的总时限；
+ADR-0003 的「Claude Code 首轮 30 分钟有效开发预算」是另一套独立计时口径，
+两者分别记录、互不折算。
 
 ## 6. 与旧知识 MCP 的兼容边界
 

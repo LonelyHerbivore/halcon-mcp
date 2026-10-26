@@ -181,37 +181,33 @@ def test_completed_candidates_survive_the_deadline_with_their_results(
         entry["run_id"] for entry in done
     ]
     # 回执里的实测时间与配置守卫值分开披露：``max_seconds`` 是调用方配置的守卫，
-    # ``elapsed_seconds`` 是实测值。实测可能略小于守卫值（生效超时就是「剩余预算」，
-    # 睡眠结束即到达截止边界，取整后可能少几毫秒），因此这里按「接近」断言，
-    # 不把实测值伪造成等于配置值。
+    # ``elapsed_seconds`` 是实测值。精确断言由受控时钟用例负责
+    # （``test_total_deadline_is_measured_exactly_with_a_controlled_clock``）；
+    # 这里只核对「确实跨过了截止」这一行为事实，不对真实墙钟留模糊余量当结论。
     assert result["budget"]["max_seconds"] == 0.3
-    assert result["budget"]["elapsed_seconds"] >= 0.25
-    assert result["budget"]["elapsed_seconds"] < 1.0
+    assert cut["deadline"]["expired"] is True
 
 
 def test_total_budget_takes_precedence_over_run_budget_when_both_apply(
-    tmp_path: Path,
+    tmp_path: Path, clock: _FakeClock
 ) -> None:
-    """两个预算同时满足时，回执按固定优先级归因，不随检查顺序漂移。"""
-    controller = _DelayController({3.0: 5.0})
-    request = sweep_mod.SweepRequest(
-        script=Path("coin.hdev"),
-        grid={"DynOffset": {"values": [3, 5]}},
-        max_runs=1,
-        max_seconds=0.2,
-        timeout_seconds=30.0,
-        stop_on_pass=False,
-        evidence_dir=tmp_path,
-        include_overlay=False,
-    )
+    """两个预算同刻满足时按既定优先级归因：总截止优先，且归因唯一。
+
+    ``max_runs`` 只是**候选调度门**：它不得掩盖「运行中的候选已被总截止中止」
+    这一事实。这里让候选耗时精确等于总预算，构造同刻到达。
+    """
+    controller = _ScriptedController(clock)
+    # 候选要跑 0.6s，而总预算只剩 0.5s：生效超时被压到 0.5s，必然超时中止。
+    controller.run_seconds = 0.6
+    request = _request(tmp_path, [3, 5], max_runs=1, max_seconds=0.5)
 
     result = sweep_mod.run_sweep(controller, request)
 
-    # max_runs=1 与 max_seconds=0.2 都会在第二个候选前满足；max_runs 先判（既有
-    # 顺序），但当前候选已因总截止被中止时，总截止的条目级证据仍然存在。
+    # 候选恰好跑满总预算：条目被总截止中止，stop 归因到总截止（唯一值）。
     assert result["entries"][0]["deadline"]["expired"] is True
     assert result["candidates_run"] == 1
-    assert result["stop"]["detail"]["budget"] in ("max_runs", "max_seconds")
+    assert result["stop"]["detail"]["budget"] == "max_seconds"
+    assert result["stop"]["detail"]["trigger"] == "deadline_mid_candidate"
 
 
 def test_total_deadline_does_not_break_a_subsequent_explicit_new_experiment(
@@ -255,3 +251,233 @@ def test_total_deadline_does_not_break_a_subsequent_explicit_new_experiment(
     assert fresh["entries"][0]["deadline"]["clamped"] is True
     assert fresh["entries"][0]["deadline"]["expired"] is False
     assert fresh["sweep_id"] != expired["sweep_id"]
+
+
+# ---------------------------------------------------------------------------
+# 受控时钟：让「最早到达」与「同刻」可精确断言，不靠放宽边界取绿
+# ---------------------------------------------------------------------------
+
+
+class _FakeClock:
+    """可推进的单调时钟替身。
+
+    ``sweep`` 的所有截止算术都经模块级 ``_clock``（默认 ``time.monotonic``）；
+    测试把它换成这个对象后，候选「耗时」由假控制器显式推进，断言因此是精确的，
+    不需要给真实墙钟留模糊余量。
+    """
+
+    def __init__(self, start: float = 1000.0) -> None:
+        self.now = start
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
+
+@pytest.fixture()
+def clock(monkeypatch: pytest.MonkeyPatch) -> _FakeClock:
+    fake = _FakeClock()
+    monkeypatch.setattr(sweep_mod, "_clock", fake)
+    return fake
+
+
+class _ScriptedController:
+    """按脚本推进时钟的假控制器：可选地模拟「准备耗时」与子操作耗时。"""
+
+    def __init__(self, clock: _FakeClock) -> None:
+        self.clock = clock
+        self.run_kwargs: list[dict[str, Any]] = []
+        self.run_calls = 0
+        self.experiment_calls: list[str] = []
+        self.prep_seconds = 0.0
+        self.run_seconds = 0.0
+        self.shapes_seconds = 0.0
+        self.overlay_seconds = 0.0
+        self.timeout_seconds: list[float] = []
+        self.deadline_ats: list[float | None] = []
+        self.effective_timeouts: list[float] = []
+        self.shapes_payload: list[dict[str, Any]] = []
+
+    def run(self, request: Any, **kwargs: Any) -> dict[str, Any]:
+        self.run_calls += 1
+        self.run_kwargs.append(kwargs)
+        self.timeout_seconds.append(float(request.timeout_seconds))
+        self.deadline_ats.append(getattr(request, "deadline_at", None))
+        self.clock.advance(self.prep_seconds)
+        # 与真实控制器一致：准备之后按**绝对截止**重新算可用时间（见
+        # ``RuntimeController._dispatch``），所以准备耗时会吃掉本次运行预算。
+        effective = float(request.timeout_seconds)
+        deadline_at = getattr(request, "deadline_at", None)
+        if deadline_at is not None:
+            effective = min(effective, max(deadline_at - self.clock(), 0.0))
+        # 真正用于阻塞等待的超时（准备之后重新算过），对应真实控制器
+        # ``_dispatch`` 里的 ``effective_timeout``。
+        self.effective_timeouts.append(effective)
+        # 与真实控制器一致：最多跑到生效超时就结束（真实路径此时杀掉进程树）。
+        timed_out = self.run_seconds > effective
+        self.clock.advance(min(self.run_seconds, effective))
+        self._n = getattr(self, "_n", 0) + 1
+        return {
+            "run_id": f"run_scripted_{self._n:03d}",
+            "status": "timeout" if timed_out else "ok",
+            "exit_status": 124 if timed_out else 0,
+            "ok": not timed_out,
+            "duration_ms": round(self.run_seconds * 1000, 2),
+            "halcon_version": "24.11.1.0",
+            "script": str(request.script),
+            "script_sha256": "a" * 64,
+            "executed_script_sha256": "a" * 64,
+            "constants_applied": {},
+            "constants_skipped": {},
+            "inputs": [],
+            "object_refs": {"iconic": list(request.capture_iconic)},
+            "variables": {},
+            "source_unchanged": True,
+            "run_dir": "",
+            **({"failure": {"kind": "timeout", "message": "模拟超时"}} if timed_out else {}),
+        }
+
+    def experiment(self, action: str, payload: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
+        self.experiment_calls.append(action)
+        if action == "shapes":
+            self.clock.advance(self.shapes_seconds)
+            return {"ok": True, "count": len(self.shapes_payload), "shapes": self.shapes_payload}
+        if action == "overlay":
+            self.clock.advance(self.overlay_seconds)
+            return {"ok": True, "path": "", "bytes": 0}
+        return {"ok": False, "error": {"kind": "not_used", "message": action}}
+
+
+def _request(tmp_path: Path, values: list[int], **overrides: Any) -> Any:
+    options: dict[str, Any] = {
+        "script": Path("coin.hdev"),
+        "grid": {"DynOffset": {"values": values}},
+        "max_seconds": 10.0,
+        "timeout_seconds": 30.0,
+        "stop_on_pass": False,
+        "evidence_dir": tmp_path,
+        "include_overlay": False,
+    }
+    options.update(overrides)
+    return sweep_mod.SweepRequest(**options)
+
+
+def test_total_deadline_is_measured_exactly_with_a_controlled_clock(
+    tmp_path: Path, clock: _FakeClock
+) -> None:
+    """实测经过时间与配置守卫值精确对应，不给模糊余量。"""
+    controller = _ScriptedController(clock)
+    controller.run_seconds = 0.1
+    request = _request(tmp_path, [3, 5], max_seconds=0.3)
+
+    result = sweep_mod.run_sweep(controller, request)
+
+    # 两个候选各 0.1s，总耗时精确 0.2s；配置守卫是 0.3s。
+    assert result["budget"]["elapsed_seconds"] == pytest.approx(0.2, abs=1e-6)
+    assert result["budget"]["max_seconds"] == 0.3
+    assert result["stopped_early"] is False
+    assert result["entries"][0]["deadline"]["remaining_seconds_at_start"] == pytest.approx(0.3)
+
+
+# ---------------------------------------------------------------------------
+# 协调者代码核对发现的 3 条路径（尚未运行复现，先用公开入口确认）
+# ---------------------------------------------------------------------------
+
+
+def test_deadline_reached_during_shape_extraction_still_reports_total_budget(
+    tmp_path: Path, clock: _FakeClock
+) -> None:
+    """几何提取阶段到达总截止：结果保留、stop 准确归因，不被 stop_on_pass 掩盖。
+
+    路径 1：``_extract_shapes`` 超时只返回 ``None``，条目 ``deadline.expired``
+    已在 ``controller.run`` 之后固定。若最后一个候选的几何/叠加图跨过总截止，
+    原实现会得到 ``stop=null``（或错误的 ``passed``），与真实原因不符。
+    """
+    controller = _ScriptedController(clock)
+    controller.run_seconds = 0.1
+    controller.shapes_seconds = 5.0
+    request = _request(
+        tmp_path, [3], max_seconds=0.3, include_overlay=True,
+    )
+
+    result = sweep_mod.run_sweep(controller, request)
+
+    entry = result["entries"][0]
+    # 执行本身成功，结果保留（不因几何阶段跨截止就把已取得的结果抹掉）。
+    assert entry["status"] == "ok"
+    assert entry["deadline"]["expired"] is True
+    # 原因必须归到总截止，而不是「正常跑完」。
+    assert result["stopped_early"] is True
+    assert result["stop"]["kind"] == "budget"
+    assert result["stop"]["detail"]["budget"] == "max_seconds"
+    assert result["stop"]["detail"]["trigger"] == "deadline_mid_candidate"
+
+
+def test_deadline_reached_during_overlay_keeps_geometry_and_reports_deadline(
+    tmp_path: Path, clock: _FakeClock
+) -> None:
+    """叠加图阶段到达总截止：几何与判定仍有效，stop 归因总截止。"""
+    controller = _ScriptedController(clock)
+    controller.run_seconds = 0.1
+    controller.shapes_seconds = 0.1
+    controller.overlay_seconds = 5.0
+    # 有几何才会渲染叠加图（``_run_candidate`` 要求 ``shapes`` 非空）。
+    controller.shapes_payload = [
+        {"index": 1, "area": 100, "row": 10.0, "column": 10.0,
+         "bbox": [5, 5, 15, 15], "runs": [[10, 5, 15]], "reduced": False, "run_count": 1},
+    ]
+    request = _request(tmp_path, [3], max_seconds=0.3, include_overlay=True)
+
+    result = sweep_mod.run_sweep(controller, request)
+
+    entry = result["entries"][0]
+    assert entry["status"] == "ok"
+    assert "overlay" in controller.experiment_calls
+    assert entry["deadline"]["expired"] is True
+    assert entry["deadline"]["phase"] == "overlay"
+    assert result["stop"]["detail"]["budget"] == "max_seconds"
+
+
+def test_controller_preparation_time_counts_against_the_total_deadline(
+    tmp_path: Path, clock: _FakeClock
+) -> None:
+    """路径 2：准备耗时不得让候选重新获得一份旧的剩余预算。
+
+    ``clamp`` 在 ``controller.run`` 之前计算，而 Controller 的准备（哈希、隔离
+    改写、``ensure_worker``）发生在计时开始前。若准备阶段吃掉大半预算，单次超时
+    必须按**准备之后**的剩余预算重新压缩。
+    """
+    controller = _ScriptedController(clock)
+    controller.prep_seconds = 0.4  # 准备阶段吃掉 0.4s
+    controller.run_seconds = 10.0
+    request = _request(tmp_path, [3], max_seconds=0.5, timeout_seconds=30.0)
+
+    sweep_mod.run_sweep(controller, request)
+
+    # 准备后只剩 0.1s：生效超时必须 ≤ 0.1s，不能仍是准备前的 0.5s。
+    assert controller.effective_timeouts[0] == pytest.approx(0.1, abs=1e-6)
+
+
+def test_exhausted_budget_stops_cleanly_without_dispatching_a_new_candidate(
+    tmp_path: Path, clock: _FakeClock
+) -> None:
+    """路径 3：预算已耗尽时准确停止，不派新候选、不误报 rejected/invalid_request。
+
+    原实现里 ``clamp=0`` 会被 ``RunRequest._check_timeout`` 拒绝，把「预算耗尽」
+    误报成 ``rejected`` + ``invalid_request``。
+    """
+    controller = _ScriptedController(clock)
+    # 第一个候选跑满总预算；第二个候选开始前预算已耗尽。
+    controller.run_seconds = 0.5
+    request = _request(tmp_path, [3, 5], max_seconds=0.5)
+
+    result = sweep_mod.run_sweep(controller, request)
+
+    assert controller.run_calls == 1, "预算耗尽后不得再派新候选"
+    assert result["candidates_run"] == 1
+    assert [item["candidate_index"] for item in result["candidates_not_run"]] == [2]
+    statuses = [entry["status"] for entry in result["entries"]]
+    assert "rejected" not in statuses, f"预算耗尽被误报成 rejected: {statuses}"
+    assert result["stop"]["kind"] == "budget"

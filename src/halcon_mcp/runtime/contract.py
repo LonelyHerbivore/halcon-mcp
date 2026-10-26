@@ -744,6 +744,12 @@ class RunRequest:
     # 空表示不捕获（默认不把引用表撑大，也不做额外的 iconic 读取）。
     capture_iconic: tuple[str, ...] = ()
     capture_control: tuple[str, ...] = ()
+    # Ticket #9：本次运行的**绝对截止**（``time.monotonic()`` 坐标系）。``None``
+    # 表示调用方没有总时限（单次运行请求的常态）。控制器在真正开始阻塞等待
+    # **之前**用 ``deadline_at - now`` 再压一次超时，因此准备阶段（读脚本、算
+    # 哈希、改写隔离副本、``ensure_worker``）消耗的时间同样计入总预算，候选不会
+    # 因为「clamp 发生在准备之前」而重新获得一份旧预算。
+    deadline_at: float | None = None
 
     def __post_init__(self) -> None:
         _check_timeout(self.timeout_seconds)

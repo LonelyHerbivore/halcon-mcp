@@ -22,7 +22,7 @@ import json
 import os
 import shutil
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
@@ -210,6 +210,18 @@ DEADLINE_DETECTION_MAX_MS = 250
 ``_read_line_with_timeout`` 里按 ``poll_interval=0.05s`` 轮询，超时即抛
 ``TimeoutExpired`` 并结束整棵进程树。因此检测延迟 = 一次轮询间隔 + 判定开销，
 250 ms 与取消检测（``CANCEL_DETECTION_MAX_MS``）同量级，留足余量。
+
+**适用范围**：这个上限只覆盖「Worker 内执行」这一段（含 Controller 的准备与
+``ensure_worker``，因为 deadline 在派发前就已按剩余预算压缩超时）。纯本地的
+准备/评价步骤（网格展开、Golden 解析、几何后处理）由截止**前置检查**拦截，
+不承诺 250 ms——见 ``_deadline_exhausted``。
+"""
+
+_clock: Callable[[], float] = time.monotonic
+"""单调时钟入口。默认 ``time.monotonic``；测试可替换成受控时钟以精确断言。
+
+只用于**经过时间**（截止算术、实测耗时），不用于任何对外时间戳——那些仍走
+``_now()`` 的带时区 ISO 时间。
 """
 
 
@@ -224,8 +236,28 @@ def _clamp_to_deadline(
     """
     if deadline_at is None:
         return timeout_seconds, None
-    remaining = deadline_at - time.monotonic()
+    remaining = deadline_at - _clock()
     return min(timeout_seconds, max(remaining, 0.0)), remaining
+
+
+def _deadline_exhausted(deadline_at: float | None) -> bool:
+    """总预算是否已经耗尽（用于**本地**步骤前的拦截，不派新 Worker）。"""
+    return deadline_at is not None and _clock() >= deadline_at
+
+
+def _effective_timeout(timeout_seconds: float, deadline_at: float | None) -> float:
+    """子操作真正可用的超时：被总截止压缩，且**恒为正**。
+
+    ``RunRequest`` 会拒绝 ``timeout_seconds <= 0``；截止已耗尽时这里给一个极小
+    正值，让调用方先经 ``_deadline_exhausted`` 拦下，而不是把「预算耗尽」误报成
+    ``invalid_request`` 或 ``rejected``。
+    """
+    effective, _ = _clamp_to_deadline(timeout_seconds, deadline_at)
+    return max(effective, MIN_EFFECTIVE_TIMEOUT_SECONDS)
+
+
+MIN_EFFECTIVE_TIMEOUT_SECONDS = 0.001
+"""生效超时的下界：保证传给 ``RunRequest`` 的值恒为正（见 ``_effective_timeout``）。"""
 
 
 def _deadline_block(
@@ -642,7 +674,7 @@ def run_sweep(
     cancel_event: Any = None,
 ) -> dict[str, Any]:
     """受限网格搜索：逐候选真实执行、取几何、按 Golden 判定、落盘证据。"""
-    started = time.monotonic()
+    started = _clock()
     # Ticket #9：**单一绝对截止**。起算点就是这里的 ``started``——它早于网格展开、
     # Golden 解析、空间检查与目录创建，因此「准备阶段」同样消耗总预算，不会被
     # 每次子操作重新获得一份完整时间。整个 sweep 只有一个 deadline。
@@ -691,7 +723,7 @@ def run_sweep(
     space_stop: dict[str, Any] | None = None
 
     for position, parameters in enumerate(candidates):
-        elapsed = time.monotonic() - started
+        elapsed = _clock() - started
         if len(entries) >= request.max_runs:
             stopped_early = True
             stop_reason = f"已达到 max_runs={request.max_runs} 的试验预算"
@@ -861,7 +893,7 @@ def run_sweep(
             "max_runs": request.max_runs,
             "max_seconds": request.max_seconds,
             "timeout_seconds_per_run": request.timeout_seconds,
-            "elapsed_seconds": round(time.monotonic() - started, 3),
+            "elapsed_seconds": round(_clock() - started, 3),
             "runs_completed": len(entries),
             # Ticket #10：本次使用的空间阈值，便于事后判断为何中途停止调度。
             "min_free_bytes": policy.min_free_bytes,
@@ -879,7 +911,7 @@ def run_sweep(
                 "deadline_at_monotonic": round(deadline_at, 3),
                 "max_seconds": request.max_seconds,
                 "detection_max_ms": DEADLINE_DETECTION_MAX_MS,
-                "deadline_reached": time.monotonic() >= deadline_at,
+                "deadline_reached": _deadline_exhausted(deadline_at),
                 "candidates_cut_by_deadline": [
                     entry.get("candidate_index")
                     for entry in entries
@@ -1131,6 +1163,8 @@ def _run_candidate(
             capture_control=(request.output_mapping.count,),
             # 显式输入图同样进 `inputs[]`，于是每次运行都带输入 SHA-256（T12-4）。
             extra_inputs=tuple(request.input_paths),
+            # Ticket #9：绝对截止传给控制器，准备阶段同样消耗总预算。
+            deadline_at=deadline_at,
         )
     except Exception as exc:  # 参数非法：也要留在表里，不能让候选凭空消失
         # 字段与正常条目同形：拒绝的候选同样披露本次请求的映射，调用方按统一
@@ -1163,12 +1197,14 @@ def _run_candidate(
     # （``clamped``）且本次确实超时，就说明是总预算先到。用墙钟比较会在睡眠恰好
     # 结束于 deadline 边界时漏判（睡眠时长就是剩余预算，醒来时可能还差几微秒）。
     clamped = effective_timeout < request.timeout_seconds
-    deadline_expired = deadline_at is not None and clamped and entry.get("status") == "timeout"
+    deadline_phase: str | None = None
+    if deadline_at is not None and clamped and entry.get("status") == "timeout":
+        deadline_phase = "candidate_run"
     entry["deadline"] = _deadline_block(
         configured=request.timeout_seconds,
         effective=effective_timeout,
         remaining=remaining if remaining is not None else 0.0,
-        expired=deadline_expired,
+        expired=deadline_phase is not None,
     )
     # 与 ``_entry_from_run`` 同一份参数：R3 之前这里漏传 ``variable_errors``，
     # 同一批变量在条目诊断里有 Worker 原文、在几何比较里却没有。
@@ -1196,6 +1232,12 @@ def _run_candidate(
             entry["shapes_count"] = len(shapes)
         else:
             entry["shapes_note"] = "未能从 Worker 取到 Region 几何：本次几何比较不可用"
+        # Ticket #9：几何阶段跨过总截止时，本候选的「已取得结果」仍保留
+        # （执行确实成功），但截止原因必须记在条目上——不能因为
+        # ``controller.run`` 当时没超时就报成「正常跑完」。几何取到与否都要判：
+        # 子作业可能刚好在截止前返回，而总预算已在它返回时耗尽。
+        if deadline_phase is None and _deadline_exhausted(deadline_at):
+            deadline_phase = "shape_extraction"
     metrics = _metrics_from_entry(entry, shapes)
     verdict = evaluate_against_golden(
         metrics,
@@ -1233,6 +1275,14 @@ def _run_candidate(
         )
         if overlay is not None:
             entry["overlay"] = overlay
+        # Ticket #9：叠加图阶段跨过总截止同样要记在条目上（它是最后一个子操作）。
+        if deadline_phase is None and _deadline_exhausted(deadline_at):
+            deadline_phase = "overlay"
+    # 截止发生在子操作阶段时，把阶段与结论写回条目：``expired`` 仍为真，
+    # ``phase`` 说明是执行、几何还是叠加图阶段到达的。
+    if deadline_phase is not None:
+        entry["deadline"]["expired"] = True
+        entry["deadline"]["phase"] = deadline_phase
     return entry
 
 
@@ -1248,7 +1298,11 @@ def _extract_shapes(
     if not run_id:
         return None
     # Ticket #9：几何提取同样受**同一个**绝对截止约束——它不重新获得一份完整预算。
-    effective_timeout, _ = _clamp_to_deadline(request.timeout_seconds, deadline_at)
+    # 截止已耗尽时不必再派作业：直接返回 None，由调用方把阶段记成
+    # ``shape_extraction``，避免把「预算耗尽」误报成子作业失败。
+    if _deadline_exhausted(deadline_at):
+        return None
+    effective_timeout = _effective_timeout(request.timeout_seconds, deadline_at)
     payload = controller.experiment(
         "shapes",
         {"object_name": request.object_name, "image_name": request.image_name},
@@ -1322,7 +1376,10 @@ def _render_overlay(
         ]
     # Ticket #9：叠加图是证据材料，不是判定前提——截止到达后它同样被压缩预算，
     # 失败只影响图片、不影响已取得的几何与判定。
-    effective_timeout, _ = _clamp_to_deadline(request.timeout_seconds, deadline_at)
+    if _deadline_exhausted(deadline_at):
+        return {"error": {"kind": "total_budget", "message": "总时间预算已耗尽"},
+                "note": "叠加图未生成；几何结果仍有效"}
+    effective_timeout = _effective_timeout(request.timeout_seconds, deadline_at)
     payload = controller.experiment(
         "overlay",
         {
