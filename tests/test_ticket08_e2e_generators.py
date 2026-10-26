@@ -39,8 +39,8 @@ def test_sleeper_wrapper_source_generates_and_compiles(tmp_path: Path) -> None:
     compile(source, str(wrapper), "exec")
     # 模块选择、身份实采与原始模块重入都必须真的写进生成物。
     assert 'runpy.run_module("halcon_mcp.runtime.worker"' in source
-    assert "_query_parent(sleeper.pid)" in source
     # 同次采样还要记 wrapper 自己的父 PID，用来核对 ownership→wrapper→sleeper 链。
+    assert '"sleeper_parent_pid_observed": _query_parent(sleeper.pid)' in source
     assert '"worker_parent_pid_observed": _query_parent(worker_pid)' in source
     # 生成物里应只剩运行期一次插值：模板占位符必须全部被替换掉。
     assert "%(" not in source, "模板占位符未被替换"

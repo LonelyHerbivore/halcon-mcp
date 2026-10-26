@@ -200,7 +200,6 @@ def _error_payload(kind: str, message: str) -> dict[str, Any]:
 # 披露（Issue #8 AC4），不能都写成「提前结束」。
 _STOP_TEXT = {
     "client_cancel": "调用方取消：已完成的候选保留在证据里",
-    "peer": "MCP 客户端取消：已完成的候选保留在证据里",
     "disconnect": "客户端断连：已完成的候选保留在证据里",
 }
 

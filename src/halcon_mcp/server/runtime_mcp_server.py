@@ -1530,7 +1530,7 @@ def _stop_kind(source: Any) -> str:
     text = str(source or "")
     if text == SOURCE_DISCONNECT:
         return "disconnect"
-    return SOURCE_CLIENT_CANCEL if text in ("", "peer") else text
+    return text or SOURCE_CLIENT_CANCEL
 
 
 def _pid() -> int:

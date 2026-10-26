@@ -182,9 +182,10 @@ class CancellationSignal:
             return True
         peer = self._peer
         if peer is not None and peer.is_set():
-            # 对端取消：记录下来，让回执与 sweep 的 stop_reason 能说清来源。
+            # 对端（MCP 客户端）取消：对外来源就是主动取消，walk 走的也是同一个
+            # ``client_cancel``，对外 ``stop.kind`` 不得出现第二个取值。
             self.set(
-                source=SOURCE_PEER,
+                source=SOURCE_CLIENT_CANCEL,
                 reason="MCP 客户端发送了 notifications/cancelled",
             )
             return True

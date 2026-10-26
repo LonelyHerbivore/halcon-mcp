@@ -129,7 +129,12 @@ D:/Halcon MCP/.venv/Scripts/python.exe scripts/e2e_ticket08_cancellation.py \
    原件未覆盖。
 3. **E8-2 的时延未与 250 ms 上限对照**：E8-2 记录 settled 0.406 s，它涵盖检测、清理与
    落盘，不能直接对 250 ms（取消传递）或 15 s（清理）逐项判定；真实证据证明「取消
-   生效且整树退出」，上限的逐项符合性仍由常量与 §5.1 契约表达。
+   生效且整树退出」，上限的逐项符合性仍由常量与 §5.1 契约表达。增量复核指出 250 ms
+   尚无实测断言覆盖，此处如实记为已知偏差，不在本票扩改。
+8. **断连场景只覆盖「在途实验被中断」**：E8-4 断连时进行中的实验被标为 `disconnected`
+   并清理，属中断路径；「其它连接的实验不受影响」由纯测试
+   （`test_client_disconnect_cleans_only_own_experiments` 的 `conn_other`）覆盖，
+   stdio 单连接脚本无法真实覆盖。
 4. **超时与 Worker 异常仅为纯测试证据**：真实运行未构造这两类中断（硬造会引入
    额外故障注入），AC4 对应结论依赖 `test_runtime_mcp_cancel.py` 的纯测试。
 5. **过程性命令偏离**：e2e 生成器纯测试的几次探索运行中，有一次在前一进程未结束时
@@ -164,8 +169,20 @@ D:/Halcon MCP/.venv/Scripts/python.exe scripts/e2e_ticket08_cancellation.py \
   `tools/call` → 服务端真实写回执失败」（`tests/test_runtime_mcp_cancel.py` 的
   `StdioRuntime.detach` 与 `_call_after_detach`）。证据中带 `badprobe` 的目录是更早
   一轮的探索性证据目录名，与当前用例无关。
-- 增量复核：见 `code-review/recheck-standards.md`、`code-review/recheck-spec.md` 与
-  `code-review/recheck-adjudication.md`。
+- 增量复核（基点 `1672234...HEAD`）：原两轴审查者属上一会话的子代理，会话结束后已不可
+  寻址，本 Worker 内各新建一个只读增量复核子代理（独立上下文、两轴互不共享），未新增
+  Orca Worker。原文见 `code-review/recheck-standards.md`、`code-review/recheck-spec.md`，
+  裁决见 `code-review/recheck-adjudication.md`。
+  - **已修**：`stop.kind` 出现文档未列的第五个取值 `peer`（Standards 硬违规）。对端
+    `notifications/cancelled` 镜像后 `cancel_stop_block` 实测返回 `peer`，与 §5.1 取值表
+    冲突；改为镜像时记 `client_cancel`，删除 `_STOP_TEXT` 的 `peer` 条目与 `_stop_kind`
+    的 `peer` 特判，两处断言改为恰等于 `client_cancel`。
+  - **复核后撤回两条**：①「取消信号置位时 Worker 崩溃被误披露为取消」——`_settle` 只在
+    `active.cancelled` 为真时走取消分支，崩溃时信号未置位，走 `failed`，两者互斥；
+    ②「`check_tree_report` 未核实父 PID 就是 service」——登记 PID 取自服务的
+    `worker_pid`，报告只记实测值，不构成缺陷。
+  - **留作已知偏差**：250 ms 取消传递上限无实测断言（见 §5.3）；「已完成候选在断连时
+    留存」与「其它连接不受影响」缺真实断连证据；超时/Worker 异常仅纯测试证据。
 
 ## 8. 建议后续
 

@@ -1416,7 +1416,7 @@ def test_sweep_cancel_between_candidates_keeps_partial_history(
     assert captured["status"]["active_experiment"], "取消发出时应有一次实验在跑"
     record = captured["final"]["experiments"][0]
     assert record["status"] == "cancelled", record
-    assert record["stop"]["kind"] in ("client_cancel", "peer"), record
+    assert record["stop"]["kind"] == "client_cancel", record
 
     result = record.get("result") or {}
     not_run = result.get("candidates_not_run") or []

@@ -73,7 +73,8 @@ def test_signal_mirrors_peer_event_from_another_thread() -> None:
         time.sleep(0.01)
     thread.join()
     assert signal.is_set() is True
-    assert signal.snapshot()["source"] == "peer"
+    # 来源记录为主动取消：对外 stop.kind 只有 client_cancel 一个值。
+    assert signal.snapshot()["source"] == "client_cancel"
 
 
 def test_signal_set_is_idempotent_and_keeps_first_reason() -> None:
