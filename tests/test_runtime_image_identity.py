@@ -393,7 +393,7 @@ class _IdentityController:
             "run_dir": run_dir,
         }
 
-    def experiment(self, action, payload, *, run_id, timeout_seconds=30.0, cancel_event=None):
+    def experiment(self, action, payload, *, run_id, timeout_seconds=30.0, cancel_event=None, deadline_at=None):
         if action == "shapes":
             return {
                 "ok": True,

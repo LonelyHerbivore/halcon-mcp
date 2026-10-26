@@ -706,7 +706,7 @@ def test_build_golden_reports_golden_file_sha256(ctx: runtime_tools.RuntimeToolC
     ]
 
     class _GoldenController(_FakeController):
-        def experiment(self, action, payload, *, run_id, timeout_seconds=30.0, cancel_event=None):
+        def experiment(self, action, payload, *, run_id, timeout_seconds=30.0, cancel_event=None, deadline_at=None):
             assert action == "golden"
             return {
                 "ok": True,
@@ -756,7 +756,7 @@ def test_build_golden_warns_when_marked_verified_without_reviewer(
     ]
 
     class _GoldenController(_FakeController):
-        def experiment(self, action, payload, *, run_id, timeout_seconds=30.0, cancel_event=None):
+        def experiment(self, action, payload, *, run_id, timeout_seconds=30.0, cancel_event=None, deadline_at=None):
             return {"ok": True, "image_sha256": "f" * 64, "method": "m", "shapes": shapes}
 
     image = tmp_path / "img.png"
@@ -799,7 +799,7 @@ def test_build_golden_mark_verified_without_review_is_rejected(
     shapes = [_sha256_text_shape(1)]
 
     class _Controller(_FakeController):
-        def experiment(self, action, payload, *, run_id, timeout_seconds=30.0, cancel_event=None):
+        def experiment(self, action, payload, *, run_id, timeout_seconds=30.0, cancel_event=None, deadline_at=None):
             return {"ok": True, "image_sha256": "f" * 64, "method": "m", "shapes": shapes}
 
     image = tmp_path / "img.png"
@@ -829,7 +829,7 @@ def test_build_golden_mark_verified_with_full_review_writes_evidence(
     fingerprint = ec.annotation_fingerprint(ec.shapes_from_payload(shapes))
 
     class _Controller(_FakeController):
-        def experiment(self, action, payload, *, run_id, timeout_seconds=30.0, cancel_event=None):
+        def experiment(self, action, payload, *, run_id, timeout_seconds=30.0, cancel_event=None, deadline_at=None):
             return {"ok": True, "image_sha256": "f" * 64, "method": "m", "shapes": shapes}
 
     image = tmp_path / "img.png"
@@ -899,7 +899,7 @@ class _ShapeController(_FakeController):
             },
         }
 
-    def experiment(self, action, payload, *, run_id, timeout_seconds=30.0, cancel_event=None):
+    def experiment(self, action, payload, *, run_id, timeout_seconds=30.0, cancel_event=None, deadline_at=None):
         if action == "shapes":
             return {"ok": True, "count": len(self.shapes), "shapes": self.shapes}
         if action == "overlay":
@@ -1091,7 +1091,7 @@ def test_build_golden_formal_review_requires_record(tmp_path: Path) -> None:
     fingerprint = ec.annotation_fingerprint(ec.shapes_from_payload(shapes))
 
     class _Controller(_FakeController):
-        def experiment(self, action, payload, *, run_id, timeout_seconds=30.0, cancel_event=None):
+        def experiment(self, action, payload, *, run_id, timeout_seconds=30.0, cancel_event=None, deadline_at=None):
             return {"ok": True, "image_sha256": "f" * 64, "method": "m", "shapes": shapes}
 
     image = tmp_path / "img.png"
@@ -1127,7 +1127,7 @@ def test_build_golden_rejects_conflicting_verified_by(tmp_path: Path) -> None:
     fingerprint = ec.annotation_fingerprint(ec.shapes_from_payload(shapes))
 
     class _Controller(_FakeController):
-        def experiment(self, action, payload, *, run_id, timeout_seconds=30.0, cancel_event=None):
+        def experiment(self, action, payload, *, run_id, timeout_seconds=30.0, cancel_event=None, deadline_at=None):
             return {"ok": True, "image_sha256": "f" * 64, "method": "m", "shapes": shapes}
 
     image = tmp_path / "img.png"
@@ -1159,7 +1159,7 @@ def test_build_golden_review_without_reviewer_does_not_crash(tmp_path: Path) -> 
     shapes = [_sha256_text_shape(1)]
 
     class _Controller(_FakeController):
-        def experiment(self, action, payload, *, run_id, timeout_seconds=30.0, cancel_event=None):
+        def experiment(self, action, payload, *, run_id, timeout_seconds=30.0, cancel_event=None, deadline_at=None):
             return {"ok": True, "image_sha256": "f" * 64, "method": "m", "shapes": shapes}
 
     image = tmp_path / "img.png"
@@ -2216,7 +2216,7 @@ class _MappedController(_FakeController):
             "variables": variables,
         }
 
-    def experiment(self, action, payload, *, run_id, timeout_seconds=30.0, cancel_event=None):
+    def experiment(self, action, payload, *, run_id, timeout_seconds=30.0, cancel_event=None, deadline_at=None):
         if action == "shapes":
             return {"ok": True, "count": len(self.shapes), "shapes": self.shapes}
         return {"ok": False, "error": {"kind": "unavailable", "message": "测试不绘图"}}
@@ -2366,7 +2366,7 @@ class _VariableController(_FakeController):
             result["variable_errors"] = self.variable_errors
         return result
 
-    def experiment(self, action, payload, *, run_id, timeout_seconds=30.0, cancel_event=None):
+    def experiment(self, action, payload, *, run_id, timeout_seconds=30.0, cancel_event=None, deadline_at=None):
         if action == "shapes":
             if self.shapes:
                 return {"ok": True, "run_id": run_id, "shapes": self.shapes}

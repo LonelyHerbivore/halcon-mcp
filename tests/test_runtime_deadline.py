@@ -75,6 +75,7 @@ class _DelayController:
         run_id: str,
         timeout_seconds: float = 30.0,
         cancel_event: Any = None,
+        deadline_at: float | None = None,
     ) -> dict[str, Any]:
         return {"ok": False, "error": {"kind": "not_used", "message": action}}
 
@@ -299,6 +300,9 @@ class _ScriptedController:
         self.deadline_ats: list[float | None] = []
         self.effective_timeouts: list[float] = []
         self.shapes_payload: list[dict[str, Any]] = []
+        # 子作业（shapes / overlay）真正收到的绝对截止：只传压缩后的超时不够，
+        # 控制器还要在阻塞等待前按同一截止再压一次。
+        self.experiment_deadline_ats: list[tuple[str, float | None]] = []
 
     def run(self, request: Any, **kwargs: Any) -> dict[str, Any]:
         self.run_calls += 1
@@ -341,6 +345,7 @@ class _ScriptedController:
 
     def experiment(self, action: str, payload: dict[str, Any], **kwargs: Any) -> dict[str, Any]:
         self.experiment_calls.append(action)
+        self.experiment_deadline_ats.append((action, kwargs.get("deadline_at")))
         if action == "shapes":
             self.clock.advance(self.shapes_seconds)
             return {"ok": True, "count": len(self.shapes_payload), "shapes": self.shapes_payload}
@@ -438,6 +443,12 @@ def test_deadline_reached_during_overlay_keeps_geometry_and_reports_deadline(
     assert entry["deadline"]["expired"] is True
     assert entry["deadline"]["phase"] == "overlay"
     assert result["stop"]["detail"]["budget"] == "max_seconds"
+    # 子作业同样拿到**同一个**绝对截止：控制器在阻塞等待前会再压一次超时，
+    # 只传压缩后的超时会让写 job.json / ensure_worker 的耗时重新获得预算。
+    passed = dict(controller.experiment_deadline_ats)
+    assert passed.get("shapes") is not None, "几何子作业未收到绝对截止"
+    assert passed.get("overlay") is not None, "叠加图子作业未收到绝对截止"
+    assert passed["shapes"] == passed["overlay"]
 
 
 def test_controller_preparation_time_counts_against_the_total_deadline(

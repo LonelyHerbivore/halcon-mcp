@@ -107,6 +107,7 @@ class ExperimentController(Protocol):
         run_id: str,
         timeout_seconds: float = DEFAULT_TIMEOUT_PER_RUN,
         cancel_event: Any = None,
+        deadline_at: float | None = None,
     ) -> dict[str, Any]:
         ...
 
@@ -1332,6 +1333,10 @@ def _extract_shapes(
         run_id=run_id,
         timeout_seconds=effective_timeout,
         cancel_event=cancel_event,
+        # Ticket #9：绝对截止一并传给子作业。只传压缩后的超时不够——控制器在
+        # 真正阻塞等待前还有准备（写 job.json、``ensure_worker``），那段时间同样
+        # 应当计入总预算，否则子操作会各自重新获得一份完整预算。
+        deadline_at=deadline_at,
     )
     if not payload.get("ok"):
         return None
@@ -1415,6 +1420,7 @@ def _render_overlay(
         run_id=str(entry.get("run_id") or ""),
         timeout_seconds=effective_timeout,
         cancel_event=cancel_event,
+        deadline_at=deadline_at,
     )
     if not payload.get("ok"):
         return {"error": payload.get("error"), "note": "叠加图生成失败；几何结果仍有效"}

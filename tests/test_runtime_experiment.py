@@ -418,6 +418,7 @@ class _FakeController:
         run_id: str,
         timeout_seconds: float = 30.0,
         cancel_event: Any = None,
+        deadline_at: float | None = None,
     ) -> dict[str, Any]:
         self.experiment_calls.append((action, run_id))
         plan = self.plan.get(self._offset_for(run_id), {})

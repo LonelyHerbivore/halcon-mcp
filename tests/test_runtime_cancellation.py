@@ -291,7 +291,8 @@ class _CancelAwareController:
         return {"ok": True, "status": "ok", "view_id": "view_x"}
 
     def experiment(self, action: str, payload: Any, *, run_id: str,
-                   timeout_seconds: float = 30.0, cancel_event: Any = None) -> dict[str, Any]:
+                   timeout_seconds: float = 30.0, cancel_event: Any = None,
+                   deadline_at: float | None = None) -> dict[str, Any]:
         self.experiment_seen.append(cancel_event)
         return {"ok": False, "error": {"kind": "unsupported", "message": action}}
 

@@ -68,6 +68,7 @@ class _PlanController:
         run_id: str,
         timeout_seconds: float = 30.0,
         cancel_event: Any = None,
+        deadline_at: float | None = None,
     ) -> dict[str, Any]:
         if action == "shapes":
             return {"ok": True, "count": 0, "shapes": []}

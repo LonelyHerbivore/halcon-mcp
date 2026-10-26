@@ -853,6 +853,7 @@ class RuntimeController:
         run_id: str,
         timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
         cancel_event: Any = None,
+        deadline_at: float | None = None,
     ) -> dict[str, Any]:
         """``kind="experiment"`` 作业：在**当前** Worker 的对象引用上取几何/画图。
 
@@ -885,6 +886,10 @@ class RuntimeController:
             timeout_seconds=timeout_seconds,
             cancel_event=cancel_event,
             result_name="experiment-result.json",
+            # Ticket #9：几何/叠加图子作业同样受**同一个**绝对截止约束。只由调用方
+            # 事先压缩超时不够：``_dispatch`` 里的写 job.json 与 ``ensure_worker``
+            # 也在消耗总预算，必须在阻塞等待前再压一次。
+            deadline_at=deadline_at,
         )
         result = dict(outcome.get("result") or {})
         status = outcome["status"]
