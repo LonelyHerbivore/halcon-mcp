@@ -58,11 +58,11 @@
 
 | AC | 结论 | 证据 |
 | --- | --- | --- |
-| AC1 指标、目标 schema、多指标优先顺序、并列规则、兼容策略；请求明确指标/方向/阈值 | PASS | `tests/test_runtime_objectives.py` 26 项（含重复 run_id、legacy 口径与无 Golden 文案）；旧请求 legacy 用例 |
+| AC1 指标、目标 schema、多指标优先顺序、并列规则、兼容策略；请求明确指标/方向/阈值 | PASS | `tests/test_runtime_objectives.py` 28 项（含重复 run_id、重复 metric 约束、legacy 口径与无 Golden 文案）；旧请求 legacy 用例 |
 | AC2 公开 sweep/compare 返回真实测量、参数、输出映射、目标、约束与可复查排序依据 | PASS（定向） | 纯逻辑路径 + 真实 HALCON 用例 `t7` + 完整 stdio `test_runtime_objectives_stdio.py` 逐项核对排名值与条目测量 |
 | AC3 缺失/类型/非有限/不适用/运行失败准确诊断并保留历史 | PASS | 分类用例 + `red-06` 溢出反例；stdio 侧非法声明结构化拒绝且不产生运行 |
 | AC4 约束失败、排序领先与正式精度分别披露 | PASS | `selection.constraints` / `selection.precision`（两入口同形）/ `objective_precision_note` |
-| AC5 多指标/并列/阈值边界/异常候选经真实 HALCON 核验测量来源，确定性排序证据 | 部分待真实复跑 | 已落盘证据（`halcon/run-halcon-objectives-r3.log`、`run-stdio-objectives-r3.log`）覆盖测量来源、字典序、`rank` 1..n 与两次 `compare` 的 `selection` 逐字段一致；并列（`[R, R]` 真实并列组）、无 Golden 非空 `non_applicable`、阈值等号（`mean_iou` 恰好等于最佳真实值 → `satisfied_by=[best]`、其余 `violated_by`）三条断言已改为公开 compare 的非空证据，**尚未经真实 HALCON 复跑**，待协调者放行单项 t7 后补证；正式空间精度仍 UNVERIFIED |
+| AC5 多指标/并列/阈值边界/异常候选经真实 HALCON 核验测量来源，确定性排序证据 | 部分待真实复跑 | 已落盘真实证据（`halcon/run-halcon-objectives-r3.log`、`run-stdio-objectives-r3.log`）覆盖测量来源、字典序、`rank` 1..n 与两次 `compare` 的 `selection` 逐字段一致。本轮新增公开 compare 断言（**代码已写入、尚未经真实 HALCON 复跑**，待协调者放行单项 t7 后补证）：并列用 `[R, R]` 两次出现（目标键相等、`index=[1,2]`、`best_index=1`）；无 Golden 声明几何目标得非空 `non_applicable` 且 `best_index`/`best_run_id` 为 null；阈值边界用单 run 两次出现，`mean_iou` 阈值取该 run 公开测量值 → `satisfied_by=[1,2]`，重复 metric 的第二阈值 `+1e-6` → `violated_by=[1,2]`；t7 的 sweep 侧同时覆盖重复 metric 约束按目标位置汇总（仅阈值 0 那条产出约束）。正式空间精度仍 UNVERIFIED |
 | AC6 本轮为每票一个全新 Claude Worker（非历史双 Worker A/B 口径），以真实 `Skill(code-review)` 派生 Standards/Spec 两轴核对；开发、中文报告、基线与本地提交 | 部分 | 本报告；两轴正文与复核落盘于 `tmp/local-loop/ticket-07/`（第 2 轮为单个代理合并两轴核对）；人工 Golden 仍待用户 |
 
 ## 4. TDD 与证据

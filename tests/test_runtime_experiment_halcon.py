@@ -1299,6 +1299,10 @@ def test_t7_objectives_rank_on_real_halcon_measurements(
         str(COIN_SCRIPT),
         grid,
         objectives=[
+            {"metric": "error_count", "direction": "minimize", "threshold": None},
+            # 同一 metric 以不同阈值声明两次：前一个无阈值、后一个阈值 0，
+            # 约束必须按目标位置取值，不能都落到第一条。
+            {"metric": "error_count", "direction": "minimize", "threshold": None},
             {"metric": "error_count", "direction": "minimize", "threshold": 0},
             {"metric": "mean_iou", "direction": "maximize", "threshold": None},
         ],
@@ -1333,25 +1337,21 @@ def test_t7_objectives_rank_on_real_halcon_measurements(
     # 排名序号严格 1..n
     assert [item["rank"] for item in ranking] == list(range(1, len(ranking) + 1))
 
-    # 阈值相等含等号：把 error_count 阈值设成最佳候选的真实值，它必须达标。
-    # 直接对同一份真实测量求值（不额外启动运行），来源仍是上面声明的 runs。
-    best_error = valid[0]["per_metric"][0]["value"]
-    from halcon_mcp.runtime import objectives as objectives_mod
-
-    boundary = objectives_mod.evaluate_candidate(
-        valid[0]["index"],
-        objectives_mod.parse_objectives(
-            [{"metric": "error_count", "direction": "minimize", "threshold": best_error}]
-        ),
-        lambda metric: (
-            by_index[valid[0]["index"]]["geometry"]["error_count"]
-            if metric == "error_count"
-            else by_index[valid[0]["index"]]["geometry"]["mean_iou"],
-            None,
-        ),
-    )
-    assert boundary.valid is True
-    assert boundary.per_metric[0]["met"] is True
+    # 重复 metric（error_count 声明三次：无阈值两次 + 阈值 0 一次）按目标位置汇总：
+    # 只有第 3 项（阈值 0）产出约束，satisfied/violated 必须来自该位置的求值。
+    constraints = declared["selection"]["constraints"]
+    assert len(constraints) == 1, constraints
+    zero_constraint = constraints[0]
+    assert zero_constraint["threshold"] == 0
+    zero_satisfied = [
+        item["index"] for item in valid if item["per_metric"][1]["value"] == 0
+    ]
+    assert zero_constraint["satisfied_by"] == zero_satisfied
+    assert set(zero_satisfied) | set(zero_constraint["violated_by"]) == {
+        item["index"] for item in valid
+    }
+    for item in valid:
+        assert item["per_metric"][1]["met"] == (item["per_metric"][1]["value"] == 0)
 
     # 确定性：同一批真实运行的已落盘测量重复求值，排序逐字段一致
     run_ids = [entry["run_id"] for entry in declared["entries"] if entry.get("run_id")]
@@ -1435,7 +1435,7 @@ def test_t7_objectives_rank_on_real_halcon_measurements(
     measured_run = next(
         item for item in repeat["selection"]["ranking"] if item["valid"]
     )
-    measured_iou = measured_run["per_metric"][1]["value"]
+    measured_iou = measured_run["per_metric"][3]["value"]
     assert measured_iou == round(
         by_index[measured_run["index"]]["geometry"]["mean_iou"], 6
     )
