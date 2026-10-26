@@ -305,6 +305,39 @@ def _wait_pid_gone(pid: int, timeout: float) -> bool:
     return not _pid_alive(pid)
 
 
+# Worker 树报告里构成「树链」的最小字段集：缺任何一个都不足以判整树。
+TREE_REQUIRED_FIELDS = (
+    "worker_pid",
+    "worker_start_time",
+    "sleeper_pid",
+    "sleeper_start_time",
+    "sleeper_parent_pid_observed",
+)
+
+
+def _wait_tree_report(path: Path | None, *, worker_pid: int, timeout: float = 120.0) -> dict[str, Any]:
+    """等 wrapper 的报告「存在且可完整解析」——它比 PID 文件晚写。
+
+    只读一次会在「文件已建、内容未落」时读到半截 JSON；这里要求解析成功、
+    ``worker_pid`` 与 ownership 登记一致才返回。超时则返回已解析到的那部分，
+    由调用方按缺失字段记 UNVERIFIED。
+    """
+    if path is None:
+        return {}
+    deadline = time.monotonic() + timeout
+    parsed: dict[str, Any] = {}
+    while time.monotonic() < deadline:
+        if path.is_file():
+            with contextlib.suppress(OSError, json.JSONDecodeError):
+                payload = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(payload, dict):
+                    parsed = payload
+                    if payload.get("worker_pid") == worker_pid:
+                        return payload
+        time.sleep(0.05)
+    return parsed
+
+
 def _make_slow_copy(source: Path, target: Path, *, iterations: int) -> Path:
     """在**隔离副本**里插一段有界空转，让真实执行持续足够久以便在途取消。
 
@@ -757,11 +790,9 @@ def step_disconnect(client: StdioClient, *, script: Path, image: Path,
             time.sleep(0.1)
         assert sleeper_pid_file.is_file(), "受监督 Worker 未拉起 sleeper 孙进程"
         sleeper_pid = int(sleeper_pid_file.read_text(encoding="utf-8").strip())
-        tree = (
-            json.loads(worker_tree_report.read_text(encoding="utf-8"))
-            if worker_tree_report is not None and worker_tree_report.is_file()
-            else {}
-        )
+        # 报告在 PID 文件之后才写（wrapper 先落 PID 再做 OS 查询），必须等到「存在
+        # 且可完整解析」才能断连，否则树链证据会缺字段。
+        tree = _wait_tree_report(worker_tree_report, worker_pid=pid)
         # 父子关系只记录实测值，不预断言 sleeper 的父进程一定是 Worker：
         # 中间层是否介入以实际 ParentPID 为准，验收只要求「同在一棵树、整树退出」。
         sleeper.update(
@@ -769,18 +800,31 @@ def step_disconnect(client: StdioClient, *, script: Path, image: Path,
             worker_pid=pid,
             alive_before=_pid_alive(sleeper_pid),
             parent_pid_observed=tree.get("sleeper_parent_pid_observed"),
+            sleeper_parent_links_worker=tree.get("sleeper_parent_pid_observed") == pid,
             worker_reported_pid=tree.get("worker_pid"),
             worker_parent_pid_observed=tree.get("worker_parent_pid_observed"),
+            # wrapper 若被 venv 启动层包住，它的父链要能接到 ownership 登记的 PID。
+            wrapper_parent_links_registered=(
+                pid
+                if tree.get("worker_parent_pid_observed") in (pid, None)
+                else tree.get("worker_parent_pid_observed")
+            )
+            == pid,
             registered_pid_matches_wrapper=(
                 tree.get("worker_pid") == pid if tree.get("worker_pid") is not None else None
             ),
             worker_start_time=tree.get("worker_start_time"),
             sleeper_start_time=tree.get("sleeper_start_time"),
+            missing_fields=sorted(
+                key for key in TREE_REQUIRED_FIELDS if tree.get(key) in (None, "")
+            ),
             captured_at=tree.get("captured_at"),
             source="受监督 Worker 包装器拉起（runpy 原 Worker 模块）",
         )
         assert sleeper["alive_before"], f"孙进程 {sleeper_pid} 断连前必须存活"
-        _record("E8-4a 真实 Worker 树下孙进程", "OBSERVE", sleeper)
+        # 断连前快照：字段齐全才算树链就绪；缺字段如实保留，不补默认值。
+        _record("E8-4a 断连前树链快照", "PASS" if not sleeper["missing_fields"] else "UNVERIFIED",
+                sleeper)
 
     time.sleep(1.0)
     client.close_stdin()
@@ -797,14 +841,20 @@ def step_disconnect(client: StdioClient, *, script: Path, image: Path,
     assert _wait_pid_gone(pid, CLEANUP_MAX_SECONDS), f"断连后 Worker {pid} 必须退出"
     if sleeper.get("pid"):
         gone = _wait_pid_gone(sleeper["pid"], CLEANUP_MAX_SECONDS)
-        # Worker 已确认退出后 sleeper 也不存在，才说明整棵树被回收。
         sleeper.update(
             alive_after=not gone,
             worker_alive_after=_pid_alive(pid),
             checked_at=time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         )
-        _record("E8-4a 真实 Worker 树下孙进程", "PASS" if gone else "FAIL", sleeper)
         assert gone, f"断连后 Worker 树孙进程 {sleeper['pid']} 仍存活"
+        # 两个 PID 都退出只是必要条件：树链本身没核实，就记 UNVERIFIED，不记 PASS。
+        chain_verified = (
+            not sleeper["missing_fields"]
+            and sleeper["sleeper_parent_links_worker"] is True
+            and sleeper["registered_pid_matches_wrapper"] is True
+        )
+        _record("E8-4a 真实 Worker 树下孙进程",
+                "PASS" if chain_verified else "UNVERIFIED", sleeper)
 
     assert client.proc is not None
     client.proc.wait(timeout=DISCONNECT_DETECTION_MAX_SECONDS + CLEANUP_MAX_SECONDS + 30)
