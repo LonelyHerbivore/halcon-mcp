@@ -29,11 +29,11 @@
 | `src/halcon_mcp/runtime/controller.py` | `_dispatch` 阻塞等待前按剩余预算再压缩；`experiment()` 接受 `deadline_at`；记录等待起止与杀树时刻 |
 | `src/halcon_mcp/runtime/contract.py` | `RunRequest.deadline_at`；`_check_timeout` 拒收 `<= 0` |
 | `src/halcon_mcp/runtime/tools.py` | 控制器协议同步 `deadline_at`（mypy strict） |
-| `tests/test_runtime_deadline.py`（新增） | 14 条纯逻辑用例：受控时钟、三处到达阶段、预算优先级、恢复、检测时延口径 |
+| `tests/test_runtime_deadline.py`（新增） | 26 条纯逻辑用例：受控时钟、三处到达阶段、预算优先级、恢复、检测时延口径；其中 4 条为结算返修新增（§13） |
 | `tests/test_e2e_ticket09_preflight.py`（新增） | 13 条轻量回归：e2e 脚本契约、授权根、采样、配对、真实回执离线回放 |
 | `scripts/e2e_ticket09_deadline.py`（新增，测试侧） | 真实 HALCON stdio 验收脚本（15 项断言） |
 | `scripts/e2e_ticket09_launcher.ps1`（新增，测试侧） | 外层 PID+StartTime 身份核验守卫（硬限 900 s） |
-| `docs/runtime-mcp-interface.md` §5.2 | 单一绝对截止、生效值、检测/清理上限、回执字段、两个到达位置、优先级、恢复、预算记账分离 |
+| `docs/runtime-mcp-interface.md` §5.2 | 单一绝对截止、生效值、检测/清理上限、回执字段、三个到达位置、优先级、恢复、预算记账分离 |
 
 产品侧只动 `src/halcon_mcp/runtime/` 四个文件；`scripts/`、`tests/` 仅测试范围；旧
 Knowledge 7 工具、只读分离与 stdout 纯协议均未改动（E9-9 实测违规 0）。
@@ -396,3 +396,81 @@ JSON-RPC 离线回放（不启动 HALCON、不启动服务）；证据目录不�
 
 两轴最终短正文：`tmp/local-loop/ticket-09/review/standards-final.md`、
 `spec-final.md`（均由原审查者只读撰写，引用各自的 `r1`，未重跑整轮）。
+
+## 13. 结算返修：N4 / N5 闭合（`67fdc58`）
+
+本票结算时，Spec 轴增量复核留下的两条边缘缺陷（`c1309b0` 后记已知风险）在本轮返修
+中修掉。返修严格按 TDD 走：先在公开入口 `sweep.run_sweep` 与历史读取入口
+`_result_summary` 写受控时钟用例并确认变红，再改产品代码转绿。
+
+### 13.1 N5：准备阶段越过截止时仍报 `rejected` / `expired=false`
+
+| 项 | 修复前 | 修复后 |
+| --- | --- | --- |
+| 条目 `status` / `error` | `rejected` / `invalid_request` | **不变**（原启动失败原因原样保留） |
+| 条目 `deadline.expired` | `false` | `true` |
+| 条目 `deadline.phase` | 不出现 | `preparation` |
+| 条目 `deadline.remaining_seconds_at_start` | 按报告时刻重算的旧值 | 控制器回报的阻塞等待前读数（通常 `0.0`），透支量另记 |
+| 批次 `stopped_early` | `false` | `true` |
+| 批次 `stop.kind` | `null` | `budget`，`detail.budget="max_seconds"` |
+| 批次 `stop.detail.trigger` | — | `deadline_during_preparation` |
+| 批次 `stop.detail.phase` | — | `preparation` |
+| `budget.deadline.candidates_cut_by_deadline` | `[]` | `[1]` |
+
+**没有伪造执行**：条目 `run_id` 仍为空、`status` 仍是 `rejected`；**没有谎称杀树**：
+该路径不产生任何 `worker.kill` / `tree_stopped` 字段。`_dispatch` 在
+`ensure_worker` 早退时已如实回报阻塞等待前的读数（`c1309b0`），本轮只把这些数字
+用在归因上。
+
+判定条件写死为「控制器回报的生效值确实被压缩过 **且** 状态是 `rejected` **且**
+剩余量已知且 `<= 0`」——剩余量未知（`controller_partial`）时不猜。
+
+### 13.2 N4：控制器只回报生效值、缺剩余量
+
+| 项 | 修复前 | 修复后 |
+| --- | --- | --- |
+| `effective_timeout_seconds` | 派发前的未压缩值（30.0） | **控制器回报值**（20.0） |
+| `clamped` | `false`（误判） | `true` |
+| `expired` / `phase` | `false` / 不出现（误判） | `true` / `candidate_run` |
+| `effective_source` | `dispatch` | `controller_partial` |
+| `remaining_seconds_at_start` | 派发前旧值（40.0） | `null` |
+| `remaining_overdraft_seconds` | 由旧值算出的 0.0 | `null` |
+| `remaining_source` | 字段不存在 | `unknown` |
+
+三种来源现在可辨：`controller`（两字段齐全）／`controller_partial`（只有生效值）／
+`dispatch`（完全没回报）。旧 Controller 完全不回报 `worker.deadline` 时仍走
+`dispatch` 回落，原用例
+`test_fallback_without_controller_deadline_is_marked_as_dispatch_sourced` 保持绿。
+
+### 13.3 改动清单
+
+| 文件 | 改动 |
+| --- | --- |
+| `src/halcon_mcp/runtime/sweep.py` | `_deadline_block` 接受 `remaining=None` 并输出 `remaining_source`；`_run_candidate` 两个字段分别取、新增 `controller_partial` 与 `preparation` 归因；控制器侧 `rejected` 条目补结构化 `error`；批次 `stop` 按阶段分 `deadline_mid_candidate` / `deadline_during_preparation`，并带 `detail.phase` |
+| `src/halcon_mcp/server/runtime_mcp_server.py` | `_deadline_summary` 白名单补 `remaining_source` |
+| `tests/test_runtime_deadline.py` | 新增 4 条：N5 公开入口、N4 公开入口、N4 历史读取、N5 历史读取 |
+| `docs/runtime-mcp-interface.md` §5.2 | `controller_partial`、`null` 剩余量、`remaining_source`、`preparation` 阶段、三个到达位置表、顶层 `status` 不随截止改写 |
+
+### 13.4 验证
+
+| 项 | 命令 | 结果 |
+| --- | --- | --- |
+| RED（改产品代码前） | `pytest tests/test_runtime_deadline.py -k "start_failure_after_budget or omits_remaining"` | **2 failed**（`effective_timeout_seconds` 30.0 ≠ 20.0；`deadline["expired"]` KeyError） |
+| RED（历史读取白名单回退后） | `pytest -k history_readback` | **1 failed**（`KeyError: 'remaining_source'`），另一条仍绿 |
+| GREEN | `pytest tests/test_runtime_deadline.py` | **26 passed** |
+| 定向回归（九文件） | `pytest`（deadline / cancellation / evidence / experiment / objectives / image_identity / procedure_sweep / tools / mcp_cancel） | **416 passed**（36.93 s） |
+| 本票三文件 | `pytest tests/test_runtime_deadline.py tests/test_e2e_ticket09_preflight.py tests/test_runtime_mcp_cancel.py` | **50 passed**（26.41 s） |
+| 全量（无绑定） | `python -m pytest -q` | **1013 passed, 7 skipped**（203.71 s） |
+| 类型 / 风格 | `mypy src` / `ruff check src tests scripts packaging` | 43 文件无问题 / All checks passed |
+
+### 13.5 对既有验收点的影响（如实披露）
+
+- `0e31f03` 的真实 15 项 e2e PASS、带绑定全量 1078 passed 与 `check.sh` 结果**保留**，
+  按裁决**未重跑**。
+- 本轮改动对**正常路径**是增量字段：`entries[].deadline` 多出 `remaining_source`，
+  `stop.detail` 多出 `phase`，`trigger` 取值在候选内截止时仍为
+  `deadline_mid_candidate`。逐条核对 `scripts/e2e_ticket09_deadline.py` 的断言
+  （E9-2 的 `status`/`phase`/`clamped`/`trigger`、E9-4 的 `deadline_expired is False`、
+  E9-9b 的 `expired`/`phase` 配对）均未被改动触及。
+- **仍未在本轮真实槽上重跑 e2e**。若需要，最小补验是单次 E9-2（跨截止长候选）；
+  本轮未执行，不声称已验证。
