@@ -308,6 +308,10 @@ class _ScriptedController:
         # 模拟第三方 Controller 不回报 ``worker.deadline``：用于验证回落分支的
         # 来源标注（压缩信息缺失时必须可辨）。
         self.omit_worker_deadline = False
+        # 模拟「只回报生效值、缺剩余量」的旧 Controller：已知的压缩结果不能丢。
+        self.omit_remaining_before_wait = False
+        # 模拟 ``ensure_worker`` 早退：控制器根本没拉起 Worker，返回 rejected。
+        self.start_error: str | None = None
 
     def run(self, request: Any, **kwargs: Any) -> dict[str, Any]:
         self.run_calls += 1
@@ -315,6 +319,41 @@ class _ScriptedController:
         self.timeout_seconds.append(float(request.timeout_seconds))
         self.deadline_ats.append(getattr(request, "deadline_at", None))
         self.clock.advance(self.prep_seconds)
+        if self.start_error is not None:
+            # 与真实控制器一致：``ensure_worker`` 失败时早退，状态 rejected，
+            # 失败原因原样带出，并且**没有**执行任何脚本。
+            deadline_at = getattr(request, "deadline_at", None)
+            worker: dict[str, Any] = {"start_error": self.start_error, "restarts": 0}
+            if deadline_at is not None and not self.omit_worker_deadline:
+                remaining = deadline_at - self.clock()
+                worker["deadline"] = {
+                    "deadline_at_monotonic": round(deadline_at, 3),
+                    "remaining_seconds_before_wait": round(remaining, 3),
+                    "requested_timeout_seconds": round(float(request.timeout_seconds), 3),
+                    "effective_timeout_seconds": round(
+                        min(float(request.timeout_seconds), max(remaining, 0.0)), 3
+                    ),
+                }
+            return {
+                "run_id": None,
+                "status": "rejected",
+                "exit_status": None,
+                "ok": False,
+                "duration_ms": 0.0,
+                "worker": worker,
+                "halcon_version": None,
+                "script": str(request.script),
+                "script_sha256": None,
+                "executed_script_sha256": None,
+                "constants_applied": {},
+                "constants_skipped": {},
+                "inputs": [],
+                "object_refs": {"iconic": list(request.capture_iconic)},
+                "variables": {},
+                "source_unchanged": None,
+                "run_dir": "",
+                "failure": {"kind": "invalid_request", "message": self.start_error},
+            }
         # 与真实控制器一致：准备之后按**绝对截止**重新算可用时间（见
         # ``RuntimeController._dispatch``），所以准备耗时会吃掉本次运行预算。
         effective = float(request.timeout_seconds)
@@ -356,10 +395,13 @@ class _ScriptedController:
             # （见 ``_dispatch``）。
             worker["deadline"] = {
                 "deadline_at_monotonic": round(deadline_at, 3),
-                "remaining_seconds_before_wait": round(remaining_before_wait or 0.0, 3),
                 "requested_timeout_seconds": round(float(request.timeout_seconds), 3),
                 "effective_timeout_seconds": round(effective, 3),
             }
+            if not self.omit_remaining_before_wait:
+                worker["deadline"]["remaining_seconds_before_wait"] = round(
+                    remaining_before_wait or 0.0, 3
+                )
         return {
             "run_id": f"run_scripted_{self._n:03d}",
             "status": "timeout" if timed_out else "ok",
@@ -842,6 +884,137 @@ def test_rejected_candidate_keeps_the_same_entry_shape(
     assert isinstance(deadline, dict), f"拒绝的候选也要有同形 deadline 块: {deadline}"
     assert deadline["expired"] is False
     assert deadline["kind"] == "total_budget"
+
+
+def test_start_failure_after_budget_exhausted_is_attributed_to_the_deadline(
+    tmp_path: Path, clock: _FakeClock
+) -> None:
+    """拉起 Worker 前预算就耗尽：保留启动失败原因，同时明确总截止已到。
+
+    单候选批次最容易漏：``ensure_worker`` 早退让条目变成 ``rejected``，若只看条目
+    状态就会报「参数非法」，而真相是总预算在准备阶段就花完了。要求同时满足：
+    启动失败原因仍在、非截止语义未被改写、条目明确 ``expired=true`` 且
+    ``phase=preparation``、批次级 ``stop.kind=budget``。不伪造执行，也不谎称杀过树。
+    """
+    controller = _ScriptedController(clock)
+    controller.prep_seconds = 25.0  # 准备阶段直接越过 max_seconds=20
+    controller.start_error = "运行环境不可用：HALCON 绑定缺失"
+
+    request = _request(tmp_path, [3], max_seconds=20.0, timeout_seconds=30.0)
+
+    result = sweep_mod.run_sweep(controller, request)
+
+    entry = result["entries"][0]
+    # 原启动失败原因必须保留，且仍是 rejected（不伪造成 timeout / 不伪造执行）。
+    assert entry["status"] == "rejected", entry
+    assert entry["error"]["kind"] == "invalid_request", entry
+    assert "HALCON 绑定缺失" in entry["error"]["message"], entry
+    assert entry.get("run_id") in (None, ""), entry
+    # 但截止事实要明确：已到、阶段是准备、透支量可读。
+    deadline = entry["deadline"]
+    assert deadline["expired"] is True, deadline
+    assert deadline["phase"] == "preparation", deadline
+    assert deadline["remaining_seconds_at_start"] == 0.0, deadline
+    assert deadline["remaining_overdraft_seconds"] == pytest.approx(5.0, abs=1e-3), deadline
+    # 批次级归因：单候选也要有 stop，不能整批 status=ok / stopped_early=false。
+    assert result["stopped_early"] is True, result.get("stop")
+    assert result["stop"]["kind"] == "budget", result.get("stop")
+    assert result["stop"]["detail"]["budget"] == "max_seconds", result["stop"]
+    assert result["stop"]["detail"]["trigger"] == "deadline_during_preparation", result["stop"]
+    assert result["budget"]["deadline"]["deadline_reached"] is True
+    # 没有执行、没有杀树：不得出现任何 Worker 运行证据。
+    assert result["budget"]["deadline"]["candidates_cut_by_deadline"] == [1]
+
+
+def test_effective_timeout_is_kept_when_the_controller_omits_remaining(
+    tmp_path: Path, clock: _FakeClock
+) -> None:
+    """旧 Controller 只回报生效值、缺剩余量时，已拿到的压缩结果不能丢。
+
+    原实现要求两个字段同时存在，缺一个就整体退回派发前的值——控制器明明已经
+    把超时压到 20s，条目却报 ``clamped=false``、``remaining=40``，并把这组错值
+    带进历史读取。这里要求：生效值取控制器回报值，剩余量标为未知，来源写明。
+    """
+    controller = _ScriptedController(clock)
+    controller.prep_seconds = 20.0
+    controller.run_seconds = 60.0
+    controller.omit_remaining_before_wait = True
+    request = _request(tmp_path, [3], max_seconds=40.0, timeout_seconds=30.0)
+
+    result = sweep_mod.run_sweep(controller, request)
+
+    entry = result["entries"][0]
+    deadline = entry["deadline"]
+    # 控制器已把生效超时压到 40 − 20 = 20；这个已知值必须保留。
+    assert deadline["effective_timeout_seconds"] == pytest.approx(20.0, abs=1e-3), deadline
+    assert deadline["clamped"] is True, deadline
+    assert deadline["expired"] is True, deadline
+    assert deadline["phase"] == "candidate_run", deadline
+    # 剩余量确实不知道：不报一个假的「还剩 40s」，明确标未知。
+    assert deadline["remaining_seconds_at_start"] is None, deadline
+    assert deadline["effective_source"] == "controller_partial", deadline
+    assert deadline["remaining_source"] == "unknown", deadline
+    # 归因正确：不能因为剩余未知就退回「用户单次超时」。
+    assert result["stop"]["detail"]["trigger"] == "deadline_mid_candidate", result["stop"]
+
+
+def test_partial_controller_deadline_survives_the_history_readback(
+    tmp_path: Path, clock: _FakeClock
+) -> None:
+    """历史读取入口要保留「剩余量未知」这一事实，不能退回一个假数字。
+
+    ``get_experiment_status(include_history=true)`` 读的是归属记录里的结果摘要，
+    它按白名单精简条目级 ``deadline``。白名单漏掉 ``remaining_source`` 时，
+    历史里的 ``remaining_seconds_at_start=null`` 与「旧记录根本没这个字段」
+    无法区分，读者会把未知读成 0。这里从公开 sweep 一路读到摘要，验证新字段
+    与 ``null`` 都原样留下。
+    """
+    from halcon_mcp.server.runtime_mcp_server import _result_summary
+
+    controller = _ScriptedController(clock)
+    controller.prep_seconds = 20.0
+    controller.run_seconds = 60.0
+    controller.omit_remaining_before_wait = True
+    request = _request(tmp_path, [3], max_seconds=40.0, timeout_seconds=30.0)
+
+    result = sweep_mod.run_sweep(controller, request)
+    summary = _result_summary(result)
+
+    persisted = summary["entries"][0]["deadline"]
+    assert persisted["effective_timeout_seconds"] == pytest.approx(20.0, abs=1e-3)
+    assert persisted["effective_source"] == "controller_partial", persisted
+    assert persisted["remaining_source"] == "unknown", persisted
+    assert persisted["remaining_seconds_at_start"] is None, persisted
+    assert persisted["expired"] is True, persisted
+    assert persisted["phase"] == "candidate_run", persisted
+    # 整批级证据同样原样带出（含准备阶段归因所需的 trigger）。
+    assert summary["stop"]["detail"]["trigger"] == "deadline_mid_candidate"
+    assert summary["budget"]["deadline"]["candidates_cut_by_deadline"] == [1]
+
+
+def test_preparation_deadline_survives_the_history_readback(
+    tmp_path: Path, clock: _FakeClock
+) -> None:
+    """启动失败 + 准备阶段越过截止：历史读取仍能分辨「为什么这条是 rejected」。"""
+    from halcon_mcp.server.runtime_mcp_server import _result_summary
+
+    controller = _ScriptedController(clock)
+    controller.prep_seconds = 25.0
+    controller.start_error = "运行环境不可用：HALCON 绑定缺失"
+    request = _request(tmp_path, [3], max_seconds=20.0, timeout_seconds=30.0)
+
+    result = sweep_mod.run_sweep(controller, request)
+    summary = _result_summary(result)
+
+    entry = summary["entries"][0]
+    assert entry["status"] == "rejected"
+    persisted = entry["deadline"]
+    assert persisted["expired"] is True, persisted
+    assert persisted["phase"] == "preparation", persisted
+    assert persisted["remaining_seconds_at_start"] == 0.0, persisted
+    assert persisted["remaining_overdraft_seconds"] == pytest.approx(5.0, abs=1e-3)
+    assert summary["stop"]["detail"]["trigger"] == "deadline_during_preparation"
+    assert summary["stop"]["detail"]["phase"] == "preparation"
 
 
 def test_overlay_deadline_uses_the_existing_timeout_kind(

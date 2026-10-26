@@ -1132,16 +1132,33 @@ Worker 重启/释放/逐出后返回 `object_expired`。作业目录：
 | `kind` | 恒为 `"total_budget"` |
 | `clamped` | 生效超时是否被总预算压缩（`effective < configured`） |
 | `configured_timeout_seconds` / `effective_timeout_seconds` | 配置守卫值与真正生效值（取控制器**阻塞等待前重算**的那个值：准备阶段同样消耗总预算） |
-| `effective_source` | 这组数字的来源：`controller`（控制器阻塞等待前重算，含准备阶段消耗）或 `dispatch`（控制器未回报时的回落，只含派发前的值） |
-| `remaining_seconds_at_start` | 与 `effective_timeout_seconds` **同一时刻、同一来源**的剩余总预算（**不小于 0**） |
-| `remaining_overdraft_seconds` | 已透支的预算（`remaining` 为负时的绝对值），未透支时为 0 |
+| `effective_source` | 这组数字的来源：`controller`（控制器阻塞等待前重算，含准备阶段消耗）、`controller_partial`（控制器**只**回报了生效值、没回报剩余量）或 `dispatch`（控制器完全未回报时的回落，只含派发前的值） |
+| `remaining_seconds_at_start` | 与 `effective_timeout_seconds` **同一时刻、同一来源**的剩余总预算（**不小于 0**）；剩余量确实未知时为 `null` |
+| `remaining_overdraft_seconds` | 已透支的预算（`remaining` 为负时的绝对值），未透支时为 0；剩余量未知时为 `null` |
+| `remaining_source` | 剩余量的来源：与 `effective_source` 同源时为 `controller` / `dispatch`；剩余量未知时恒为 `unknown` |
 | `detection_max_ms` | 检测上限 |
 | `expired` | 本次候选是否**因总截止**被中止 |
-| `phase` | 截止到达的阶段：`candidate_run` / `shape_extraction` / `overlay`（未触发时不出现） |
-| `detection` | 检测时延实测（**仅在本次候选因总截止被中止时**出现，见下） |
+| `phase` | 截止到达的阶段：`candidate_run` / `shape_extraction` / `overlay` / `preparation`（未触发时不出现） |
+| `detection` | 检测时延实测（**仅在本次候选因总截止被中止且确实进入等待段时**出现，见下） |
 
-被拒绝的候选（`status="rejected"`）同样带一个与正常条目同形的 `deadline` 块，
-其中 `expired=false`——它没有运行，谈不上被总截止中止。调用方按统一形状读表即可。
+**部分回报（旧 Controller 兼容）**。控制器只回报 `effective_timeout_seconds`、
+缺 `remaining_seconds_before_wait` 时，已拿到的生效值**保留**（它确实是控制器
+用于阻塞等待的那个数），`effective_source="controller_partial"`，
+`remaining_seconds_at_start` / `remaining_overdraft_seconds` 报 `null`，
+`remaining_source="unknown"`。不拿派发前的旧剩余冒充，否则会出现「已压到 20s、
+却报还剩 40s」这种自相矛盾的数字。`clamped` 与 `expired` 仍按保留下来的生效值
+判定，因此不会因为剩余未知而退回「用户单次超时」。
+
+被拒绝的候选（`status="rejected"`）同样带一个与正常条目同形的 `deadline` 块。
+两种情形要分开读：
+
+- **参数非法**（`RunRequest` 构造即拒）：`expired=false`——它没有运行，也谈不上
+  被总截止中止。
+- **控制器侧拒绝且准备阶段已越过总截止**（`ensure_worker` 早退）：条目仍是
+  `rejected`、原启动失败原因与 `error.kind` 原样保留（不伪造成 `timeout`、
+  不谎称杀过进程树），但 `expired=true`、`phase="preparation"`，剩余量按控制器
+  回报的读数报（通常 `remaining_seconds_at_start=0.0` 且透支量 > 0）。真相是
+  「预算在拉起 Worker 之前就花完了」，而不是「参数写错」。
 
 `entries[].deadline.detection` 用**等待事件**算检测时延，不用总耗时反推：
 
@@ -1177,21 +1194,32 @@ Worker 重启/释放/逐出后返回 `object_expired`。作业目录：
 **历史读取**（`get_experiment_status(include_history=true)`）的 `result` 摘要同样
 带 `entries[]`（逐条 `candidate_index`/`status`/`run_id`/`deadline`）与
 `budget`（含 `deadline`）。只存 `candidates_not_run` 与 `stop` 会让断连/取消之后
-读不到「哪条候选被截、到达在哪个阶段、检测时延多少」。
+读不到「哪条候选被截、到达在哪个阶段、检测时延多少」。摘要里的条目级 `deadline`
+是同一块的精简副本（判定字段 + `detection`），**含 `remaining_source`**：
+`remaining_seconds_at_start=null` 因此能与「旧记录没这个字段」区分开。
 
 叠加图因总截止被跳过时，`overlay.error.kind` 取既有词表里的 `"timeout"`，
 另用 `overlay.skipped="total_budget"` 说明是哪类预算；不新增错误取值。
 
-**两个到达位置**。总截止可能落在候选**内部**（执行 / 几何 / 叠加图，此时该候选
+**三个到达位置**。总截止可能落在候选**内部**（执行 / 几何 / 叠加图，此时该候选
 带 `deadline.expired=true` 与 `deadline.phase`），也可能落在候选**之间**（循环顶部
-检查发现预算已耗尽，此时没有任何候选被中止，后续候选全部标 `not_run`）。两者
-都以 `stop.kind="budget"`、`stop.detail.budget="max_seconds"` 归因；只有前者带
-`stop.detail.trigger="deadline_mid_candidate"`，因此调用方能分辨「这次是截断了一个
-跑着的候选」还是「后面的候选根本没开始」。
+检查发现预算已耗尽，此时没有任何候选被中止，后续候选全部标 `not_run`），还可能
+落在候选的**准备阶段**（拉起 Worker 之前预算就花完，该候选根本没执行）。三者
+都以 `stop.kind="budget"`、`stop.detail.budget="max_seconds"` 归因，靠
+`stop.detail.trigger` 分辨：
+
+| `stop.detail.trigger` | 含义 | 该候选条目 |
+| --- | --- | --- |
+| `deadline_mid_candidate` | 截止落在候选内部（执行/几何/叠加图） | `status="timeout"`、`deadline.expired=true` |
+| `deadline_during_preparation` | 截止落在准备阶段，Worker 未拉起 | `status="rejected"` + 原启动失败原因、`deadline.expired=true`、`deadline.phase="preparation"` |
+| 不出现该键 | 截止落在候选之间 | 无候选被中止，后续候选标 `not_run` |
+
+`stop.detail.phase` 与条目级 `deadline.phase` 同值，便于不必回查条目就能判断
+「这次到底是截断了一个跑着的候选、还是它根本没开始跑」。
 
 **与其它中断的区分**。总截止沿用 `status="timeout"`（退出码 124）以保持兼容，
 但以下三处足以区分：`stop.kind="budget"`、`stop.detail.budget="max_seconds"`、
-`stop.detail.trigger="deadline_mid_candidate"` 与条目级 `deadline.expired`。
+`stop.detail.trigger` 与条目级 `deadline.expired`。
 单次运行超时先到时：条目 `status="timeout"` 但 `deadline.expired=false`、
 `stop=null`，后续候选照常调度。主动取消与断连沿用 §5.1 的 `client_cancel` /
 `disconnect`，Worker 异常沿用 `status="worker_crashed"`。**不新增状态词表取值，

@@ -1606,7 +1606,9 @@ def _deadline_summary(deadline: Any) -> dict[str, Any] | None:
     keep = (
         "kind", "clamped", "configured_timeout_seconds", "effective_timeout_seconds",
         "effective_source", "remaining_seconds_at_start", "remaining_overdraft_seconds",
-        "expired", "phase",
+        # Ticket #9 增量 N4：剩余量未知时必须能读到「为什么是空」，否则历史里
+        # 的 ``remaining_seconds_at_start=null`` 与「旧记录没这个字段」无法区分。
+        "remaining_source", "expired", "phase",
     )
     summary = {key: deadline.get(key) for key in keep if key in deadline}
     detection = deadline.get("detection")

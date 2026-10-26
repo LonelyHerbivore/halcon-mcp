@@ -265,9 +265,10 @@ def _deadline_block(
     *,
     configured: float,
     effective: float,
-    remaining: float,
+    remaining: float | None,
     expired: bool,
     effective_source: str = "dispatch",
+    remaining_source: str | None = None,
 ) -> dict[str, Any]:
     """条目级截止证据：生效超时与配置超时的差别必须可复查。
 
@@ -278,17 +279,34 @@ def _deadline_block(
     ``remaining_overdraft_seconds``。
 
     ``effective_source`` 说明这组数字取自哪一侧：``controller`` 是控制器在阻塞
-    等待前重算的（含准备阶段消耗），``dispatch`` 是本函数派发前算的。回落分支
-    必须可辨——只看数值无法区分「没被压缩」与「压缩信息缺失」。
+    等待前重算的（含准备阶段消耗），``controller_partial`` 是控制器只回报了生效
+    值、没回报剩余量（此时剩余按**未知**报，不拿派发前的旧值冒充），``dispatch``
+    是本函数派发前算的。回落分支必须可辨——只看数值无法区分「没被压缩」与
+    「压缩信息缺失」。
+
+    ``remaining`` 为 ``None`` 表示剩余量确实未知：``remaining_seconds_at_start``
+    与 ``remaining_overdraft_seconds`` 都报 ``None``，而不是编一个数出来。
+    ``remaining_source`` 缺省与 ``effective_source`` 同源；剩余未知时恒为
+    ``unknown``。
     """
+    if remaining is None:
+        remaining_at_start: float | None = None
+        overdraft: float | None = None
+        remaining_source = "unknown"
+    else:
+        remaining_at_start = round(max(remaining, 0.0), 3)
+        overdraft = round(max(-remaining, 0.0), 3)
+        if remaining_source is None:
+            remaining_source = effective_source
     return {
         "kind": DEADLINE_KIND_TOTAL_BUDGET,
         "clamped": effective < configured,
         "configured_timeout_seconds": configured,
         "effective_timeout_seconds": round(effective, 3),
         "effective_source": effective_source,
-        "remaining_seconds_at_start": round(max(remaining, 0.0), 3),
-        "remaining_overdraft_seconds": round(max(-remaining, 0.0), 3),
+        "remaining_seconds_at_start": remaining_at_start,
+        "remaining_overdraft_seconds": overdraft,
+        "remaining_source": remaining_source,
         "detection_max_ms": DEADLINE_DETECTION_MAX_MS,
         "expired": expired,
     }
@@ -826,19 +844,36 @@ def run_sweep(
         # 多跑了一次候选）。这条分支与「单次超时」分开披露。
         if entry.get("deadline", {}).get("expired"):
             stopped_early = True
-            stop_reason = (
-                f"已达到 max_seconds={request.max_seconds} 的总时间预算：候选 "
-                f"{entry.get('candidate_index')} 被中止，后续候选停止调度；"
-                "已完成的候选保留在证据里"
+            # 阶段决定归因：候选**内部**到达（执行/几何/叠加图）与「准备阶段就已
+            # 越过截止」（拉起 Worker 前预算花完，候选根本没有执行）是两种事实，
+            # 必须能分辨——后者条目仍是 rejected，只有 trigger 能说明真相。
+            deadline_phase = entry["deadline"].get("phase")
+            trigger = (
+                "deadline_during_preparation"
+                if deadline_phase == "preparation"
+                else "deadline_mid_candidate"
             )
+            if trigger == "deadline_during_preparation":
+                stop_reason = (
+                    f"已达到 max_seconds={request.max_seconds} 的总时间预算：候选 "
+                    f"{entry.get('candidate_index')} 在准备阶段（拉起 Worker 之前）"
+                    "就已越过截止，未执行；后续候选停止调度；已完成的候选保留在证据里"
+                )
+            else:
+                stop_reason = (
+                    f"已达到 max_seconds={request.max_seconds} 的总时间预算：候选 "
+                    f"{entry.get('candidate_index')} 被中止，后续候选停止调度；"
+                    "已完成的候选保留在证据里"
+                )
             stop_block = {
                 "kind": "budget",
                 "reason": stop_reason,
                 "detail": {
                     "budget": "max_seconds",
                     "limit": request.max_seconds,
-                    "trigger": "deadline_mid_candidate",
+                    "trigger": trigger,
                     "candidate_index": entry.get("candidate_index"),
+                    "phase": deadline_phase,
                     "effective_timeout_seconds": entry["deadline"].get(
                         "effective_timeout_seconds"
                     ),
@@ -1254,6 +1289,15 @@ def _run_candidate(
         request=request,
         golden=golden,
     )
+    if entry.get("status") == "rejected":
+        # 控制器侧拒绝（例如 ``ensure_worker`` 早退）与参数非法是同一种对外形状：
+        # 都给出结构化 ``error``，调用方不必为「谁拒的」写分支。原因原样透出，
+        # 不因总截止也到了就被改写——截止事实只体现在 ``deadline`` / ``stop``。
+        failure = result.get("failure") or {}
+        entry["error"] = _error_payload(
+            str(failure.get("kind") or "invalid_request"),
+            str(failure.get("message") or ""),
+        )
     # Ticket #9：总预算到达时正在执行的候选被压到剩余预算后超时——这条事实必须
     # 在条目上可辨（``deadline.kind=total_budget``），否则它和「用户自己设的
     # timeout_seconds 到了」看起来一模一样。
@@ -1273,24 +1317,43 @@ def _run_candidate(
     # 两个字段才能互相印证。沿用派发前的剩余会与已压缩的生效值对不上
     # （实测出现过「还剩 20s 却只能跑 0s」）。
     dispatch_remaining = worker_deadline.get("remaining_seconds_before_wait")
-    if isinstance(dispatch_effective, (int, float)) and isinstance(
-        dispatch_remaining, (int, float)
-    ):
+    # 两个字段**分别**取：控制器回报的生效值就是它真正用于阻塞等待的那个数，
+    # 即使剩余量缺失也照样是已知的压缩结果。要求两者同时存在会把已知值丢掉，
+    # 退回派发前的未压缩值，于是「已压到 20s」被报成「clamped=false / 还剩 40s」。
+    reported_effective: float | None = None
+    reported_remaining: float | None = None
+    effective_source = "dispatch"
+    if isinstance(dispatch_effective, (int, float)):
         reported_effective = float(dispatch_effective)
-        reported_remaining = float(dispatch_remaining)
         effective_source = "controller"
-    else:
+    if isinstance(dispatch_remaining, (int, float)):
+        reported_remaining = float(dispatch_remaining)
+    elif reported_effective is not None:
+        # 剩余量未知：标成部分回报，剩余按 None 报（不拿派发前的旧值冒充）。
+        effective_source = "controller_partial"
+    if reported_effective is None:
         # 回落：控制器没回报阻塞等待前的读数（第三方 Controller 实现、或协议扩展）。
         # 只能报派发前的值，因此必须显式标注来源——这组数字**不含**准备阶段的
         # 消耗，不能与控制器回报值当成同一种证据读。不在这里按报告时刻重算：
         # 等待结束时剩余预算本来就已耗尽，重算只会把「被允许跑多久」抹成 0。
         reported_effective = effective_timeout
-        reported_remaining = remaining if remaining is not None else 0.0
-        effective_source = "dispatch"
+        reported_remaining = remaining
     clamped = reported_effective < request.timeout_seconds
     deadline_phase: str | None = None
     if deadline_at is not None and clamped and entry.get("status") == "timeout":
         deadline_phase = "candidate_run"
+    elif (
+        deadline_at is not None
+        and clamped
+        and entry.get("status") == "rejected"
+        and reported_remaining is not None
+        and reported_remaining <= 0.0
+    ):
+        # 启动阶段失败（``ensure_worker`` 早退）时条目没有执行，但控制器回报的
+        # 阻塞等待前剩余量已经 <= 0：总预算在准备阶段就花完了。此时保留原启动
+        # 失败原因与 ``status="rejected"``（不伪造成 timeout、不谎称杀过树），
+        # 只把截止事实如实标出来，阶段归到准备。
+        deadline_phase = "preparation"
     entry["deadline"] = _deadline_block(
         configured=request.timeout_seconds,
         # 对外披露的生效值取控制器真正用于阻塞等待的那个数：它才是「这次候选
