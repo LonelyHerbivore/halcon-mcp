@@ -153,7 +153,7 @@
 1. AC4「过程库指纹」缺口 → **撤回**：`controller.py:431/435` 对 `request.script`（`.hdvp`
    时即过程库本身）取 SHA，`533` 执行后核同一文件；真实 HALCON 用例亦核对过程库前后 SHA。
    **本报告保留 r1 原文，并以本条为原 Spec 轴的明确撤回。**
-2. AC2 完整 stdio → 当时范围外未完成，如实标 UNVERIFIED；后于 `3aa548d` 短槽实跑并改判 PASS（见 §8.3）（AC6 审查项已按最新授权改由同一 Claude + 内置双轴记录）；
+2. AC2 完整 stdio → 当时范围外未完成，如实标 UNVERIFIED；后于 `3aa548d` 短槽实跑并改判 PASS（见 §8.3）（AC6 审查项已按最新授权改由同一 Claude 开发 + 真实 `Skill(code-review)` 内置双轴记录）；
 3. 范围蔓延：`failure_detail` 与 `ContractError.field` → **裁决保留（最小加法）**；全局
    code/kind 重映射 → **裁决撤回**，`tools.py` 已恢复既有出口，`code==kind` 且各入口既有值不变；
 4. `_load_run_geometry` 新增 `script` 字段 → 披露于 §2.1；
@@ -173,8 +173,9 @@
 
 ### 5.4 review-r3（`2c85ff2` 前置校验增量）
 
-对本票唯一的产品改动增量做只读复核：单 Claude 内置双轴同一方式，`Agent`（`model=opus`）后台
-只读子代理、未运行测试，耗时约 57 s。完整正文原样落盘：
+对本票唯一的产品改动增量做只读复核：**单个 `general-purpose` 增量复核子代理**（`model=opus`，
+后台只读，未运行测试，耗时约 57 s）。这是对既有双轴意见的增量复核，不构成第三次完整双轴审查；
+完整双轴仅为 r1/r2（真实 `Skill(code-review)` 的 Standards/Spec 两个并行 subagent）。完整正文原样落盘：
 `tmp/local-loop/ticket-06/review-r3/consistency-fix.md`。
 
 | 轴 | 结论 | 处置 |
@@ -258,7 +259,7 @@
 | 缺图前是否留下副作用 | 原先 `run_sweep` 先建证据目录/写所有权标记再校验，失败会留下空目录 | `sweep_parameters` 在取锁与建目录前先调 `validate_procedure_inputs`；`run_sweep` 内保留二次校验；新增纯单测守住 |
 
 产品代码只做这一处前置校验调整，错误码/字段与既有契约不变。按协调者要求另对本段增量做了
-只读复核（单 Claude 内置双轴同一方式，`model=opus` 子代理，未运行测试；复核正文原样落盘于
+只读复核（单个 `general-purpose` 增量复核子代理，约 57 s，未运行测试；复核正文原样落盘于
 `tmp/local-loop/ticket-06/review-r3/`，文件索引见 §5.1）：结论为既有五个错误码的
 `code/kind/field` 与改动前一致、锁外前置校验无竞态且失败不占锁/不建目录/不启动 Worker、main 与
 `run_hdevelop` 行为不变；两条判断性意见已处置——受拒用例改为参数化覆盖 `missing_image` 与
@@ -301,7 +302,7 @@ test_runtime_experiment.py test_runtime_tools.py` = 205 passed；ruff/mypy 通�
 | --- | --- | --- |
 | stdio 往返 | 真实 `ClientSession` + `stdio_client` 会话：初始化、`tools/list`、`tools/call` 全链路，回执 14 项检查全 true | **未**逐行捕获原始 stdout。客户端把协议流独占，本脚本只看结构化回执；「stdout 逐行纯 JSON-RPC」的原始审计按协调裁决留主根统一（同 `tests/test_runtime_evidence_stdio.py` 的既有做法），本票不为它再占槽 |
 | 真实 HALCON | `run-final3.log` 6 passed（`pytest -v`，退出码 0） | 只跑本票定向文件，未跑全集/`check.sh` |
-| 审查 | r1/r2/r3 全文路径见 §5.5 | r3 为单 Claude 内置双轴只读子代理，未运行测试 |
+| 审查 | r1/r2/r3 全文路径见 §5.5 | r3 为单个 `general-purpose` 增量复核子代理（约 57 s，未运行测试），不是又一次完整双轴 |
 
 ### 8.2 待槽执行清单（历史计划：当时「等 #7 归还后通知」，**已按此执行**，结果见 §8.3）
 
