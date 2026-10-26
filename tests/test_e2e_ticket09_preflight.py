@@ -160,3 +160,143 @@ def test_authorized_inputs_check_rejects_paths_outside_the_roots(
             images=(),
         )
     assert "不在授权根内" in str(excinfo.value)
+
+
+# -- 身份采样与配对范围 -------------------------------------------------------
+
+
+def test_sampling_keeps_a_child_that_exited_before_the_snapshot(
+    e2e: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """采样必须在派发前就开始：后代退出后再快照，仍要能证明它曾在这棵树里。
+
+    真实槽 1051Z 就是栽在这里——sweep 返回后才拍一次快照，被截止的 Worker 早已
+    被产品侧收掉，于是「快照里没有它」被误当成「树没退出」。
+    """
+    import time as _time
+
+    server = 1000
+    worker = 2000
+    child = 3000
+    alive = {
+        server: {"pid": server, "creation_time": "t0", "parent_pid": 1},
+        worker: {"pid": worker, "creation_time": "t1", "parent_pid": server},
+        child: {"pid": child, "creation_time": "t2", "parent_pid": worker},
+    }
+    # 由测试显式翻转状态：采样线程跑起来后 Worker 子树才「退出」。
+    state = {"trimmed": False}
+
+    def fake_table() -> dict[int, Any]:
+        return {server: alive[server]} if state["trimmed"] else dict(alive)
+
+    monkeypatch.setattr(e2e, "_process_table", fake_table)
+    guard = e2e.ProcessGuard(sample_interval=0.01)
+    guard.watch(server, role="runtime-server")
+    guard.start_sampling()
+
+    def wait_samples(target: int) -> None:
+        for _ in range(500):
+            if guard.samples >= target:
+                return
+            _time.sleep(0.01)
+
+    try:
+        wait_samples(1)
+        assert worker in guard.observed, "存活期间必须被采到"
+        state["trimmed"] = True
+        wait_samples(guard.samples + 2)
+    finally:
+        assert guard.stop_sampling() is True
+
+    tree = guard.observed_tree()
+    assert worker in tree, "已退出的 Worker 必须留在累计快照里"
+    assert child in tree, "已退出的后代必须留在累计快照里"
+    assert tree[child]["parent_pid"] == worker
+    # 翻转之后整表里已经没有它们了：累计快照不能因此丢掉。
+    assert e2e._subtree_pids(tree, {worker}) == [worker, child]
+
+
+def test_subtree_scope_excludes_the_runtime_server(e2e: Any) -> None:
+    """断言范围只含被截止 Worker 及其后代：服务此时本就该活着。"""
+    server, worker, child, other = 10, 20, 30, 40
+    tree = {
+        server: {"parent_pid": 1, "creation_time": "t0", "role": "runtime-server"},
+        worker: {"parent_pid": server, "creation_time": "t1"},
+        child: {"parent_pid": worker, "creation_time": "t2"},
+        other: {"parent_pid": server, "creation_time": "t3"},
+    }
+
+    assert e2e._subtree_pids(tree, {worker}) == [worker, child]
+    excluded = sorted(pid for pid in tree if pid not in set(e2e._subtree_pids(tree, {worker})))
+    assert excluded == [server, other]
+
+
+def test_win32_sampler_reports_real_parent_and_creation_time(e2e: Any) -> None:
+    """采样器必须给出真实父 PID 与创建时间（身份复核与 PID 复用判定都靠它）。"""
+    import os
+
+    table = e2e._process_table()
+
+    assert os.getpid() in table, "采样表必须包含本进程"
+    own = table[os.getpid()]
+    assert own["parent_pid"] == os.getppid()
+    assert own["creation_time"].isdigit(), own
+
+
+def test_sampling_interval_is_actually_honoured(e2e: Any) -> None:
+    """采样周期要真的落到 200ms 量级：单次采样成本必须远小于周期。
+
+    ``Get-CimInstance`` 实测约 296ms/次，会把「200ms 采样」变成「连续占用 CPU」。
+    """
+    import time
+
+    started = time.monotonic()
+    e2e._process_table()
+    cost = time.monotonic() - started
+
+    assert cost < 0.1, f"单次整表采样耗时 {cost * 1000:.0f}ms，采样周期会被拖垮"
+
+
+def test_pairing_fails_loudly_when_outer_evidence_is_missing(
+    e2e: Any, tmp_path: Path
+) -> None:
+    """三方配对缺外层证据必须明确失败，不能静默记成「无结论」。"""
+    workdir = tmp_path / "wd"
+    workdir.mkdir()
+    (workdir / "guard-tree.json").write_text(
+        json.dumps({
+            "pids": {"20": {"role": None, "parent_pid": 10, "creation_time": "t1"}},
+            "cut_worker_subtree": [20],
+        }),
+        encoding="utf-8",
+    )
+
+    payload = e2e.pair_with_outer(workdir, workdir)
+
+    assert payload["ok"] is False
+    assert any("pid-exit.json" in item for item in payload["missing"]), payload["missing"]
+
+
+def test_pairing_requires_the_cut_worker_subtree_marker(
+    e2e: Any, tmp_path: Path
+) -> None:
+    """守卫快照没标注被截止子树时，配对无法限定范围，必须失败。"""
+    workdir = tmp_path / "wd"
+    workdir.mkdir()
+    (workdir / "guard-tree.json").write_text(
+        json.dumps({"pids": {"20": {"role": None, "parent_pid": 10, "creation_time": "t1"}}}),
+        encoding="utf-8",
+    )
+    (workdir / "pid-exit.json").write_text(
+        json.dumps({
+            "final_states": [{"pid": 20, "final_state": "exited"}],
+            "evidence_insufficient": False,
+            "timed_out": False,
+        }),
+        encoding="utf-8",
+    )
+
+    payload = e2e.pair_with_outer(workdir, workdir)
+
+    assert payload["ok"] is False
+    assert any("cut_worker_subtree" in item for item in payload["missing"]), payload["missing"]

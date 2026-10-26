@@ -174,6 +174,8 @@ class StdioClient:
         # 外层进程身份守卫：见 ``ProcessGuard``。
         self.guard = ProcessGuard()
         self.guard_report: dict[str, Any] = {}
+        #: 采样线程是否确认停止（``stop()`` 里 join 之后的结论）。
+        self.guard_sampler_stopped: bool | None = None
         # 客户端原始 JSON-RPC 行（请求与回执各一行原文）。``evidence_write`` /
         # ``error`` 只存在于内存回执里，原文必须留下才能复现。
         self.raw_log: list[dict[str, Any]] = []
@@ -284,6 +286,9 @@ class StdioClient:
             return {"unparsed_content": text, "is_error": result.get("isError")}
 
     def stop(self) -> None:
+        # 采样线程先停并 join：它继续跑会把「退出后新起的无关进程」并入快照，
+        # 也会让回收阶段的观测掺杂噪声。join 失败要如实披露。
+        self.guard_sampler_stopped = self.guard.stop_sampling()
         if self.proc is None:
             return
         with contextlib.suppress(Exception):
@@ -311,6 +316,16 @@ class StdioClient:
 
 
 def _pid_alive(pid: int) -> bool:
+    """存活判定：Windows 走同一份进程表快照，其余平台用产品侧实现。
+
+    产品侧 ``tasklist`` 实测约 78ms/次，而这个函数在子树逐 PID 复核里会被
+    调用很多次；同一份快照既快又与「观测到的那棵树」口径一致。
+    探测失败时保守地说「可能还活着」，不伪造 pid_dead。
+    """
+    if os.name == "nt":
+        table = _process_table()
+        if table:
+            return pid in table
     from halcon_mcp.runtime.controller import _pid_alive as impl
 
     return impl(pid)
@@ -404,6 +419,14 @@ _POWERSHELL = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
 
 def _child_pids(parent_pid: int) -> list[int]:
     """按 ``ParentProcessId`` 查直接子进程；查询失败返回空列表（不猜）。"""
+    if os.name == "nt":
+        # 与采样线程同一来源：一次整表快照约 3-16ms，远快于每次起 PowerShell
+        # （实测 265ms/次），也不会因为反复起子进程污染被观测的树。
+        table = _process_table()
+        if table:
+            return sorted(
+                pid for pid, row in table.items() if row.get("parent_pid") == parent_pid
+            )
     try:
         out = subprocess.run(
             [_POWERSHELL, "-NoProfile", "-NonInteractive", "-Command",
@@ -417,23 +440,176 @@ def _child_pids(parent_pid: int) -> list[int]:
 
 
 def _process_identity(pid: int) -> dict[str, Any]:
-    """按 PID 实采创建时间与父 PID；查不到如实记 ``unknown``，不猜。"""
+    """按 PID 实采创建时间与父 PID；查不到如实记 ``unknown``，不猜。
+
+    必须与采样线程用**同一个来源**（``_process_table``）：创建时间格式不一致
+    会让「PID 复用」判定永远为真，把「原进程仍在跑」误读成「原进程已退出」。
+    """
+    row = _process_table().get(pid)
+    if row is None:
+        return {"pid": pid, "creation_time": "unknown", "parent_pid": None}
+    return {"pid": pid, "creation_time": row.get("creation_time") or "unknown",
+            "parent_pid": row.get("parent_pid")}
+
+
+def _process_table_win32() -> dict[int, dict[str, Any]]:
+    """用 Windows API（Toolhelp32）一次枚举整张进程表：PID → 创建时间/父 PID。
+
+    为什么不用 ``Get-CimInstance``：实测一次整表查询约 296 ms，200 ms 的采样
+    周期根本落不到 200 ms，采样还会与请求争 CPU。Toolhelp32 是内存快照，
+    实测约 3 ms，周期才真的能守住。
+
+    创建时间取 ``GetProcessTimes`` 的创建 FILETIME（与 CIM 的 ``CreationDate``
+    同一来源、同精度），用于身份复核与 PID 复用判定。
+    存活但已无权限打开的进程如实缺席，不猜。
+    """
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    th32cs_snapproc = 0x00000002
+    invalid_handle = ctypes.c_void_p(-1).value
+
+    class ProcessEntry32W(ctypes.Structure):
+        _fields_ = [
+            ("dwSize", wintypes.DWORD),
+            ("cntUsage", wintypes.DWORD),
+            ("th32ProcessID", wintypes.DWORD),
+            ("th32DefaultHeapID", ctypes.c_size_t),
+            ("th32ModuleID", wintypes.DWORD),
+            ("cntThreads", wintypes.DWORD),
+            ("th32ParentProcessID", wintypes.DWORD),
+            ("pcPriClassBase", ctypes.c_long),
+            ("dwFlags", wintypes.DWORD),
+            ("szExeFile", wintypes.WCHAR * 260),
+        ]
+
+    class FileTime(ctypes.Structure):
+        _fields_ = [("dwLowDateTime", wintypes.DWORD), ("dwHighDateTime", wintypes.DWORD)]
+
+    kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    kernel32.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(ProcessEntry32W)]
+    kernel32.Process32FirstW.restype = wintypes.BOOL
+    kernel32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(ProcessEntry32W)]
+    kernel32.Process32NextW.restype = wintypes.BOOL
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.GetProcessTimes.argtypes = [
+        wintypes.HANDLE,
+        ctypes.POINTER(FileTime), ctypes.POINTER(FileTime),
+        ctypes.POINTER(FileTime), ctypes.POINTER(FileTime),
+    ]
+    kernel32.GetProcessTimes.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+
+    snapshot = kernel32.CreateToolhelp32Snapshot(th32cs_snapproc, 0)
+    if not snapshot or int(snapshot) == invalid_handle:
+        raise OSError(ctypes.get_last_error(), "CreateToolhelp32Snapshot 失败")
+    process_query_limited_information = 0x1000
+    table: dict[int, dict[str, Any]] = {}
+    try:
+        entry = ProcessEntry32W()
+        entry.dwSize = ctypes.sizeof(ProcessEntry32W)
+        ok = kernel32.Process32FirstW(snapshot, ctypes.byref(entry))
+        while ok:
+            pid = int(entry.th32ProcessID)
+            created = "unknown"
+            handle = kernel32.OpenProcess(process_query_limited_information, False, pid)
+            if handle:
+                try:
+                    creation = FileTime()
+                    exit_time = FileTime()
+                    kernel_time = FileTime()
+                    user_time = FileTime()
+                    if kernel32.GetProcessTimes(
+                        handle, ctypes.byref(creation), ctypes.byref(exit_time),
+                        ctypes.byref(kernel_time), ctypes.byref(user_time),
+                    ):
+                        created = str((creation.dwHighDateTime << 32) | creation.dwLowDateTime)
+                finally:
+                    kernel32.CloseHandle(handle)
+            table[pid] = {
+                "pid": pid,
+                "creation_time": created,
+                "parent_pid": int(entry.th32ParentProcessID),
+            }
+            ok = kernel32.Process32NextW(snapshot, ctypes.byref(entry))
+    finally:
+        kernel32.CloseHandle(snapshot)
+    return table
+
+
+def _process_table() -> dict[int, dict[str, Any]]:
+    """一次采样整张进程表（PID → 创建时间/父 PID）。
+
+    采样线程每 ~200ms 采一次：短命后代可能在两次快照之间出现又消失，
+    逐 PID 查询会漏掉它们。整表一次查完，既快又与快照同一时刻。
+    """
+    if os.name == "nt":
+        return _process_table_win32()
     try:
         out = subprocess.run(
             [_POWERSHELL, "-NoProfile", "-NonInteractive", "-Command",
-             f"$p = Get-CimInstance Win32_Process -Filter 'ProcessId={pid}'; "
-             "if ($p) { [string]$p.CreationDate + '|' + [string]$p.ParentProcessId } "
-             "else { '' }"],
-            capture_output=True, text=True, timeout=20,
-        ).stdout.strip()
+             "Get-CimInstance Win32_Process | ForEach-Object { "
+             "'{0}|{1}|{2}' -f $_.ProcessId, $_.CreationDate, $_.ParentProcessId }"],
+            capture_output=True, text=True, timeout=30,
+        ).stdout
     except Exception:
-        return {"pid": pid, "creation_time": "unknown", "parent_pid": None}
-    if not out or "|" not in out:
-        return {"pid": pid, "creation_time": "unknown", "parent_pid": None}
-    created, _, parent = out.partition("|")
-    parent_pid = int(parent) if parent.strip().isdigit() else None
-    return {"pid": pid, "creation_time": created.strip() or "unknown",
-            "parent_pid": parent_pid}
+        return {}
+    table: dict[int, dict[str, Any]] = {}
+    for line in out.splitlines():
+        pid_text, _, rest = line.strip().partition("|")
+        if not pid_text.isdigit():
+            continue
+        created, _, parent = rest.partition("|")
+        table[int(pid_text)] = {
+            "pid": int(pid_text),
+            "creation_time": created.strip() or "unknown",
+            "parent_pid": int(parent) if parent.strip().isdigit() else None,
+        }
+    return table
+
+
+def _observe_tree(roots: Sequence[dict[str, Any]],
+                  table: dict[int, dict[str, Any]],
+                  previous: dict[int, dict[str, Any]],
+                  *, protected: frozenset[int] = frozenset()) -> dict[int, dict[str, Any]]:
+    """把一次采样并入累计快照：按父子关系从已观测节点向下扩展。
+
+    累计而非覆盖：后代退出后就从进程表里消失，只有累计记录才能证明「它曾经
+    存在于这棵树里，并且在截止前后退出」。只从已观测节点向下走，不会牵连
+    无关进程（服务本身的其它子进程只因父关系被观测到）。
+    """
+    observed = dict(previous)
+    # 先补上已登记的根（服务进程），否则第一次采样时树还是空的、要等下一轮。
+    for root in roots:
+        pid = int(root["pid"])
+        if pid in protected or pid in observed or pid not in table:
+            continue
+        observed[pid] = {
+            "pid": pid,
+            "creation_time": table[pid].get("creation_time"),
+            "parent_pid": table[pid].get("parent_pid"),
+        }
+    frontier = [pid for pid in observed if pid in table]
+    while frontier:
+        nxt: list[int] = []
+        for pid in frontier:
+            for child, identity in table.items():
+                if child in protected or child in observed:
+                    continue
+                if identity.get("parent_pid") != pid:
+                    continue
+                observed[child] = {
+                    "pid": child,
+                    "creation_time": identity.get("creation_time"),
+                    "parent_pid": pid,
+                }
+                nxt.append(child)
+        frontier = nxt
+    return observed
 
 
 class ProcessGuard:
@@ -452,8 +628,15 @@ class ProcessGuard:
     #: 永不参与回收的 PID：本进程与它的父进程（守卫本身跑在这里）。
     _SELF_PROTECTED = frozenset({os.getpid(), os.getppid()})
 
-    def __init__(self) -> None:
+    def __init__(self, *, sample_interval: float = 0.2) -> None:
         self.roots: dict[int, dict[str, Any]] = {}
+        #: 累计观测到的整棵树（含已退出者）：一次性快照会漏掉短命后代。
+        self.observed: dict[int, dict[str, Any]] = {}
+        self.sample_interval = sample_interval
+        self._stop_event = threading.Event()
+        self._sampler: threading.Thread | None = None
+        self.sample_errors: list[str] = []
+        self.samples = 0
 
     def watch(self, pid: int, *, role: str) -> None:
         if pid in self._SELF_PROTECTED:
@@ -463,6 +646,63 @@ class ProcessGuard:
         identity = _process_identity(pid)
         identity["role"] = role
         self.roots[pid] = identity
+
+    # -- 采样线程 ----------------------------------------------------------
+
+    def start_sampling(self) -> None:
+        """在**派发请求之前**启动身份采样，短命后代才有机会被记下身份。"""
+        if self._sampler is not None:
+            return
+
+        def loop() -> None:
+            # 采样固定在「起点 + n×周期」上：若先等周期再采，第一次采样会晚一个
+            # 整周期，短命后代可能在这段空窗里跑完。
+            next_at = time.monotonic()
+            while not self._stop_event.is_set():
+                try:
+                    table = _process_table()
+                except Exception as exc:  # 采样失败如实记录，不静默吞掉
+                    self.sample_errors.append(f"{type(exc).__name__}: {exc}")
+                    table = {}
+                if table:
+                    self.samples += 1
+                    self.observed = _observe_tree(
+                        list(self.roots.values()), table, self.observed,
+                        protected=self._SELF_PROTECTED,
+                    )
+                elif not self.sample_errors:
+                    self.sample_errors.append("进程表采样为空")
+                next_at += self.sample_interval
+                delay = next_at - time.monotonic()
+                if delay <= 0:
+                    # 本周期采样超时：丢掉欠账，不追赶（追赶会连续采样占满 CPU）。
+                    next_at = time.monotonic()
+                    delay = 0.0
+                self._stop_event.wait(delay)
+
+        self._sampler = threading.Thread(target=loop, name="e2e-guard-sampler", daemon=True)
+        self._sampler.start()
+
+    def stop_sampling(self, *, timeout: float = 10.0) -> bool:
+        """停止并 join 采样线程；返回是否**确认**已停止（未停止要如实披露）。"""
+        self._stop_event.set()
+        sampler = self._sampler
+        if sampler is None:
+            return True
+        sampler.join(timeout)
+        stopped = not sampler.is_alive()
+        self._sampler = None
+        return stopped
+
+    def sample_now(self) -> None:
+        """立即采样一次并并入累计快照（用于关键时点，如截止刚发生后）。"""
+        table = _process_table()
+        if table:
+            self.samples += 1
+            self.observed = _observe_tree(
+                list(self.roots.values()), table, self.observed,
+                protected=self._SELF_PROTECTED,
+            )
 
     def release(self, pid: int) -> None:
         """正常路径已经收掉的根，不再参与守卫。"""
@@ -490,6 +730,25 @@ class ProcessGuard:
                     nxt.append(child)
             frontier = nxt
         return seen
+
+    def observed_tree(self, *, roles: dict[int, str] | None = None) -> dict[int, dict[str, Any]]:
+        """累计观测到的整棵树 + 当前采样一次并合并；再按父子关系补全后代。
+
+        与 ``snapshot_tree`` 的区别：这里包含**已经退出**的进程（它们的身份是
+        存活期间采样到的）。截止后要证明「整棵树退出」，只能靠这种累计观测。
+        """
+        if not self.sample_errors and self.samples == 0:
+            self.sample_now()
+        roles = roles or {}
+        merged = dict(self.observed)
+        for pid, identity in self.snapshot_tree().items():
+            merged.setdefault(pid, identity)
+        for pid, identity in self.roots.items():
+            merged.setdefault(pid, dict(identity))
+        for pid, identity in merged.items():
+            if pid in roles:
+                identity["role"] = roles[pid]
+        return merged
 
     def reap(self, *, timeout: float = CLEANUP_MAX_SECONDS + 30) -> dict[str, Any]:
         """定向结束仍存活的根及其子树，并逐个确认退出。
@@ -673,24 +932,47 @@ def step_deadline_mid_candidate(
     return result
 
 
+def _subtree_pids(tree: dict[int, dict[str, Any]], roots: set[int]) -> list[int]:
+    """按累计快照里的 ``parent_pid`` 从给定根向下 BFS，返回这些根及其后代。
+
+    只走**已观测到**的父子关系：没有观测到的进程如实缺席，不用推断补。
+    """
+    result = set(roots)
+    changed = True
+    while changed:
+        changed = False
+        for pid, identity in tree.items():
+            if pid in result:
+                continue
+            if identity.get("parent_pid") in result:
+                result.add(pid)
+                changed = True
+    return sorted(result)
+
+
 def step_worker_tree_exited(
     client: StdioClient,
     *,
     workdir: Path,
     live_tree: dict[int, dict[str, Any]],
+    deadline_result: dict[str, Any],
     outer_guard_dir: Path | None = None,
 ) -> dict[str, Any]:
-    """截止后 Worker 整棵树退出：归属 PID + 父子关系快照逐 PID 确认。
+    """截止后**被截止 Worker** 及其后代整棵树退出：三份证据配对。
 
-    只核对归属记录里的 Worker 根 PID 不足以证明「整棵树退出」。这里把三份证据
-    配对：
+    断言范围严格限定在「本次被总截止中止的那个候选的 Worker 及其后代」：
 
-    1. **归属记录**（``ownership.json``）里的 ``worker_pid`` 与 ``cleanup.tree_stopped``；
-    2. **守卫在运行期按 ParentProcessId 快照到的树**（服务 → Worker → 子进程），
-       逐个 PID 复核已退出；
-    3. **外层 harness** 的 ``pid-exit.json``（若提供）：同一批 PID 的最终状态。
+    1. **候选级证据**（``run.json`` 的 ``worker.kill``）：``tree_stopped`` 与
+       ``top_pid_alive_after``——这才是「这次候选的树被收掉」的直接记录；
+    2. **归属记录**（``ownership.json``）里的 ``worker_pid``：同一棵树的根；
+    3. **守卫累计快照**：该 Worker 与它的后代逐个 PID 复核已退出；
+    4. **外层 harness** 的 ``pid-exit.json``：脚本退出后才生成，由 ``--pair-outer``
+       单独配对；这里只记录是否已可见。
 
-    ``tree_stopped`` 来自产品侧 ``taskkill /F /T``，``False`` 不能记 PASS。
+    刻意**不**把 ``runtime-server`` 及其无关子进程算进断言：截止之后客户端仍连着，
+    服务本来就该活着。也刻意不要求归属记录的 ``cleanup.tree_stopped``：那个字段
+    只在连接级取消/断连路径写入（正常完成的 sweep 记录里只有 ``elapsed_seconds``），
+    它原值仍照实披露并附解释。
     """
     records = _load_records(client.runs_dir)
     target_dir = str(workdir / "e9-deadline-mid")
@@ -698,19 +980,40 @@ def step_worker_tree_exited(
         record for record in records.values()
         if str(record.get("evidence_dir") or "") == target_dir
     ]
-    pids = sorted({
+    own_pids = sorted({
         int(record["worker_pid"])
         for record in own
         if isinstance(record.get("worker_pid"), int) and record["worker_pid"] > 0
     })
-    exits = {str(pid): _wait_pid_gone(pid, CLEANUP_MAX_SECONDS + 30) for pid in pids}
-    tree_stopped = {
-        record.get("experiment_id"): (record.get("cleanup") or {}).get("tree_stopped")
-        for record in own
-    }
-    # 守卫快照：逐 PID 复核最终状态（已退出，或 PID 被复用说明原进程已退出）。
-    tree_final = {}
-    for pid, identity in live_tree.items():
+
+    # 被截止的那条候选：从回执里按 deadline.expired 精确挑出，不按序号猜。
+    cut = next(
+        (entry for entry in (deadline_result.get("entries") or [])
+         if (entry.get("deadline") or {}).get("expired")),
+        {},
+    )
+    run_dir = Path(str(cut.get("run_dir") or ""))
+    run_json = run_dir / "run.json"
+    persisted: dict[str, Any] = {}
+    if run_json.is_file():
+        with contextlib.suppress(OSError, json.JSONDecodeError):
+            persisted = json.loads(run_json.read_text(encoding="utf-8"))
+    kill = ((persisted.get("worker") or {}).get("kill") or {})
+    cut_pid = kill.get("pid")
+    if not isinstance(cut_pid, int):
+        cut_pid = (persisted.get("worker") or {}).get("pid")
+
+    # 断言范围：被截止 Worker + 累计快照里按父子关系可达的后代。
+    # 守卫必须**真的观测到**这个 Worker（采样线程在派发前就已启动）：没观测到就
+    # 说明采样失效，此时「子树为空」不能当作「树已退出」的证据。
+    guard_witnessed = isinstance(cut_pid, int) and cut_pid in live_tree
+    roots = {cut_pid} if isinstance(cut_pid, int) else set()
+    subtree = _subtree_pids(live_tree, roots) if roots else []
+    excluded = sorted(pid for pid in live_tree if pid not in set(subtree))
+    exits = {str(pid): _wait_pid_gone(pid, CLEANUP_MAX_SECONDS + 30) for pid in subtree}
+    tree_final: dict[str, Any] = {}
+    for pid in subtree:
+        identity = live_tree.get(pid) or {}
         gone = _pid_alive(pid) is False
         current = None if gone else _process_identity(pid)
         reused = bool(
@@ -725,51 +1028,76 @@ def step_worker_tree_exited(
             "exited": gone,
             "pid_reused_original_exited": reused,
         }
-    tree_ok = bool(live_tree) and all(
+    tree_ok = bool(subtree) and all(
         item["exited"] or item["pid_reused_original_exited"] for item in tree_final.values()
     )
-    # 归属记录里的 Worker PID 必须出现在守卫快照里：两份证据指向同一棵树。
-    worker_pids_in_tree = [pid for pid in pids if pid in live_tree]
-    ownership_matches_tree = len(worker_pids_in_tree) == len(pids) and bool(pids)
+    # 归属记录与候选级证据必须指向同一个 PID：两份证据是同一棵树。
+    ownership_matches = bool(own_pids) and cut_pid in own_pids
+    candidate_level_ok = kill.get("tree_stopped") is True and kill.get("top_pid_alive_after") is False
     outer = _load_outer_guard_evidence(outer_guard_dir or workdir)
     outer_pids = outer.get("pids") or {}
     outer_matches = all(
         str(pid) in outer_pids
         and outer_pids[str(pid)].get("final_state") in ("exited", "pid_reused_original_exited")
-        for pid in live_tree
+        for pid in subtree
     ) if outer_pids else None
+    connection_cleanup = {
+        record.get("experiment_id"): record.get("cleanup") for record in own
+    }
     ok = (
-        bool(pids)
+        isinstance(cut_pid, int)
+        and guard_witnessed
+        and bool(subtree)
         and all(exits.values())
-        and bool(tree_stopped)
-        and all(value is True for value in tree_stopped.values())
+        and candidate_level_ok
+        and ownership_matches
         and tree_ok
-        and ownership_matches_tree
         and (outer_matches is not False)
     )
     evidence = {
         "evidence_dir_filter": target_dir,
         "matched_experiments": [record.get("experiment_id") for record in own],
-        "observed_worker_pids": pids,
-        "pid_exit_confirmed": exits,
-        "tree_stopped_by_experiment": tree_stopped,
+        "cut_candidate_run_id": cut.get("run_id"),
+        "cut_candidate_run_json": str(run_json) if run_json.is_file() else None,
+        "cut_worker_pid": cut_pid,
+        "cut_worker_witnessed_by_guard": guard_witnessed,
+        "ownership_worker_pids": own_pids,
+        "ownership_matches_cut_worker": ownership_matches,
+        "candidate_level_evidence": {
+            "source": str(run_json) if run_json.is_file() else None,
+            "tree_stopped": kill.get("tree_stopped"),
+            "top_pid_alive_after": kill.get("top_pid_alive_after"),
+            "taskkill": kill.get("taskkill"),
+            "started_at_monotonic": kill.get("started_at_monotonic"),
+            "ended_at_monotonic": kill.get("ended_at_monotonic"),
+            "ok": candidate_level_ok,
+        },
+        "connection_level_cleanup_raw": connection_cleanup,
+        "connection_level_cleanup_note": (
+            "归属记录的 cleanup.tree_stopped 只在连接级取消/断连路径写入；正常完成的 "
+            "sweep 记录里只有 elapsed_seconds。原值照实保留，候选级结论看 run.json.worker.kill。"
+        ),
         "guard_tree_snapshot_size": len(live_tree),
+        "guard_tree_scope": "cut_worker_subtree",
+        "guard_tree_subtree_pids": subtree,
+        "guard_tree_excluded_pids": excluded,
+        "guard_tree_excluded_note": (
+            "runtime-server 及其无关子进程不在断言范围内：截止后客户端仍连着，服务本就该存活"
+        ),
         "guard_tree_final_state": tree_final,
         "guard_tree_all_exited": tree_ok,
-        "worker_pids_present_in_guard_tree": worker_pids_in_tree,
-        "ownership_matches_guard_tree": ownership_matches_tree,
         "outer_guard_source": outer.get("source"),
         "outer_guard_pids": outer_pids,
         "outer_guard_matches_guard_tree": outer_matches,
         "outer_guard_note": (
-            None
-            if outer_pids
-            else "未提供外层 harness 证据（--outer-guard-dir）：本项只由脚本内守卫核对"
+            "外层 pid-exit.json 在脚本退出后才写；三方配对由 --pair-outer 强制，缺失即失败"
+            if not outer_pids
+            else None
         ),
         "checked_at": _stamp(),
     }
     _record("E9-2a 截止后 Worker 树退出", "PASS" if ok else "FAIL", evidence)
-    assert ok, f"Worker 树未确认退出或 tree_stopped 非真: {evidence}"
+    assert ok, f"被截止 Worker 子树未确认退出: {evidence}"
     return evidence
 
 
@@ -788,6 +1116,7 @@ def pair_with_outer(workdir: Path, outer_dir: Path) -> dict[str, Any]:
         else {}
     )
     guard_pids = guard.get("pids") or {}
+    cut_subtree = {str(pid) for pid in (guard.get("cut_worker_subtree") or [])}
     outer_states = {
         str(item.get("pid")): item
         for item in (outer.get("final_states") or [])
@@ -799,15 +1128,42 @@ def pair_with_outer(workdir: Path, outer_dir: Path) -> dict[str, Any]:
         pairs[pid] = {
             "guard_role": info.get("role"),
             "guard_parent_pid": info.get("parent_pid"),
+            "in_cut_worker_subtree": pid in cut_subtree,
             "outer_final_state": outer_item.get("final_state"),
             "outer_recorded_start_utc": outer_item.get("recorded_start_utc"),
             "consistent": outer_item.get("final_state")
             in ("exited", "pid_reused_original_exited"),
         }
+    # 三方配对：归属 Worker 子树（``cut_worker_subtree``）里的每个 PID 都必须
+    # 在守卫快照与外层 pid-exit.json 里都出现且已退出——缺一即失败。
+    # 其余 PID（runtime-server 及其无关子进程）出现在外层时同样要求一致，
+    # 缺席只披露不计失败：它们不是「被截止的那棵树」的成员。
+    missing: list[str] = []
+    if not guard_pids:
+        missing.append("guard-tree.json 为空或缺失")
+    if not outer_states:
+        missing.append("外层 pid-exit.json 为空或缺失")
+    if not cut_subtree:
+        missing.append("guard-tree.json 未标注 cut_worker_subtree（无法限定配对范围）")
+    absent_in_guard = sorted(pid for pid in cut_subtree if pid not in guard_pids)
+    if absent_in_guard:
+        missing.append(f"被截止 Worker 子树 PID 不在守卫快照里: {absent_in_guard}")
+    inconsistent_cut = sorted(
+        pid for pid in cut_subtree
+        if pid in pairs and not pairs[pid]["consistent"]
+    )
+    if inconsistent_cut:
+        missing.append(f"被截止 Worker 子树逐 PID 状态不一致: {inconsistent_cut}")
+    inconsistent_other = sorted(
+        pid for pid, item in pairs.items()
+        if pid not in cut_subtree and pid in outer_states and not item["consistent"]
+    )
+    if inconsistent_other:
+        missing.append(f"其它已观测 PID 状态不一致: {inconsistent_other}")
+    outer_not_observed = sorted(pid for pid in guard_pids if pid not in outer_states)
     ok = (
-        bool(guard_pids)
-        and bool(outer_states)
-        and all(item["consistent"] for item in pairs.values())
+        not missing
+        and bool(cut_subtree)
         and outer.get("evidence_insufficient") is False
         and outer.get("timed_out") is False
     )
@@ -816,7 +1172,14 @@ def pair_with_outer(workdir: Path, outer_dir: Path) -> dict[str, Any]:
         "outer_pid_exit": str(outer_path),
         "guard_pids": len(guard_pids),
         "outer_pids": len(outer_states),
+        "cut_worker_subtree": sorted(cut_subtree),
         "pairs": pairs,
+        "missing": missing,
+        "outer_not_observed": outer_not_observed,
+        "outer_not_observed_note": (
+            "外层按 1s 轮询 + 退出后重拍；极短命后代可能错过。这些 PID 不在被截止"
+            "Worker 子树内时只披露，不计失败"
+        ),
         "outer_timed_out": outer.get("timed_out"),
         "outer_evidence_insufficient": outer.get("evidence_insufficient"),
         "ok": ok,
@@ -830,11 +1193,16 @@ def pair_with_outer(workdir: Path, outer_dir: Path) -> dict[str, Any]:
     return payload
 
 
-def _write_guard_tree(workdir: Path, live_tree: dict[int, dict[str, Any]]) -> None:
+def _write_guard_tree(workdir: Path, live_tree: dict[int, dict[str, Any]],
+                      *, cut_subtree: Sequence[int] = (),
+                      cut_worker_pid: int | None = None) -> None:
     """把运行期守卫快照落盘，供外层 harness 退出后做配对（脚本自己看不到那份）。"""
     payload = {
         "captured_at": _stamp(),
-        "source": "ProcessGuard.snapshot_tree（ParentProcessId 遍历，运行期采集）",
+        "source": (
+            "ProcessGuard.observed_tree（约 200ms 采样累计 + ParentProcessId 遍历；"
+            "含已退出者的存活期身份）"
+        ),
         "pids": {
             str(pid): {
                 "role": identity.get("role"),
@@ -843,6 +1211,8 @@ def _write_guard_tree(workdir: Path, live_tree: dict[int, dict[str, Any]]) -> No
             }
             for pid, identity in live_tree.items()
         },
+        "cut_worker_pid": cut_worker_pid,
+        "cut_worker_subtree": [int(pid) for pid in cut_subtree],
     }
     with contextlib.suppress(OSError):
         (workdir / "guard-tree.json").write_text(
@@ -1505,7 +1875,9 @@ def step_evidence_retention(
             "state": item.get("state"),
             "reason": item.get("reason"),
             "deletable": item.get("deletable"),
-            "file_count": len(item.get("files") or []),
+            # ``files`` 是文件**数**（int），不是清单列表；清单在 ``manifest``。
+            "file_count": item.get("files"),
+            "bytes": item.get("bytes"),
         }
         for item in entries
     }
@@ -1623,6 +1995,9 @@ def main(argv: list[str] | None = None) -> int:
     exit_code = 0
     try:
         client.start()
+        # 身份采样必须在**第一个请求派发之前**启动：Worker 与它的子进程可能是
+        # 秒级短命进程，错过存活窗口就再也证明不了「它曾在这棵树里」。
+        client.guard.start_sampling()
         connection_id = step_handshake(client)
 
         # 先取得一个**截止前有效**的对象引用：E9-6 的失效原因才有鉴别力。
@@ -1633,17 +2008,24 @@ def main(argv: list[str] | None = None) -> int:
         deadline_result = step_deadline_mid_candidate(
             client, slow_script=slow_script, image=DEFAULT_IMAGE, workdir=workdir
         )
-        # 截止发生前后，守卫按 ParentProcessId 快照整棵树（服务 → Worker → 子进程）。
-        # 归属记录只有 Worker 根 PID，单靠它证明不了「整棵树」。
-        live_tree = client.guard.snapshot_tree(
+        # 截止发生前后，守卫按 ParentProcessId 取**累计**树（服务 → Worker → 子进程）。
+        # 归属记录只有 Worker 根 PID，单靠它证明不了「整棵树」；一次性快照又会
+        # 漏掉已退出的短命后代，因此这里用采样线程累计的身份。
+        live_tree = client.guard.observed_tree(
             roles={client.proc.pid: "runtime-server"} if client.proc else {}
         )
-        step_worker_tree_exited(
-            client, workdir=workdir, live_tree=live_tree,
+        tree_evidence = step_worker_tree_exited(
+            client, workdir=workdir, live_tree=live_tree, deadline_result=deadline_result,
         )
         # 守卫快照落盘：外层 harness 的 pid-exit.json 在脚本退出后才写，因此两者
         # 的配对由 ``--pair-outer`` 在运行结束后单独做（见 ``pair_with_outer``）。
-        _write_guard_tree(workdir, live_tree)
+        # 同时标出「被截止 Worker 子树」范围：配对只对这批 PID 强求一致，
+        # runtime-server 及其无关子进程不参与。
+        _write_guard_tree(
+            workdir, live_tree,
+            cut_subtree=tree_evidence.get("guard_tree_subtree_pids") or (),
+            cut_worker_pid=tree_evidence.get("cut_worker_pid"),
+        )
         step_deadline_timing(
             deadline_result=deadline_result,
             measured_elapsed=float(
@@ -1764,6 +2146,14 @@ def main(argv: list[str] | None = None) -> int:
             raw_lines=len(client.raw_log),
             raw_path=raw_path,
             summary_path=summary_path,
+            guard_sampling={
+                "samples": client.guard.samples,
+                "sample_interval_seconds": client.guard.sample_interval,
+                "sampler_stopped": client.guard_sampler_stopped,
+                "errors": client.guard.sample_errors[:5],
+                "error_count": len(client.guard.sample_errors),
+                "observed_pids": len(client.guard.observed),
+            },
         )
 
     failures = [entry for entry in _results if entry["status"] == "FAIL"]
@@ -1777,6 +2167,7 @@ def _write(
     raw_lines: int | None = None,
     raw_path: Path | None = None,
     summary_path: Path | None = None,
+    guard_sampling: dict[str, Any] | None = None,
 ) -> None:
     payload = {
         "ticket": "09",
@@ -1793,6 +2184,7 @@ def _write(
             "raw-rpc-lines.jsonl 完整不截断；raw-rpc-summary.json 是摘要副本，"
             f"单行超过 {RAW_LINE_MAX_CHARS} 字符才截尾"
         ),
+        "guard_sampling": guard_sampling,
         "results": _results,
     }
     path.parent.mkdir(parents=True, exist_ok=True)
