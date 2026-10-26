@@ -1381,9 +1381,9 @@ def test_t7_objectives_rank_on_real_halcon_measurements(
     # 逐字段一致，不只比排名首项。
     assert repeat["selection"] == again["selection"]
     assert repeat["selection"]["best_run_id"] == again["selection"]["best_run_id"]
-    # 并列稳定序（非空）：同一真实 run 在请求里出现两次（不去重），两次测量完全
-    # 相同，排序目标键必须相等，组内按请求位置升序——必须是确实存在的并列组。
-    dup_ids = [run_ids[0], run_ids[0], run_ids[1]]
+    # 并列稳定序（非空）：清单恰好是 [R, R]（同一真实 run 两次，不去重），两次测量
+    # 完全相同，排序目标键相等，组内按请求位置；不对第三个 run 的测量作任何假设。
+    dup_ids = [run_ids[0], run_ids[0]]
     dup = runtime_tools.compare_runs(
         ctx,
         dup_ids,
@@ -1395,17 +1395,18 @@ def test_t7_objectives_rank_on_real_halcon_measurements(
         image_path=str(COIN_IMAGE),
     )
     assert dup["ok"] is True, dup.get("error")
-    dup_ranking = [item for item in dup["selection"]["ranking"] if item["valid"]]
-    assert len(dup_ranking) == 3, dup_ranking
-    # 目标键 = sort_key 去掉末尾的兜底序号（index）；并列组按目标键分组。
-    objective_keys = [item["sort_key"][:-1] for item in dup_ranking]
-    assert objective_keys[0] == objective_keys[1], objective_keys
-    tied_group = [item["index"] for item in dup_ranking if item["sort_key"][:-1] == objective_keys[0]]
-    assert len(tied_group) == 2, tied_group
-    assert tied_group == sorted(tied_group)
-    assert [item["run_id"] for item in dup_ranking][:2] == [run_ids[0], run_ids[0]]
+    dup_ranking = dup["selection"]["ranking"]
+    assert [item["valid"] for item in dup_ranking] == [True, True], dup_ranking
+    assert [item["index"] for item in dup_ranking] == [1, 2]
+    assert [item["run_id"] for item in dup_ranking] == dup_ids
+    # 目标键 = sort_key 去掉末尾的兜底序号（index）；两项必须真正并列。
+    assert dup_ranking[0]["sort_key"][:-1] == dup_ranking[1]["sort_key"][:-1]
+    assert dup_ranking[0]["sort_key"][-1] == 1
+    assert dup_ranking[1]["sort_key"][-1] == 2
+    assert [item["rank"] for item in dup_ranking] == [1, 2]
     # 并列时最优取请求中的第一次出现。
     assert dup["selection"]["best_index"] == 1
+    assert dup["selection"]["best_run_id"] == run_ids[0]
 
     # 异常候选（非空）：对同一批真实 run 声明几何类目标但不给 Golden，
     # 几何不可得，公开 compare 必须给出确实的 invalid_reason 分类，而不是空列表。
@@ -1425,24 +1426,26 @@ def test_t7_objectives_rank_on_real_halcon_measurements(
     for item in no_golden_ranking:
         assert item["invalid_reason"]["kind"] == "non_applicable", item["invalid_reason"]
 
-    # 阈值相等含等号，经公开 compare 与真实测量验证：以某项真实 error_count 为
-    # 阈值（minimize），该 run 必须出现在 satisfied_by 里。
+    # 阈值相等含等号（maximize，含相等），经公开 compare 与真实测量验证：
+    # 以最佳候选的真实 mean_iou 为阈值，该 run 必须恰好落在 satisfied_by（含相等），
+    # 其余 run 落在 violated_by；阈值正好落在真实测量上，不是对任意值恒真的判断。
     target = repeat["selection"]["ranking"][0]
-    target_error = target["per_metric"][0]["value"]
-    assert target_error == round(by_index[target["index"]]["geometry"]["error_count"], 6)
+    target_iou = target["per_metric"][1]["value"]
+    assert target_iou == round(by_index[target["index"]]["geometry"]["mean_iou"], 6)
+    others = [item["index"] for item in repeat["selection"]["ranking"] if item["index"] != target["index"]]
+    assert others, "需要至少两个 run 才能区分达标与不达标"
     boundary = runtime_tools.compare_runs(
         ctx,
         run_ids,
-        objectives=[
-            {"metric": "error_count", "direction": "minimize", "threshold": target_error}
-        ],
+        objectives=[{"metric": "mean_iou", "direction": "maximize", "threshold": target_iou}],
         golden=golden.as_dict(include_runs=True),
         image_path=str(COIN_IMAGE),
     )
     assert boundary["ok"] is True, boundary.get("error")
     constraint = boundary["selection"]["constraints"][0]
-    assert constraint["threshold"] == target_error
-    assert target["index"] in constraint["satisfied_by"]
+    assert constraint["threshold"] == target_iou
+    assert constraint["satisfied_by"] == [target["index"]]
+    assert set(constraint["violated_by"]) == set(others)
 
     # 原程序与图像字节不变
     assert _sha(COIN_SCRIPT) == source_before
