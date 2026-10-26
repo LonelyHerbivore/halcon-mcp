@@ -1,0 +1,174 @@
+# 票据 #8 开发报告：MCP 取消与断连恢复
+
+- 日期：2026-10-26（+08:00）
+- Issue：[#8 MCP 取消与断连恢复](https://github.com/LonelyHerbivore/halcon-mcp/issues/8)，父规格 #1，ADR-0006 T07/T09
+- 开发前 base_sha：`687b49954c4a2726eaafde20aff5fd5377d09fbd`（完整 SHA；`git merge-base 687b499 HEAD` 与之一致）
+- 审查基点（原双轴审查）：`1672234`；增量复核基点：`1672234...HEAD`
+- 报审 HEAD：`83dda18db7255e688b3867d2e4ac621dc2e245a5`
+- 工作树：`D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/local-loop-ticket-08`（分支 `local-loop-ticket-08`）
+- 依据：Issue #8 六条 AC、ADR-0006、`docs/runtime-mcp-interface.md` §5.1
+
+## 1. 交付概要
+
+本票为 Runtime MCP 增加**取消传递、断连检测、归属登记与清理证据**，并把检测/清理
+上限写成可测契约。产品改动集中在取消桥（`runtime/cancellation.py` 新增）、Controller
+的进程树回收、归属表与工具回执；测试侧另交付一个真实 HALCON 的 stdio 验收脚本。
+
+| 文件 | 改动 |
+| --- | --- |
+| `src/halcon_mcp/runtime/cancellation.py`（新增） | 实验归属记录、stop 块、取消信号、清理块、四项时延常量 |
+| `src/halcon_mcp/runtime/controller.py` | 进程树回收（`taskkill /F /T`）、Worker 重启计数、`_pid_alive` |
+| `src/halcon_mcp/runtime/contract.py`、`experiment_contract.py` | 回执中的 stop/cleanup/failure 结构化字段 |
+| `src/halcon_mcp/runtime/sweep.py`、`tools.py`、`server/runtime_mcp_server.py` | 取消桥接线、`get_experiment_status` 第 12 个工具、断连路径 |
+| `tests/test_runtime_mcp_cancel.py`（新增）、`tests/test_runtime_cancellation.py`（新增） | 真实 MCP 受控同步、四类中断可分、清理只及本连接 |
+| `tests/test_ticket08_e2e_generators.py`（新增） | e2e 生成物纯测试（compile、接线、树链判定、断连门禁） |
+| `scripts/e2e_ticket08_cancellation.py`（新增，测试侧） | 真实 HALCON stdio 验收脚本，不参与产品运行 |
+| `docs/runtime-mcp-interface.md` §5.1 | 归属、取消来源、四项上限、断连两条可观测路径、本地历史读取 |
+
+`get_experiment_status` 是 AC1（归属与本地历史读取）与 AC4（中断原因可读）的明确
+要求；AC1 要求「设定可测的检测和清理时延上限」，本票把它落到四个常量并写进 §5.1。
+
+## 2. 契约（`docs/runtime-mcp-interface.md` §5.1）
+
+1. **连接与实验归属**：每个 stdio 连接一个 `connection_id`；每次工具调用登记一条实验
+   记录（`connection_id`/`experiment_id`/`kind`/`status`/`worker_pid`/`stop`/`cleanup`），
+   归属表落盘为 `<runs_dir>/../ownership.json`，断连后可复查。
+2. **取消来源分开披露**：`stop.kind` 取 `client_cancel`（`notifications/cancelled`）、
+   `disconnect`（连接结束）或 sweep 的 `budget`/`passed`；单次运行超时由回执
+   `status="timeout"`（退出码 124）与 `failure.kind="timeout"` 表达；Worker 异常由
+   `status="worker_crashed"` 表达。四类中断互不同值。
+3. **可测上限**（保守值，超时即未达标）：取消传递 250 ms（`CANCEL_DETECTION_MAX_MS`）、
+   单次清理 15 s（`CLEANUP_MAX_SECONDS`）、同连接扫尾 60 s
+   （`CLEANUP_MAX_SWEEP_SECONDS`）、断连检测 5 s（`DISCONNECT_DETECTION_MAX_SECONDS`）。
+4. **断连两条可观测路径**：①stdin EOF；②客户端不读 stdout、服务端写回执失败。只关
+   读端而服务端尚未写任何内容时，服务端侧无可观测事件，该阶段不作承诺（UNVERIFIED）。
+5. **本地历史读取**：断连/取消后新连接可读旧实验终态、中断原因、已完成结果与清理
+   证据；旧对象引用按既有原因（如 `worker_restarted`）披露。
+
+## 3. 验收标准对照
+
+| AC | 结论 | 证据 |
+| --- | --- | --- |
+| AC1 归属/取消/断连/客户端响应/历史读取契约与时延上限 | PASS | §5.1（`be44569`）；常量 `cancellation.py`；`get_experiment_status` 回执含 `latency_bounds`；真实运行 E8-1 工具数 12、`history_persisted=true` |
+| AC2 真实 stdio 客户端在候选运行中及候选间取消；当前执行结束、后续候选停止、整棵进程树退出 | PASS | `e2e-final-83dda18/evidence.json`：E8-2 `stop.kind=client_cancel`、`tree_stopped=true`、settled 0.406 s；E8-3 `cancel_observed=true`、`released_by=cancel_event`、放行 94 ms、`candidates_entered=1`、`candidates_not_run=[2..6]`；E8-4a 三 PID 全部退出 |
+| AC3 真实断连结束所属实验并保存证据，核对归属与清理范围 | PASS | E8-4：断连前 `exp_996cf47f67e1` 为 `running` 且 `active_experiment` 匹配（11:04:42），断连后 `status=disconnected`、`stop.kind=disconnect`、`cleanup.started/tree_stopped=true`、settled 0.406 s、服务 exit 0；`ownership.json` 落盘 |
+| AC4 已完成候选、结果与中断原因留存；主动取消/断连/超时/Worker 异常分别披露 | PASS（前三类真实证据，超时与 Worker 异常为纯测试证据） | E8-2/E8-3/E8-4 三类真实；`tests/test_runtime_mcp_cancel.py::test_interrupt_kinds_are_distinguishable_in_result_and_history` 断言 `timeout`（`failure.kind`、`exit_status=124`）与 `worker_crashed` 分别披露且与取消/断连互不相同 |
+| AC5 重连/取消后新实验创建新 Worker；旧引用准确披露失效原因；串行与 stdout 纯协议 | PASS | E8-5b：新连接 `conn_f6f832e63a34`、新 Worker 6188 ≠ 旧 19404、旧引用 `worker_restarted`、历史可见旧实验；E8-6 stdout 0 violations；串行为既有设计（HDevEngine 进程级 singleton） |
+| AC6 开发、真实 HALCON 验收、进程退出与恢复证据、中文报告、基线、带时区时间、本地提交 | PASS（见 §5 偏差） | 本报告；`e2e-final-83dda18/`（`generated_at 2026-10-26T11:04:50+0800`）；`run-meta.txt`；本地提交序列见 §4.1 |
+
+**保持 UNVERIFIED（按既定裁决，不扩产品）**：
+
+1. Golden 正式空间精度：E8-3 使用候选 Golden（`verified=false`），只验生命周期。
+2. OS 写异常的类型/errno：写失败用例只断言 `stop.kind`、清理与时延，不断言异常类型
+   或 errno；异常文本属实现细节。
+3. 静默半关闭（只关读端、服务端尚未写任何内容）阶段的服务端检测。
+
+## 4. TDD 与证据
+
+### 4.1 本地提交（base 之后，本票相关）
+
+`95195be` → `1b05617` → `1672234` → `ea4aec3` → `be44569` → `2a008f4`（合入 #5/#6/#7/#10 集成基线）
+→ `88db8d1` → `196ed19` → `4c9c94e` → `31951d8` → `7495bca` → `83dda18`
+
+### 4.2 纯单元与真实运行
+
+| 切片 | 首次 RED | GREEN |
+| --- | --- | --- |
+| 写失败重启后仍存活、run.json 写失败 | `tmp/local-loop/ticket-08/wave-03/tdd/red-writefail.log`、`red-persist-write-failure.log` | 同轮后续运行 |
+| AC4 四类中断可分（纯测试） | — | `ac4-unit-20261026T095816/run.log`（1 passed） |
+| 相关回归 | — | `ac4-unit-20261026T095816/related.log`、`fixtures-static-20261026T100828/related.log`（25 passed） |
+| e2e 生成器纯测试 | — | `light-check-tip.txt` 末次 11 passed / 0.95 s，exit 0 |
+| 真实 HALCON stdio 验收（E8-1…E8-7） | 首次 `e2e-final-7495bca`（E8-4 FAIL，见 §5.2） | `e2e-final-83dda18/evidence.json` 全部 PASS |
+| 定向回归（`test_runtime_mcp_cancel.py` + `test_runtime_cancellation.py`） | — | `e2e-final-83dda18/regression-pytest.log` 25 passed / 25.89 s，exit 0 |
+| 静态检查 | — | `light-check-tip.txt`（ruff 两文件全过）、`e2e-final-83dda18/mypy-src.log`（`Success: no issues found in 43 source files`，exit 0） |
+
+真实运行命令（逐字）：
+
+```
+cwd = D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/local-loop-ticket-08
+PYTHONPATH = <本树>/src;<本树>/tests
+D:/Halcon MCP/.venv/Scripts/python.exe scripts/e2e_ticket08_cancellation.py \
+  --workdir tmp/local-loop/ticket-08/wave-03/e2e-final-83dda18 \
+  --runtime-python D:/Halcon MCP/.venv-runtime/Scripts/python.exe
+```
+
+- 主进程/服务解释器：`D:/Halcon MCP/.venv/Scripts/python.exe`；Runtime Worker 解释器：
+  `D:/Halcon MCP/.venv-runtime/Scripts/python.exe`（Python 3.12.10，
+  `halcon.__file__ = D:\Halcon MCP\.venv-runtime\Lib\site-packages\halcon\__init__.py`，
+  dist-info `mvtec_halcon-24111.0.0`；主 `.venv` 的 `find_spec('halcon')` 为 `None`）。
+- 输入指纹：`scripts/e2e_ticket08_cancellation.py` 运行前后同为
+  `3fa21faa1768fa2359ad1d74d2abde5fe4633e549d6b098b2daea25479e78938`；原件脚本/图像
+  SHA 前后一致（E8-7）。
+
+### 4.3 断连时 Worker 树的实测链
+
+| 角色 | PID | 实测依据 |
+| --- | --- | --- |
+| ownership 登记 PID | 19404 | `get_experiment_status.worker_pid` |
+| wrapper（受监督 Worker 入口） | 19252 | wrapper 自报 `worker_pid`；`StartTime 2026-10-26T11:04:41.1045236+08:00` |
+| sleeper（孙进程） | 15844 | `halcon_grandchild.pid`；`StartTime 11:04:41.1680671+08:00` |
+
+- wrapper 的父 PID = 19404、sleeper 的父 PID = 19252，`chain_mode=via_parent`，
+  即 `.venv` 启动层介入；`registered_pid_matches_wrapper=false`。
+- 断连后三个 PID 逐一确认退出（`exit_confirmed` 三项均 true）。
+- **登记 PID 的 StartTime 当前产品未采集**，报告按实际字段列示，不外推。
+
+## 5. 偏差与风险
+
+1. **真实运行的启动包装失误（如实披露）**：`e2e-final-83dda18` 那次运行的外层包装
+   脚本里变量为空，`--workdir` 实际传成空串，脚本按默认 workdir 写入
+   `e2e-final-83dda18/`（`evidence.json` 的 `workdir` 字段即该目录，`generated_at`
+   11:04:50）；同时我自设的「首失败即停」监测循环未进入。协调者裁定：功能证据有效，
+   监测层单独记 **FAIL**，本轮未出现需要触发监测的 FAIL，监测措施未受验；
+   600 s 外层硬上限同样随包装失效，实际运行时长为 16 s。`run-meta.txt` 与后补说明
+   分开记录，不将后补说明写成原始逐时日志。未因监测层失效再跑整套。
+2. **首次真实运行失败原件保留**：`e2e-final-7495bca/`（11:04 之前一次运行，10:37–10:41）
+   E8-4 FAIL，根因是断连发生在实验正常结束之后（该实验 `status=ok`、`stop=null`，
+   服务端 stderr 记 `marked_disconnected: []`、`cancelled: []`）；同轮还暴露出树链
+   等待判据拿登记 PID 直接比 wrapper PID，导致白等 120 s。修正见 `7495bca`、`83dda18`。
+   原件未覆盖。
+3. **E8-2 的时延未与 250 ms 上限对照**：E8-2 记录 settled 0.406 s，它涵盖检测、清理与
+   落盘，不能直接对 250 ms（取消传递）或 15 s（清理）逐项判定；真实证据证明「取消
+   生效且整树退出」，上限的逐项符合性仍由常量与 §5.1 契约表达。
+4. **超时与 Worker 异常仅为纯测试证据**：真实运行未构造这两类中断（硬造会引入
+   额外故障注入），AC4 对应结论依赖 `test_runtime_mcp_cancel.py` 的纯测试。
+5. **过程性命令偏离**：e2e 生成器纯测试的几次探索运行中，有一次在前一进程未结束时
+   重复启动导致超时堆栈，最后一次干净运行为 11 passed / 0.95 s；未触发重负载，
+   `light-check-tip.txt` 保留全部过程记录（含失败与超时），每次重跑前以
+   「runN time」行分隔，最后一次为定稿结果。
+6. **`mypy` 只覆盖 `src`**：`pyproject.toml` 的 `[tool.mypy] files = ["src"]`，
+   `tests/` 与 `scripts/` 不在严格检查范围内；对这两目录曾单独跑过，存在
+   `type: ignore` 未使用等与严格模式相关的告警，未纳入门禁口径。
+7. **合并带入的非本票代码**：`2a008f4` 合入 #5/#6/#7/#10 的集成基线，`sweep.py`、
+   `tools.py`、`runtime_mcp_server.py` 的大段 diff 来自合并；本票相关 hunk 为取消桥、
+   归属、清理、stop 块与 e2e 夹具。
+
+## 6. 兼容与只读边界
+
+- 知识 MCP 仍为 **7 工具、只读、不执行 `.hdev`**；`runtime` 子命令不改动 `serve` 的
+  行为与 schema。
+- Runtime MCP 自 Ticket #8 起为 **12 工具**；原五工具（`validate_hdevelop`、
+  `run_hdevelop`、`get_run_variables`、`inspect_runtime`、`release_runtime_objects`）
+  的名称、参数与返回结构未变。`Resolve` 注入参数走 SDK `skip_names`，**不进**
+  `input_schema`（真实 `tools/list` 实测）。
+- 两个 server 的 stdout 只承载 JSON-RPC（E8-6 实测 0 violations）。
+
+## 7. 审查
+
+- 原双轴审查（基点 `687b499`，审查 HEAD `1672234`）：`tmp/local-loop/ticket-08/wave-03/code-review/`
+  下 `standards-axis-full.md`、`spec-axis-full.md` 与 `adjudication.md`。原 Standards
+  第 7 项在交付时即被截断，事实保留、不补写。
+- Spec 轴一条基于文件名的推测（「写失败用例 evidence 文件名带 badprobe 后缀，说明测试
+  有截获环境变量」）经核实为**误报**：写失败用例没有截获或改写任何环境变量，故障形态
+  是「客户端 relay 停止读取 stdout（只关读端）→ 经仍打开的 stdin 发一条正常
+  `tools/call` → 服务端真实写回执失败」（`tests/test_runtime_mcp_cancel.py` 的
+  `StdioRuntime.detach` 与 `_call_after_detach`）。证据中带 `badprobe` 的目录是更早
+  一轮的探索性证据目录名，与当前用例无关。
+- 增量复核：见 `code-review/recheck-standards.md`、`code-review/recheck-spec.md` 与
+  `code-review/recheck-adjudication.md`。
+
+## 8. 建议后续
+
+- 主根整合后统一跑全量 `pytest` 与 `check.sh`；E8-2 时延与 250 ms/15 s 的逐项对照
+  可在整合后由基准测试补齐。
+- 人工 Golden 审核后，E8-3 的正式空间精度可升级。
