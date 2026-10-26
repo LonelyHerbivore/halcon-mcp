@@ -6,13 +6,16 @@
 - 首轮真实验收冻结点：`7fdc830ac63573bcf0572d574840ffb028a579c8`
   （`e2e-20261026T1128Z` 的 `main_root_head` 与之一致）
 - 双轴审查后的修复提交：`bada079`（12 处，见 §11.1）、`c1309b0`（增量复核 9 处，见 §12）
-- 结算返修提交：`67fdc58`（N4/N5 两项增量，见 §13）、`699f180`/`4ff3f90`（契约与报告同步）
+- 结算返修提交：`67fdc58`（N4/N5 两项增量，见 §13）、`699f180`/`4ff3f90`/`2da1253`
+  （契约与报告同步）、`97a1510`（参数非法分支无总截止时剩余量报 `null`）、
+  `7e742f2`（两轴 r2 复核的注释准确性）
 - **真实槽验收点**：`0e31f03490b0e031be93e6724fa56eec7f4bee0c`
   （`e2e-20261026T1352Z` 的 `main_root_head` 与之一致；验收脚本 SHA-256
   `41694c46…062ec93e` 与 HEAD blob 相同）。真实 15 项 e2e、带绑定全量 1078 passed
   与 `check.sh` 都在这个提交上取得
-- **当前 HEAD**：`4ff3f90`（在 `0e31f03` 之后只追加了 §13 的两项结算返修与报告/契约
-  同步）。**返修后未在真实 HALCON 槽上重跑 e2e**，见 §13.5
+- **当前 HEAD**：`7e742f2`（在 `0e31f03` 之后只追加了 §13 的结算返修、报告/契约同步与
+  两轴 r2 复核处置；两轴 r2 结论均为 PASS-WITH-NOTES）
+  **返修后未在真实 HALCON 槽上重跑 e2e**，见 §13.5
 - 分支：`implement/local-loop-m12`；工作树：`D:/Halcon MCP`
 - 报告提交：本文件所在提交
 - 依据：Issue #9 六条 AC、`docs/runtime-mcp-interface.md` §5.2、ADR-0003 §「首轮运行预算」
@@ -51,7 +54,7 @@ Knowledge 7 工具、只读分离与 stdout 纯协议均未改动（E9-9 实测�
 | 进程树清理上限 | 15 s（`CLEANUP_MAX_SECONDS`） |
 | 与单次超时的关系 | 每次候选的超时取 `min(timeout_seconds, 剩余预算)`，下界 1 ms；被压缩时 `clamped=true`，同时 `status="timeout"` 才判为总截止（`expired=true`） |
 | 生效值来源 | `effective_source`：`controller`（两字段齐全）／`controller_partial`（只回报生效值，剩余量报 `null` + `remaining_source=unknown`）／`dispatch`（完全未回报的回落） |
-| 三个到达位置 | 候选内（`trigger="deadline_mid_candidate"`，条目 `status="timeout"`）／候选之间（无 trigger，后续候选全 `not_run`）／候选准备阶段（`trigger="deadline_during_preparation"`，条目仍 `rejected` 且原启动失败原因保留、`phase="preparation"`） |
+| 三个到达位置 | 候选内（`trigger="deadline_mid_candidate"`：执行段条目 `status="timeout"`，几何/叠加图段条目 `status="ok"` 且结果保留）／候选之间（无 trigger，后续候选全 `not_run`）／候选准备阶段（`trigger="deadline_during_preparation"`，条目仍 `rejected` 且原启动失败原因保留、`phase="preparation"`） |
 | 中断区分 | 总截止 `stop.kind="budget"`+`detail.budget="max_seconds"`；单次超时 `expired=false`、`stop=null`；取消/断连沿用 `client_cancel`/`disconnect`；Worker 异常沿用 `worker_crashed` |
 
 检测时延口径：`detection_latency_ms = wait_ended_at_monotonic − deadline_at_monotonic`，
@@ -74,7 +77,7 @@ Knowledge 7 工具、只读分离与 stdout 纯协议均未改动（E9-9 实测�
 | AC3 保存已完成候选、已取得结果、总截止原因与实测时间，区别主动取消、单次超时、断连与 Worker 异常 | **PARTIAL** | 三类已验收：E9-2b/E9-5 材料齐全且 `owner.json=settled`；E9-2c 实测时间；E9-7 总截止与单次超时同轮可区分；取消/断连由 #8 真实 stdio 用例覆盖（最终回归 `tests/test_runtime_mcp_cancel.py` 全绿）。**第四类 `worker_crashed` 本票未构造**：引用 #8 的真实 stdio 原件与最终回归结果，本轮不新增破坏性构造（授权明确不含），故该分支记 **UNVERIFIED**。`detection` 负值问题（F5/M2）已在 `bada079` 修复，最终轮正常完成的候选 1 **没有** `detection` 块 |
 | AC4 截止后的新实验可显式启动，引用失效与恢复契约准确；覆盖候选间截止及不同预算先后到达 | **PARTIAL** | E9-6 新 sweep `ok`/`count=16`/新 Worker，旧引用准确报 `object_expired(worker_restarted)`；E9-3 真实样本只得到 `mid_candidate`（脚本已如实记 `sample_kind`），E9-4 覆盖 `max_runs` 先到与单次超时先到。**严格「候选间截止」真实样本不可确定性构造**，仅由受控时钟用例覆盖（§6.1） |
 | AC5 单次实验总预算与 Claude Code 首轮有效开发预算分别记录，公开 MCP 响应与历史读取一致 | **实验预算部分 PASS；Claude 首轮计时部分未执行（用户暂停）** | `budget.max_seconds`（配置 20.0）与 `budget.elapsed_seconds`（实测 20.266）分列，两套预算不混记（§7）。**历史读取一致性已在最终轮真实验证**：E9-9b 逐条比对 `entry_pairs_match=true`（候选 1 `ok`、候选 2 `timeout+expired+phase=candidate_run` 两侧逐字段相同），`budget_deadline_in_history` 与公开回执一致。Claude Code 首轮 30 分钟有效开发预算**本轮未启动该测试**（用户暂停），因此不产生计时，属未执行而非缺口 |
-| AC6 新 A 开发、新 B 独立真实 HALCON 验收；交付中文报告、时延与恢复证据、源码基线、带时区时间、本地提交 | 按本轮实际授权方式达成 | 本轮授权为「单 Claude 开发 + 内部双轴审查」，因此**不设**独立 B 会话，由内部双轴（Standards / Spec）承担独立复核，两轴结论另存 `review/standards-final.md`、`review/spec-final.md`；交付本报告 + 证据索引 + `e2e-20261026T1352Z/` 全套原件（前六轮原件全部保留）；base `ba71636` / 最终 HEAD `0e31f03` 见页首；所有时间戳带 `+08:00`；本地提交 `3042f32…0e31f03` |
+| AC6 新 A 开发、新 B 独立真实 HALCON 验收；交付中文报告、时延与恢复证据、源码基线、带时区时间、本地提交 | 按本轮实际授权方式达成 | 本轮授权为「单 Claude 开发 + 内部双轴审查」，因此**不设**独立 B 会话，由内部双轴（Standards / Spec）承担独立复核，两轴结论另存 `review/standards-final.md`、`review/spec-final.md`，结算返修后的 r2 复核见 `review/standards-final-r2.md`、`review/spec-final-r2.md`；交付本报告 + 证据索引 + `e2e-20261026T1352Z/` 全套原件（前六轮原件全部保留）；base `ba71636` / 最终 HEAD `0e31f03` 见页首；所有时间戳带 `+08:00`；本地提交 `3042f32…0e31f03` |
 
 ## 4. 真实 HALCON 证据
 
@@ -421,9 +424,14 @@ JSON-RPC 离线回放（不启动 HALCON、不启动服务）；证据目录不�
 | 批次 `stop.detail.phase` | — | `preparation` |
 | `budget.deadline.candidates_cut_by_deadline` | `[]` | `[1]` |
 
-**没有伪造执行**：条目 `run_id` 仍为空、`status` 仍是 `rejected`；**没有谎称杀树**：
-该路径不产生任何 `worker.kill` / `tree_stopped` 字段。`_dispatch` 在
-`ensure_worker` 早退时已如实回报阻塞等待前的读数（`c1309b0`），本轮只把这些数字
+**没有伪造执行**：条目的证据是「没有 Worker 身份（无 `worker.pid`、无行为事件）
++ `status` 仍是 `rejected` + 结构化 `error` 原样带出控制器收到的启动失败原因」。
+注意**不**能拿 `run_id` 为空当证据：真实控制器在 `_dispatch` **之前**就分配了
+`run_id` 并落盘 `run.json`，因此这条路径会留下一个没有执行记录的 run 目录，也在
+归属表里留下 `active` 所有权记录（与其它被拒绝的候选同形）。
+
+**没有谎称杀树**：该路径不产生任何 `worker.kill` / `tree_stopped` 字段。`_dispatch`
+在 `ensure_worker` 早退时已如实回报阻塞等待前的读数（`c1309b0`），本轮只把这些数字
 用在归因上。
 
 判定条件写死为「控制器回报的生效值确实被压缩过 **且** 状态是 `rejected` **且**
@@ -453,18 +461,39 @@ JSON-RPC 离线回放（不启动 HALCON、不启动服务）；证据目录不�
 | `src/halcon_mcp/runtime/sweep.py` | `_deadline_block` 接受 `remaining=None` 并输出 `remaining_source`；`_run_candidate` 两个字段分别取、新增 `controller_partial` 与 `preparation` 归因；控制器侧 `rejected` 条目补结构化 `error`；批次 `stop` 按阶段分 `deadline_mid_candidate` / `deadline_during_preparation`，并带 `detail.phase` |
 | `src/halcon_mcp/server/runtime_mcp_server.py` | `_deadline_summary` 白名单补 `remaining_source` |
 | `tests/test_runtime_deadline.py` | 新增 4 条：N5 公开入口、N4 公开入口、N4 历史读取、N5 历史读取 |
-| `docs/runtime-mcp-interface.md` §5.2 | `controller_partial`、`null` 剩余量、`remaining_source`、`preparation` 阶段、三个到达位置表、顶层 `status` 不随截止改写 |
+| `docs/runtime-mcp-interface.md` §5.2 | `controller_partial`、`null` 剩余量、`remaining_source`、`preparation` 阶段、三个到达位置表、顶层 `status` 不随截止改写；`deadline_mid_candidate` 的几何/叠加图段条目 `status="ok"` 单列一行 |
+| `docs/runtime-acceptance/ticket-09-development.md` / `-evidence-index.md` | 本报告与证据索引同步（§2、§3 AC1、§5、§6.2、§13） |
+
+### 13.6 两轴 r2 复核处置（PASS-WITH-NOTES）
+
+两轴复核原文：`review/standards-final-r2.md`、`review/spec-final-r2.md`。
+
+| 轴 | 必须改项 | 处置 |
+| --- | --- | --- |
+| Standards 1 | `_deadline_block` docstring 把「拒绝条目用报告时刻读数」当通则（N5 的控制器侧拒绝用的是阻塞等待前读数） | `7e742f2` 改为「参数非法的拒绝条目用报告时刻，其余条目用阻塞等待前」 |
+| Standards 2 | `_run_candidate` 里「两个字段才能互相印证」与紧邻的「分别取」自相矛盾 | 同提交改写为「两个字段齐全时才能互相印证；没给剩余量时报未知」 |
+| Spec 1 | 报告「`run_id` 仍为空」依据不成立（真实控制器在 `_dispatch` 前已分配 `run_id` 并落盘 `run.json`） | 本提交改为以「无 Worker 身份 + `rejected` + 结构化 `error`」为据，并披露会留下空 run 目录与 `active` 记录 |
+| Spec 2 | 契约把 `deadline_mid_candidate` 的条目写成 `status="timeout"`，与几何/叠加图段实际为 `status="ok"` 不符 | 契约与报告 §2 各补一行说明该段保持 `ok`、结果保留 |
+| Spec 3 | §13 未登记后续提交与计数 | 本节与 §13.3、§13.4 已更新 |
+
+**两轴复核实测**（只读，未改仓库）：父版本上 4 条新用例 4/4 失败、当前 4/4 通过；
+N5 路径无 `worker.kill` / `tree_stopped`；`entry["error"]` 与参数非法分支同一
+`_error_payload`、键集一致，无覆盖；三个新取值全仓首现，无同名异义；CRLF 未混入。
+
+**未覆盖/已知风险**：镜像情形（控制器只回报剩余、缺生效值）仍整体退回 `dispatch`
+回落——真实控制器同块写入不可达，记为已知风险；返修后未在真实 HALCON 槽重跑 e2e（§13.5）。
 
 ### 13.4 验证
 
 | 项 | 命令 | 结果 |
 | --- | --- | --- |
-| RED（改产品代码前） | `pytest tests/test_runtime_deadline.py -k "start_failure_after_budget or omits_remaining"` | **2 failed**（`effective_timeout_seconds` 30.0 ≠ 20.0；`deadline["expired"]` KeyError） |
+| RED（改产品代码前） | `pytest tests/test_runtime_deadline.py -k "start_failure_after_budget or omits_remaining"` | **2 failed**（N4：`effective_timeout_seconds` 30.0 ≠ 20.0；N5：`entry["error"]` KeyError——控制器侧拒绝原先不带结构化 `error`） |
 | RED（历史读取白名单回退后） | `pytest -k history_readback` | **1 failed**（`KeyError: 'remaining_source'`），另一条仍绿 |
 | GREEN | `pytest tests/test_runtime_deadline.py` | **26 passed** |
 | 定向回归（九文件） | `pytest`（deadline / cancellation / evidence / experiment / objectives / image_identity / procedure_sweep / tools / mcp_cancel） | **416 passed**（36.93 s） |
 | 本票三文件 | `pytest tests/test_runtime_deadline.py tests/test_e2e_ticket09_preflight.py tests/test_runtime_mcp_cancel.py` | **50 passed**（26.41 s） |
-| 全量（无绑定） | `python -m pytest -q` | **1013 passed, 7 skipped**（203.71 s） |
+| 全量（无绑定） | `python -m pytest -q` | **1013 passed, 7 skipped**（200.05 s，`97a1510` 后重跑） |
+| 两轴 r2 复核 | Standards / Spec 只读复核 `67fdc58..97a1510` | 均 **PASS-WITH-NOTES**；必须改项 5 条（3 条注释/文档准确性、1 条报告事实、1 条计数），已全部处置，见 §13.6 |
 | 类型 / 风格 | `mypy src` / `ruff check src tests scripts packaging` | 43 文件无问题 / All checks passed |
 
 ### 13.5 对既有验收点的影响（如实披露）

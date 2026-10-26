@@ -3,7 +3,10 @@
 - 生成时间：2026-10-26 21:52（+08:00，最终 HEAD 重跑后更新）
 - 对应报告：`docs/runtime-acceptance/ticket-09-development.md`
 - base_sha：`ba71636b0a71108c569587397f3ea6e831843ebb`
-- **最终 HEAD / 最终验收点**：`0e31f03490b0e031be93e6724fa56eec7f4bee0c`
+- **真实槽验收点**：`0e31f03490b0e031be93e6724fa56eec7f4bee0c`（真实 15 项 e2e、带绑定
+  1078 passed、`check.sh` 都在这个提交上取得）
+- **当前 HEAD**：`7e742f2`（之后只追加结算返修、报告/契约同步与两轴 r2 处置；
+  **返修后未在真实 HALCON 槽上重跑 e2e**，见报告 §13.5）
 - 首轮冻结点（修复前实证）：`7fdc830ac63573bcf0572d574840ffb028a579c8`
 - 证据根目录：`tmp/local-loop/ticket-09/`（**全部原件保留，未删除、未同名覆盖**）
 
@@ -76,7 +79,7 @@
 
 | 项 | 结果 | 日志 |
 | --- | --- | --- |
-| 全量 pytest（无绑定，主 `.venv`） | **1013 passed / 7 skipped**（203.71 s） | `67fdc58` 后 |
+| 全量 pytest（无绑定，主 `.venv`） | **1013 passed / 7 skipped**（200.05 s） | `97a1510` 后 |
 | 全量 pytest（带绑定，最终 HEAD `0e31f03`） | **1078 passed**（287.45 s） | `bound-verify-20261026T1310Z/bound-pytest.log` |
 | `scripts/check.sh`（最终 HEAD `0e31f03`） | **ALL CHECKS PASSED**（212.8 s） | `final-verify-20261026T1241Z/check-sh.log` |
 | 本票定向 | **50 passed**（`test_runtime_deadline.py` 单文件 26 passed） | `tests/test_runtime_deadline.py` + `test_e2e_ticket09_preflight.py` + `test_runtime_mcp_cancel.py` |
@@ -96,8 +99,8 @@
 | `review/spec-r1.md` | Spec 轴首轮原文（逐字取自审查者转录） |
 | `review/standards-final.md` | Standards 轴最终增量结论（短正文，覆盖 `c1309b0`） |
 | `review/spec-final.md` | Spec 轴最终增量结论（短正文，含六条 AC 达成度） |
-| `review/standards-final-r2.md` | Standards 轴结算返修复核（只复核 N4/N5 两项增量，`67fdc58`） |
-| `review/spec-final-r2.md` | Spec 轴结算返修复核（只复核 N4/N5 两项增量，`67fdc58`） |
+| `review/standards-final-r2.md` | Standards 轴结算返修复核（只复核 N4/N5 两项增量，`67fdc58`；结论 PASS-WITH-NOTES） |
+| `review/spec-final-r2.md` | Spec 轴结算返修复核（只复核 N4/N5 两项增量，`67fdc58`；结论 PASS-WITH-NOTES） |
 | `harness/GUARD-SELFTEST.md` | 外层守卫自检 8 项与 6 个已修缺陷 |
 
 ## 6. UNVERIFIED 清单（不在本票证据范围内）

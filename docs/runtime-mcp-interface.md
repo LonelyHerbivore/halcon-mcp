@@ -1210,7 +1210,8 @@ Worker 重启/释放/逐出后返回 `object_expired`。作业目录：
 
 | `stop.detail.trigger` | 含义 | 该候选条目 |
 | --- | --- | --- |
-| `deadline_mid_candidate` | 截止落在候选内部（执行/几何/叠加图） | `status="timeout"`、`deadline.expired=true` |
+| `deadline_mid_candidate` | 截止落在候选内部：执行段 | `status="timeout"`、`deadline.phase="candidate_run"`、`deadline.expired=true` |
+| 同上 | 截止落在候选内部：几何 / 叠加图（执行已完成） | `status="ok"`、`deadline.phase="shape_extraction"` / `"overlay"`、`deadline.expired=true`——结果照常保留，截止原因仍写在条目上 |
 | `deadline_during_preparation` | 截止落在准备阶段，Worker 未拉起 | `status="rejected"` + 原启动失败原因、`deadline.expired=true`、`deadline.phase="preparation"` |
 | 不出现该键 | 截止落在候选之间 | 无候选被中止，后续候选标 `not_run` |
 
