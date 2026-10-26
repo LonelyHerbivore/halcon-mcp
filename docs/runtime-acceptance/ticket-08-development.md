@@ -6,7 +6,9 @@
 - 原双轴审查基点（base_sha）：`687b49954c4a2726eaafde20aff5fd5377d09fbd`；原双轴审查 HEAD：`1672234`
 - 增量复核范围：`1672234...HEAD`；最终产品 tip：`5af5347`（`peer→client_cancel` 修复），
   其后仅文档提交
-- 报审 HEAD：`83dda18db7255e688b3867d2e4ac621dc2e245a5`
+- 报审 HEAD（产品 tip）：`5af5347`（`peer→client_cancel` 修复）；其后的提交只改文档与
+  本票测试/报告，最终分支 tip 见提交号
+- 原增量复核落盘时审查 HEAD：`83dda18`；第二轮两轴对最终修复与修正后报告做了只读复核
 - 工作树：`D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/local-loop-ticket-08`（分支 `local-loop-ticket-08`）
 - 依据：Issue #8 六条 AC、ADR-0006、`docs/runtime-mcp-interface.md` §5.1
 
@@ -185,7 +187,11 @@ D:/Halcon MCP/.venv/Scripts/python.exe scripts/e2e_ticket08_cancellation.py \
      `105 passed`（终端直读，命令 `pytest tests/test_runtime_evidence.py
      tests/test_runtime_procedure_sweep.py tests/test_runtime_objectives.py -q`，
      exit=0）以及全范围 `ruff check src tests scripts`（终端直读，exit=0）
-     **没有落盘原始日志**，此处如实标注为未留存，不补造。
+     **没有落盘原始日志**，此处如实标注为未留存，不补造。此后的最终收尾（删除未使用的
+     `SOURCE_PEER` 常量）已把 `ruff check src tests scripts`、`mypy src` 与
+     `test_runtime_cancellation.py` + `test_ticket08_e2e_generators.py` +
+     `test_runtime_tools.py`（145 passed / 8.46 s，**不含 stdio**）三项原始日志补落到
+     `light-check-tip.txt` 的「final time」段，exit 均为 0。
    - **执行偏差**：这两次回归与全范围 ruff 发生在「只授权 mypy 落盘」那一轮之后、
      收到协调者暂缓消息之前，属我自行追加的验证，未经授权；结论只用于确认
      `peer` 修复未破坏相交用例，不作为新增验收证据。此后未再启动任何负载。

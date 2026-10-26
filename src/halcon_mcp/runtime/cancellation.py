@@ -57,8 +57,6 @@ CLEANUP_MAX_SWEEP_SECONDS = 60.0
 
 SOURCE_CLIENT_CANCEL = "client_cancel"
 SOURCE_DISCONNECT = "disconnect"
-SOURCE_PEER = "peer"
-"""MCP 的 ``notifications/cancelled`` 经 ``anyio.Event`` 传进来时记为 peer。"""
 
 
 class _EventLike(Protocol):
@@ -550,7 +548,6 @@ __all__ = [
     "DISCONNECT_DETECTION_MAX_SECONDS",
     "SOURCE_CLIENT_CANCEL",
     "SOURCE_DISCONNECT",
-    "SOURCE_PEER",
     "CancellationSignal",
     "ExperimentRecord",
     "ExperimentRegistry",
