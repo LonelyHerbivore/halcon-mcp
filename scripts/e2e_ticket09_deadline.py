@@ -58,6 +58,9 @@ PROTOCOL_VERSION = "2025-06-18"
 RAW_LINE_MAX_CHARS = 20000
 """摘要副本里单行的显示上限。``raw-rpc-lines.jsonl`` 本身**不截断**。"""
 
+MID_CANDIDATE_MAX_SECONDS = 8.0
+"""跨总截止样本的总预算（秒）。长候选等 120 秒，必然跨过它。"""
+
 LONG_HOLD_SECONDS = 120.0
 """长候选的**真实等待秒数**（写入隔离副本的 ``HoldSeconds``）。
 
@@ -537,7 +540,7 @@ def step_deadline_mid_candidate(
         "grid": {"HoldSeconds": {"values": [0, LONG_HOLD_SECONDS, 0]}},
         "base_constants": {},
         # 预算只够跑完第 1 个快候选，不够第 2 个长候选。
-        "max_seconds": 8.0,
+        "max_seconds": MID_CANDIDATE_MAX_SECONDS,
         "timeout_seconds": 120.0,
         "stop_on_pass": False,
         "include_overlay": False,
@@ -564,7 +567,8 @@ def step_deadline_mid_candidate(
         and deadline.get("expired") is True
         and deadline.get("phase") == "candidate_run"
         and deadline.get("clamped") is True
-        and float(deadline.get("effective_timeout_seconds") or 999) <= 8.0
+        and float(deadline.get("effective_timeout_seconds") or 999)
+        <= MID_CANDIDATE_MAX_SECONDS
         and len(entries) == 2
         # 第 3 个候选：不再调度，且未跑原因可读。
         and [item.get("candidate_index") for item in not_run] == [3]
@@ -576,11 +580,11 @@ def step_deadline_mid_candidate(
     )
     evidence = {
         "grid": {"HoldSeconds": [0, LONG_HOLD_SECONDS, 0]},
-        "configured_max_seconds": 8.0,
+        "configured_max_seconds": MID_CANDIDATE_MAX_SECONDS,
         "configured_timeout_seconds": 120.0,
         "measured_elapsed_seconds": round(elapsed, 3),
         "detection_max_ms": DEADLINE_DETECTION_MAX_MS,
-        "overrun_seconds": round(max(0.0, elapsed - 8.0), 3),
+        "overrun_seconds": round(max(0.0, elapsed - MID_CANDIDATE_MAX_SECONDS), 3),
         "completed_candidate": {
             "candidate_index": done.get("candidate_index"),
             "status": done.get("status"),
@@ -1565,7 +1569,7 @@ def main(argv: list[str] | None = None) -> int:
             measured_elapsed=float(
                 (deadline_result.get("budget") or {}).get("elapsed_seconds") or 0.0
             ),
-            configured=8.0,
+            configured=MID_CANDIDATE_MAX_SECONDS,
         )
         step_completed_candidate_artifacts(
             deadline_result=deadline_result, image=DEFAULT_IMAGE
