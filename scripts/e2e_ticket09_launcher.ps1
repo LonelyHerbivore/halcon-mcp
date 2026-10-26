@@ -47,10 +47,30 @@ if (-not (Test-Path -LiteralPath $E2EScript)) {
 }
 
 # workdir 必须不存在或为空：本次产物不与旧运行混在一起（失败日志也不覆盖）。
+# 例外：被测脚本本身允许放在 workdir 里（-ScriptPath 指到这里），那么它和被脚本
+# 显式声明的运行计划文件不算「旧运行残留」，否则这种用法永远无法启动。
+# 只豁免两个**精确路径**：-ScriptPath 指向的文件，以及本次 workdir 下的
+# RUN-PLAN.md。按绝对路径逐字比对，不做文件名匹配——否则任何同名文件都能混进来，
+# 「非空即拒」这道防跨轮证据混用的闸门就形同虚设。
+$SeedAllowed = @()
+if ($ScriptPath) {
+    $SeedAllowed += [System.IO.Path]::GetFullPath($ScriptPath)
+}
+$SeedAllowed += [System.IO.Path]::GetFullPath((Join-Path $Workdir 'RUN-PLAN.md'))
 if (Test-Path -LiteralPath $Workdir) {
     $existing = @(Get-ChildItem -LiteralPath $Workdir -Force)
-    if ($existing.Count -gt 0) {
-        [Console]::Error.WriteLine("workdir is not empty: $Workdir ($($existing.Count) entries)")
+    $unexpected = @($existing | Where-Object {
+        $full = [System.IO.Path]::GetFullPath($_.FullName)
+        $isSeed = $false
+        foreach ($allowed in $SeedAllowed) {
+            if ($full -eq $allowed) { $isSeed = $true; break }
+        }
+        -not $isSeed
+    })
+    if ($unexpected.Count -gt 0) {
+        $names = @($unexpected | ForEach-Object { $_.Name }) -join ', '
+        [Console]::Error.WriteLine(
+            "workdir is not empty: $Workdir ($($existing.Count) entries; unexpected: $names)")
         exit 2
     }
 } else {
