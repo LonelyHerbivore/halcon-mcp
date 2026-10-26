@@ -123,6 +123,10 @@ class Controller(Protocol):
         run_id: str,
         timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
         cancel_event: Any = None,
+        # Ticket #9：``sweep`` 的 ``ExperimentController`` 要求子作业也能拿到绝对
+        # 截止；工具层的协议必须同形，否则 ``run_sweep`` / ``compare_runs`` 传进来
+        # 的控制器在结构上不兼容（mypy strict 会直接报 arg-type）。
+        deadline_at: float | None = None,
     ) -> dict[str, Any]:
         ...
 
