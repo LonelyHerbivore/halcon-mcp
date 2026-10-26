@@ -71,7 +71,7 @@
 | AC3 缺失/类型/非有限/不适用/运行失败准确诊断并保留历史 | PASS | 分类用例 + `red-06` 溢出反例；stdio 侧非法声明结构化拒绝且不产生运行 |
 | AC4 约束失败、排序领先与正式精度分别披露 | PASS | `selection.constraints` / `selection.precision`（两入口同形）/ `objective_precision_note` |
 | AC5 多指标/并列/阈值边界/异常候选经真实 HALCON 核验测量来源，确定性排序证据 | PASS（定向） | 真实 HALCON 单项 `t7` 在 HEAD `43d9c62` 上 1 passed（`halcon/run-halcon-t7-authorized-r6-43d9c62.log`，4.71s，exit=0，原图/脚本 SHA 不变），覆盖测量来源与条目一致、字典序、`rank` 1..n、`[R, R]` 真实并列、无 Golden 非空 `non_applicable`、单 run 阈值边界（`mean_iou` 等号 → `satisfied_by=[1,2]`，`+1e-6` → `violated_by=[1,2]`）、重复 metric 约束按目标位置汇总，以及两次 `compare_runs` 的 `selection` 逐字段一致；stdio 侧公开 `compare_runs` 与 sweep 排名逐项一致（`run-stdio-objectives-r3.log`）。正式空间精度仍 UNVERIFIED |
-| AC6 本轮为每票一个全新 Claude Worker（非历史双 Worker A/B 口径），以真实 `Skill(code-review)` 派生 Standards/Spec 两轴核对；开发、中文报告、基线与本地提交 | PASS | 本票为一个全新 Claude Worker（非历史双 Worker A/B）；以真实 `Skill(implement)`／`Skill(tdd)` 开发，`Skill(code-review)` 派生 Standards/Spec 两轴并行核对（第 1 轮 29 条、第 2 轮两轴分别回传，后续增量复核均为单代理），Standards 轴最终 0 条、Spec 剩余项已逐条处置且原文与处置落盘 `tmp/local-loop/ticket-07/`；中文报告即本文件；基线 `33d966c` 起本地提交完整。人工 Golden 验收归 #11，继续 UNVERIFIED |
+| AC6 本轮为每票一个全新 Claude Worker（非历史双 Worker A/B 口径），以真实 `Skill(code-review)` 派生 Standards/Spec 两轴核对；开发、中文报告、基线与本地提交 | PASS | 本票为一个全新 Claude Worker（非历史双 Worker A/B）；以真实 `Skill(implement)`／`Skill(tdd)` 开发，`Skill(code-review)` 派生 Standards/Spec 两轴核对（首轮 Standards/Spec 两轴并行，后续增量方式详见 §5），Standards 轴最终 0 条、Spec 剩余项已逐条处置且原文与处置落盘 `tmp/local-loop/ticket-07/`；中文报告即本文件；基线 `33d966c` 起本地提交完整。人工 Golden 验收归 #11，继续 UNVERIFIED |
 
 ## 4. TDD 与证据
 
