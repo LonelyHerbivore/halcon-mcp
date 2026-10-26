@@ -183,36 +183,70 @@ class _PipeLineReader:
         with contextlib.suppress(Exception):
             self._fifo.put_nowait({"eof": True})
 
+    def close_join(self) -> None:
+        """通知读线程退出并等它结束（此时读的是 relay 的输出端，不是服务端）。"""
+        self.close()
+        self._thread.join(timeout=10.0)
 
-def _close_pipe_read_end(*, handle: Any, owner: _PipeLineReader) -> None:
-    """在 Win32 层关掉读端句柄：读线程的阻塞 ``readline`` 立刻返回 0。
 
-    用 CRT ``close()`` 会等读线程持着的那把管道锁，从发起断连的线程上调用就会
-    死锁；``DuplicateHandle`` + ``CloseHandle`` 不碰 CRT 状态，只让内核把读端
-    标记为无效——这正是「客户端进程消失」对服务端的样子。
+_RELAY_SOURCE = '''"""标准 Popen relay：把 stdin 的每一行原样转发到 stdout。
+
+由 ``subprocess`` 负责标准句柄继承/复制：relay 的 stdin 直接接服务端 stdout，
+父进程随后正常关闭自己那份；之后整条服务端输出管道只有 relay 一个读端持有者。
+relay 结束时（detach），最后一个读端随之关闭，服务端再写回执就是真实
+BrokenPipe。不经手 Win32 HANDLE 或 CRT fd 转换。
+"""
+import sys
+
+for line in sys.stdin.buffer:
+    sys.stdout.buffer.write(line)
+    sys.stdout.buffer.flush()
+'''
+
+
+class _ReaderProcess:
+    """唯一读端持有者的生命周期（Ticket #8 断连夹具，标准 Popen relay）。
+
+    为什么不用本进程的读线程：进程里每一份打开的内核句柄都算读端持有者，只要
+    Python 文件对象/CRT 还持有一份，服务端写就不会失败。把读端交给 relay
+    子进程并在父进程正常关闭自己那份后，才算真正「客户端不再读输出」。
     """
-    import ctypes
-    from ctypes import wintypes
 
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel32.GetCurrentProcess.restype = wintypes.HANDLE
-    kernel32.DuplicateHandle.argtypes = [
-        wintypes.HANDLE, wintypes.HANDLE, wintypes.HANDLE,
-        ctypes.POINTER(wintypes.HANDLE), wintypes.DWORD, wintypes.BOOL, wintypes.DWORD,
-    ]
-    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
-    import msvcrt
+    def __init__(self, pipe: Any, workdir: Path) -> None:
+        self._pipe = pipe
+        self.source = workdir / "reader_relay.py"
+        self.source.write_text(_RELAY_SOURCE, encoding="utf-8")
+        self.proc: subprocess.Popen[bytes] | None = None
 
-    source = wintypes.HANDLE(msvcrt.get_osfhandle(handle.fileno()))
-    duplicated = wintypes.HANDLE()
-    same_process = kernel32.GetCurrentProcess()
-    if not kernel32.DuplicateHandle(
-        same_process, source, same_process, ctypes.byref(duplicated),
-        0, False, 0x00000002,  # DUPLICATE_SAME_ACCESS
-    ):
-        raise OSError(ctypes.get_last_error(), "DuplicateHandle 失败")
-    owner.close()  # 先让等待方不再等新行
-    kernel32.CloseHandle(duplicated)
+    def start(self) -> None:
+        assert self.proc is None
+        stderr_path = self.source.with_suffix(".stderr.log")
+        # relay 的 stdin 直接接服务端 stdout；subprocess 负责句柄复制与继承。
+        with open(stderr_path, "wb") as stderr_handle:
+            self.proc = subprocess.Popen(
+                [sys.executable, "-u", str(self.source)],
+                stdin=self._pipe,
+                stdout=subprocess.PIPE,
+                stderr=stderr_handle,
+                close_fds=True,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        # 父进程正常关闭自己那份读端：此后服务端输出只有 relay 可读。
+        with contextlib.suppress(Exception):
+            self._pipe.close()
+
+    def stop(self, timeout: float = 10.0) -> int | None:
+        """detach：结束 relay 并核对其退出码（退出即最后一个读端消失）。"""
+        if self.proc is None:
+            return None
+        with contextlib.suppress(Exception):
+            self.proc.terminate()
+        try:
+            return self.proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            with contextlib.suppress(Exception):
+                self.proc.kill()
+            return self.proc.wait(timeout=5)
 
 
 class StdioRuntime:
@@ -230,6 +264,8 @@ class StdioRuntime:
         self.env = env
         self.proc: subprocess.Popen[bytes] | None = None
         self.reader: _PipeLineReader | None = None
+        # Ticket #8：服务端 stdout 由 relay 子进程唯一持有，父进程只读 relay 输出。
+        self.relay: _ReaderProcess | None = None
         self._next_id = 0
         self.stderr_path = Path(config.get("stderr_log") or "server.stderr.log")
         self._stderr: Any = None
@@ -247,7 +283,14 @@ class StdioRuntime:
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         assert self.proc.stdout is not None
-        self.reader = _PipeLineReader(self.proc.stdout)
+        # 在父进程启动任何读线程之前把读端交给 relay：relay 的 stdin 直接接
+        # 服务端 stdout，父进程随后正常关闭自己那份。此后父进程读的是 relay
+        # 的输出端，rep 结束时服务端才真正失去全部读端。
+        workdir = Path(self.config["cwd"])
+        self.relay = _ReaderProcess(self.proc.stdout, workdir)
+        self.relay.start()
+        assert self.relay.proc is not None and self.relay.proc.stdout is not None
+        self.reader = _PipeLineReader(self.relay.proc.stdout)
         # 启动回执要等服务端真起来：发 initialize 收到 result 才算 ready。
         self.request(
             "initialize",
@@ -335,14 +378,18 @@ class StdioRuntime:
         with contextlib.suppress(Exception):
             self.proc.stdin.close()
 
-    def detach(self) -> None:
-        """客户端死亡：只关 stdout 读端，**不**关 stdin（真实断连的形态）。
+    def detach(self) -> int | None:
+        """客户端输出读端消失：只结束 relay，**不**关 stdin。
 
-        读线程阻塞在 ``readline`` 里，不能在这个线程上 ``close``（CRT 会等同一
-        把管道锁，直接卡住）；关掉读端后由服务端写回执触发读线程退出。
+        这是「客户端不再读输出、但连接写方向仍打开」的形态：relay 退出即最后
+        一个读端消失，服务端在**下次写回执**时才拿到真实的 BrokenPipe；之前
+        没有任何可观测事件。返回 relay 退出码供断言核对。
         """
-        assert self.proc is not None and self.proc.stdout is not None
-        _close_pipe_read_end(handle=self.proc.stdout, owner=self.reader)
+        assert self.relay is not None
+        code = self.relay.stop()
+        if self.reader is not None:
+            self.reader.close_join()
+        return code
 
     def stop(self) -> None:
         if self.proc is None:
@@ -361,8 +408,17 @@ class StdioRuntime:
                 )
             with contextlib.suppress(Exception):
                 self.proc.wait(timeout=5)
+        if (
+            self.relay is not None
+            and self.relay.proc is not None
+            and self.relay.proc.poll() is None
+        ):
+            with contextlib.suppress(Exception):
+                self.relay.proc.kill()
+            with contextlib.suppress(Exception):
+                self.relay.proc.wait(timeout=5)
         if self.reader is not None:
-            self.reader.close()
+            self.reader.close_join()
         with contextlib.suppress(Exception):
             if self._stderr is not None and not self._stderr.closed:
                 self._stderr.close()
@@ -471,6 +527,129 @@ def _start_stdio_experiment(workdir: Path) -> int:
             return pid
         time.sleep(0.1)
     raise AssertionError("服务端没有在时限内派发运行作业或登记 Worker PID")
+
+
+def _call_after_detach(client: StdioRuntime) -> float:
+    """读端失效后经**仍打开的 stdin** 发一条 ``tools/call``；返回发送时刻。
+
+    回执写向的管道已无读端，服务端处理这条请求时必然写出失败——这就是「首次
+    可观测写失败」。返回的是**发送时刻**（上界起点），真实写异常由服务端侧观察。
+    """
+    assert client.proc is not None and client.proc.stdin is not None
+    client._next_id += 1
+    request_id = client._next_id
+    sent_at = time.monotonic()
+    client._write(
+        {
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "method": "tools/call",
+            "params": {"name": "get_experiment_status", "arguments": {}},
+        }
+    )
+    return sent_at
+
+
+_EVIDENCE_DIR = (
+    PROJECT_ROOT
+    / "tmp"
+    / "local-loop"
+    / "ticket-08"
+    / "wave-03"
+    / "write-failure-evidence"
+)
+
+
+def _proc_times(pid: int, *, role: str = "") -> dict[str, Any]:
+    """进程创建时间（带时区）与当前是否存活，供持久证据比对退出时序。"""
+    if pid <= 0:
+        return {"pid": pid, "role": role, "alive": False, "created": "unknown"}
+    try:
+        # 绝对路径：PATH 里的 powershell 可能被解析到别处的同名程序。
+        out = subprocess.run(
+            [
+                r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                f"$p = Get-Process -Id {pid} -ErrorAction SilentlyContinue; "
+                "if ($p -and $p.StartTime) { $p.StartTime.ToString('o') } else { 'gone' }",
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=20,
+        ).stdout.strip()
+    except Exception as exc:  # noqa: BLE001 - 证据采样失败也要写进证据
+        return {"pid": pid, "role": role, "alive": _pid_alive(pid), "created": "unknown", "error": str(exc)}
+    if out in ("gone", ""):
+        # 进程已退出：创建时间不可再查，如实记 unknown。
+        return {"pid": pid, "role": role, "alive": False, "created": "unknown"}
+    # 身份只认 PID + StartTime；StartTime 取不到时同样如实记 unknown。
+    return {"pid": pid, "role": role, "alive": True, "created": out.strip()}
+
+
+def _preserve_evidence(
+    stage: str,
+    *,
+    workdir: Path,
+    registry: ExperimentRegistry,
+    client: Any,
+    worker_pid: int,
+    child_pid: int,
+    marks: dict[str, Any],
+) -> dict[str, Any]:
+    """把服务端 stderr、归属表、进程创建/存活时序复制到**工作树内持久目录**。
+
+    用例的 ``workdir`` 在 pytest basetemp 下，会话结束会被 ``conftest`` 清理；
+    写失败的关键见证必须在 ``finally`` 之前落到仓库证据目录，否则只能复述结论、
+    无法出示原件。每次调用写一个 ``<时序>-<stage>.json`` 快照。
+    """
+    _EVIDENCE_DIR.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%dT%H%M%S") + f"-{len(list(_EVIDENCE_DIR.glob('*.json'))):02d}"
+    stderr_path = workdir / "server.stderr.log"
+    stderr_text = (
+        stderr_path.read_text(encoding="utf-8", errors="replace")
+        if stderr_path.exists()
+        else ""
+    )
+    relay_pid = (
+        client.relay.proc.pid
+        if client is not None and getattr(client, "relay", None) is not None
+        and client.relay.proc is not None
+        else 0
+    )
+    server_pid = client.proc.pid if client is not None and client.proc is not None else 0
+    snapshot = {
+        "stage": stage,
+        "captured_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+        "monotonic": time.monotonic(),
+        "marks": marks,
+        "processes": {
+            "server": _proc_times(server_pid, role="server"),
+            "relay": _proc_times(relay_pid, role="relay"),
+            "worker": _proc_times(worker_pid, role="worker"),
+            "worker_child": _proc_times(child_pid, role="worker_child"),
+        },
+        "stdin_open": bool(
+            client is not None
+            and client.proc is not None
+            and client.proc.stdin is not None
+            and not client.proc.stdin.closed
+        ),
+        "ownership_path": str(registry.path),
+        "ownership": (
+            json.loads(registry.path.read_text(encoding="utf-8"))
+            if registry.path is not None and registry.path.is_file()
+            else None
+        ),
+        "server_stderr_tail": stderr_text[-8000:],
+    }
+    (_EVIDENCE_DIR / f"{stamp}-{stage}.json").write_text(
+        json.dumps(snapshot, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    return snapshot
 
 
 def _cleanup_tracked_client() -> None:
@@ -746,11 +925,15 @@ def test_client_disconnect_cleans_only_own_experiments(tmp_path: Path) -> None:
     读到 EOF，那条路径混了「宿主退出」与「连接断开」。真实 stdio 下客户端死亡
     只有 stdout 管道断，stdin 仍可写——本用例用真子进程与真管道覆盖这条路径。
 
-    **补充场景**（不替代 stdin EOF 主场景）：只关闭客户端**输出读端**。
-    此时服务端 stdin 仍可读、写端仍可写，服务端侧没有任何可观测事件；本用例
-    因此核对的是「服务端不误判断连」——实验照常跑完，而不是被清理。真实的
-    断连回收由 ``test_stdin_eof_disconnect_stops_own_experiment_and_server_exits``
-    覆盖。
+    **补充场景**（不替代 stdin EOF 主场景）：只关闭客户端**输出读端**、服务端
+    尚未写任何东西时，服务端侧没有任何可观测事件；本用例核对的是「无可观测
+    阶段不误判断连」——实验照常运行、不被清理。**静默半关闭阶段的检测属
+    UNVERIFIED**：服务端没有可观测信号，本票不设该阶段检测上限。
+
+    真实可观测的断连有两条已验证路径：stdin EOF（主场景，见
+    ``test_stdin_eof_disconnect_stops_own_experiment_and_server_exits``），以及
+    关读端后服务端首次写回执失败（见
+    ``test_stdout_write_failure_after_detach_stops_own_experiment``）。
     """
     workdir = tmp_path / "disconnect"
     workdir.mkdir()
@@ -759,11 +942,15 @@ def test_client_disconnect_cleans_only_own_experiments(tmp_path: Path) -> None:
     issued_pid = _start_stdio_experiment(workdir)
     child_pid = _wait_worker_job_files(workdir)
 
-    # 只关客户端 stdout 读端：服务端侧没有 EOF，无法（也不应）据此清理。
+    # 只让客户端输出读端消失（relay 退出）：服务端侧没有 EOF，也无法（也不应）
+    # 据此清理；父进程的 stdin 始终打开。
     client = _STDIO_CLIENT
     assert client is not None
-    client.detach()
+    relay_code = client.detach()
     detach_at = time.monotonic()
+    assert relay_code is not None, "relay 必须已启动并被结束"
+    assert client.proc is not None and client.proc.stdin is not None
+    assert not client.proc.stdin.closed, "no-write 场景必须保持 stdin 可写"
 
     # 等一段明显超过断连检测上限的时间，确认服务端没有误触断连清理。
     time.sleep(DISCONNECT_DETECTION_MAX_SECONDS + 2.0)
@@ -778,18 +965,151 @@ def test_client_disconnect_cleans_only_own_experiments(tmp_path: Path) -> None:
     elapsed = time.monotonic() - detach_at
     assert elapsed >= DISCONNECT_DETECTION_MAX_SECONDS, "观察窗口必须覆盖检测上限"
 
-    other = {item.experiment_id: item for item in _reload(registry)}.get("exp_other")
-    assert other is not None
-    assert other.connection_id == "conn_other"
-    assert other.status == "running", "别的连接的实验必须原样保留"
-    assert other.cleanup is None
-
+    # 真实 grandchild 见证：断连前孙进程仍在，且身份（PID + StartTime）可查；
+    # 断连清理后必须从存活变为不存在。进程退出后创建时间不可再查，因此创建
+    # 时间只从断连前快照取得，退出后记 unknown，不据此推断。
+    marks: dict[str, Any] = {}
+    _preserve_evidence(
+        "10-before-close",
+        workdir=workdir,
+        registry=registry,
+        client=client,
+        worker_pid=issued_pid,
+        child_pid=child_pid,
+        marks={},
+    )
+    marks["close_at"] = time.monotonic()
     # 收尾：关闭 stdin 触发真实断连清理，避免残留 Worker。收尾后的终态由
     # 主场景覆盖，这里只确认清理确实发生。
     client.close_stdin()
-    settled = _wait_own_experiments_settled(registry)
-    assert settled and all(item.status not in ("running", "cleaning") for item in settled), settled
-    _cleanup_tracked_client()
+    try:
+        settled = _wait_own_experiments_settled(registry)
+        marks["settled_at"] = time.monotonic()
+        assert settled and all(
+            item.status not in ("running", "cleaning") for item in settled
+        ), settled
+    finally:
+        marks["worker_alive"] = _pid_alive(issued_pid)
+        marks["child_alive"] = _pid_alive(child_pid)
+        _preserve_evidence(
+            "11-after-close",
+            workdir=workdir,
+            registry=registry,
+            client=client,
+            worker_pid=issued_pid,
+            child_pid=child_pid,
+            marks=dict(marks),
+        )
+        _cleanup_tracked_client()
+    assert marks["worker_alive"] is False, "断连清理后 Worker 必须退出"
+    assert marks["child_alive"] is False, "断连清理后 Worker 孙进程必须退出"
+
+
+def test_stdout_write_failure_after_detach_stops_own_experiment(tmp_path: Path) -> None:
+    """写失败即断连：只关读端后服务端首次写回执失败，必须停止本连接实验。
+
+    两个时点必须分开（协调裁决 msg_9378f8d26695）：
+
+    - **无可观测阶段**：只关客户端读端、服务端还没写任何东西时，服务端侧没有
+      事件，实验照常运行（由上一个用例断言）；静默半关闭的检测属 UNVERIFIED。
+    - **写失败阶段**：客户端经仍打开的 stdin 发一个正常请求，服务端必然真实写回
+      回执而失败（BrokenPipe / OSError / 写流已关闭）。此时连接已不可用，服务端
+      必须按断连清理本连接实验、结束 Worker 进程树并留存历史与归属。
+
+    延迟上限从**首次可观测写失败**计时。
+    """
+    workdir = tmp_path / "write_failure"
+    workdir.mkdir()
+    registry = _write_stdio_server(workdir, registry_mode="server")
+    registry.begin(connection_id="conn_other", experiment_id="exp_other", kind="sweep")
+    issued_pid = _start_stdio_experiment(workdir)
+    child_pid = _wait_worker_job_files(workdir)
+
+    client = _STDIO_CLIENT
+    assert client is not None
+    marks: dict[str, Any] = {}
+    try:
+        _preserve_evidence(
+            "01-before-detach",
+            workdir=workdir,
+            registry=registry,
+            client=client,
+            worker_pid=issued_pid,
+            child_pid=child_pid,
+            marks=marks,
+        )
+        assert client.detach() is not None
+        assert client.proc is not None and client.proc.stdin is not None
+        assert not client.proc.stdin.closed, "写失败场景必须经父进程仍打开的 stdin 发送"
+        marks["detached_at"] = time.monotonic()
+        # 读端已消失、stdin 仍打开：发一条正常请求，服务端写回执时拿到真实 BrokenPipe。
+        marks["sent_at"] = _call_after_detach(client)
+        # 发送后立刻采样一次：记录服务端看到请求时的 Worker/孙进程存活与创建时间，
+        # 作为「写失败先于进程退出」的原件；反应快慢如实留存，不做断言。
+        _preserve_evidence(
+            "02-after-send",
+            workdir=workdir,
+            registry=registry,
+            client=client,
+            worker_pid=issued_pid,
+            child_pid=child_pid,
+            marks=dict(marks),
+        )
+
+        own = _wait_own_experiments_settled(registry)
+        marks["settled_at"] = time.monotonic()
+        settled_after = marks["settled_at"] - marks["sent_at"]
+        _preserve_evidence(
+            "03-settled",
+            workdir=workdir,
+            registry=registry,
+            client=client,
+            worker_pid=issued_pid,
+            child_pid=child_pid,
+            marks=dict(marks),
+        )
+
+        assert own, "写失败后必须留下本连接的实验记录"
+        assert all(item.status not in ("running", "cleaning") for item in own), own
+        # 写失败发生在实验**执行中**：取消信号先于终态写入生效，终态按取消路径落成
+        # ``cancelled``、中断来源是断连；若写失败发生在执行之后，则直接标 disconnected。
+        assert all(item.status in ("cancelled", "disconnected") for item in own), own
+        for item in own:
+            # 来源必须准确披露为断连：写失败由连接失效触发，不接受 client_cancel 兜底。
+            # 内外层若映射不同，按**原始回执**分别断言（外层 stop.kind，内层
+            # cleanup.detail 里的 worker 根与树结论）。
+            assert (item.stop or {}).get("kind") == "disconnect", item.stop
+            detail = (item.cleanup or {}).get("detail") or {}
+            assert detail.get("worker_pid") in (None, item.worker_pid), detail
+        assert all((item.cleanup or {}).get("finished") for item in own), own
+        assert not _pid_alive(issued_pid), f"写失败后 Worker {issued_pid} 必须退出"
+        assert not _pid_alive(child_pid), "写失败后 Worker 孙进程同样必须回收"
+        assert settled_after <= DISCONNECT_DETECTION_MAX_SECONDS + CLEANUP_MAX_SECONDS, (
+            settled_after
+        )
+
+        other = {item.experiment_id: item for item in _reload(registry)}.get("exp_other")
+        assert other is not None
+        assert other.status == "running", "别的连接的实验必须原样保留"
+        assert other.cleanup is None
+
+        history = _read_later(registry.path)
+        record = history[own[0].experiment_id]
+        assert record["stop"]["kind"] == "disconnect"
+        assert record["worker_pid"] == issued_pid
+    finally:
+        # 无论断言成败都留存最后一次见证：写失败时刻、进程退出与落盘归属。
+        _preserve_evidence(
+            "99-finally",
+            workdir=workdir,
+            registry=registry,
+            client=client,
+            worker_pid=issued_pid,
+            child_pid=child_pid,
+            marks=dict(marks, worker_alive=_pid_alive(issued_pid),
+                       child_alive=_pid_alive(child_pid)),
+        )
+        _cleanup_tracked_client()
 
 
 def test_packaged_tools_accept_forwarded_arguments(fake_worker: Path, workdir: Path) -> None:

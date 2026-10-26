@@ -240,6 +240,8 @@ class _CancelAwareController:
         self.cancel_after = cancel_after
         self.status = status
         self.calls = 0
+        # 候选级独立计数：calls 统计所有控制器入口，这里只统计真正开始的候选。
+        self.run_requests: list[Any] = []
         self.seen: list[Any] = []
         self.experiment_seen: list[Any] = []
 
@@ -250,6 +252,7 @@ class _CancelAwareController:
             cancel_event.set()
 
     def run(self, request: Any, *, cancel_event: Any = None) -> dict[str, Any]:
+        self.run_requests.append(request)
         self._observe(cancel_event)
         cancelled = cancel_event is not None and cancel_event.is_set()
         return {
@@ -312,6 +315,59 @@ def test_validate_hdevelop_forwards_cancel_event(workdir: Path) -> None:
     assert controller.seen == [event]
 
 
+def test_sweep_cancel_lands_while_first_candidate_is_returning(workdir: Path) -> None:
+    """受控同步点：第一候选即将返回时阻塞，外部确认取消已接收后再放行。
+
+    与「运行中被取消」不同：这里取消信号在第一候选**已经跑完、尚未返回**的
+    同步点上送达。放行后第一候选按取消结束，后续候选独立计数证明从未开始。
+    """
+    entered = threading.Event()
+    release = threading.Event()
+    signal = CancellationSignal()
+
+    class _BlockingController(_CancelAwareController):
+        def run(self, request: Any, *, cancel_event: Any = None) -> dict[str, Any]:
+            result = super().run(request, cancel_event=cancel_event)
+            if len(self.run_requests) == 1:
+                # 第一候选执行完毕、结果尚未返回：停在这里等外部取消确认。
+                entered.set()
+                assert release.wait(10), "受控同步点未被放行"
+            return result
+
+    controller = _BlockingController()
+    ctx = _cancel_ctx(controller, workdir)
+    outcome: dict[str, Any] = {}
+
+    def run_sweep() -> None:
+        outcome["result"] = runtime_tools.sweep_parameters(
+            ctx,
+            "coin.hdev",
+            {"DynOffset": {"values": [3, 4, 5, 6]}},
+            cancel_event=signal,
+        )
+
+    worker = threading.Thread(target=run_sweep)
+    worker.start()
+    assert entered.wait(10), "第一候选未到达受控同步点"
+    assert signal.is_set() is False, "此时外部尚未取消"
+    assert len(controller.run_requests) == 1, "第二候选不得开始"
+
+    # 外部取消已接收（信号已置位）——此时第一候选仍在同步点上。
+    signal.set(source="client_cancel", reason="client sent notifications/cancelled")
+    assert signal.is_set() is True
+    release.set()
+    worker.join(20)
+    assert not worker.is_alive(), "取消放行后 sweep 必须结束"
+
+    result = outcome["result"]
+    assert result["stopped_early"] is True
+    assert result["stop"]["kind"] == "client_cancel"
+    # 独立计数：同步点之后没有任何候选进入控制器。
+    assert len(controller.run_requests) == 1, "取消确认后不得再调度后续候选"
+    assert [item["candidate_index"] for item in result["candidates_not_run"]] == [2, 3, 4]
+    assert result["candidates_run"] == 1
+
+
 def test_sweep_forwards_cancel_event_and_stops_scheduling(workdir: Path) -> None:
     """候选运行中被取消：当前候选结束、后续候选不再调度、回执说明来源。"""
     controller = _CancelAwareController(cancel_after=1)
@@ -325,6 +381,13 @@ def test_sweep_forwards_cancel_event_and_stops_scheduling(workdir: Path) -> None
     )
     assert result["ok"] is True
     assert controller.calls == 1, "取消后不得继续执行候选"
+    # 候选级独立计数：只有第一个候选真正进入控制器。候选 2..N 从未开始，
+    # 不能靠「入口总数」推断——取消后任何再次进入都是回归。
+    assert len(controller.run_requests) == 1, "第二个候选不得进入 _run_candidate 的控制器调用"
+    assert controller.run_requests[0].constants["DynOffset"] == 3, (
+        controller.run_requests[0].constants
+    )
+    assert [item["candidate_index"] for item in result["candidates_not_run"]] == [2, 3, 4]
     assert result["candidates_run"] == 1
     assert result["stopped_early"] is True
     assert {item["status"] for item in result["candidates_not_run"]} == {"not_run"}
