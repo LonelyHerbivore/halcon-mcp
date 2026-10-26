@@ -196,6 +196,57 @@ def _error_payload(kind: str, message: str) -> dict[str, Any]:
     return {"code": kind, "kind": kind, "message": message}
 
 
+# ---------------------------------------------------------------------------
+# Ticket #9：单次参数实验总时限（硬截止）
+# ---------------------------------------------------------------------------
+
+DEADLINE_KIND_TOTAL_BUDGET = "total_budget"
+"""条目级 ``deadline.kind``：本次候选被**总预算**（不是单次超时）中止。"""
+
+DEADLINE_DETECTION_MAX_MS = 250
+"""总截止的检测上限（毫秒）。
+
+实现方式是把「剩余总预算」压进本次子操作的 ``timeout_seconds``：控制器在
+``_read_line_with_timeout`` 里按 ``poll_interval=0.05s`` 轮询，超时即抛
+``TimeoutExpired`` 并结束整棵进程树。因此检测延迟 = 一次轮询间隔 + 判定开销，
+250 ms 与取消检测（``CANCEL_DETECTION_MAX_MS``）同量级，留足余量。
+"""
+
+
+def _clamp_to_deadline(
+    timeout_seconds: float, deadline_at: float | None
+) -> tuple[float, float | None]:
+    """把单次超时压到「剩余总预算」以内，返回 ``(生效超时, 剩余秒数)``。
+
+    Ticket #9 的核心：**单一绝对截止**。每个子操作（候选运行、几何提取、叠加图）
+    都拿到同一个 ``deadline_at``，因此不会各自重新获得一份完整预算。
+    ``deadline_at`` 为 ``None`` 时原样返回（未声明总时限的旧请求行为不变）。
+    """
+    if deadline_at is None:
+        return timeout_seconds, None
+    remaining = deadline_at - time.monotonic()
+    return min(timeout_seconds, max(remaining, 0.0)), remaining
+
+
+def _deadline_block(
+    *,
+    configured: float,
+    effective: float,
+    remaining: float,
+    expired: bool,
+) -> dict[str, Any]:
+    """条目级截止证据：生效超时与配置超时的差别必须可复查。"""
+    return {
+        "kind": DEADLINE_KIND_TOTAL_BUDGET,
+        "clamped": effective < configured,
+        "configured_timeout_seconds": configured,
+        "effective_timeout_seconds": round(effective, 3),
+        "remaining_seconds_at_start": round(remaining, 3),
+        "detection_max_ms": DEADLINE_DETECTION_MAX_MS,
+        "expired": expired,
+    }
+
+
 # Ticket #8：中断来源 → 回执里的结构化 stop 块。主动取消、断连与预算必须分开
 # 披露（Issue #8 AC4），不能都写成「提前结束」。
 _STOP_TEXT = {
@@ -592,6 +643,10 @@ def run_sweep(
 ) -> dict[str, Any]:
     """受限网格搜索：逐候选真实执行、取几何、按 Golden 判定、落盘证据。"""
     started = time.monotonic()
+    # Ticket #9：**单一绝对截止**。起算点就是这里的 ``started``——它早于网格展开、
+    # Golden 解析、空间检查与目录创建，因此「准备阶段」同样消耗总预算，不会被
+    # 每次子操作重新获得一份完整时间。整个 sweep 只有一个 deadline。
+    deadline_at = started + request.max_seconds
     validate_procedure_inputs(request)
     specs = parse_grid(request.grid)
     candidates = expand_grid(specs)
@@ -690,8 +745,39 @@ def run_sweep(
             golden=golden,
             images_dir=images_dir if request.include_overlay else None,
             cancel_event=cancel_event,
+            deadline_at=deadline_at,
         )
         entries.append(entry)
+        # Ticket #9：总截止在候选**内部**到达时，当前候选已被压到剩余预算后中止，
+        # 后续候选必须立即停止调度——不能等到下一个候选开头再判断（那时已经
+        # 多跑了一次候选）。这条分支与「单次超时」分开披露。
+        if entry.get("deadline", {}).get("expired"):
+            stopped_early = True
+            stop_reason = (
+                f"已达到 max_seconds={request.max_seconds} 的总时间预算：候选 "
+                f"{entry.get('candidate_index')} 被中止，后续候选停止调度；"
+                "已完成的候选保留在证据里"
+            )
+            stop_block = {
+                "kind": "budget",
+                "reason": stop_reason,
+                "detail": {
+                    "budget": "max_seconds",
+                    "limit": request.max_seconds,
+                    "trigger": "deadline_mid_candidate",
+                    "candidate_index": entry.get("candidate_index"),
+                    "effective_timeout_seconds": entry["deadline"].get(
+                        "effective_timeout_seconds"
+                    ),
+                    "detection_max_ms": DEADLINE_DETECTION_MAX_MS,
+                },
+            }
+            unrun = [
+                {"candidate_index": index + 1, "parameters": candidate,
+                 "status": "not_run", "reason": stop_reason}
+                for index, candidate in enumerate(candidates[position + 1:], start=position + 1)
+            ]
+            break
         if entry.get("verdict") == "pass" and request.stop_on_pass:
             stopped_early = True
             stop_reason = (
@@ -783,6 +869,23 @@ def run_sweep(
             # ``budget``，不得只留一条诊断让调用方自己去猜上限与丢失量。
             "sample_limit": request.sample_limit,
             **_sample_budget(entries),
+            # Ticket #9：总截止的口径与实测。``max_seconds`` 是配置守卫值，
+            # ``elapsed_seconds`` 是实测经过时间（两者分开写，不互相冒充）；
+            # ``deadline_at`` 是唯一的绝对截止，``deadline_reached`` 说明它是否
+            # 真的到达过（而不是「接近」）。
+            "deadline": {
+                "clock": "time.monotonic",
+                "started_at_monotonic": round(started, 3),
+                "deadline_at_monotonic": round(deadline_at, 3),
+                "max_seconds": request.max_seconds,
+                "detection_max_ms": DEADLINE_DETECTION_MAX_MS,
+                "deadline_reached": time.monotonic() >= deadline_at,
+                "candidates_cut_by_deadline": [
+                    entry.get("candidate_index")
+                    for entry in entries
+                    if (entry.get("deadline") or {}).get("expired")
+                ],
+            },
         },
         "space": {
             "policy": policy.as_dict(),
@@ -996,6 +1099,7 @@ def _run_candidate(
     golden: Golden | None,
     images_dir: Path | None,
     cancel_event: Any,
+    deadline_at: float | None = None,
 ) -> dict[str, Any]:
     from halcon_mcp.runtime.contract import RunRequest, SampleSpec
 
@@ -1003,6 +1107,9 @@ def _run_candidate(
     constants = dict(request.base_constants)
     constants.update(parameters)
     capture = tuple(dict.fromkeys((*request.capture_iconic, request.object_name, request.image_name)))
+    # Ticket #9：本次候选（含其后的几何提取与叠加图）共用同一个绝对截止，
+    # 单次超时被压到「剩余总预算」以内；后续子操作继续按同一截止压缩。
+    effective_timeout, remaining = _clamp_to_deadline(request.timeout_seconds, deadline_at)
     try:
         run_request = RunRequest(
             script=request.script,
@@ -1018,7 +1125,7 @@ def _run_candidate(
             # 否则历史 compare 会把旧请求当成显式声明、丢掉缺 count 的推导语义。
             mapping_declared=request.mapping_declared,
             sample=SampleSpec(limit=request.sample_limit, mode="items"),
-            timeout_seconds=request.timeout_seconds,
+            timeout_seconds=effective_timeout,
             capture_iconic=capture,
             # Ticket #5：M10 捕获的 count 变量同样来自映射，不再写死 CoinCount。
             capture_control=(request.output_mapping.count,),
@@ -1048,6 +1155,21 @@ def _run_candidate(
         request=request,
         golden=golden,
     )
+    # Ticket #9：总预算到达时正在执行的候选被压到剩余预算后超时——这条事实必须
+    # 在条目上可辨（``deadline.kind=total_budget``），否则它和「用户自己设的
+    # timeout_seconds 到了」看起来一模一样。
+    #
+    # 判定用**语义**而不是「墙钟是否已过 deadline」：生效超时被总预算压缩过
+    # （``clamped``）且本次确实超时，就说明是总预算先到。用墙钟比较会在睡眠恰好
+    # 结束于 deadline 边界时漏判（睡眠时长就是剩余预算，醒来时可能还差几微秒）。
+    clamped = effective_timeout < request.timeout_seconds
+    deadline_expired = deadline_at is not None and clamped and entry.get("status") == "timeout"
+    entry["deadline"] = _deadline_block(
+        configured=request.timeout_seconds,
+        effective=effective_timeout,
+        remaining=remaining if remaining is not None else 0.0,
+        expired=deadline_expired,
+    )
     # 与 ``_entry_from_run`` 同一份参数：R3 之前这里漏传 ``variable_errors``，
     # 同一批变量在条目诊断里有 Worker 原文、在几何比较里却没有。
     entry["_areas"] = list(
@@ -1060,7 +1182,9 @@ def _run_candidate(
 
     shapes: list[Shape] = []
     if entry.get("status") == "ok":
-        extracted = _extract_shapes(controller, request, entry, cancel_event=cancel_event)
+        extracted = _extract_shapes(
+            controller, request, entry, cancel_event=cancel_event, deadline_at=deadline_at
+        )
         if extracted is not None:
             shapes, saved = extracted
             entry["shapes_path"] = saved
@@ -1105,7 +1229,7 @@ def _run_candidate(
     if images_dir is not None and shapes and entry.get("status") == "ok":
         overlay = _render_overlay(
             controller, request, entry, shapes=shapes, verdict=verdict,
-            images_dir=images_dir, cancel_event=cancel_event,
+            images_dir=images_dir, cancel_event=cancel_event, deadline_at=deadline_at,
         )
         if overlay is not None:
             entry["overlay"] = overlay
@@ -1118,15 +1242,18 @@ def _extract_shapes(
     entry: Mapping[str, Any],
     *,
     cancel_event: Any,
+    deadline_at: float | None = None,
 ) -> tuple[list[Shape], str] | None:
     run_id = str(entry.get("run_id") or "")
     if not run_id:
         return None
+    # Ticket #9：几何提取同样受**同一个**绝对截止约束——它不重新获得一份完整预算。
+    effective_timeout, _ = _clamp_to_deadline(request.timeout_seconds, deadline_at)
     payload = controller.experiment(
         "shapes",
         {"object_name": request.object_name, "image_name": request.image_name},
         run_id=run_id,
-        timeout_seconds=request.timeout_seconds,
+        timeout_seconds=effective_timeout,
         cancel_event=cancel_event,
     )
     if not payload.get("ok"):
@@ -1173,6 +1300,7 @@ def _render_overlay(
     verdict: Verdict,
     images_dir: Path,
     cancel_event: Any,
+    deadline_at: float | None = None,
 ) -> dict[str, Any] | None:
     geometry = (verdict.as_dict(detail=True).get("geometry") or {}) if verdict.diff else {}
     highlight = {
@@ -1192,6 +1320,9 @@ def _render_overlay(
         golden_shapes = [
             shape.as_dict(include_runs=True) for shape in _golden_shapes_for_overlay(request)
         ]
+    # Ticket #9：叠加图是证据材料，不是判定前提——截止到达后它同样被压缩预算，
+    # 失败只影响图片、不影响已取得的几何与判定。
+    effective_timeout, _ = _clamp_to_deadline(request.timeout_seconds, deadline_at)
     payload = controller.experiment(
         "overlay",
         {
@@ -1202,7 +1333,7 @@ def _render_overlay(
             "highlight": highlight,
         },
         run_id=str(entry.get("run_id") or ""),
-        timeout_seconds=request.timeout_seconds,
+        timeout_seconds=effective_timeout,
         cancel_event=cancel_event,
     )
     if not payload.get("ok"):
