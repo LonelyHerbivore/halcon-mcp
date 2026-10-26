@@ -529,6 +529,9 @@ def main():
     REPORT_FILE.write_text(json.dumps({
         "worker_pid": worker_pid,
         "worker_start_time": _start_time(worker_pid),
+        # 同一次线程内采样 wrapper 的父 PID：ownership 登记 PID → wrapper 实际 PID
+        # 之间是否还有启动层，以实测为准，不预设相等。
+        "worker_parent_pid_observed": _query_parent(worker_pid),
         "sleeper_pid": sleeper.pid,
         "sleeper_parent_pid_observed": _query_parent(sleeper.pid),
         "sleeper_start_time": _start_time(sleeper.pid),
@@ -565,36 +568,21 @@ def _write_sleeper_wrapper(workdir: Path, *, real_module: str, pid_file: Path,
 
 SERVER_BOOTSTRAP_MODULE = "ticket08_sync_server"
 
-SERVER_BOOTSTRAP_SOURCE = '''"""Ticket #8 e2e：测试侧服务入口，给真实 Controller.run 加受控同步点。
+SERVER_BOOTSTRAP_SOURCE = '''"""Ticket #8 e2e：测试侧服务入口（等价于 ``halcon_mcp.cli.main runtime serve``）。
 
-只替换**服务进程的入口**（等价于 ``halcon_mcp.cli.main runtime serve``），
-产品代码不动。包装的是 Controller 实例上的 ``run`` 方法：
-
-1. 原 ``run`` 真实跑完（第一条候选已执行完毕、尚未返回调度方）；
-2. 写 ready 文件并记录进入序号（独立计数）；
-3. 阻塞等待放行文件——放行之前测试客户端必须已发 ``notifications/cancelled``，
-   且测试侧已观察到服务端 cancel_event 置位（由客户端经 get_experiment_status
-   读到归属表的 stop 之前不满足），因此「第一候选已完成之后」才发生取消；
-4. 放行后原样返回结果，让 sweep 去看 cancel_event，从而停止后续候选。
+只替换服务进程入口，产品代码不动。按 ``TICKET08_WORKER_MODULE`` 选 Worker
+模块后起服务；受控同步点与模块选择无关，统一由本文件开头的
+``wrap_controller_run``（测试侧实现，生成时原样附在 ``main`` 之前）负责安装。
 """
-import json
 import os
 import sys
-import time
 from pathlib import Path
 
-READY_FILE = Path(r"%(ready_file)s")
-GO_FILE = Path(r"%(go_file)s")
-LOG_FILE = Path(r"%(log_file)s")
-MAX_WAIT_SECONDS = %(max_wait)s
-POLL_SECONDS = 0.1
-SYNC_CANDIDATE_INDEX = %(sync_index)d
-SYNC_TOOL = "%(sync_tool)s"
 
-
-def _log(payload):
-    with open(LOG_FILE, "a", encoding="utf-8") as handle:
-        handle.write(json.dumps(payload, ensure_ascii=False) + chr(10))
+def _as_path(value):
+    """环境变量值转 Path；空值保持 None（RuntimeWorkerConfig 用 None 表示默认）。"""
+    text = (value or "").strip()
+    return Path(text) if text else None
 
 
 def main():
@@ -604,10 +592,9 @@ def main():
     allow_roots = tuple(
         Path(item) for item in os.environ.get("TICKET08_ALLOW_ROOTS", "").split(os.pathsep) if item
     )
-    runtime_python = os.environ.get("HALCON_MCP_RUNTIME_PYTHON") or None
     config = controller_mod.RuntimeWorkerConfig(
-        python=runtime_python,
-        runs_dir=os.environ.get("TICKET08_RUNS_DIR") or None,
+        python=_as_path(os.environ.get("HALCON_MCP_RUNTIME_PYTHON")),
+        runs_dir=_as_path(os.environ.get("TICKET08_RUNS_DIR")),
         allowed_roots=allow_roots,
     )
     # E8-4a：把 Worker 模块换成受监督包装器（Controller 原样 ``python -m X`` 拉起它，
@@ -616,52 +603,7 @@ def main():
     if worker_module:
         controller_mod.WORKER_MODULE = worker_module
 
-    original_run = controller_mod.RuntimeController.run
-    state = {"entered": 0, "synced": False}
-
-    def run_with_sync(self, request, **kwargs):
-        """第一候选真实跑完后停在**返回边界**，等 cancel_event 置位再放行。
-
-        同步只在第一候选发生一次；其余候选照常执行（若真的跑到，就是回归）。
-        ``cancel_event`` 取自调用方的同一个对象——不是另造的代理，因此
-        ``is_set()`` 为真就代表服务端已经收到 ``notifications/cancelled``。
-        """
-        state["entered"] += 1
-        seq = state["entered"]
-        constants = dict(getattr(request, "constants", {}) or {})
-        _log({"event": "candidate_enter", "seq": seq, "constants": constants,
-              "at": time.strftime("%%Y-%%m-%%dT%%H:%%M:%%S%%z")})
-        result = original_run(self, request, **kwargs)
-        if state["synced"] or seq != SYNC_CANDIDATE_INDEX:
-            return result
-        state["synced"] = True
-        cancel_event = kwargs.get("cancel_event")
-        READY_FILE.write_text(
-            json.dumps({"seq": seq, "constants": constants,
-                        "at": time.strftime("%%Y-%%m-%%dT%%H:%%M:%%S%%z")}),
-            encoding="utf-8",
-        )
-        _log({"event": "candidate_ready", "seq": seq, "constants": constants})
-        # 轮询同一个 cancel_event：客户端发取消后，服务端会把该通知桥接到它上面。
-        deadline = time.monotonic() + MAX_WAIT_SECONDS
-        observed = False
-        while time.monotonic() < deadline:
-            if cancel_event is not None and getattr(cancel_event, "is_set", lambda: False)():
-                observed = True
-                break
-            time.sleep(POLL_SECONDS)
-        _log({"event": "cancel_observed", "seq": seq, "observed": observed,
-              "at": time.strftime("%%Y-%%m-%%dT%%H:%%M:%%S%%z")})
-        if observed:
-            # 等待方放行信号（测试侧确认后写入），避免与 sweep 的取消判定赛跑。
-            while time.monotonic() < deadline and not GO_FILE.exists():
-                time.sleep(POLL_SECONDS)
-        _log({"event": "released", "seq": seq, "cancel_observed": observed,
-              "released_by": "go_file" if GO_FILE.exists() else "timeout",
-              "at": time.strftime("%%Y-%%m-%%dT%%H:%%M:%%S%%z")})
-        return result
-
-    controller_mod.RuntimeController.run = run_with_sync
+    wrap_controller_run(controller_mod.RuntimeController)
     sys.exit(runtime_mcp_server.serve(config, allow_roots=allow_roots))
 
 
@@ -686,20 +628,100 @@ def _read_sync_log(path: Path) -> list[dict[str, Any]]:
     return events
 
 
-def _write_server_bootstrap(workdir: Path, *, ready_file: Path, go_file: Path,
+SERVER_BOOTSTRAP_SYNC = '''# ---- 以下为受控同步点（测试侧实现，附在生成物末尾）----
+# bootstrap 只负责选模块并起服务；包装函数写在这里，``run`` 所需常量作为默认
+# 参数绑定，不依赖模板全局名，因此生成物可独立运行。
+import json
+import time
+from pathlib import Path
+
+SYNC_MAX_WAIT_SECONDS = %(max_wait)s
+SYNC_POLL_SECONDS = 0.1
+
+
+def _sync_log(log_file, payload):
+    with open(log_file, "a", encoding="utf-8") as handle:
+        handle.write(json.dumps(payload, ensure_ascii=False) + chr(10))
+
+
+def _stamp():
+    return time.strftime("%%Y-%%m-%%dT%%H:%%M:%%S%%z")
+
+
+def wrap_controller_run(controller_cls, ready_file=Path(r"%(ready_file)s"),
+                        log_file=Path(r"%(log_file)s"),
+                        sync_tool="%(sync_tool)s", sync_index=%(sync_index)d,
+                        max_wait=SYNC_MAX_WAIT_SECONDS):
+    """给 ``controller_cls.run`` 加受控同步点，返回原实现。
+
+    1. 原 ``run`` 真实跑完（第一候选已执行完、尚未返回调度方）；
+    2. 写 ready 并记录进入序号（独立计数）；
+    3. 轮询调用方传进来的**同一个** cancel_event，置位即停（或上限到期）；
+    4. 立刻记 ``released`` 并原样返回，让 sweep 去看 cancel_event 停后续候选。
+    """
+    original_run = controller_cls.__dict__["run"]
+    controller_cls.run = original_run  # 取属性取得的是包装后的，须先绑回原实现
+    state = {"entered": 0, "synced": False}
+
+    def run_with_sync(self, request, **kwargs):
+        state["entered"] += 1
+        seq = state["entered"]
+        constants = dict(getattr(request, "constants", {}) or {})
+        _sync_log(log_file, {"event": "candidate_enter", "seq": seq,
+                             "tool": sync_tool, "constants": constants,
+                             "at": _stamp()})
+        result = original_run(self, request, **kwargs)
+        if state["synced"] or seq != sync_index:
+            return result
+        state["synced"] = True
+        cancel_event = kwargs.get("cancel_event")
+        Path(ready_file).write_text(
+            json.dumps({"seq": seq, "constants": constants, "at": _stamp()}),
+            encoding="utf-8",
+        )
+        _sync_log(log_file, {"event": "candidate_ready", "seq": seq,
+                             "tool": sync_tool, "constants": constants})
+        # 轮询同一个 cancel_event：服务端收到 notifications/cancelled 会桥接到它上面。
+        deadline = time.monotonic() + max_wait
+        observed = False
+        while time.monotonic() < deadline:
+            if cancel_event is not None and getattr(cancel_event, "is_set", lambda: False)():
+                observed = True
+                break
+            time.sleep(SYNC_POLL_SECONDS)
+        # 观察与放行是同一次因果：置位就立即返回，不等外部放行文件。
+        _sync_log(log_file, {"event": "released", "seq": seq, "tool": sync_tool,
+                             "observed": observed,
+                             "released_by": "cancel_event" if observed else "timeout",
+                             "at": _stamp()})
+        return result
+
+    controller_cls.run = run_with_sync
+    return original_run
+'''
+
+
+def _write_server_bootstrap(workdir: Path, *, ready_file: Path,
                             log_file: Path, sync_tool: str,
                             max_wait: float = 60.0, sync_index: int = 1) -> Path:
-    """生成测试侧服务入口；服务以 ``python -m ticket08_sync_server`` 启动。"""
+    """生成测试侧服务入口；服务以 ``python -m ticket08_sync_server`` 启动。
+
+    ``sync_index == 0`` 表示同步禁用（断连等实验不需要停点）。
+    """
     bootstrap = workdir / f"{SERVER_BOOTSTRAP_MODULE}.py"
+    sync_params = {
+        "ready_file": str(ready_file),
+        "log_file": str(log_file),
+        "max_wait": max_wait,
+        "sync_tool": sync_tool,
+        "sync_index": sync_index,
+    }
     bootstrap.write_text(
-        SERVER_BOOTSTRAP_SOURCE % {
-            "ready_file": str(ready_file),
-            "go_file": str(go_file),
-            "log_file": str(log_file),
-            "max_wait": max_wait,
-            "sync_tool": sync_tool,
-            "sync_index": sync_index,
-        },
+        # 同步点实现必须排在 ``main`` 之前：``main`` 只在运行时调用，
+        # 但保持「定义在前、调用在后」的阅读顺序。
+        SERVER_BOOTSTRAP_SYNC % sync_params
+        + "\n\n"
+        + SERVER_BOOTSTRAP_SOURCE % sync_params,
         encoding="utf-8",
         newline="\n",
     )
@@ -748,6 +770,10 @@ def step_disconnect(client: StdioClient, *, script: Path, image: Path,
             alive_before=_pid_alive(sleeper_pid),
             parent_pid_observed=tree.get("sleeper_parent_pid_observed"),
             worker_reported_pid=tree.get("worker_pid"),
+            worker_parent_pid_observed=tree.get("worker_parent_pid_observed"),
+            registered_pid_matches_wrapper=(
+                tree.get("worker_pid") == pid if tree.get("worker_pid") is not None else None
+            ),
             worker_start_time=tree.get("worker_start_time"),
             sleeper_start_time=tree.get("sleeper_start_time"),
             captured_at=tree.get("captured_at"),
@@ -830,12 +856,11 @@ def step_sweep_cancel_between_candidates(
     ``cancel_event.is_set()`` 才放行；候选进入次数由 bootstrap 独立计数落日志。
     """
     sync_ready = workdir / "sweep-sync.ready"
-    sync_go = workdir / "sweep-sync.go"
     sync_log = workdir / "sweep-sync.log"
-    for stale in (sync_ready, sync_go, sync_log):
+    for stale in (sync_ready, sync_log, workdir / "sweep-sync.go"):
         with contextlib.suppress(FileNotFoundError):
             stale.unlink()
-    _write_server_bootstrap(workdir, ready_file=sync_ready, go_file=sync_go,
+    _write_server_bootstrap(workdir, ready_file=sync_ready,
                             log_file=sync_log, sync_tool="sweep_candidate",
                             sync_index=1)
 
@@ -910,8 +935,8 @@ def step_sweep_cancel_between_candidates(
             if released_at is not None:
                 break
             time.sleep(0.1)
-        assert released_at is not None, "bootstrap 未观察到 cancel_event 置位后放行"
-        assert sync_release.get("cancel_observed") is True, sync_release
+        assert released_at is not None, "bootstrap 未记录 released（服务未返回边界或未观察到取消）"
+        assert sync_release.get("observed") is True, sync_release
 
         records = _wait_settled(
             runs_dir, connection_id,
@@ -947,7 +972,9 @@ def step_sweep_cancel_between_candidates(
                 "released_at": round(released_at, 3),
                 "cancel_after_ready_ms": round((cancelled_at - ready_at) * 1000, 1),
                 "release_after_cancel_ms": round((released_at - cancelled_at) * 1000, 1),
-                "cancel_observed": sync_release.get("cancel_observed"),
+                # 与 bootstrap 事件字段同名，证据里不再出现 null。
+                "cancel_observed": sync_release.get("observed"),
+                "released_by": sync_release.get("released_by"),
                 "candidates_entered": len(enters),
                 "sync_log": str(sync_log),
             },
@@ -1204,6 +1231,12 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         client.stop()
 
+    # 断连客户端同样走 bootstrap 入口：此刻就要生成（sync_index=0 禁用同步点），
+    # 不能等更晚的 step_sweep——那会把它要用的模块覆盖成带同步点的版本，且新
+    # 空 workdir 在此之前根本没有模块可 ``-m``。
+    _write_server_bootstrap(workdir, ready_file=workdir / "disconnect-sync.ready",
+                            log_file=workdir / "disconnect-sync.log",
+                            sync_tool="run_hdevelop", sync_index=0)
     disconnect_client = StdioClient(
         python=sys.executable, runtime_python=python, workdir=workdir,
         allow_root=allow_root, runs_dir=runs_dir,
