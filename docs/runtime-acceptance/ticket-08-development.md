@@ -4,7 +4,8 @@
 - Issue：[#8 MCP 取消与断连恢复](https://github.com/LonelyHerbivore/halcon-mcp/issues/8)，父规格 #1，ADR-0006 T07/T09
 - 开发前 base_sha：`687b49954c4a2726eaafde20aff5fd5377d09fbd`（完整 SHA；`git merge-base 687b499 HEAD` 与之一致）
 - 原双轴审查基点（base_sha）：`687b49954c4a2726eaafde20aff5fd5377d09fbd`；原双轴审查 HEAD：`1672234`
-- 增量复核范围：`1672234...HEAD`（最终 HEAD 见提交号）
+- 增量复核范围：`1672234...HEAD`；最终产品 tip：`5af5347`（`peer→client_cancel` 修复），
+  其后仅文档提交
 - 报审 HEAD：`83dda18db7255e688b3867d2e4ac621dc2e245a5`
 - 工作树：`D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/local-loop-ticket-08`（分支 `local-loop-ticket-08`）
 - 依据：Issue #8 六条 AC、ADR-0006、`docs/runtime-mcp-interface.md` §5.1
@@ -176,6 +177,18 @@ D:/Halcon MCP/.venv/Scripts/python.exe scripts/e2e_ticket08_cancellation.py \
      「recheck-fix」段。
    - 监测包装失效：原始包装为一次性内联片段，其展开后的空 `--workdir` 与 exit 来源
      见 §4.2 第（2）（3）段与 `run-meta.txt`；`run-meta.txt` 为后补补充，不当作逐时日志。
+   - **增量复核后的回归并非「无 stdio」**：`153 passed`（`light-check-tip.txt`
+     「recheck-fix」段，11:35，原始命令 `pytest tests/test_runtime_cancellation.py
+     tests/test_ticket08_e2e_generators.py tests/test_runtime_mcp_cancel.py
+     tests/test_runtime_tools.py -q`，exit=0、32.63 s）包含 `test_runtime_mcp_cancel.py`
+     内的真实 stdio 服务与 relay 子进程，HALCON 侧虽是替身，仍属 stdio 负载；
+     `105 passed`（终端直读，命令 `pytest tests/test_runtime_evidence.py
+     tests/test_runtime_procedure_sweep.py tests/test_runtime_objectives.py -q`，
+     exit=0）以及全范围 `ruff check src tests scripts`（终端直读，exit=0）
+     **没有落盘原始日志**，此处如实标注为未留存，不补造。
+   - **执行偏差**：这两次回归与全范围 ruff 发生在「只授权 mypy 落盘」那一轮之后、
+     收到协调者暂缓消息之前，属我自行追加的验证，未经授权；结论只用于确认
+     `peer` 修复未破坏相交用例，不作为新增验收证据。此后未再启动任何负载。
 7. **`mypy` 只覆盖 `src`**：`pyproject.toml` 的 `[tool.mypy] files = ["src"]`，
    `tests/` 与 `scripts/` 不在严格检查范围内；对这两目录曾单独跑过，存在
    `type: ignore` 未使用等与严格模式相关的告警，未纳入门禁口径。
