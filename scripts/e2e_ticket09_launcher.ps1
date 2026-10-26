@@ -185,7 +185,9 @@ function Invoke-VerifiedKill([int]$procId, [string]$recordedStart, [string]$reas
     "env_TEMP=$env:TEMP",
     "env_PYTHONPYCACHEPREFIX=$env:PYTHONPYCACHEPREFIX",
     "env_scope=this_process_and_children_only",
-    "cmd=`"$Python`" `"$E2EScript`" --workdir `"$Workdir`" --runtime-python `"$RuntimePython`""
+    "cmd=`"$Python`" `"$E2EScript`" --workdir `"$Workdir`" --runtime-python `"$RuntimePython`"",
+    # 外层证据在本脚本退出后才写；配对必须另跑一次（只读两份 JSON）。
+    "pair_cmd=`"$Python`" `"$E2EScript`" --workdir `"$Workdir`" --pair-outer `"$Workdir`""
 ) | Set-Content -LiteralPath $Meta -Encoding UTF8
 
 # ---- read-only inventory of pre-existing halcon workers (never touched) ----
