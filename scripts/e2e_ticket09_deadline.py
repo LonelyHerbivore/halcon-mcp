@@ -133,6 +133,9 @@ class StdioClient:
         self.protocol_violations: list[str] = []
         self._unsolicited: list[dict[str, Any]] = []
         self._stderr_handle: Any = None
+        # 外层进程身份守卫：见 ``ProcessGuard``。
+        self.guard = ProcessGuard()
+        self.guard_report: dict[str, Any] = {}
 
     def start(self) -> None:
         env = dict(os.environ)
@@ -160,6 +163,9 @@ class StdioClient:
         )
         assert self.proc.stdout is not None
         self.reader = _LineReader(self.proc.stdout)
+        # 外层守卫登记服务进程身份：即使脚本被强杀，退出时也能按 PID+创建时间
+        # 定向回收这一棵树。
+        self.guard.watch(self.proc.pid, role="runtime-server")
 
     def _write(self, payload: dict[str, Any]) -> None:
         assert self.proc is not None and self.proc.stdin is not None
@@ -237,6 +243,11 @@ class StdioClient:
         with contextlib.suppress(Exception):
             if self._stderr_handle is not None and not self._stderr_handle.closed:
                 self._stderr_handle.close()
+        # 正常路径已收干净就释放守卫；仍有残留则交给守卫定向回收并留证。
+        if self.proc is not None and not _pid_alive(self.proc.pid):
+            self.guard.release(self.proc.pid)
+        else:
+            self.guard_report = self.guard.reap()
 
 
 # -- 进程与证据核对 -----------------------------------------------------------
@@ -288,6 +299,103 @@ def _load_records(runs_dir: Path) -> dict[str, dict[str, Any]]:
         return {}
     records = payload.get("records") if isinstance(payload, dict) else None
     return dict(records) if isinstance(records, dict) else {}
+
+
+# -- 外层进程身份守卫 ---------------------------------------------------------
+
+_POWERSHELL = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+
+
+def _process_identity(pid: int) -> dict[str, Any]:
+    """按 PID 实采创建时间与父 PID；查不到如实记 ``unknown``，不猜。"""
+    try:
+        out = subprocess.run(
+            [_POWERSHELL, "-NoProfile", "-NonInteractive", "-Command",
+             f"$p = Get-CimInstance Win32_Process -Filter 'ProcessId={pid}'; "
+             "if ($p) { [string]$p.CreationDate + '|' + [string]$p.ParentProcessId } "
+             "else { '' }"],
+            capture_output=True, text=True, timeout=20,
+        ).stdout.strip()
+    except Exception:
+        return {"pid": pid, "creation_time": "unknown", "parent_pid": None}
+    if not out or "|" not in out:
+        return {"pid": pid, "creation_time": "unknown", "parent_pid": None}
+    created, _, parent = out.partition("|")
+    parent_pid = int(parent) if parent.strip().isdigit() else None
+    return {"pid": pid, "creation_time": created.strip() or "unknown",
+            "parent_pid": parent_pid}
+
+
+class ProcessGuard:
+    """外层守卫：按**捕获的身份**定向结束整树，并逐 PID 记录退出结果。
+
+    为什么需要它：脚本自己的 ``finally`` 只覆盖「正常展开 finally」的路径。若外层
+    硬限或用户中断把脚本本身强杀，``finally`` 不会跑，服务与 Worker 可能残留。
+    守卫因此独立记录每个自己拉起的 PID 的**创建时间与父 PID**，在退出时只对
+    「身份仍匹配」的 PID 执行定向结束——不做命令行关键词匹配，也不自匹配。
+    """
+
+    #: 永不参与回收的 PID：本进程与它的父进程（守卫本身跑在这里）。
+    _SELF_PROTECTED = frozenset({os.getpid(), os.getppid()})
+
+    def __init__(self) -> None:
+        self.roots: dict[int, dict[str, Any]] = {}
+
+    def watch(self, pid: int, *, role: str) -> None:
+        if pid in self._SELF_PROTECTED:
+            # 自匹配防护：把守卫自己或它的父进程登记成「待回收」会直接杀掉取证
+            # 进程本身。这里拒绝登记，而不是在 reap 时才补救。
+            raise ValueError(f"拒绝登记守卫自身或其父进程: pid={pid}")
+        identity = _process_identity(pid)
+        identity["role"] = role
+        self.roots[pid] = identity
+
+    def release(self, pid: int) -> None:
+        """正常路径已经收掉的根，不再参与守卫。"""
+        self.roots.pop(pid, None)
+
+    def reap(self, *, timeout: float = CLEANUP_MAX_SECONDS + 30) -> dict[str, Any]:
+        """定向结束仍存活的根及其子树，并逐个确认退出。
+
+        只处理**显式登记过**的 PID，且要求创建时间与登记时一致（防 PID 复用）；
+        本进程与其父进程永不参与。
+        """
+        report: dict[str, Any] = {"roots": {}, "all_gone": True}
+        for pid, identity in list(self.roots.items()):
+            if pid in self._SELF_PROTECTED:
+                report["roots"][str(pid)] = {
+                    "role": identity.get("role"),
+                    "skipped": "self_protected",
+                }
+                continue
+            alive_before = _pid_alive(pid)
+            if alive_before:
+                # 身份复核：创建时间变了说明 PID 已被系统复用，不能杀。
+                current = _process_identity(pid)
+                same = (
+                    identity.get("creation_time") in (None, "unknown")
+                    or current.get("creation_time") == identity.get("creation_time")
+                )
+                report["roots"][str(pid)] = {
+                    "role": identity.get("role"),
+                    "identity_before": identity,
+                    "identity_now": current,
+                    "identity_stable": same,
+                    "alive_before": True,
+                }
+                if same:
+                    with contextlib.suppress(Exception):
+                        subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)],
+                                       capture_output=True, timeout=timeout, check=False)
+            else:
+                report["roots"][str(pid)] = {
+                    "role": identity.get("role"),
+                    "alive_before": False,
+                }
+            gone = _wait_pid_gone(pid, timeout)
+            report["roots"][str(pid)]["exit_confirmed"] = gone
+            report["all_gone"] = report["all_gone"] and gone
+        return report
 
 
 # -- 各步验收 ----------------------------------------------------------------
@@ -821,6 +929,14 @@ def main(argv: list[str] | None = None) -> int:
         exit_code = 1
     finally:
         client.stop()
+        # 外层守卫的回收结果一并入证：正常路径下这里是空报告（已 release），
+        # 出现内容即说明有残留被定向回收。
+        if client.guard_report:
+            _record(
+                "E9-9a 外层进程守卫回收",
+                "PASS" if client.guard_report.get("all_gone") else "FAIL",
+                client.guard_report,
+            )
         _write(json_path, workdir)
 
     failures = [entry for entry in _results if entry["status"] == "FAIL"]
