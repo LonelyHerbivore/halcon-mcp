@@ -58,8 +58,14 @@ PROTOCOL_VERSION = "2025-06-18"
 RAW_LINE_MAX_CHARS = 20000
 """摘要副本里单行的显示上限。``raw-rpc-lines.jsonl`` 本身**不截断**。"""
 
-MID_CANDIDATE_MAX_SECONDS = 8.0
-"""跨总截止样本的总预算（秒）。长候选等 120 秒，必然跨过它。"""
+MID_CANDIDATE_MAX_SECONDS = 20.0
+"""跨总截止样本的总预算（秒）。
+
+取值要同时满足两件事：第 1 个快候选（含 Worker 首次拉起，实测 1-3s）必须能
+跑完，第 2 个长候选（等 ``LONG_HOLD_SECONDS``）必然跨过它。20s 对第 1 个候选留了
+充足余量，同时远小于 120s 的真实等待，因此「候选 1 完成 + 候选 2 被中止」是
+**语义确定**的，不依赖本机性能。
+"""
 
 LONG_HOLD_SECONDS = 120.0
 """长候选的**真实等待秒数**（写入隔离副本的 ``HoldSeconds``）。
@@ -187,7 +193,7 @@ class StdioClient:
         line = json.dumps(payload, ensure_ascii=False)
         self.proc.stdin.write(line.encode("utf-8") + b"\n")
         self.proc.stdin.flush()
-        # 请求原文完整留档；截断只用于单独写出的摘要副本（见 ``_write_summary``）。
+        # 请求原文完整留档；截断只用于单独写出的摘要副本（``raw-rpc-summary.json``）。
         self.raw_log.append({
             "direction": "client_to_server",
             "at": _stamp(),
