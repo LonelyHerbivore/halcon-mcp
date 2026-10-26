@@ -4,7 +4,9 @@
 - Issue：[#7 显式评价目标与候选排序](https://github.com/LonelyHerbivore/halcon-mcp/issues/7)，父规格 #1，T03
 - 开发前 base_sha：`33d966c6b3e7a838d5b1ef72455d040dc774ba58`
 - 报审 HEAD：合并主根 `1ee6cd7` 纯文档 tip 之后的提交（2026-10-26；提交号见分支 tip）
-- 轻量运行（纯逻辑 pytest、单文件 stdio 定向）与文档收尾在重负载槽归还后进行，未重复整套重负载运行
+- 重负载槽于 2026-10-26 04:36 前后由正式 status（`msg_358cadfa01af`）归还；**归还后**仍定向跑过
+  完整 stdio（`run-stdio-objectives-r3.log`，04:54）与真实 HALCON `t7`（`run-halcon-objectives-r3.log` 04:55、
+  `run-halcon-objectives-final.log` 04:59），属流程偏离，如实记录；此后协调者明确 "槽归 #8/#6"，已停止真实运行，只做编辑与纯单元
 - 工作树：`D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/local-loop-ticket-07`
 - 依据：ADR-0004（通用实验契约）、ADR-0005（Golden 身份与审核）、`docs/specs/halcon-mcp-local-development-loop.md` T03
 
@@ -77,6 +79,8 @@
 | 7 真实 HALCON 与完整 stdio 定向 | 工作树缺 `halcon test/` 素材时 2 errors（环境原因，日志保留） | `halcon/run-halcon-baseline-r2.log`（2 passed）、`halcon/run-halcon-objectives-r2.log`（1 passed）、`halcon/run-stdio-objectives-r2.log`（2 passed）→ 返修后 `run-stdio-objectives-r3.log`（2 passed）、`run-halcon-objectives-r3.log`（1 passed） |
 | 8 重复 run_id 按每次出现位置映射、compare legacy 披露 | `red-duplicate-run-id.log`（期望 `[1,2]` 实得 `[2,2]`；含缺口者实得 `[4,3,3]`） | `2c31f77`；`green-duplicate-run-id.log`（24 passed） |
 | 9 两入口 legacy 同形（`selection.legacy` 始终披露）与 stdio 用例真实测量 | stdio 首跑 `selection.ranking` 缺 `run_id`、legacy 取错块（`run-stdio-objectives-r3.log` 之前的失败运行） | `run-stdio-objectives-r3.log`（2 passed）、`run-halcon-objectives-r3.log`（1 passed） |
+| 11 重复 metric 约束按目标位置汇总 | `red-duplicate-metric-constraint.log`（阈值 9 的约束 attained `[1]`，应为 `[]`） | `green-duplicate-metric-constraint.log`；sweep 与公开 compare 两条 |
+| 12 HALCON `t7` 并列/异常/阈值改为非空公开证据 | 旧断言按 `sort_key` 全值分组（含兜底 index）恒为单体、`invalid` 为空时循环空过 | `b6ac50e`；真实复跑待正式 ask（槽现归 #8/#6） |
 | 10 无 Golden 但声明目标时不再宣称「不声称最优」 | `green-spec-gaps.log` 中 `selection.precision.note` 仍含旧文案的失败运行 | `green-spec-gaps.log`（26 passed）；legacy 文案逐字不变 |
 
 纯逻辑回归：`tests/test_runtime_experiment.py` + `tests/test_runtime_tools.py` 通过；
@@ -101,8 +105,9 @@
    以本条为准。`/tmp/patch1.py` 为一次项目外临时脚本（解析为
    `C:\Users\asus\AppData\Local\Temp\patch1.py`），未再使用，原件按协调者要求保留、
    未进一步清理项目外目录。
-4. 真实 HALCON 与完整 stdio 已在协调者授权的单一重负载槽内定向运行（仅本票相关
-   用例），记录见 `tmp/local-loop/ticket-07/halcon/status-release-heavy-slot.txt`；
+4. 真实 HALCON 与完整 stdio 的主轮次在协调者授权的单一重负载槽内定向运行（仅本票相关
+   用例），记录见 `tmp/local-loop/ticket-07/halcon/status-release-heavy-slot.txt`；此后在槽归还后
+   又定向跑过一次 stdio 与 HALCON `t7`（见上条），同样是完整 stdio/HALCON 负载，不作纯逻辑计；
    全量 pytest 与 `check.sh` 未在本树运行，留待主根整合后统一执行。M12 人工 Golden
    与正式空间精度结论仍为 UNVERIFIED，排序领先仅表示在声明目标下领先。
 5. 真实 HALCON 用例依赖仓库根部素材 `halcon test/detect_coins.hdev` 与
