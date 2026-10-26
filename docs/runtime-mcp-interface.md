@@ -1136,6 +1136,21 @@ Worker 重启/释放/逐出后返回 `object_expired`。作业目录：
 | `detection_max_ms` | 检测上限 |
 | `expired` | 本次候选是否**因总截止**被中止 |
 | `phase` | 截止到达的阶段：`candidate_run` / `shape_extraction` / `overlay`（未触发时不出现） |
+| `detection` | 检测时延实测（仅在控制器给出等待事件时出现，见下） |
+
+`entries[].deadline.detection` 用**等待事件**算检测时延，不用总耗时反推：
+
+| 字段 | 含义 |
+| --- | --- |
+| `clock` | 恒为 `"time.monotonic"`，与 `deadline_at` 同一坐标系 |
+| `deadline_at_monotonic` / `wait_ended_at_monotonic` | 绝对截止与「等待结束」的单调时刻 |
+| `detection_latency_ms` | `wait_ended − deadline_at`，即检测时延 |
+| `wait_elapsed_seconds` | 整个等待段耗时（生效超时 + 超出量） |
+| `post_wait_ms` | 等待之后的收尾耗时（读结果、杀进程树、排空输出），**不计入**检测时延 |
+| `detection_max_ms` | 检测上限 |
+
+`worker.kill` 另记 `started_at_monotonic` / `ended_at_monotonic`，用于核对清理耗时。
+`duration_ms` 覆盖整个派发过程（等待 + 收尾），因此**不能**用来反推检测时延。
 
 整批级 `budget.deadline` 记录时钟实现（`time.monotonic`）、起止单调时刻、
 `max_seconds`（配置守卫值）、`deadline_reached`（是否真的到达过）与
