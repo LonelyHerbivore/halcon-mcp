@@ -237,6 +237,16 @@ D:/Halcon MCP/.venv/Scripts/python.exe scripts/e2e_ticket08_cancellation.py \
     `worker_pid`，报告只记实测值，不构成缺陷。
   - **留作已知偏差**：250 ms 取消传递上限无实测断言（见 §5.3）；「已完成候选在断连时
     留存」与「其它连接不受影响」缺真实断连证据；超时/Worker 异常仅纯测试证据。
+  - **第二轮两轴只读复核**：Standards 确认修复有效、`stop.kind` 取值域内无残留，
+    并指出 `SOURCE_PEER` 成死常量（已在收尾提交删除）；Spec 确认四类缺口落点准确、
+    badprobe 更正已入 §7。
+  - **Spec 留下的争议点**（如实登记）：Spec 复核坚持 `runtime_mcp_server.py` 的
+    `_settle(active, fallback_status="failed")` 在异常路径可能把 Worker 崩溃误标为
+    `client_cancel`。本 Worker 的判断是：该分支仅在 `active.cancelled`
+    （`signal.is_set()`）为真时写取消终态，而 Worker 崩溃时取消信号未被置位，因此走
+    `failed`；纯测试 `test_interrupt_kinds_are_distinguishable_in_result_and_history`
+    断言崩溃记录 `status="worker_crashed"`、`stop is None`，与判断一致。真实运行未构造
+    Worker 崩溃，此点**未获真实证据**，两方结论并存，交由协调者裁决。
 
 ## 8. 建议后续
 
