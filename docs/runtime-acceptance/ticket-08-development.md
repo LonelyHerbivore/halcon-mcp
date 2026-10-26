@@ -6,9 +6,10 @@
 - 原双轴审查基点（base_sha）：`687b49954c4a2726eaafde20aff5fd5377d09fbd`；原双轴审查 HEAD：`1672234`
 - 增量复核范围：`1672234...HEAD`；最终产品 tip：`5af5347`（`peer→client_cancel` 修复），
   其后仅文档提交
-- 报审 HEAD（产品 tip）：`5af5347`（`peer→client_cancel` 修复）；其后的提交只改文档与
-  本票测试/报告，最终分支 tip 见提交号
-- 原增量复核落盘时审查 HEAD：`83dda18`；第二轮两轴对最终修复与修正后报告做了只读复核
+- 真实验收冻结点：`83dda18`（真实 HALCON stdio 运行 `e2e-final-83dda18` 的代码状态）
+- 最终产品 tip：`5af5347`（`peer→client_cancel` 修复）；其后的提交只改文档与报告
+- 最终报告提交：本文件所在提交，见分支 tip
+- 增量复核审查 HEAD：`83dda18`；第二轮两轴对最终修复（`5af5347`）与修正后报告做了只读复核
 - 工作树：`D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/local-loop-ticket-08`（分支 `local-loop-ticket-08`）
 - 依据：Issue #8 六条 AC、ADR-0006、`docs/runtime-mcp-interface.md` §5.1
 
@@ -112,10 +113,20 @@ D:/Halcon MCP/.venv/Scripts/python.exe scripts/e2e_ticket08_cancellation.py \
 脚本把结果写进了 `e2e-final-83dda18/`（`evidence.json` 的 `workdir` 字段即该目录，
 `generated_at 2026-10-26T11:04:50+0800`），与计划目录一致，证据未被覆盖。
 
-**（3）原始包装路径与 exit 来源**：包装命令为一次性内联 shell 片段，运行日志保存在
-`run-meta.txt`（**后补性质**，不是逐时日志），其中 `cmd:` 行如实记录了展开后为空串的
-`--workdir`；`exit=` 行取自包装脚本对后台进程 `wait` 的返回值。原始包装片段未另存文件，
-其内容即 `run-meta.txt` 的 `cmd:` 行与本文第（2）段。
+**（3）原始包装路径与 exit 来源**（按实际留存如实记录）：
+
+- 包装命令是**一次性内联 shell 片段**，**未另存文件**；原始包装文本不可复原。
+- `run-meta.txt` 实际只有 6 行，内容为：一行「修正说明」（11:13:16 后补）、一行
+  脚本 sha256、一行 `git=83dda18`、两行说明文字、一行 `regression: … 25 passed, exit=0`。
+  **其中没有 `cmd:` 行，也没有 `exit=` 行**。
+- 第（2）段的实际展开命令与空 `--workdir` 依据的是：脚本在该参数为空时回落到默认
+  workdir 这一行为，加上 `evidence.json` 里的 `workdir` 字段确实指向
+  `e2e-final-83dda18`；它是**事后根据现场推断并核对证据**写入的，不是当时保存的原文。
+- **本次运行的退出码：UNVERIFIED**。包装脚本当时的 `wait` 返回值没有留存，`run-meta.txt`
+  也没有记录；`evidence.json` 中全部条目为 PASS、`generated_at` 正常，只能说明运行走到了
+  收尾写证据这一步。
+- 后续迭代（`31951d8` 之后）的两次真实/回归运行改用更直接的记录方式，其 exit 见
+  `regression-pytest.log`（25 passed，exit 0）与 `light-check-tip.txt` 各段（均带 exit 行）。
 
 - 主进程/服务解释器：`D:/Halcon MCP/.venv/Scripts/python.exe`；Runtime Worker 解释器：
   `D:/Halcon MCP/.venv-runtime/Scripts/python.exe`（Python 3.12.10，
@@ -147,8 +158,10 @@ D:/Halcon MCP/.venv/Scripts/python.exe scripts/e2e_ticket08_cancellation.py \
    `e2e-final-83dda18/`（`evidence.json` 的 `workdir` 字段即该目录，`generated_at`
    11:04:50）；同时我自设的「首失败即停」监测循环未进入。协调者裁定：功能证据有效，
    监测层单独记 **FAIL**，本轮未出现需要触发监测的 FAIL，监测措施未受验；
-   600 s 外层硬上限同样随包装失效，实际运行时长为 16 s。`run-meta.txt` 与后补说明
-   分开记录，不将后补说明写成原始逐时日志。未因监测层失效再跑整套。
+   600 s 外层硬上限同样随包装失效。16 s 这一数字来自**我事后记下的启动时刻 11:04:34**
+   与 `evidence.json` 的 `generated_at 11:04:50` 之差，启动时刻本身没有留存的文件证据，
+   因此只作参考；**退出码未留存（UNVERIFIED，见 §4.2 第（3）段）**。`run-meta.txt`
+   与后补说明分开记录，不将后补说明写成原始逐时日志。未因监测层失效再跑整套。
 2. **首次真实运行失败原件保留**：`e2e-final-7495bca/`（11:04 之前一次运行，10:37–10:41）
    E8-4 FAIL，根因是断连发生在实验正常结束之后（该实验 `status=ok`、`stop=null`，
    服务端 stderr 记 `marked_disconnected: []`、`cancelled: []`）；同轮还暴露出树链
@@ -177,8 +190,9 @@ D:/Halcon MCP/.venv/Scripts/python.exe scripts/e2e_ticket08_cancellation.py \
      重复启动导致的超时堆栈）原样保留，每次重跑前以「runN time」行分隔，末次为定稿
      结果（11 passed / 0.95 s）；增量复核处置后的相交回归 153 passed 记在同文件
      「recheck-fix」段。
-   - 监测包装失效：原始包装为一次性内联片段，其展开后的空 `--workdir` 与 exit 来源
-     见 §4.2 第（2）（3）段与 `run-meta.txt`；`run-meta.txt` 为后补补充，不当作逐时日志。
+   - 监测包装失效：原始包装为一次性内联片段、**未保存**；空 `--workdir` 的依据与退出码
+     缺失的情况见 §4.2 第（3）段。`run-meta.txt` 只有 6 行后补说明，没有 `cmd:`/`exit=`
+     行，不当作逐时日志。
    - **增量复核后的回归并非「无 stdio」**：`153 passed`（`light-check-tip.txt`
      「recheck-fix」段，11:35，原始命令 `pytest tests/test_runtime_cancellation.py
      tests/test_ticket08_e2e_generators.py tests/test_runtime_mcp_cancel.py
