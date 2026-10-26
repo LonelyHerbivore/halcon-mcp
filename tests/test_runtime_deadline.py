@@ -513,3 +513,42 @@ def test_deadline_reached_between_candidates_dispatches_no_candidate(
     # 候选之间的截止不冒充「候选内被中止」。
     assert "trigger" not in detail, f"候选间截止不应带候选内 trigger: {detail}"
     assert result["budget"]["deadline"]["candidates_cut_by_deadline"] == []
+
+
+class _DriftClock:
+    """每读一次前进固定量的时钟：模拟「两次读时钟之间时间真的流逝」。"""
+
+    def __init__(self, start: float, drift: float) -> None:
+        self.now = start
+        self.drift = drift
+
+    def __call__(self) -> float:
+        value = self.now
+        self.now += self.drift
+        return value
+
+
+def test_budget_exhausted_between_loop_check_and_dispatch_is_not_reported_as_rejected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """预算在「循环顶部检查之后、真正派发之前」耗尽，不得报成 rejected。
+
+    这是 ``_clamp_to_deadline`` 返回 0 的窄窗口：循环顶部的 ``elapsed >= max_seconds``
+    还是假（差一点点），等到候选内部再压一次超时，剩余预算已经是 0。若把 0 原样
+    传给 ``RunRequest``，``_check_timeout`` 会以 ``timeout_seconds 必须 > 0`` 拒绝，
+    于是「预算耗尽」被记成 ``status="rejected"`` + ``invalid_request``——既丢掉了
+    总截止归因，也让用户以为是自己参数写错。
+    """
+    monkeypatch.setattr(sweep_mod, "_clock", _DriftClock(1000.0, 0.4))
+    controller = _ScriptedController(_FakeClock())
+    request = _request(tmp_path, [3, 5], max_seconds=0.5)
+
+    result = sweep_mod.run_sweep(controller, request)
+
+    statuses = [entry.get("status") for entry in result["entries"]]
+    assert "rejected" not in statuses, f"预算耗尽被误报成 rejected: {result['entries']}"
+    assert controller.run_calls == 0, "预算已耗尽时不得派候选"
+    assert [item["candidate_index"] for item in result["candidates_not_run"]] == [1, 2]
+    assert all(item["reason"] for item in result["candidates_not_run"])
+    assert result["stop"]["kind"] == "budget"
+    assert result["stop"]["detail"]["budget"] == "max_seconds"

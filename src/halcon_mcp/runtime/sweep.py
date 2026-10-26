@@ -768,6 +768,29 @@ def run_sweep(
             ]
             space_stop = shortage
             break
+        # Ticket #9：循环顶部的 ``elapsed >= max_seconds`` 与实际派发之间还有一段
+        # 时间（空间检查、参数构造）。若预算恰好在这段窗口内耗尽，继续派发会让
+        # 候选拿到 0 秒超时，被 ``RunRequest`` 以 ``invalid_request`` 拒绝——那既
+        # 丢掉了总截止归因，也会让用户误以为是自己的参数写错。这里在**派发前**
+        # 再判一次，命中就按「候选之间截止」停止调度。
+        if _deadline_exhausted(deadline_at):
+            stopped_early = True
+            stop_reason = (
+                f"已达到 max_seconds={request.max_seconds} 的时间预算：候选 "
+                f"{position + 1} 开始前预算已耗尽，后续候选停止调度；"
+                "已完成的候选保留在证据里"
+            )
+            stop_block = {
+                "kind": "budget",
+                "reason": stop_reason,
+                "detail": {"budget": "max_seconds", "limit": request.max_seconds},
+            }
+            unrun = [
+                {"candidate_index": index + 1, "parameters": candidate,
+                 "status": "not_run", "reason": stop_reason}
+                for index, candidate in enumerate(candidates[position:], start=position)
+            ]
+            break
 
         entry = _run_candidate(
             controller,
