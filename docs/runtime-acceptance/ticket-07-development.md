@@ -3,7 +3,7 @@
 - 日期：2026-10-26（+08:00）
 - Issue：[#7 显式评价目标与候选排序](https://github.com/LonelyHerbivore/halcon-mcp/issues/7)，父规格 #1，T03
 - 开发前 base_sha：`33d966c6b3e7a838d5b1ef72455d040dc774ba58`
-- 报审 HEAD：合并主根 `1ee6cd7` 纯文档 tip 之后的提交（2026-10-26；提交号见分支 tip）
+- 报审 HEAD：合并主根最新 tip `ee19e5a`（父 `1c4f694`，含 #6 实现与报告）之后的提交（2026-10-26；提交号见分支 tip）
 - 重负载槽于 2026-10-26 04:36 前后由正式 status（`msg_358cadfa01af`）归还；**归还后**仍定向跑过
   完整 stdio（`run-stdio-objectives-r3.log`，04:54）与真实 HALCON `t7`（`run-halcon-objectives-r3.log` 04:55、
   `run-halcon-objectives-final.log` 04:59），属流程偏离，如实记录；此后协调者明确 "槽归 #8/#6"，已停止真实运行，只做编辑与纯单元
@@ -80,6 +80,8 @@
 | 8 重复 run_id 按每次出现位置映射、compare legacy 披露 | `red-duplicate-run-id.log`（期望 `[1,2]` 实得 `[2,2]`；含缺口者实得 `[4,3,3]`） | `2c31f77`；`green-duplicate-run-id.log`（24 passed） |
 | 9 两入口 legacy 同形（`selection.legacy` 始终披露）与 stdio 用例真实测量 | stdio 首跑 `selection.ranking` 缺 `run_id`、legacy 取错块（`run-stdio-objectives-r3.log` 之前的失败运行） | `run-stdio-objectives-r3.log`（2 passed）、`run-halcon-objectives-r3.log`（1 passed） |
 | 11 重复 metric 约束按目标位置汇总 | `red-duplicate-metric-constraint.log`（阈值 9 的约束 attained `[1]`，应为 `[]`） | `green-duplicate-metric-constraint.log`；sweep 与公开 compare 两条 |
+| 13 预合主根 `1c4f694`/`ee19e5a`（#6 Procedure）| 三处 hunk 冲突（`tools.py` 参数与 Request 构造、server 工具签名与调用、接口文档输入表） | `888a54c`；合并保留 #6 `procedure`/`parameters`/`iconic_inputs` 与 #7 `objectives` 并存；纯单元 objectives+procedure_sweep+experiment+tools = 234 passed（`green-merge-ee19e5a-integration.log`）；#6 的 `validate_procedure_inputs` 与 objectives 无相交 |
+| 14 t7 阈值边界改为单 run 最小形式 | —（按协调者最终裁决改写，本轮未真实复跑） | 清单 `[R, R]`，阈值取该 run 公开测量的 `mean_iou`：`satisfied_by=[1,2]`，重复 metric 第二阈值 `+1e-6` 得 `violated_by=[1,2]`；待 t7 单项放行后补证 |
 | 12 HALCON `t7` 并列/异常/阈值改为非空公开证据 | 旧断言按 `sort_key` 全值分组（含兜底 index）恒为单体、`invalid` 为空时循环空过 | `b6ac50e`；真实复跑待正式 ask（槽现归 #8/#6） |
 | 10 无 Golden 但声明目标时不再宣称「不声称最优」 | `green-spec-gaps.log` 中 `selection.precision.note` 仍含旧文案的失败运行 | `green-spec-gaps.log`（26 passed）；legacy 文案逐字不变 |
 
