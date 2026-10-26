@@ -164,7 +164,7 @@ D:/Halcon MCP/.venv/Scripts/python.exe scripts/e2e_ticket08_cancellation.py \
 | --- | --- |
 | `ExperimentRecord` | 新增 `failure: dict \| None = None`；`_load` 缺键按 `None` 读回；`schema_version` 仍为 1 |
 | `_Ownership._record_failure` | 只写 `failure`，**不**决定终态；`stop` 与 `failure` 两份证据互不覆盖 |
-| `execute` | 直接异常、回放异常两处真实异常调用 `_record_failure`；终态与结果收尾完全沿用原流程（未新增取消分流）。工具线程经 `runner.wait()` 拿到回放异常时，终态由取消信号决定（`cancelled` + `stop.kind`）；该表述只覆盖这一条路径，不推广到停在各处终态的其它时序 |
+| `execute` | 直接异常、回放异常两处真实异常调用 `_record_failure`；终态与结果收尾完全沿用原流程（未新增取消分流）。并发用例的路径是：取消信号**已置位**，工具线程经 `runner.wait()` 取得回放异常，随后 `finally` 里的 `_settle` 命中 `active.cancelled` 分支，写入 `cancelled` 与 `stop`（`_settle` 中 `fallback_status` 只在该分支未命中时生效）；其它路径保持既有终态规则 |
 | `_settle` | 在原状态门**之前**保存回执里可靠的结构化 `failure`，再走原有状态/结果收尾 |
 | `_failure_of` / `_structured_failure` | 只记 `exception_type` + `message`（原文，不裁剪），不据此推断 `worker_crashed` 等终态；结构化失败原样转存 |
 | `docs/runtime-mcp-interface.md` §5.1 | 补 5 行 `failure` 契约 |
@@ -176,7 +176,12 @@ D:/Halcon MCP/.venv/Scripts/python.exe scripts/e2e_ticket08_cancellation.py \
   （真实 `_CallRunner` 启动回放线程），工具线程里 `execute` 同步运行首轮 `call` 并抛
   `_CallInterrupted`，`runner.wait()` 拿到回放线程抛出的**同一个**异常对象；断言
   `stop.kind=client_cancel` 与 `failure`（回放异常）同时留存。线程身份用
-  `current_thread() is thread` 判定首轮，`Event` 交错、无 sleep、全部 join 有界。
+  `current_thread() is thread` 判定首轮，`Event` 交错、无 sleep；`finally` 先放行回放，
+  再依次 join 工具线程与回放线程，均有上限且存活断言在 `finally` 之后。
+  **`track_replay` 与 `execute` 收尾的先后**：`_CallRunner._run` 的 `finally` 先
+  `track_replay` 再 `updated.set()`，`runner.wait()` 要等 `updated` 才返回，因此收尾
+  发生在其后（happens-before），本节不把它记作竞态；Spec 轴第二轮的相反推测已按其
+  复核结论处理（原文保留、附撤回依据）。
 - **历史读取**：覆盖 `ownership.status(include_history=True)` 委托层能看到 `failure`。
   `get_experiment_status` **工具返回的 JSON 层**尚未覆盖，需后续定向 stdio 验证。
 - 结构化 `failure` 用例补断言 `status == "cancelled"`，证明转存明细不改写终态。
