@@ -563,3 +563,35 @@ def test_budget_exhausted_between_loop_check_and_dispatch_is_not_reported_as_rej
     assert all(item["reason"] for item in result["candidates_not_run"])
     assert result["stop"]["kind"] == "budget"
     assert result["stop"]["detail"]["budget"] == "max_seconds"
+
+
+def test_candidate_starting_with_zero_remaining_budget_is_reported_as_deadline_cut(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """更窄的窗口：派发前检查通过，但候选真正开始时剩余预算已是 0。
+
+    这时请求仍然被派了出去（时钟在两次读取之间走完了预算）。它必须被如实记成
+    「被总截止中止」，而不是 ``rejected`` / ``invalid_request``；``RunRequest``
+    也不该收到 0 秒超时。
+    """
+    monkeypatch.setattr(sweep_mod, "_clock", _DriftClock(1000.0, 0.2))
+    controller = _ScriptedController(_FakeClock())
+    # 候选本身要跑很久：它必然在生效超时（1ms 下界）处被中止。
+    controller.run_seconds = 5.0
+    request = _request(tmp_path, [3, 5], max_seconds=0.5)
+
+    result = sweep_mod.run_sweep(controller, request)
+
+    statuses = [entry.get("status") for entry in result["entries"]]
+    assert "rejected" not in statuses, f"预算耗尽被误报成 rejected: {result['entries']}"
+    assert controller.run_calls == 1, "该候选确实被派发，不能凭空消失"
+    entry = result["entries"][0]
+    # 必须归因到总截止，且请求里的超时恒为正。
+    assert entry["status"] == "timeout"
+    assert entry["deadline"]["expired"] is True
+    assert entry["deadline"]["phase"] == "candidate_run"
+    assert controller.timeout_seconds[0] > 0
+    assert result["stop"]["kind"] == "budget"
+    assert result["stop"]["detail"]["budget"] == "max_seconds"
+    assert result["stop"]["detail"]["trigger"] == "deadline_mid_candidate"
+    assert result["candidates_not_run"][0]["candidate_index"] == 2

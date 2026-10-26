@@ -1165,7 +1165,14 @@ def _run_candidate(
     capture = tuple(dict.fromkeys((*request.capture_iconic, request.object_name, request.image_name)))
     # Ticket #9：本次候选（含其后的几何提取与叠加图）共用同一个绝对截止，
     # 单次超时被压到「剩余总预算」以内；后续子操作继续按同一截止压缩。
-    effective_timeout, remaining = _clamp_to_deadline(request.timeout_seconds, deadline_at)
+    #
+    # 这里用 ``_effective_timeout`` 而不是裸 ``_clamp_to_deadline``：预算恰好在此刻
+    # 耗尽时裸 clamp 会返回 0，而 ``RunRequest`` 拒绝 ``timeout_seconds <= 0``，
+    # 于是「被总截止中止」会被记成 ``rejected`` + ``invalid_request``。下界
+    # ``MIN_EFFECTIVE_TIMEOUT_SECONDS`` 保证请求恒为正，控制器按剩余预算再压一次后
+    # 立刻超时，条目照常按总截止归因。
+    effective_timeout = _effective_timeout(request.timeout_seconds, deadline_at)
+    _, remaining = _clamp_to_deadline(request.timeout_seconds, deadline_at)
     try:
         run_request = RunRequest(
             script=request.script,
