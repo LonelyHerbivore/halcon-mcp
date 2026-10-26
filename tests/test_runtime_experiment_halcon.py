@@ -1426,26 +1426,37 @@ def test_t7_objectives_rank_on_real_halcon_measurements(
     for item in no_golden_ranking:
         assert item["invalid_reason"]["kind"] == "non_applicable", item["invalid_reason"]
 
-    # 阈值相等含等号（maximize，含相等），经公开 compare 与真实测量验证：
-    # 以最佳候选的真实 mean_iou 为阈值，该 run 必须恰好落在 satisfied_by（含相等），
-    # 其余 run 落在 violated_by；阈值正好落在真实测量上，不是对任意值恒真的判断。
-    target = repeat["selection"]["ranking"][0]
-    target_iou = target["per_metric"][1]["value"]
-    assert target_iou == round(by_index[target["index"]]["geometry"]["mean_iou"], 6)
-    others = [item["index"] for item in repeat["selection"]["ranking"] if item["index"] != target["index"]]
-    assert others, "需要至少两个 run 才能区分达标与不达标"
+    # 阈值边界（最终最小裁决）：清单只含一个真实 run 的两次出现（[R, R]，公开契约
+    # 要求至少两个 run_id），两项测量相同；阈值取其经公开测量得到的 mean_iou。
+    # 同一次请求用重复 metric 给出第二阈值 value+1e-6：
+    # - 阈值 == 测量值 → maximize 约束含等号，两项都 satisfied；
+    # - 阈值 = 值 + 1e-6 → 两项都 violated。
+    # 不假设其他 run 的测量，也顺带覆盖已修的「重复目标按位置汇总」。
+    measured_run = next(
+        item for item in repeat["selection"]["ranking"] if item["valid"]
+    )
+    measured_iou = measured_run["per_metric"][1]["value"]
+    assert measured_iou == round(
+        by_index[measured_run["index"]]["geometry"]["mean_iou"], 6
+    )
     boundary = runtime_tools.compare_runs(
         ctx,
-        run_ids,
-        objectives=[{"metric": "mean_iou", "direction": "maximize", "threshold": target_iou}],
+        [run_ids[0], run_ids[0]],
+        objectives=[
+            {"metric": "mean_iou", "direction": "maximize", "threshold": measured_iou},
+            {"metric": "mean_iou", "direction": "maximize", "threshold": measured_iou + 1e-6},
+        ],
         golden=golden.as_dict(include_runs=True),
         image_path=str(COIN_IMAGE),
     )
     assert boundary["ok"] is True, boundary.get("error")
-    constraint = boundary["selection"]["constraints"][0]
-    assert constraint["threshold"] == target_iou
-    assert constraint["satisfied_by"] == [target["index"]]
-    assert set(constraint["violated_by"]) == set(others)
+    equal_constraint, above_constraint = boundary["selection"]["constraints"]
+    assert equal_constraint["threshold"] == measured_iou
+    assert equal_constraint["satisfied_by"] == [1, 2]
+    assert equal_constraint["violated_by"] == []
+    assert above_constraint["threshold"] == measured_iou + 1e-6
+    assert above_constraint["satisfied_by"] == []
+    assert above_constraint["violated_by"] == [1, 2]
 
     # 原程序与图像字节不变
     assert _sha(COIN_SCRIPT) == source_before
