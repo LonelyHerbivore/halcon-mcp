@@ -41,7 +41,22 @@ python -m halcon_mcp.cli.main --home <安装根> serve
 被占用的只报告不强删）、`index update --keep N`（保留版本数，默认 2）。
 
 本机验证命令：`bash scripts/check.sh`（依赖锁、ruff、mypy、pytest、
-MCP SDK 冒烟、CLI）；真实 HALCON 端到端：`python scripts/e2e_real_halcon.py`。
+MCP SDK 冒烟、CLI）；真实 HALCON 端到端：`python scripts/e2e_real_halcon.py`；
+知识查询效率对照：`python scripts/e2e_m13_knowledge_efficiency.py`。
+
+### 一次核对多个算子（M13，仍是七个工具）
+
+`get_operator` 增加两个**可选**参数，单名旧调用行为不变：
+
+```python
+get_operator(batch=["threshold", "connection", "area_center"], detail="compact")
+```
+
+- `batch` 最多 10 个名称，按请求顺序返回，来源与版本照常给出；
+- `detail="compact"` 只返回 `signature/one_liner/version/source`，不返回最长 4000
+  字符的 `description` 与整张参数表；
+- 名称查不到时看 `kind`：`procedure` 表示它是官方 procedure 库成员（如
+  `disp_message`），`unknown` 才需要换关键词检索；两者都**不会**给出算子签名。
 
 ### 生成可加载的 .hdev（M7）
 

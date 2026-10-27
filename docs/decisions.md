@@ -147,3 +147,27 @@ M9 据此实现执行服务。以下为本次确定的边界，后续阶段不�
    `try/finally` 关闭 `RuntimeController`，正常退出即回收 Worker 进程树。
 10. **不做**：任意表达式/脚本注入、把对象引用持久化到磁盘、跨进程共享引用、并发执行、
     强沙箱。上述边界与 M9 一致，不得扩大。
+
+## 2026-10-27 决策变更：M13 知识查询精简与来源核验
+
+背景：2026-10-24 复盘记录里，一轮受控任务用了 32 次 `get_operator` 单查（其中 4 个
+名称其实不是算子），累计把 109460 个字符的响应塞进上下文。M13 的目标是减少重复
+往返与上下文，同时不牺牲签名正确性与来源追溯。
+
+1. **工具数仍是七**：批量与精简通过既有 `get_operator` 的可选参数实现
+   （`batch: list[str]`、`detail: "full"|"compact"`），不新增第八个知识工具，
+   也不改七工具冻结条款。单名旧调用输出字段保持逐字兼容。
+2. **批量上限 10 个名称**：超过即 `invalid_argument`；结果按请求顺序返回、重复项保留，
+   便于调用方把「这一批算子」与自己的代码顺序对齐。
+3. **紧凑模式只砍正文，不砍来源**：`detail="compact"` 去掉 `description` 与
+   `params[]`，保留 `signature`、`version`、`source`（官方帮助页绝对路径）。
+   需要参数细节时对单个算子再查 `detail="full"`。
+4. **算子与 Procedure 严格区分**：官方 `procedures/` 下的 `.hdvp`/`.hdpl` 单独索引到
+   `procedures` 表，与 `operators` 分开计数。`get_operator` 未命中且确属官方
+   procedure 时返回 `kind="procedure"` 与 `call_form`（取自库文件 `<interface>`，
+   **不是**算子签名），否则返回 `kind="unknown"` 与检索指引。两类都不产出算子签名。
+5. **标准化验证口径**：`scripts/e2e_m13_knowledge_efficiency.py` 固定使用复盘会话的
+   32 个真实名称，比较调用次数与响应字符/字节；同时经真实 stdio MCP 子进程复算。
+   真实客户端的 token 与费用在没有授权会话时一律标 UNVERIFIED，不编造。
+6. **冻结边界不变**：执行仍在独立 Runtime MCP；知识进程只读、不导入 `halcon`、
+   stdout 仅协议消息；索引只来自本机官方 24.11 资源，不做跨版本替代。

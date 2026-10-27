@@ -110,6 +110,7 @@ def verify_index(db_path: Path) -> dict[str, object]:
             "operators": conn.execute("SELECT count(*) FROM operators").fetchone()[0],
             "examples": conn.execute("SELECT count(*) FROM examples").fetchone()[0],
             "guides": conn.execute("SELECT count(*) FROM guides").fetchone()[0],
+            "procedures": conn.execute("SELECT count(*) FROM procedures").fetchone()[0],
         }
         try:
             conn.execute("SELECT count(*) FROM operator_fts").fetchone()

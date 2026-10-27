@@ -1,0 +1,895 @@
+{
+  "milestone": "M13",
+  "halcon_root": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady",
+  "home": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\local-loop-m13\\tmp\\m13-e2e",
+  "index_pointer_sha256": "7b2a2e8ee174f9d80c5550e48e03a4810b2ad13480f57845e4b4a163af4217b4",
+  "results": [
+    {
+      "name": "E13-0 资源发现",
+      "status": "PASS",
+      "detail": "HALCON 24.11.1.0，procedures_dir=F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady\\procedures",
+      "evidence": {
+        "halcon_root": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady",
+        "procedures_dir": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady\\procedures"
+      }
+    },
+    {
+      "name": "E13-1 索引构建",
+      "status": "PASS",
+      "detail": "operators=2387 examples=1002 guides=1599 procedures=444 params=10052 reused=3388 parsed=1 failed=1 elapsed=5.7s db=22999040 bytes sha256=2b43f74e7fed removed_versions=0 locked_versions=0 wall=5.7s",
+      "evidence": {
+        "operators": 2387,
+        "procedures": 444,
+        "examples": 1002,
+        "guides": 1599,
+        "failed": [
+          "hdevelop/Image/Acquisition/file_sequence.hdev: 索引条目指向的示例文件缺失"
+        ]
+      }
+    },
+    {
+      "name": "E13-2 计数与算子语义分离",
+      "status": "PASS",
+      "detail": "operators=2387 procedures=432",
+      "evidence": {
+        "counts": {
+          "operators": 2387,
+          "examples": 1002,
+          "guides": 1599,
+          "procedures": 432
+        }
+      }
+    },
+    {
+      "name": "T13-4 同任务前后对照",
+      "status": "PASS",
+      "detail": "调用 32 → 4，字符 109460 → 15713（-85.64%）",
+      "evidence": {
+        "comparison": {
+          "task": {
+            "name": "核对复盘会话里的 32 个算子名",
+            "requested": 32
+          },
+          "batch_size": 10,
+          "legacy_full_per_name": {
+            "calls": 32,
+            "chars": 109460,
+            "bytes": 110390,
+            "elapsed_ms": 11.1,
+            "per_call": [
+              {
+                "name": "estimate_background_illumination",
+                "status": "unavailable",
+                "chars": 515,
+                "bytes": 649,
+                "utf8": 649
+              },
+              {
+                "name": "illuminate",
+                "status": "ok",
+                "chars": 4508,
+                "bytes": 4536,
+                "utf8": 4536
+              },
+              {
+                "name": "local_threshold",
+                "status": "ok",
+                "chars": 7354,
+                "bytes": 7410,
+                "utf8": 7410
+              },
+              {
+                "name": "median_image",
+                "status": "ok",
+                "chars": 7646,
+                "bytes": 7656,
+                "utf8": 7656
+              },
+              {
+                "name": "dyn_threshold",
+                "status": "ok",
+                "chars": 4716,
+                "bytes": 4722,
+                "utf8": 4722
+              },
+              {
+                "name": "sub_image",
+                "status": "ok",
+                "chars": 4683,
+                "bytes": 4693,
+                "utf8": 4693
+              },
+              {
+                "name": "select_shape",
+                "status": "ok",
+                "chars": 8000,
+                "bytes": 8064,
+                "utf8": 8064
+              },
+              {
+                "name": "connection",
+                "status": "ok",
+                "chars": 2341,
+                "bytes": 2343,
+                "utf8": 2343
+              },
+              {
+                "name": "fill_up",
+                "status": "ok",
+                "chars": 1825,
+                "bytes": 1827,
+                "utf8": 1827
+              },
+              {
+                "name": "area_center",
+                "status": "ok",
+                "chars": 2699,
+                "bytes": 2701,
+                "utf8": 2701
+              },
+              {
+                "name": "set_tposition",
+                "status": "ok",
+                "chars": 2636,
+                "bytes": 2642,
+                "utf8": 2642
+              },
+              {
+                "name": "write_string",
+                "status": "ok",
+                "chars": 3118,
+                "bytes": 3120,
+                "utf8": 3120
+              },
+              {
+                "name": "smallest_circle",
+                "status": "ok",
+                "chars": 4357,
+                "bytes": 4359,
+                "utf8": 4359
+              },
+              {
+                "name": "opening_circle",
+                "status": "ok",
+                "chars": 2510,
+                "bytes": 2516,
+                "utf8": 2516
+              },
+              {
+                "name": "disp_region",
+                "status": "ok",
+                "chars": 3328,
+                "bytes": 3330,
+                "utf8": 3330
+              },
+              {
+                "name": "dev_open_window",
+                "status": "ok",
+                "chars": 7255,
+                "bytes": 7335,
+                "utf8": 7335
+              },
+              {
+                "name": "gen_contour_region_xld",
+                "status": "ok",
+                "chars": 4033,
+                "bytes": 4035,
+                "utf8": 4035
+              },
+              {
+                "name": "gray_closing_shape",
+                "status": "ok",
+                "chars": 4731,
+                "bytes": 4741,
+                "utf8": 4741
+              },
+              {
+                "name": "get_image_size",
+                "status": "ok",
+                "chars": 1960,
+                "bytes": 1962,
+                "utf8": 1962
+              },
+              {
+                "name": "dev_resize_window_fit_image",
+                "status": "unavailable",
+                "chars": 1227,
+                "bytes": 1365,
+                "utf8": 1365
+              },
+              {
+                "name": "disp_message",
+                "status": "unavailable",
+                "chars": 1204,
+                "bytes": 1342,
+                "utf8": 1342
+              },
+              {
+                "name": "dev_set_draw",
+                "status": "ok",
+                "chars": 1818,
+                "bytes": 1824,
+                "utf8": 1824
+              },
+              {
+                "name": "dev_set_color",
+                "status": "ok",
+                "chars": 2476,
+                "bytes": 2482,
+                "utf8": 2482
+              },
+              {
+                "name": "dev_set_line_width",
+                "status": "ok",
+                "chars": 1836,
+                "bytes": 1842,
+                "utf8": 1842
+              },
+              {
+                "name": "count_obj",
+                "status": "ok",
+                "chars": 2071,
+                "bytes": 2073,
+                "utf8": 2073
+              },
+              {
+                "name": "select_obj",
+                "status": "ok",
+                "chars": 2813,
+                "bytes": 2815,
+                "utf8": 2815
+              },
+              {
+                "name": "rgb1_to_gray",
+                "status": "ok",
+                "chars": 2174,
+                "bytes": 2176,
+                "utf8": 2176
+              },
+              {
+                "name": "sort_region",
+                "status": "ok",
+                "chars": 6657,
+                "bytes": 6713,
+                "utf8": 6713
+              },
+              {
+                "name": "count_channels",
+                "status": "ok",
+                "chars": 2035,
+                "bytes": 2037,
+                "utf8": 2037
+              },
+              {
+                "name": "closing_circle",
+                "status": "ok",
+                "chars": 3037,
+                "bytes": 3043,
+                "utf8": 3043
+              },
+              {
+                "name": "set_font",
+                "status": "ok",
+                "chars": 3024,
+                "bytes": 3026,
+                "utf8": 3026
+              },
+              {
+                "name": "dev_update_off",
+                "status": "unavailable",
+                "chars": 873,
+                "bytes": 1011,
+                "utf8": 1011
+              }
+            ]
+          },
+          "batch_compact": {
+            "calls": 4,
+            "chars": 15713,
+            "bytes": 16317,
+            "elapsed_ms": 6.8,
+            "per_call": [
+              {
+                "names": [
+                  "estimate_background_illumination",
+                  "illuminate",
+                  "local_threshold",
+                  "median_image",
+                  "dyn_threshold",
+                  "sub_image",
+                  "select_shape",
+                  "connection",
+                  "fill_up",
+                  "area_center"
+                ],
+                "status": "ok",
+                "chars": 4287,
+                "bytes": 4439,
+                "utf8": 4439
+              },
+              {
+                "names": [
+                  "set_tposition",
+                  "write_string",
+                  "smallest_circle",
+                  "opening_circle",
+                  "disp_region",
+                  "dev_open_window",
+                  "gen_contour_region_xld",
+                  "gray_closing_shape",
+                  "get_image_size",
+                  "dev_resize_window_fit_image"
+                ],
+                "status": "ok",
+                "chars": 5065,
+                "bytes": 5221,
+                "utf8": 5221
+              },
+              {
+                "names": [
+                  "disp_message",
+                  "dev_set_draw",
+                  "dev_set_color",
+                  "dev_set_line_width",
+                  "count_obj",
+                  "select_obj",
+                  "rgb1_to_gray",
+                  "sort_region",
+                  "count_channels",
+                  "closing_circle"
+                ],
+                "status": "ok",
+                "chars": 4899,
+                "bytes": 5055,
+                "utf8": 5055
+              },
+              {
+                "names": [
+                  "set_font",
+                  "dev_update_off"
+                ],
+                "status": "ok",
+                "chars": 1462,
+                "bytes": 1602,
+                "utf8": 1602
+              }
+            ]
+          },
+          "batch_full": {
+            "calls": 4,
+            "chars": 117859,
+            "bytes": 118573,
+            "elapsed_ms": 8.4,
+            "per_call": [
+              {
+                "names": [
+                  "estimate_background_illumination",
+                  "illuminate",
+                  "local_threshold",
+                  "median_image",
+                  "dyn_threshold",
+                  "sub_image",
+                  "select_shape",
+                  "connection",
+                  "fill_up",
+                  "area_center"
+                ],
+                "status": "ok",
+                "chars": 47393,
+                "bytes": 47599,
+                "utf8": 47599
+              },
+              {
+                "names": [
+                  "set_tposition",
+                  "write_string",
+                  "smallest_circle",
+                  "opening_circle",
+                  "disp_region",
+                  "dev_open_window",
+                  "gen_contour_region_xld",
+                  "gray_closing_shape",
+                  "get_image_size",
+                  "dev_resize_window_fit_image"
+                ],
+                "status": "ok",
+                "chars": 37909,
+                "bytes": 38105,
+                "utf8": 38105
+              },
+              {
+                "names": [
+                  "disp_message",
+                  "dev_set_draw",
+                  "dev_set_color",
+                  "dev_set_line_width",
+                  "count_obj",
+                  "select_obj",
+                  "rgb1_to_gray",
+                  "sort_region",
+                  "count_channels",
+                  "closing_circle"
+                ],
+                "status": "ok",
+                "chars": 28224,
+                "bytes": 28396,
+                "utf8": 28396
+              },
+              {
+                "names": [
+                  "set_font",
+                  "dev_update_off"
+                ],
+                "status": "ok",
+                "chars": 4333,
+                "bytes": 4473,
+                "utf8": 4473
+              }
+            ]
+          },
+          "savings_compact_vs_legacy": {
+            "calls": {
+              "before": 32,
+              "after": 4,
+              "ratio": 0.125
+            },
+            "chars": {
+              "before": 109460,
+              "after": 15713,
+              "ratio": 0.1436,
+              "reduction_percent": 85.64
+            },
+            "bytes": {
+              "before": 110390,
+              "after": 16317,
+              "ratio": 0.1478
+            }
+          },
+          "savings_full_vs_legacy": {
+            "calls": {
+              "before": 32,
+              "after": 4,
+              "ratio": 0.125
+            },
+            "chars": {
+              "before": 109460,
+              "after": 117859,
+              "ratio": 1.0767
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "T13-1 批量签名与单查一致",
+      "status": "PASS",
+      "detail": "核对 32 个名称，差异 0 条",
+      "evidence": {
+        "parity": {
+          "checked": 32,
+          "mismatches": []
+        }
+      }
+    },
+    {
+      "name": "T13-2 未收录名称归因",
+      "status": "PASS",
+      "detail": "未收录 4 个：['dev_resize_window_fit_image', 'dev_update_off', 'disp_message', 'estimate_background_illumination']",
+      "evidence": {
+        "attribution": {
+          "observed_missing": [
+            "dev_resize_window_fit_image",
+            "dev_update_off",
+            "disp_message",
+            "estimate_background_illumination"
+          ],
+          "entries": {
+            "estimate_background_illumination": {
+              "kind": "unknown",
+              "has_signature": false,
+              "call_form": null,
+              "source": null
+            },
+            "dev_resize_window_fit_image": {
+              "kind": "procedure",
+              "has_signature": false,
+              "call_form": "dev_resize_window_fit_image (Row, Column, WidthLimit, HeightLimit : )",
+              "source": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady\\procedures\\general\\dev_resize_window_fit_image.hdvp"
+            },
+            "disp_message": {
+              "kind": "procedure",
+              "has_signature": false,
+              "call_form": "disp_message (WindowHandle, String, CoordSystem, Row, Column, Color, Box : )",
+              "source": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady\\procedures\\general\\disp_message.hdvp"
+            },
+            "dev_update_off": {
+              "kind": "procedure",
+              "has_signature": false,
+              "call_form": "dev_update_off ( : )",
+              "source": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady\\procedures\\general\\dev_update_off.hdvp"
+            }
+          },
+          "has_signature_for_missing": []
+        }
+      }
+    },
+    {
+      "name": "T13-2b procedure/unknown 区分",
+      "status": "PASS",
+      "detail": "disp_message=procedure dev_update_off=procedure",
+      "evidence": {
+        "kinds": {
+          "estimate_background_illumination": "unknown",
+          "dev_resize_window_fit_image": "procedure",
+          "disp_message": "procedure",
+          "dev_update_off": "procedure"
+        }
+      }
+    },
+    {
+      "name": "T13-4b 真实 stdio 往返",
+      "status": "PASS",
+      "detail": "tools/call 32 → 4，content 字符 109460 → 15713（-85.64%）",
+      "evidence": {
+        "stdio": {
+          "schema": [
+            "batch",
+            "detail",
+            "name"
+          ],
+          "legacy": {
+            "calls": 32,
+            "chars": 109460
+          },
+          "batch_compact": {
+            "calls": 4,
+            "chars": 15713
+          }
+        }
+      }
+    },
+    {
+      "name": "T13-1b 协议 schema 向后兼容",
+      "status": "PASS",
+      "detail": "get_operator schema=['batch', 'detail', 'name']",
+      "evidence": {
+        "schema": [
+          "batch",
+          "detail",
+          "name"
+        ]
+      }
+    },
+    {
+      "name": "T13-5 固定任务查询面",
+      "status": "PASS",
+      "detail": "固定任务需要 28 个算子页；非算子名 4 个（与基线一致）",
+      "evidence": {
+        "searched": [
+          "explicit:F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady"
+        ],
+        "non_operator_names": [
+          "estimate_background_illumination",
+          "dev_resize_window_fit_image",
+          "disp_message",
+          "dev_update_off"
+        ]
+      }
+    },
+    {
+      "name": "T13-3 read_example 边界",
+      "status": "PASS",
+      "detail": "3d_coordinates: 3 行，physical_line 全覆盖=True，source=F:\\Halcon24\\MVTec\\AppData\\HALCON-24.11-Progress-Steady\\examples\\hdevelop\\Applications\\Measuring-3D\\3d_coordinates.hdev",
+      "evidence": {
+        "example_id": "3d_coordinates",
+        "source_format": "hdevelop_xml",
+        "code_view": "flattened_procedure_body",
+        "line_scheme": "procedure_body_flattened",
+        "physical_ok": true,
+        "line_count": 3
+      }
+    },
+    {
+      "name": "E13-3 来源核验",
+      "status": "PASS",
+      "detail": "帮助页存在 28/28；签名 token 不符 0 个；procedure 参数不符 0 个",
+      "evidence": {
+        "verification": {
+          "operators_dir": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady\\doc\\html\\reference\\operators",
+          "procedures_dir": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady\\procedures",
+          "operators": [
+            {
+              "name": "estimate_background_illumination",
+              "help_page": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady\\doc\\html\\reference\\operators\\estimate_background_illumination.html",
+              "exists": false,
+              "tool_status": "unavailable",
+              "tool_kind": "unknown"
+            },
+            {
+              "name": "illuminate",
+              "help_page": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady\\doc\\html\\reference\\operators\\illuminate.html",
+              "exists": true,
+              "signature": "illuminate(Image : ImageIlluminate : MaskWidth, MaskHeight, Factor : )",
+              "version": "24.11.1.0",
+              "missing_tokens": []
+            },
+            {
+              "name": "local_threshold",
+              "help_page": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady\\doc\\html\\reference\\operators\\local_threshold.html",
+              "exists": true,
+              "signature": "local_threshold(Image : Region : Method, LightDark, GenParamName, GenParamValue : )",
+              "version": "24.11.1.0",
+              "missing_tokens": []
+            },
+            {
+              "name": "median_image",
+              "help_page": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady\\doc\\html\\reference\\operators\\median_image.html",
+              "exists": true,
+              "signature": "median_image(Image : ImageMedian : MaskType, Radius, Margin : )",
+              "version": "24.11.1.0",
+              "missing_tokens": []
+            },
+            {
+              "name": "dyn_threshold",
+              "help_page": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady\\doc\\html\\reference\\operators\\dyn_threshold.html",
+              "exists": true,
+              "signature": "dyn_threshold(OrigImage, ThresholdImage : RegionDynThresh : Offset, LightDark : )",
+              "version": "24.11.1.0",
+              "missing_tokens": []
+            },
+            {
+              "name": "sub_image",
+              "help_page": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady\\doc\\html\\reference\\operators\\sub_image.html",
+              "exists": true,
+              "signature": "sub_image(ImageMinuend, ImageSubtrahend : ImageSub : Mult, Add : )",
+              "version": "24.11.1.0",
+              "missing_tokens": []
+            },
+            {
+              "name": "select_shape",
+              "help_page": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady\\doc\\html\\reference\\operators\\select_shape.html",
+              "exists": true,
+              "signature": "select_shape(Regions : SelectedRegions : Features, Operation, Min, Max : )",
+              "version": "24.11.1.0",
+              "missing_tokens": []
+            },
+            {
+              "name": "connection",
+              "help_page": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady\\doc\\html\\reference\\operators\\connection.html",
+              "exists": true,
+              "signature": "connection(Region : ConnectedRegions : : )",
+              "version": "24.11.1.0",
+              "missing_tokens": []
+            },
+            {
+              "name": "fill_up",
+              "help_page": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady\\doc\\html\\reference\\operators\\fill_up.html",
+              "exists": true,
+              "signature": "fill_up(Region : RegionFillUp : : )",
+              "version": "24.11.1.0",
+              "missing_tokens": []
+            },
+            {
+              "name": "area_center",
+              "help_page": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady\\doc\\html\\reference\\operators\\area_center.html",
+              "exists": true,
+              "signature": "area_center(Regions : : : Area, Row, Column)",
+              "version": "24.11.1.0",
+              "missing_tokens": []
+            },
+            {
+              "name": "set_tposition",
+              "help_page": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady\\doc\\html\\reference\\operators\\set_tposition.html",
+              "exists": true,
+              "signature": "set_tposition( : : WindowHandle, Row, Column : )",
+              "version": "24.11.1.0",
+              "missing_tokens": []
+            },
+            {
+              "name": "write_string",
+              "help_page": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady\\doc\\html\\reference\\operators\\write_string.html",
+              "exists": true,
+              "signature": "write_string( : : WindowHandle, String : )",
+              "version": "24.11.1.0",
+              "missing_tokens": []
+            },
+            {
+              "name": "smallest_circle",
+              "help_page": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady\\doc\\html\\reference\\operators\\smallest_circle.html",
+              "exists": true,
+              "signature": "smallest_circle(Regions : : : Row, Column, Radius)",
+              "version": "24.11.1.0",
+              "missing_tokens": []
+            },
+            {
+              "name": "opening_circle",
+              "help_page": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady\\doc\\html\\reference\\operators\\opening_circle.html",
+              "exists": true,
+              "signature": "opening_circle(Region : RegionOpening : Radius : )",
+              "version": "24.11.1.0",
+              "missing_tokens": []
+            },
+            {
+              "name": "disp_region",
+              "help_page": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady\\doc\\html\\reference\\operators\\disp_region.html",
+              "exists": true,
+              "signature": "disp_region(DispRegions : : WindowHandle : )",
+              "version": "24.11.1.0",
+              "missing_tokens": []
+            },
+            {
+              "name": "dev_open_window",
+              "help_page": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady\\doc\\html\\reference\\operators\\dev_open_window.html",
+              "exists": true,
+              "signature": "dev_open_window( : : Row, Column, Width, Height, Background : WindowHandle)",
+              "version": "24.11.1.0",
+              "missing_tokens": []
+            },
+            {
+              "name": "gen_contour_region_xld",
+              "help_page": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady\\doc\\html\\reference\\operators\\gen_contour_region_xld.html",
+              "exists": true,
+              "signature": "gen_contour_region_xld(Regions : Contours : Mode : )",
+              "version": "24.11.1.0",
+              "missing_tokens": []
+            },
+            {
+              "name": "gray_closing_shape",
+              "help_page": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady\\doc\\html\\reference\\operators\\gray_closing_shape.html",
+              "exists": true,
+              "signature": "gray_closing_shape(Image : ImageClosing : MaskHeight, MaskWidth, MaskShape : )",
+              "version": "24.11.1.0",
+              "missing_tokens": []
+            },
+            {
+              "name": "get_image_size",
+              "help_page": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady\\doc\\html\\reference\\operators\\get_image_size.html",
+              "exists": true,
+              "signature": "get_image_size(Image : : : Width, Height)",
+              "version": "24.11.1.0",
+              "missing_tokens": []
+            },
+            {
+              "name": "dev_resize_window_fit_image",
+              "help_page": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady\\doc\\html\\reference\\operators\\dev_resize_window_fit_image.html",
+              "exists": false,
+              "tool_status": "unavailable",
+              "tool_kind": "procedure"
+            },
+            {
+              "name": "disp_message",
+              "help_page": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady\\doc\\html\\reference\\operators\\disp_message.html",
+              "exists": false,
+              "tool_status": "unavailable",
+              "tool_kind": "procedure"
+            },
+            {
+              "name": "dev_set_draw",
+              "help_page": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady\\doc\\html\\reference\\operators\\dev_set_draw.html",
+              "exists": true,
+              "signature": "dev_set_draw( : : DrawMode : )",
+              "version": "24.11.1.0",
+              "missing_tokens": []
+            },
+            {
+              "name": "dev_set_color",
+              "help_page": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady\\doc\\html\\reference\\operators\\dev_set_color.html",
+              "exists": true,
+              "signature": "dev_set_color( : : ColorName : )",
+              "version": "24.11.1.0",
+              "missing_tokens": []
+            },
+            {
+              "name": "dev_set_line_width",
+              "help_page": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady\\doc\\html\\reference\\operators\\dev_set_line_width.html",
+              "exists": true,
+              "signature": "dev_set_line_width( : : LineWidth : )",
+              "version": "24.11.1.0",
+              "missing_tokens": []
+            },
+            {
+              "name": "count_obj",
+              "help_page": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady\\doc\\html\\reference\\operators\\count_obj.html",
+              "exists": true,
+              "signature": "count_obj(Objects : : : Number)",
+              "version": "24.11.1.0",
+              "missing_tokens": []
+            },
+            {
+              "name": "select_obj",
+              "help_page": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady\\doc\\html\\reference\\operators\\select_obj.html",
+              "exists": true,
+              "signature": "select_obj(Objects : ObjectSelected : Index : )",
+              "version": "24.11.1.0",
+              "missing_tokens": []
+            },
+            {
+              "name": "rgb1_to_gray",
+              "help_page": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady\\doc\\html\\reference\\operators\\rgb1_to_gray.html",
+              "exists": true,
+              "signature": "rgb1_to_gray(RGBImage : GrayImage : : )",
+              "version": "24.11.1.0",
+              "missing_tokens": []
+            },
+            {
+              "name": "sort_region",
+              "help_page": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady\\doc\\html\\reference\\operators\\sort_region.html",
+              "exists": true,
+              "signature": "sort_region(Regions : SortedRegions : SortMode, Order, RowOrCol : )",
+              "version": "24.11.1.0",
+              "missing_tokens": []
+            },
+            {
+              "name": "count_channels",
+              "help_page": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady\\doc\\html\\reference\\operators\\count_channels.html",
+              "exists": true,
+              "signature": "count_channels(MultiChannelImage : : : Channels)",
+              "version": "24.11.1.0",
+              "missing_tokens": []
+            },
+            {
+              "name": "closing_circle",
+              "help_page": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady\\doc\\html\\reference\\operators\\closing_circle.html",
+              "exists": true,
+              "signature": "closing_circle(Region : RegionClosing : Radius : )",
+              "version": "24.11.1.0",
+              "missing_tokens": []
+            },
+            {
+              "name": "set_font",
+              "help_page": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady\\doc\\html\\reference\\operators\\set_font.html",
+              "exists": true,
+              "signature": "set_font( : : WindowHandle, Font : )",
+              "version": "24.11.1.0",
+              "missing_tokens": []
+            },
+            {
+              "name": "dev_update_off",
+              "help_page": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady\\doc\\html\\reference\\operators\\dev_update_off.html",
+              "exists": false,
+              "tool_status": "unavailable",
+              "tool_kind": "procedure"
+            }
+          ],
+          "procedures": [
+            {
+              "name": "dev_resize_window_fit_image",
+              "source": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady\\procedures\\general\\dev_resize_window_fit_image.hdvp",
+              "exists": true,
+              "call_form": "dev_resize_window_fit_image (Row, Column, WidthLimit, HeightLimit : )",
+              "params_missing_in_source": []
+            },
+            {
+              "name": "disp_message",
+              "source": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady\\procedures\\general\\disp_message.hdvp",
+              "exists": true,
+              "call_form": "disp_message (WindowHandle, String, CoordSystem, Row, Column, Color, Box : )",
+              "params_missing_in_source": []
+            },
+            {
+              "name": "dev_update_off",
+              "source": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady\\procedures\\general\\dev_update_off.hdvp",
+              "exists": true,
+              "call_form": "dev_update_off ( : )",
+              "params_missing_in_source": []
+            }
+          ],
+          "signature_mismatches": [],
+          "procedure_param_mismatches": []
+        }
+      }
+    },
+    {
+      "name": "E13-4 真实 Agent 查询量/token 对照",
+      "status": "UNVERIFIED",
+      "detail": "本环境没有授权的真实 MCP 客户端与模型会话，不伪造 token/费用数据；T13-5 需在 M14 会话采集中复测",
+      "evidence": {}
+    }
+  ],
+  "summary": {
+    "PASS": 12,
+    "FAIL": 0,
+    "SKIP": 0,
+    "UNVERIFIED": 1
+  }
+}

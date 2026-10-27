@@ -33,6 +33,9 @@ from halcon_mcp.readers.hdevelop import HDevelopParseError, read_hdevelop
 from halcon_mcp.security.paths import UnsafePathError, validate_child_path
 
 MAX_QUERY_CHARS = 200
+# M13：一次批量算子查询最多 10 个名称。上限来自复盘基线（一轮 32 次单查），
+# 也是「单次请求别把整份算子表拉回来」的硬约束。
+MAX_BATCH_NAMES = 10
 MAX_EXAMPLE_LINES = 500
 MAX_GUIDE_CHARS = guide_reader.MAX_MAX_CHARS
 DEFAULT_GUIDE_CHARS = guide_reader.DEFAULT_MAX_CHARS
@@ -63,16 +66,25 @@ USAGE_GUIDE: dict[str, dict[str, str]] = {
     "workflow": {
         "title": "推荐的查询流程",
         "body": (
-            "1. 写与 HALCON 相关的代码前，先用 get_operator 核对目标算子的 HDevelop 签名"
-            "与参数（精确名称优先，别用模糊结果当签名）。\n"
-            "2. 方案涉及多个算子时，用 search_examples(operator=...) 找官方示例，"
+            "1. 先列出**这次真正要用的**算子（通常 5–10 个），用 "
+            "get_operator(batch=[...], detail=\"compact\") 一次核对签名与来源。\n"
+            "   逐名称单查会把每次 3–7 KB 的 description/params 全部塞进上下文；"
+            "compact 只返回 name/signature/one_liner/version/source。\n"
+            "   批量上限 10 个名称；需要参数细节时再对那一个算子单独查 detail=\"full\"。\n"
+            "2. 名称查不到时看返回的 kind：kind=\"procedure\" 说明它是官方 procedure"
+            "库成员（如 disp_message、dev_update_off），按 call_form 调用并 import 对应"
+            " .hdvp/.hdpl；kind=\"unknown\" 才按 next_steps 换关键词或用 "
+            "search_knowledge(kind=\"operator\") 找正确名称。\n"
+            "3. 方案涉及多个算子时，用 search_examples(operator=...) 找官方示例，"
             "再用 read_example 按行段读取真实代码。\n"
-            "3. 涉及标定、匹配、测量、深度学习等流程时，用 get_guide_links 找到官方指南，"
+            "4. 涉及标定、匹配、测量、深度学习等流程时，用 get_guide_links 找到官方指南，"
             "必要时 read_guide_section 读取章节。\n"
-            "4. 回答用户时附上 citation（本地路径或官方链接）与 halcon_version。\n"
-            "5. 不要声称已运行过这些代码——本服务从不执行 .hdev。\n"
-            "6. 要落地脚本时先读 topic=generating：用 XML 模板或 `halcon-mcp hdev new` "
-            "生成骨架，用 `hrun.exe -b -P` 确认能加载，再扩展算法。"
+            "5. 回答用户时附上 citation（本地路径或官方链接）与 halcon_version；"
+            "compact 结果里的 source 就是可核验的官方帮助页路径。\n"
+            "6. 不要声称已运行过这些代码——本服务从不执行 .hdev。\n"
+            "7. 要落地脚本时先读 topic=generating：用 XML 模板或 `halcon-mcp hdev new` "
+            "生成骨架，用 `hrun.exe -b -P` 确认能加载，再扩展算法。顺序上**先出可加载"
+            "初稿再回头补细节**，不要先把整份文档读完。"
         ),
     },
     "version_policy": {
@@ -274,30 +286,88 @@ def search_knowledge(
     return payload
 
 
-def get_operator(ctx: ToolContext, name: str) -> dict[str, Any]:
-    normalized = (name or "").strip()
-    if not normalized:
-        return _error("invalid_argument", "name 不能为空")
-    if ctx.kb is None:
-        return _unavailable(ctx)
-    try:
-        operator = ctx.kb.get_operator(normalized)
-    except KnowledgeError as exc:
-        return _error("query_failed", str(exc))
-    if operator is None:
-        payload = _base(ctx.kb)
-        payload.update(
-            {
-                "status": "unavailable",
-                "name": normalized.lower(),
-                "message": (
-                    "本机索引中没有该算子。注意：只支持 HALCON 24.11 的 HDevelop 签名；"
-                    "参数不会被猜测。可用 search_knowledge 确认名称。"
-                ),
-            }
-        )
-        return payload
+_OPERATOR_DETAILS = ("full", "compact")
+
+_UNKNOWN_NEXT_STEPS = (
+    "用 search_knowledge(kind=\"operator\", query=...) 核对官方名称拼写。",
+    "官方 procedure 库成员（如 disp_message、dev_update_off）不是算子，没有 Operator Reference 签名。",
+    "确认本机 HALCON 24.11 安装包含 doc/html/reference/operators。",
+)
+
+
+def _compact_operator(name: str, operator: dict[str, Any]) -> dict[str, Any]:
+    """精简记录：只保留「写代码要用的那一行」和可核验来源。"""
+    return {
+        "name": str(operator.get("name") or name),
+        "kind": "operator",
+        "status": "ok",
+        "signature": operator.get("signature"),
+        "one_liner": operator.get("one_liner") or "",
+        "version": operator.get("version"),
+        "source": operator.get("help_path"),
+    }
+
+
+def _procedure_of(ctx: ToolContext, name: str) -> dict[str, Any] | None:
+    """查官方 procedure；KB 实现没有这个方法时（测试桩）按未收录处理。"""
+    lookup = getattr(ctx.kb, "procedure", None)
+    if lookup is None:
+        return None
+    found = lookup(name)
+    return dict(found) if isinstance(found, dict) else None
+
+
+def _unavailable_entry(ctx: ToolContext, name: str, *, normalized: str) -> dict[str, Any]:
+    """未收录名称的可信诊断：是官方 procedure 就说明白，否则给检索指引。
+
+    两条路径都**不产出算子签名**——没有 Operator Reference 页面就没有官方签名。
+    """
+    procedure = _procedure_of(ctx, normalized)
+    if procedure is not None:
+        return {
+            "name": normalized,
+            "kind": "procedure",
+            "status": "unavailable",
+            # 这里刻意不用 "signature" 字段：它取自 .hdvp 的 <interface>，只说明
+            # 怎么调用这个 procedure，调用方不得当成官方算子签名引用。
+            "call_form": procedure.get("signature"),
+            "procedure": {
+                "library": procedure.get("library"),
+                "rel_path": procedure.get("rel_path"),
+                "source": procedure.get("source"),
+                "version": procedure.get("halcon_version"),
+                "summary": procedure.get("summary") or "",
+            },
+            "message": (
+                "该名称是 HALCON 24.11 官方 procedure 库成员，不是算子；"
+                "没有 Operator Reference 签名。call_form 取自库文件 <interface>，"
+                "不是算子签名，参数不会被猜测。"
+            ),
+            "next_steps": [
+                "需要调用它时按 call_form 传参，并在代码里 import 对应 .hdvp/.hdpl。",
+                "需要算子签名时改用 search_knowledge(kind=\"operator\", query=...)。",
+            ],
+        }
+    return {
+        "name": normalized,
+        "kind": "unknown",
+        "status": "unavailable",
+        "message": (
+            "本机索引中没有该算子。注意：只支持 HALCON 24.11 的 HDevelop 签名；"
+            "参数不会被猜测。"
+        ),
+        "next_steps": list(_UNKNOWN_NEXT_STEPS),
+    }
+
+
+def _single_operator_payload(
+    ctx: ToolContext, normalized: str, operator: dict[str, Any], detail: str
+) -> dict[str, Any]:
     payload = _base(ctx.kb)
+    if detail == "compact":
+        payload.update(_compact_operator(normalized, operator))
+        payload["detail"] = "compact"
+        return payload
     payload.update({"status": "ok", **operator})
     description = str(payload.get("description") or "")
     if len(description) > MAX_OPERATOR_DESCRIPTION_CHARS:
@@ -309,6 +379,105 @@ def get_operator(ctx: ToolContext, name: str) -> dict[str, Any]:
             "description 已按输出上限截断；完整官方正文请打开 help_path 指向的本地帮助页。"
         )
     return payload
+
+
+def _batch_operator_payload(
+    ctx: ToolContext, names: list[str], detail: str
+) -> dict[str, Any]:
+    """批量查询：保持请求顺序与重复项，逐条给出可核验来源或未收录诊断。
+
+    省的是**往返次数与上下文体积**：compact 不带 4000 字符的 description 与
+    params 列表，同一批算子的输出通常只有逐个全量查询的一小部分。
+    """
+    results: list[dict[str, Any]] = []
+    invalid: list[dict[str, Any]] = []
+    for index, raw in enumerate(names):
+        text = str(raw or "").strip()
+        if not text:
+            invalid.append({"index": index, "error": "名称不能为空"})
+            continue
+        try:
+            operator = ctx.kb.get_operator(text)  # type: ignore[union-attr]
+        except KnowledgeError as exc:
+            return _error("query_failed", str(exc))
+        if operator is None:
+            results.append(_unavailable_entry(ctx, text, normalized=text.lower()))
+        elif detail == "compact":
+            results.append(_compact_operator(text, operator))
+        else:
+            record = _base(ctx.kb)
+            record.update({"status": "ok", **operator})
+            description = str(record.get("description") or "")
+            if len(description) > MAX_OPERATOR_DESCRIPTION_CHARS:
+                record["description"] = description[:MAX_OPERATOR_DESCRIPTION_CHARS]
+                record["description_truncated"] = True
+                record["description_total_chars"] = len(description)
+            results.append(record)
+
+    payload = _base(ctx.kb)
+    payload.update(
+        {
+            "status": "ok" if not invalid else "partial",
+            "detail": detail,
+            "requested": len(names),
+            "returned": len(results),
+            "limit": MAX_BATCH_NAMES,
+            "results": results,
+            "not_found": [
+                row["name"] for row in results if row.get("status") == "unavailable"
+            ],
+        }
+    )
+    if invalid:
+        payload["invalid_entries"] = invalid
+    return payload
+
+
+def get_operator(
+    ctx: ToolContext,
+    name: str | None = None,
+    *,
+    batch: list[str] | str | None = None,
+    detail: str = "full",
+) -> dict[str, Any]:
+    """按精确名取算子签名；M13 增加可选批量与精简模式，单名旧行为不变。
+
+    - ``name``：单个算子名（既有契约，输出字段一个不改）；
+    - ``batch``：最多 :data:`MAX_BATCH_NAMES` 个名称，按请求顺序返回；
+    - ``detail="compact"``：只返回 name/signature/one_liner/version/source。
+
+    未收录名称一律不给算子签名：确认是官方 procedure 时说明它是 procedure，
+    否则给出检索指引。
+    """
+    if detail not in _OPERATOR_DETAILS:
+        return _error("invalid_argument", "detail 必须是 full 或 compact")
+    if batch is not None:
+        names = [batch] if isinstance(batch, str) else list(batch)
+        if not names:
+            return _error("invalid_argument", "batch 不能为空")
+        if len(names) > MAX_BATCH_NAMES:
+            return _error(
+                "invalid_argument",
+                f"batch 最多 {MAX_BATCH_NAMES} 个名称（收到 {len(names)} 个）；请分批查询。",
+            )
+        if ctx.kb is None:
+            return _unavailable(ctx)
+        return _batch_operator_payload(ctx, names, detail)
+
+    normalized = (name or "").strip()
+    if not normalized:
+        return _error("invalid_argument", "name 不能为空")
+    if ctx.kb is None:
+        return _unavailable(ctx)
+    try:
+        operator = ctx.kb.get_operator(normalized)
+    except KnowledgeError as exc:
+        return _error("query_failed", str(exc))
+    if operator is None:
+        payload = _base(ctx.kb)
+        payload.update(_unavailable_entry(ctx, normalized, normalized=normalized.lower()))
+        return payload
+    return _single_operator_payload(ctx, normalized, operator, detail)
 
 
 def search_examples(

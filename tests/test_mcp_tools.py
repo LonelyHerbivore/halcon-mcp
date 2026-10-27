@@ -133,6 +133,121 @@ def test_get_operator_short_description_not_marked_truncated(ctx: tools.ToolCont
     assert "truncated" not in payload
 
 
+# ---- M13：批量精简查询与 procedure/算子区分 ----
+
+
+def test_get_operators_batch_returns_compact_records_in_request_order(
+    ctx: tools.ToolContext,
+) -> None:
+    """T13-4：一次请求 8 个有效名称，比 8 次单查明显省 context。"""
+    names = [
+        "threshold",
+        "dyn_threshold",
+        "threshold",
+        "THRESHOLD",
+        "threshold",
+        "dyn_threshold",
+        "threshold",
+        "dyn_threshold",
+    ]
+    payload = tools.get_operator(ctx, batch=names, detail="compact")
+    assert payload["ok"] is True
+    assert payload["status"] == "ok"
+    assert payload["detail"] == "compact"
+    assert [row["name"] for row in payload["results"]] == [
+        "threshold",
+        "dyn_threshold",
+        "threshold",
+        "threshold",
+        "threshold",
+        "dyn_threshold",
+        "threshold",
+        "dyn_threshold",
+    ]
+    first = payload["results"][0]
+    assert first["status"] == "ok"
+    assert first["signature"] == "threshold(Image : Region : MinGray, MaxGray : )"
+    assert first["version"] == "24.11.1.0"
+    assert first["source"].endswith("threshold.html")
+    # compact 不带 description / params，这才是省 context 的来源。
+    assert "description" not in first
+    assert "params" not in first
+    assert payload["requested"] == 8
+    assert payload["returned"] == 8
+    assert payload["not_found"] == []
+
+
+def test_get_operators_batch_rejects_more_than_limit(ctx: tools.ToolContext) -> None:
+    payload = tools.get_operator(ctx, batch=["threshold"] * (tools.MAX_BATCH_NAMES + 1))
+    assert payload["ok"] is False
+    assert payload["error"]["code"] == "invalid_argument"
+    assert str(tools.MAX_BATCH_NAMES) in payload["error"]["message"]
+
+
+def test_get_operators_batch_reports_unknown_and_procedure_separately(
+    ctx: tools.ToolContext,
+) -> None:
+    """T13-2：未收录名称不得给出算子签名，是 procedure 就说清楚。"""
+    payload = tools.get_operator(
+        ctx, batch=["threshold", "disp_message", "no_such_operator"], detail="compact"
+    )
+    rows = {row["name"]: row for row in payload["results"]}
+    assert rows["threshold"]["status"] == "ok"
+
+    procedure = rows["disp_message"]
+    assert procedure["status"] == "unavailable"
+    assert procedure["kind"] == "procedure"
+    assert "signature" not in procedure
+    assert procedure["procedure"]["rel_path"] == "general/disp_message.hdvp"
+    assert procedure["call_form"].startswith("disp_message (")
+
+    unknown = rows["no_such_operator"]
+    assert unknown["status"] == "unavailable"
+    assert unknown["kind"] == "unknown"
+    assert "signature" not in unknown
+    assert unknown["next_steps"]
+    assert payload["not_found"] == ["disp_message", "no_such_operator"]
+
+
+def test_get_operator_single_reports_procedure_without_signature(
+    ctx: tools.ToolContext,
+) -> None:
+    payload = tools.get_operator(ctx, "disp_message")
+    assert payload["ok"] is True
+    assert payload["status"] == "unavailable"
+    assert "signature" not in payload
+    assert payload["procedure"]["library"] == "general"
+
+
+def test_get_operator_single_compact_keeps_old_fields_out(ctx: tools.ToolContext) -> None:
+    payload = tools.get_operator(ctx, "threshold", detail="compact")
+    assert payload["status"] == "ok"
+    assert payload["detail"] == "compact"
+    assert payload["signature"].startswith("threshold(")
+    assert "params" not in payload
+
+
+def test_get_operator_rejects_unknown_detail(ctx: tools.ToolContext) -> None:
+    payload = tools.get_operator(ctx, "threshold", detail="short")
+    assert payload["error"]["code"] == "invalid_argument"
+
+
+def test_get_operator_batch_rejects_empty_list(ctx: tools.ToolContext) -> None:
+    assert tools.get_operator(ctx, batch=[])["error"]["code"] == "invalid_argument"
+
+
+def test_usage_guide_teaches_batch_first_without_losing_source(
+    ctx: tools.ToolContext,
+) -> None:
+    """T13-5：用法指南必须给出「批量核对 → 落地初稿」的顺序，且不得放弃来源。"""
+    content = tools.halcon_usage_guide(ctx, "workflow")["content"]
+    assert "batch" in content
+    assert "detail=\"compact\"" in content
+    # 2026-10-27 恢复：知识 MCP 仍是七工具，指南里不得出现第八个工具名。
+    assert "get_operators" not in content
+    assert "citation" in content
+
+
 # ---- search_examples / read_example ----
 
 

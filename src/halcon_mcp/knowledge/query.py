@@ -321,6 +321,38 @@ class KnowledgeBase:
             "params": [dict(param) for param in params],
         }
 
+    def procedure(self, name: str) -> dict[str, object] | None:
+        """按精确名查官方 procedure 库成员；查不到就是查不到，不做模糊替代。
+
+        ``get_operator`` 未命中时用它给出可信诊断：这类名字来自 MVTec 随安装
+        提供的 ``procedures`` 库，没有 Operator Reference 签名。
+        """
+        normalized = name.strip().lower()
+        if not _OP_NAME.match(normalized):
+            return None
+        rows = self._rows("SELECT * FROM procedures WHERE name = ?", (normalized,))
+        if not rows:
+            return None
+        row = rows[0]
+        return {
+            "name": row["name"],
+            "kind": "procedure",
+            "library": row["library"],
+            "rel_path": row["rel_path"],
+            "source": row["abs_path"],
+            "signature": row["signature"],
+            "summary": row["summary"],
+            "halcon_version": row["halcon_version"],
+        }
+
+    def operator_names(self, names: list[str]) -> dict[str, dict[str, object] | None]:
+        """批量精确查询：一次连接取多条，保持调用方给出的名称语义。
+
+        单连接逐条 ``SELECT`` 就够：索引在本地且带主键，批量入口省的是
+        **往返与上下文**，不必为此引入更复杂的 SQL。
+        """
+        return {name: self.get_operator(name) for name in names}
+
     def example(self, example_id: str) -> dict[str, object] | None:
         rows = self._rows("SELECT * FROM examples WHERE id = ?", (example_id.strip(),))
         return dict(rows[0]) if rows else None
@@ -412,4 +444,5 @@ class KnowledgeBase:
             "operators": int(self._rows("SELECT count(*) AS c FROM operators")[0]["c"]),
             "examples": int(self._rows("SELECT count(*) AS c FROM examples")[0]["c"]),
             "guides": int(self._rows("SELECT count(*) AS c FROM guides")[0]["c"]),
+            "procedures": int(self._rows("SELECT count(*) AS c FROM procedures")[0]["c"]),
         }

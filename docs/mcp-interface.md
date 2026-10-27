@@ -22,7 +22,7 @@
 规则：SQLite FTS5 + 规范化算子名及关键词；不加载向量模型；空查询拒绝。
 
 ### 2. get_operator
-输入：`name: str`（精确算子名称）。
+输入：`name: str`（精确算子名称）；M13 增加可选 `batch: list[str]`（≤10 个名称）与 `detail: "full"|"compact"`（默认 `full`）。
 输出：官方定义的 HDevelop 算子调用形式、图像和控制参数、类型、描述、关联算子、帮助文档出处；若数据不可证实，明确 `unavailable`，绝不猜测参数。
 规则：首先查本机匹配版本的官方元数据/HTML，严格禁止跨版本自动替代。
 
@@ -83,6 +83,29 @@ default_value/suggested/value_range`）。未命中返回 `status="unavailable"`
 `description` 最多返回 4000 字符（官方最长约 30 万字符）；被截断时附
 `description_truncated=true`、`description_total_chars` 与 `truncated=true`，
 完整正文按 `help_path` 打开本机帮助页。
+
+**get_operator 的 M13 扩展（向后兼容，工具数仍为七个）**：
+
+- `detail="compact"`：只返回 `name/kind/status/signature/one_liner/version/source`，
+  不带 `description` 与 `params[]`。`source` 就是该算子的官方帮助页绝对路径
+  （等价于 full 模式下的 `help_path`），来源追溯不变。
+- `batch=[...]`：一次最多 10 个名称，按**请求顺序**逐条返回（重复项保留）；
+  超过上限返回 `invalid_argument` 并说明上限。响应含
+  `status/requested/returned/limit/results[]/not_found[]`，空名称进
+  `invalid_entries[]` 且整体 `status="partial"`。`batch` 与 `name` 同时给出时
+  以 `batch` 为准。
+- 未收录名称**不产出算子签名**，按 `kind` 区分：`kind="procedure"` 表示它是本机
+  `procedures/` 下的官方 procedure 库成员（如 `disp_message`、`dev_update_off`），
+  附 `call_form`（取自 `.hdvp` 的 `<interface>`，**不是**算子签名）与
+  `procedure={library, rel_path, source, version, summary}`；`kind="unknown"` 附
+  `next_steps[]` 检索指引。
+- 官方 procedure 库缺失（安装不带 `procedures/`）时，这类名称退回
+  `kind="unknown"`；这是诊断精度降级，不影响算子查询。
+- 单名调用（不给 `batch`、不给 `detail`）的输出字段与 M13 之前**逐字一致**。
+
+索引侧新增 `procedures` 表（`<root>/procedures` 下的 `.hdvp`/`.hdpl`），与
+`operators` 分开计数；`counts` 与 `index update --json` 多一个 `procedures` 字段，
+`procedures` 不参与「必须有算子」的构建门槛。
 
 **search_examples**：`query` 与 `operator` 至少给一个；**两者同时给出时都会被应用**
 （FTS 命中与算子过滤在同一查询里叠加，结果额外带 `filters`），不会静默忽略关键词。
