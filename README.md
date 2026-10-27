@@ -161,9 +161,11 @@ python -m halcon_mcp.cli.main runtime serve \
    ```
 3. `setup` 会写入 `config\config.toml`、构建索引、自检
    （`integrity_check` + FTS + 计数）并发布到 `data\versions\`。
-4. 向导允许选择 Codex、Claude Code 等 Agent。对选中的 Agent，安装器注册两个全局 MCP：
+4. 向导提供 Codex 与 Claude Code 两个可选项（默认都不勾选）。对选中的 Agent，安装器注册两个全局 MCP：
    `halcon`（知识服务）与 `halcon-runtime`（Runtime 服务）；同样的四条命令保存到
-   `<安装根>\client-commands.txt`，供复核或手动重试。
+   `<安装根>\client-commands.txt`，供复核或手动重试。每条注册动作的成功/失败状态、
+   选择结果与可重试命令另存到 `<安装根>\agent-registration.txt`；注册失败只记录状态，
+   程序文件安装照常完成。静默安装不执行任何注册。
 
 CLI：`halcon-mcp.exe setup`（安装后初始化）、`init`、`doctor`、
 `index update|verify|status|cleanup`、`serve`。
@@ -172,7 +174,9 @@ CLI：`halcon-mcp.exe setup`（安装后初始化）、`init`、`doctor`、
 - **升级**：保留 `config\`、`data\`、`users\`、`logs\`；`setup` 沿用已有配置里的
   HALCON 路径；索引内容未变时不新增版本。
 - **卸载**：交互卸载询问「是否一并删除索引/配置/日志」，默认**保留**；
-  静默卸载一律保留数据。删除时不会碰 HALCON 安装目录。
+  静默卸载一律保留数据。卸载会明确提示 Codex / Claude Code 中的 `halcon` 与
+  `halcon-runtime` 条目仍然存在，并给出对应的 `mcp remove` 清理命令。
+  删除时不会碰 HALCON 安装目录。
 
 ### 接入命令示例
 假设安装于 `D:\Tools\HALCON-MCP`（实际路径以安装器输出为准）：

@@ -79,27 +79,18 @@ Source: "..\build\pyinstaller\dist\halcon-mcp\*"; DestDir: "{app}"; Flags: ignor
 
 [Run]
 ; 安装后初始化：发现 HALCON → 写 config.toml → 建索引 → 自检 → 输出接入命令。
-; 随后的 [Run] 条目仅按用户勾选注册 Agent 全局 MCP。
+; Agent 全局注册**不放在这里**：[Run] 条目拿不到退出码，无法把每条命令的成败
+; 写进安装回执。注册改在 [Code] 的 RegisterSelectedAgents 里显式执行。
 ; 只有确认了 HALCON 安装根才运行，避免把「找不到 HALCON」变成安装失败。
 Filename: "{app}\{#MyAppExeName}"; Parameters: "setup{code:GetHalconArgs}"; \
   StatusMsg: "正在初始化：发现 HALCON、构建知识索引（可能需要 20-40 秒）…"; \
   Flags: waituntilterminated skipifsilent; Check: ShouldRunInit
-Filename: "{cmd}"; Parameters: "/C codex mcp add halcon -- ""{app}\{#MyAppExeName}"" serve"; \
-  StatusMsg: "正在注册 Codex 的 HALCON Knowledge MCP…"; \
-  Flags: waituntilterminated runhidden runasoriginaluser skipifsilent; Check: ShouldRegisterCodex
-Filename: "{cmd}"; Parameters: "/C codex mcp add halcon-runtime -- ""{app}\{#MyAppExeName}"" runtime serve"; \
-  StatusMsg: "正在注册 Codex 的 HALCON Runtime MCP…"; \
-  Flags: waituntilterminated runhidden runasoriginaluser skipifsilent; Check: ShouldRegisterCodex
-Filename: "{cmd}"; Parameters: "/C claude mcp add --transport stdio --scope user halcon -- ""{app}\{#MyAppExeName}"" serve"; \
-  StatusMsg: "正在注册 Claude Code 的 HALCON Knowledge MCP…"; \
-  Flags: waituntilterminated runhidden runasoriginaluser skipifsilent; Check: ShouldRegisterClaude
-Filename: "{cmd}"; Parameters: "/C claude mcp add --transport stdio --scope user halcon-runtime -- ""{app}\{#MyAppExeName}"" runtime serve"; \
-  StatusMsg: "正在注册 Claude Code 的 HALCON Runtime MCP…"; \
-  Flags: waituntilterminated runhidden runasoriginaluser skipifsilent; Check: ShouldRegisterClaude
 
 [UninstallDelete]
 ; 无论是否保留用户数据，都清掉安装器自己生成的文件。
+; 客户端里的 MCP 条目不在安装根内，卸载不会自动撤回（见卸载时的披露）。
 Type: files; Name: "{app}\client-commands.txt"
+Type: files; Name: "{app}\agent-registration.txt"
 Type: dirifempty; Name: "{app}\logs"
 Type: dirifempty; Name: "{app}"
 
@@ -112,6 +103,8 @@ var
   HalconPage: TInputDirWizardPage;
   AgentPage: TInputOptionWizardPage;
   DetectedHalconRoot: String;
+  RegistrationFailures: Integer;
+  RegistrationReceiptPath: String;
 
 { ---------- HALCON 发现（只读：环境变量 + 卸载注册表项） ---------- }
 
@@ -188,6 +181,8 @@ end;
 
 procedure InitializeWizard;
 begin
+  RegistrationFailures := 0;
+  RegistrationReceiptPath := '';
   DetectedHalconRoot := DetectHalconRoot;
   HalconPage := CreateInputDirPage(wpSelectDir,
     'HALCON 24.11 安装位置',
@@ -200,14 +195,15 @@ begin
     HalconPage.Values[0] := DetectedHalconRoot;
   AgentPage := CreateInputOptionPage(HalconPage.ID,
     '全局 MCP 注册',
-    '选择要注册 HALCON MCP 的 Agent',
-    '安装完成后将把 halcon 与 halcon-runtime 注册到所选 Agent 的全局配置。' +
-    '未选择的 Agent 不会被修改。',
+    '选择要接入 HALCON MCP 的 Agent',
+    '安装完成后会把 halcon（知识服务）与 halcon-runtime（执行服务）注册到所选'
+    + ' Agent 的用户级全局配置。未选择的 Agent 不会被修改，因此默认全部不勾选；'
+    + '注册失败不影响本程序安装，可按安装根下的回执重试。静默安装不执行注册。',
     True, False);
   AgentPage.Add('Codex');
   AgentPage.Add('Claude Code');
-  AgentPage.Values[0] := True;
-  AgentPage.Values[1] := True;
+  { 默认全部不勾选：用户必须显式选择才改动客户端配置（Story 8）。
+    CreateInputOptionPage(..., False) 已保证默认未选中，这里不再赋值覆盖。 }
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
@@ -255,28 +251,62 @@ begin
   Result := WizardIsTaskSelected('runsetup') and (Trim(HalconPage.Values[0]) <> '');
 end;
 
-{ ---------- 安装完成：写入接入命令回执 ---------- }
+{ ---------- 接入命令：Knowledge 与 Runtime 共用同一 exe，只差启动参数 ---------- }
 
-function ManualCommands: String;
-var
-  Exe: String;
+function ExePath: String;
 begin
-  Exe := ExpandConstant('{app}\{#MyAppExeName}');
-  Result :=
-    'codex mcp add halcon -- "' + Exe + '" serve' + #13#10 +
-    'codex mcp add halcon-runtime -- "' + Exe + '" runtime serve' + #13#10 +
-    'claude mcp add --transport stdio --scope user halcon -- "' + Exe + '" serve' + #13#10 +
-    'claude mcp add --transport stdio --scope user halcon-runtime -- "' + Exe + '" runtime serve';
+  Result := ExpandConstant('{app}\{#MyAppExeName}');
 end;
 
+function CodexKnowledgeCommand: String;
+begin
+  Result := 'codex mcp add halcon -- "' + ExePath + '" serve';
+end;
+
+function CodexRuntimeCommand: String;
+begin
+  Result := 'codex mcp add halcon-runtime -- "' + ExePath + '" runtime serve';
+end;
+
+function ClaudeKnowledgeCommand: String;
+begin
+  Result := 'claude mcp add --transport stdio --scope user halcon -- "' + ExePath + '" serve';
+end;
+
+function ClaudeRuntimeCommand: String;
+begin
+  Result := 'claude mcp add --transport stdio --scope user halcon-runtime -- "'
+    + ExePath + '" runtime serve';
+end;
+
+function ManualCommands: String;
+begin
+  Result :=
+    CodexKnowledgeCommand + #13#10 +
+    CodexRuntimeCommand + #13#10 +
+    ClaudeKnowledgeCommand + #13#10 +
+    ClaudeRuntimeCommand;
+end;
+
+function AgentSelected(Index: Integer): Boolean;
+begin
+  Result := (AgentPage <> nil) and AgentPage.Values[Index];
+end;
+
+{ 静默安装不猜测 Agent：无人值守安装绝不修改客户端配置（Story 19）。 }
 function ShouldRegisterCodex: Boolean;
 begin
-  Result := (AgentPage <> nil) and AgentPage.Values[0];
+  Result := (not WizardSilent) and AgentSelected(0);
 end;
 
 function ShouldRegisterClaude: Boolean;
 begin
-  Result := (AgentPage <> nil) and AgentPage.Values[1];
+  Result := (not WizardSilent) and AgentSelected(1);
+end;
+
+function YesNo(Value: Boolean): String;
+begin
+  if Value then Result := '是' else Result := '否';
 end;
 
 procedure WriteClientCommandsFile;
@@ -287,8 +317,8 @@ begin
   Path := ExpandConstant('{app}\client-commands.txt');
   Lines := TStringList.Create;
   try
-    Lines.Add('# HALCON Knowledge MCP — 接入命令');
-    Lines.Add('# 安装器按向导选择注册 Agent；以下命令也可手动复核或重试。');
+    Lines.Add('# HALCON MCP — 接入命令（halcon=知识服务，halcon-runtime=执行服务）');
+    Lines.Add('# 安装器按向导勾选注册 Agent；下列命令可用于复核或手动重试。');
     Lines.Add(ManualCommands);
     Lines.SaveToFile(Path);
   finally
@@ -296,24 +326,122 @@ begin
   end;
 end;
 
+{ ---------- Agent 全局注册（按勾选、逐条记录状态） ---------- }
+
+{ 以**原始用户**身份执行一条注册命令。
+
+  必须用原始用户上下文：管理员安装进程直接执行时，Codex/Claude Code 的用户级
+  配置会写进管理员账户，而不是实际使用者的账户（Story 9）。
+
+  可执行文件用已文档化的 sys 常量（指向 System32）下的 cmd.exe，而不是未在
+  官方常量表中定义的 cmd 简写。返回 True 表示命令执行成功且退出码为 0。 }
+function RegisterOneCommand(ClientLabel, CommandLine: String;
+  Receipt: TStringList): Boolean;
+var
+  ResultCode: Integer;
+begin
+  ResultCode := -1;
+  try
+    Result := ExecAsOriginalUser(ExpandConstant('{sys}\cmd.exe'), '/C ' + CommandLine,
+      '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  except
+    Result := False;
+  end;
+  if Result and (ResultCode = 0) then
+  begin
+    Receipt.Add('[OK] ' + ClientLabel);
+    Result := True;
+  end
+  else
+  begin
+    { 失败只记状态：程序文件已经装好，不能让注册失败回滚安装（Story 10）。 }
+    if Result then
+      Receipt.Add('[FAILED] ' + ClientLabel + ' (exit code ' + IntToStr(ResultCode) + '): '
+        + CommandLine)
+    else
+      Receipt.Add('[FAILED] ' + ClientLabel + ' (无法启动 cmd.exe): ' + CommandLine);
+    Result := False;
+  end;
+end;
+
+procedure RegisterSelectedAgents;
+var
+  Receipt: TStringList;
+  Path: String;
+  Failures: Integer;
+begin
+  Receipt := TStringList.Create;
+  Failures := 0;
+  Path := '';
+  try
+    Receipt.Add('# HALCON MCP Agent 全局注册回执');
+    Receipt.Add('# 安装根: ' + ExpandConstant('{app}'));
+    Receipt.Add('# 可执行文件: ' + ExePath);
+    Receipt.Add('# 选择: Codex=' + YesNo(AgentSelected(0))
+      + ' Claude Code=' + YesNo(AgentSelected(1)));
+    if WizardSilent then
+      Receipt.Add('[SKIPPED] 静默安装：未选择 Agent，不注册任何客户端配置。')
+    else
+    begin
+      if ShouldRegisterCodex then
+      begin
+        if not RegisterOneCommand('Codex/halcon', CodexKnowledgeCommand, Receipt) then
+          Failures := Failures + 1;
+        if not RegisterOneCommand('Codex/halcon-runtime', CodexRuntimeCommand, Receipt) then
+          Failures := Failures + 1;
+      end
+      else
+        Receipt.Add('[SKIPPED] Codex：未勾选，配置保持不变。');
+      if ShouldRegisterClaude then
+      begin
+        if not RegisterOneCommand('Claude Code/halcon', ClaudeKnowledgeCommand, Receipt) then
+          Failures := Failures + 1;
+        if not RegisterOneCommand('Claude Code/halcon-runtime', ClaudeRuntimeCommand, Receipt) then
+          Failures := Failures + 1;
+      end
+      else
+        Receipt.Add('[SKIPPED] Claude Code：未勾选，配置保持不变。');
+    end;
+    Receipt.Add('');
+    Receipt.Add('# 可重试命令（客户端命令缺失或注册失败时手动执行）：');
+    Receipt.Add(ManualCommands);
+    Path := ExpandConstant('{app}\agent-registration.txt');
+    try
+      Receipt.SaveToFile(Path);
+    except
+      { 回执写不下去不能让安装失败：完成页仍会给出同一组命令。 }
+    end;
+  finally
+    RegistrationFailures := Failures;
+    RegistrationReceiptPath := Path;
+    Receipt.Free;
+  end;
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Summary: String;
 begin
   if CurStep = ssPostInstall then
   begin
     WriteClientCommandsFile;
+    RegisterSelectedAgents;
     if not WizardSilent then
     begin
       if Trim(HalconPage.Values[0]) = '' then
-        MsgBox('安装完成，但尚未构建知识索引。' + #13#10#13#10 +
+        Summary := '安装完成，但尚未构建知识索引。' + #13#10#13#10 +
           '请补充 HALCON 24.11 安装路径后运行：' + #13#10 +
-          ExpandConstant('{app}\{#MyAppExeName}') + ' setup --halcon-root <路径>' + #13#10#13#10 +
-          '接入命令：' + #13#10 + ManualCommands,
-          mbInformation, MB_OK)
+          ExePath + ' setup --halcon-root <路径>' + #13#10#13#10
       else
-        MsgBox('安装完成。接入命令：' + #13#10#13#10 +
-          ManualCommands + #13#10#13#10 +
-          '同样的命令已保存到 ' + ExpandConstant('{app}\client-commands.txt') + '。',
-          mbInformation, MB_OK);
+        Summary := '安装完成。' + #13#10#13#10;
+      if RegistrationFailures > 0 then
+        Summary := Summary + '部分 Agent 接入未成功（共 '
+          + IntToStr(RegistrationFailures) + ' 条命令失败）。' + #13#10 +
+          '程序本身已安装完成，可按下列文件中的命令重试：' + #13#10 +
+          RegistrationReceiptPath + #13#10#13#10;
+      Summary := Summary + '接入命令：' + #13#10 + ManualCommands + #13#10#13#10 +
+        '同样的命令已保存到 ' + ExpandConstant('{app}\client-commands.txt') + '。';
+      MsgBox(Summary, mbInformation, MB_OK);
     end;
   end;
 end;
@@ -327,6 +455,17 @@ begin
   if CurUninstallStep <> usPostUninstall then
     Exit;
   AppDir := ExpandConstant('{app}');
+  { 卸载不撤回客户端里的 MCP 条目：那是用户账户下的配置，本程序没有可靠的
+    跨客户端撤回接口。必须明确披露，并由用户自行清理（Story 15）。 }
+  if not UninstallSilent then
+    MsgBox('提示：卸载不会移除 Codex / Claude Code 中已注册的 halcon 与'
+      + ' halcon-runtime 条目。' + #13#10 + '如需清理，请在对应客户端中执行：'
+      + #13#10#13#10 +
+      'codex mcp remove halcon' + #13#10 +
+      'codex mcp remove halcon-runtime' + #13#10 +
+      'claude mcp remove --scope user halcon' + #13#10 +
+      'claude mcp remove --scope user halcon-runtime',
+      mbInformation, MB_OK);
   if UninstallSilent then
   begin
     { 静默卸载绝不静默销毁索引：按文档约定保留数据。 }
