@@ -52,14 +52,28 @@ def test_setup_prints_manual_client_commands_without_running_them(workdir: Path)
         config, explicit_root=halcon, explicit_examples=_examples(workdir), scan_registry=False
     )
 
-    commands = {item.client: item.command for item in result.commands}
-    assert set(commands) == {"codex", "claude"}
-    assert commands["codex"].startswith("codex mcp add halcon -- ")
-    assert "--transport stdio --scope user halcon -- " in commands["claude"]
-    for command in commands.values():
+    commands = {(item.client, item.server): item.command for item in result.commands}
+    # 两个 Agent × 两个 MCP = 四条命令；Knowledge 与 Runtime 各自独立条目。
+    assert set(commands) == {
+        ("codex", "halcon"),
+        ("codex", "halcon-runtime"),
+        ("claude", "halcon"),
+        ("claude", "halcon-runtime"),
+    }
+    assert commands[("codex", "halcon")].startswith("codex mcp add halcon -- ")
+    assert commands[("codex", "halcon-runtime")].startswith(
+        "codex mcp add halcon-runtime -- "
+    )
+    assert "--transport stdio --scope user halcon -- " in commands[("claude", "halcon")]
+    assert "--transport stdio --scope user halcon-runtime -- " in commands[
+        ("claude", "halcon-runtime")
+    ]
+    for (client, server), command in commands.items():
         # 命令只描述「如何接入」，不得夹带自动注册行为或写死开发机盘符。
-        assert command.endswith(" serve")
         assert "/f/" not in command.lower()
+        # Knowledge 走 serve，Runtime 走 runtime serve；两者不能混。
+        expected = " serve" if server == "halcon" else " runtime serve"
+        assert command.endswith(expected), (client, server, command)
 
 
 def test_setup_failure_when_halcon_missing_is_structured(workdir: Path) -> None:
@@ -74,7 +88,12 @@ def test_setup_failure_when_halcon_missing_is_structured(workdir: Path) -> None:
     assert "--halcon-root" in " ".join(result.errors)
     assert not config.config_path.exists()
     # 失败时仍应告诉用户「装上之后怎么接入」，避免只给一个死胡同。
-    assert {item.client for item in result.commands} == {"codex", "claude"}
+    assert {(item.client, item.server) for item in result.commands} == {
+        ("codex", "halcon"),
+        ("codex", "halcon-runtime"),
+        ("claude", "halcon"),
+        ("claude", "halcon-runtime"),
+    }
 
 
 def test_setup_rejects_unsupported_halcon_version(workdir: Path) -> None:
@@ -210,7 +229,12 @@ def test_setup_command_cli_json(workdir: Path, capsys: pytest.CaptureFixture[str
     assert payload["ok"] is True
     assert payload["halcon_version"] == "24.11.1.0"
     assert payload["index"]["operators"] == 2
-    assert {item["client"] for item in payload["commands"]} == {"codex", "claude"}
+    assert {(item["client"], item["server"]) for item in payload["commands"]} == {
+        ("codex", "halcon"),
+        ("codex", "halcon-runtime"),
+        ("claude", "halcon"),
+        ("claude", "halcon-runtime"),
+    }
 
 
 def test_setup_command_cli_human_output_keeps_stdout_clean(
@@ -228,8 +252,16 @@ def test_setup_command_cli_human_output_keeps_stdout_clean(
 
     assert rc == 0
     assert captured.out == ""
-    assert "codex mcp add halcon" in captured.err
-    assert "不会自动注册" in captured.err
+    # 四条命令都必须出现在 stderr；Runtime 与 Knowledge 分组可辨。
+    for expected in (
+        "codex mcp add halcon -- ",
+        "codex mcp add halcon-runtime -- ",
+        "--scope user halcon -- ",
+        "--scope user halcon-runtime -- ",
+    ):
+        assert expected in captured.err
+    assert "[codex/halcon-runtime]" in captured.err
+    assert "runtime serve" in captured.err
 
 
 def test_setup_command_cli_failure_exit_code(
@@ -248,7 +280,10 @@ def test_setup_command_cli_failure_exit_code(
 def test_client_commands_use_target_executable(workdir: Path) -> None:
     exe = (workdir / "home" / "halcon-mcp.exe").resolve()
     commands = client_commands(exe)
+    assert len(commands) == 4
+    # 两个 MCP 必须共用同一个安装根下的同一个可执行文件，避免路径漂移。
     assert all(str(exe) in item.command for item in commands)
+    assert len({item.command.split('"')[1] for item in commands}) == 1
 
 
 def test_verify_index_reports_failure_for_missing_db(workdir: Path) -> None:

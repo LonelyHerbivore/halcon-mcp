@@ -1,4 +1,4 @@
-"""安装后初始化与手动客户端接入说明（M5）。
+"""安装后初始化与客户端接入命令说明（M5 / Issue #16）。
 
 Setup.exe 安装完成后调用本模块的一条命令完成：
 
@@ -6,9 +6,11 @@ Setup.exe 安装完成后调用本模块的一条命令完成：
 2. 写成 ``config/config.toml``（升级安装时沿用已有配置，除非显式 ``--force``）；
 3. 构建并发布知识索引（M4 的版本化发布，重复执行幂等）；
 4. 自检 ``PRAGMA integrity_check``、FTS5 与 meta/计数；
-5. 输出 Codex CLI / Claude Code 的**手动**接入命令。
+5. 输出 Codex CLI / Claude Code 的接入命令（Knowledge 与 Runtime 各一条）。
 
-本模块**不执行**任何客户端注册命令，不写系统环境变量，不修改 HALCON 安装。
+本模块只**生成命令文本**：真正的全局注册由 Setup.exe 向导按用户勾选的 Agent
+执行（见 ``packaging/halcon-mcp.iss``）。本模块不执行任何客户端注册命令，
+不写系统环境变量，不修改 HALCON 安装。
 """
 
 from __future__ import annotations
@@ -31,14 +33,16 @@ from halcon_mcp.knowledge.publish import index_status, resolve_db_path
 from halcon_mcp.knowledge.schema import KnowledgeError, connect_readonly, schema_problem
 
 SERVER_NAME = "halcon"
+RUNTIME_SERVER_NAME = "halcon-runtime"
 
 
 @dataclass(frozen=True)
 class ClientCommand:
-    """一条需要用户**手动**执行的客户端接入命令。"""
+    """一条客户端接入命令（只生成文本，由安装器或用户执行）。"""
 
     client: str
     command: str
+    server: str = SERVER_NAME
 
 
 @dataclass(frozen=True)
@@ -67,13 +71,34 @@ def executable_path(home: Path) -> Path:
 
 
 def client_commands(executable: Path) -> tuple[ClientCommand, ...]:
-    """返回手动接入命令（只生成文本，绝不执行）。"""
+    """返回 Knowledge 与 Runtime 两个 MCP 的接入命令（只生成文本，绝不执行）。
+
+    两个 MCP 共用同一个可执行文件与同一个安装根，只靠启动参数区分：
+    ``serve`` 是只读知识服务，``runtime serve`` 是显式启用的执行服务。
+    每条命令各自带 ``server`` 名，便于回执与测试逐条核对。
+    """
     quoted = f'"{executable}"'
     return (
-        ClientCommand("codex", f"codex mcp add {SERVER_NAME} -- {quoted} serve"),
+        ClientCommand(
+            "codex",
+            f"codex mcp add {SERVER_NAME} -- {quoted} serve",
+            SERVER_NAME,
+        ),
+        ClientCommand(
+            "codex",
+            f"codex mcp add {RUNTIME_SERVER_NAME} -- {quoted} runtime serve",
+            RUNTIME_SERVER_NAME,
+        ),
         ClientCommand(
             "claude",
             f"claude mcp add --transport stdio --scope user {SERVER_NAME} -- {quoted} serve",
+            SERVER_NAME,
+        ),
+        ClientCommand(
+            "claude",
+            f"claude mcp add --transport stdio --scope user {RUNTIME_SERVER_NAME} -- "
+            f"{quoted} runtime serve",
+            RUNTIME_SERVER_NAME,
         ),
     )
 
@@ -330,6 +355,8 @@ def _finish(
 
 
 __all__ = [
+    "RUNTIME_SERVER_NAME",
+    "SERVER_NAME",
     "ClientCommand",
     "SetupResult",
     "client_commands",
