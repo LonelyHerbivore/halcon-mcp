@@ -33,7 +33,8 @@
 - 七个计划公开工具：search_knowledge、get_operator、search_examples、read_example、get_guide_links、read_guide_section、halcon_usage_guide；详见 docs/mcp-interface.md。
 - v1 只做知识检索与受控只读读取：不执行 HDevelop，不调试/修改用户代码，不提供图像推理。
 - 安装介质 Windows Setup.exe；本机 Inno Setup 编译器 F:/Inno Setup 6/ISCC.exe。用户自主选择单一安装根（含 app/runtime/config/data/users 子目录）；共享程序与知识库所有用户只读，管理员更新，每用户私有运行数据用 SID 隔离。
-- 绝不自动注册、检测、修改 Claude Code / Codex / WebCodex 客户端配置；仅给用户 README/终端手动接入指引。
+- 安装向导允许用户勾选 Codex / Claude Code，并为选中的 Agent 注册全局 Knowledge/Runtime MCP；
+  未勾选 Agent 不修改；命令回执同时写入安装根。
 
 ## 3. 本机路径、构建与约束
 
@@ -41,7 +42,8 @@
 - HALCON 官方资料的本机参考目录：F:/Halcon24/MVTec/HALCON-24.11-Progress-Steady，**只能读**，不写死进公众安装器。
 - 优先 Git Bash/POSIX Bash，不用 PowerShell 后台。进入工作树先执行 source scripts/env.sh 将 TEMP/TMP/TMPDIR/uv/pycache 等指向项目。
 - 当前 Python 环境：.venv/Scripts/python.exe。门禁：bash scripts/check.sh（uv锁和依赖、ruff、mypy、pytest、MCP stdio、CLI），独立审核再跑严格pytest与安全负例。
-- 未经明确批准：**不创建 Windows 用户、不 runas/提权、不修改系统/真实安装根 ACL、不安装软件、不修改系统环境变量、不写 C 盘或 F 盘 HALCON、不改用户 Agent 配置、不推 Git 远端**。
+- 未经明确批准：**不创建 Windows 用户、不修改系统/真实安装根 ACL、不安装软件、不修改系统环境变量、
+  不写 C 盘或 F 盘 HALCON、不推 Git 远端**。Agent 配置仅由安装向导按用户勾选项写入。
 - ACL/SID 探针已于 2026-10-23 永久移除（见第 12 节）；仍禁止对其他用户目录、项目外目录递归 icacls 或删除。
 - Claude Code 的 run_in_background，以及 FastCtx run_background，可能在 C 盘产生 job 日志，尽量不使用；不得擅自删不属于项目的未知文件。
 

@@ -7,7 +7,7 @@
 ## 已确认的安装决策
 - Setup.exe，使用 Inno Setup 6 构建；Per-Machine 安装，需要管理员权限。
 - 用户可自定义**唯一安装根目录**；内部按用途分子目录，不能在安装后悄悄另设可写数据位置。
-- 安装器只检测 HALCON 环境，不检测也不修改 Agent 客户端配置。
+- 安装器按用户勾选的 Agent 注册全局 MCP；未勾选的 Agent 不修改。
 - 知识索引由管理员更新；程序本身不修改系统 ACL、不创建账户、不提权。
 - 运行时不需要常驻 Windows 服务；AI 客户端启动 stdio 子进程。
 
@@ -55,8 +55,9 @@ PyInstaller `--onedir` 冻结进 `_internal/`。
 4. 安装后执行 `halcon-mcp.exe setup [--halcon-root <路径>]`：写 `config\config.toml`、
    构建索引、`integrity_check` + FTS + 计数自检，然后发布为
    `data\versions\knowledge-*.db` 并切换 `data\current.json`（M4 机制）。
-5. 自检结果与手动接入命令打印到 stderr；同样的命令写入 `client-commands.txt`。
-   **安装器绝不执行任何客户端注册命令，也不修改 Codex / Claude Code / WebCodex 配置。**
+5. 自检结果与四条 Knowledge/Runtime 接入命令写入 `client-commands.txt`。用户在向导中
+   选择 Codex、Claude Code 后，安装器在原始用户上下文执行对应注册命令；未选择的 Agent
+   不被修改。注册失败记录在安装日志中，程序安装继续完成。
 
 ## 数据保留与升级
 - **升级**：`AppId` 固定（跨版本不变，因此是升级而不是并装两份）；只重写程序文件
@@ -97,6 +98,8 @@ PyInstaller `--onedir` 冻结进 `_internal/`。
   冻结产物可运行与初始化流程本身。
 - 目标机无 Python 环境：冻结产物在开发机运行通过，**未在无 Python 的清洁机验证**。
 - 数字签名：安装包**未签名**（不声称已签名）。
+- Agent 全局注册：仅静态验证安装脚本与命令生成；真实 Codex/Claude Code 配置写入、
+  版本兼容性及升级/卸载后的客户端状态仍为 **UNVERIFIED**。
 
 ## 开发机工具与产物边界
 - 源码与所有构建中间产物：`D:\Halcon MCP`。

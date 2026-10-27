@@ -14,7 +14,7 @@
 | Embedding | 明确不需要 |
 | MCP 传输 | stdio |
 | Agent 指导 | 服务使用说明 + Tool descriptions + 可查使用指南 |
-| 客户端集成 | 不自动检测、不自动修改；只提供 README/终端命令 |
+| 客户端集成 | 安装向导按用户勾选的 Agent 注册全局 Knowledge/Runtime MCP；未勾选 Agent 不修改 |
 | 发行 | Windows Setup.exe，Inno Setup 6 |
 | 安装位置 | 用户自由选取单一根目录，所有文件归其子目录 |
 | 安装范围 | 管理员执行安装；多用户隔离的自动化验证**已永久移除**（2026-10-23） |
@@ -41,7 +41,19 @@
 2. 相应代码与测试已删除：`security/acl.py`、`security/probe.py`、`security/cross_user.py`、`scripts/g0_cross_user.py`、`tests/test_g0_cross_user.py`、`tests/test_security_probe.py`、`tests/test_probe_path_safety.py`、`tests/test_sqlite_readonly_acl.py`、`docs/g0-cross-user-verification.md`，以及 `scripts/check.sh` 的 `acl-probe` 步骤。
 3. v1 的安全范围收缩为用户可接受的最小集合：基本文件/路径安全（官方源根边界、拒绝路径穿越与重解析点）、官方源目录只读、stdio stdout 纯协议、请求大小/页数/超时上限、准确的状态披露与结构化错误。
 4. **未经真实验证的安全能力必须明确标注 UNVERIFIED**。删除测试不等于获得安全证明；不得在任何文档、README 或提交说明中声称多用户隔离、ACL 保护或跨用户隐私「已验证/已通过」。
-5. 该决策不改变其余冻结范围（HALCON 24.11.x / HDevelop、MVTec 官方资料、SQLite FTS5、stdio、单安装根、手动接入）。安装器仍可按管理员安装发布，但安装后的权限模型属于部署环境责任，不在本项目自动化验收内。
+5. 该决策不改变其余冻结范围（HALCON 24.11.x / HDevelop、MVTec 官方资料、SQLite FTS5、stdio、单安装根）。安装器仍可按管理员安装发布，但安装后的权限模型属于部署环境责任，不在本项目自动化验收内。
+
+## 2026-10-27 决策变更：按 Agent 选择全局 MCP 注册
+
+用户要求安装时选择要注册的 Agent。安装向导提供 Codex 与 Claude Code 的多选项；
+对每个选中的 Agent 注册两个全局条目：
+
+- `halcon` → `<安装根>\halcon-mcp.exe serve`
+- `halcon-runtime` → `<安装根>\halcon-mcp.exe runtime serve`
+
+Codex 使用默认用户级 `mcp add` 配置，Claude Code 使用 `--scope user`。
+注册在原始用户上下文执行；命令失败只记录安装结果，不阻断程序文件安装。
+安装包同时保存四条命令到 `client-commands.txt`，便于复核或手动重试。
 
 ## 2026-10-23 优先级调整（历史记录，部分被上条覆盖）
 

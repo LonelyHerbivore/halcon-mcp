@@ -810,11 +810,10 @@ def cmd_setup(args: argparse.Namespace) -> int:
                 f"counts={result.verify.get('counts')}"
             )
         if result.ok:
-            # 只打印命令，绝不执行：全局注册由 Setup.exe 向导按勾选完成。
-            _info("接入命令（安装器按向导勾选注册；也可手动执行）：")
+            _info("接入命令（安装器按向导选择注册；也可手动执行）：")
             for item in result.commands:
                 _info(f"  [{item.client}/{item.server}] {item.command}")
-            _info("halcon 为知识服务（7 个只读工具）；halcon-runtime 需显式启用执行服务。")
+            _info("启动后可为任意 stdio MCP 客户端提供 7 个 HALCON 知识工具。")
         else:
             _info("初始化未完成，请按上面的错误处理后重新运行 `halcon-mcp setup`。")
     return 0 if result.ok else 1

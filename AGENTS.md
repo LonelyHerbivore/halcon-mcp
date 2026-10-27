@@ -50,6 +50,9 @@
   可选 percentiles/histogram/entropy），以及 `release_runtime_objects`。Runtime MCP
   现为五工具；引用只在 Worker 进程内有效。报告见
   `docs/runtime-acceptance/M10-development.md`。下一步是 **M11（Agent Viewport）**。
+  
+## Orca使用策略
+承担 Orca 协调、派单、监督或交接职责时，先读 `docs/agents/orchestration.md`。
 
 ## M7 生成规范（强制）
 - HALCON 24.11 的 `.hdev` / `.hdvp` 是 UTF-8 XML：语句进 `<l>`、注释进 `<c>`（**非空注释文本必须以 `*` 开头**；空 / 纯空白 `<c>` 实测可加载，无需补星号），文本按 XML 规则转义。
@@ -93,3 +96,13 @@
 - 实施顺序：M0 基础 → M1 资源发现 → M2 索引/Reader → M3 七工具 → **M4 索引发布与恢复（已完成）** → **M5 Setup（已完成）** → M6 回归发布。
 - 每次修改应明确改动文件路径、验证结果、已知风险；不要声称未运行的测试已通过。
 - 接口行为与验收见 docs/mcp-interface.md、docs/acceptance.md；安装行为见 docs/installer-security.md。
+
+### Issue tracker
+
+Issues and specs use GitHub Issues in LonelyHerbivore/halcon-mcp.
+Before ticket operations, read `docs/agents/issue-tracker.md`.
+
+### Domain docs
+
+Single-context layout: root `GLOSSARY.md` and `docs/adr/`.
+Before domain exploration, read `docs/agents/domain.md`.

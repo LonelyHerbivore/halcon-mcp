@@ -161,8 +161,9 @@ python -m halcon_mcp.cli.main runtime serve \
    ```
 3. `setup` 会写入 `config\config.toml`、构建索引、自检
    （`integrity_check` + FTS + 计数）并发布到 `data\versions\`。
-4. 完成页显示接入 Codex CLI / Claude Code 的手动命令，并保存到
-   `<安装根>\client-commands.txt`。安装器**绝不**自动修改任何客户端配置。
+4. 向导允许选择 Codex、Claude Code 等 Agent。对选中的 Agent，安装器注册两个全局 MCP：
+   `halcon`（知识服务）与 `halcon-runtime`（Runtime 服务）；同样的四条命令保存到
+   `<安装根>\client-commands.txt`，供复核或手动重试。
 
 CLI：`halcon-mcp.exe setup`（安装后初始化）、`init`、`doctor`、
 `index update|verify|status|cleanup`、`serve`。
@@ -173,12 +174,14 @@ CLI：`halcon-mcp.exe setup`（安装后初始化）、`init`、`doctor`、
 - **卸载**：交互卸载询问「是否一并删除索引/配置/日志」，默认**保留**；
   静默卸载一律保留数据。删除时不会碰 HALCON 安装目录。
 
-### 手动接入示例
+### 接入命令示例
 假设安装于 `D:\Tools\HALCON-MCP`（实际路径以安装器输出为准）：
 
 ```bash
 codex mcp add halcon -- "D:\Tools\HALCON-MCP\halcon-mcp.exe" serve
+codex mcp add halcon-runtime -- "D:\Tools\HALCON-MCP\halcon-mcp.exe" runtime serve
 claude mcp add --transport stdio --scope user halcon -- "D:\Tools\HALCON-MCP\halcon-mcp.exe" serve
+claude mcp add --transport stdio --scope user halcon-runtime -- "D:\Tools\HALCON-MCP\halcon-mcp.exe" runtime serve
 ```
 
 命令需在对应客户端版本核验。WebCodex 集成不在 v1 范围。
