@@ -50,7 +50,7 @@
   可选 percentiles/histogram/entropy），以及 `release_runtime_objects`。Runtime MCP
   现为五工具；引用只在 Worker 进程内有效。报告见
   `docs/runtime-acceptance/M10-development.md`。下一步是 **M11（Agent Viewport）**。
-  
+
 ## Orca使用策略
 承担 Orca 协调、派单、监督或交接职责时，先读 `docs/agents/orchestration.md`。
 

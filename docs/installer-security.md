@@ -56,8 +56,11 @@ PyInstaller `--onedir` 冻结进 `_internal/`。
    构建索引、`integrity_check` + FTS + 计数自检，然后发布为
    `data\versions\knowledge-*.db` 并切换 `data\current.json`（M4 机制）。
 5. 自检结果与四条 Knowledge/Runtime 接入命令写入 `client-commands.txt`。用户在向导中
-   选择 Codex、Claude Code 后，安装器在原始用户上下文执行对应注册命令；未选择的 Agent
-   不被修改。注册失败记录在安装日志中，程序安装继续完成。
+   选择 Codex、Claude Code 后（两项**默认都不勾选**），安装器以原始用户上下文
+   （`ExecAsOriginalUser` + `{sys}\cmd.exe`）逐条执行对应注册命令；未选择的 Agent
+   不被修改。每条命令的成功/失败状态、选择结果与可重试命令写入
+   `agent-registration.txt`。注册失败只记录状态并给出重试指引，**程序文件安装照常
+   完成**，不回滚已安装内容、配置或索引。静默安装（`/SILENT`）不执行任何注册。
 
 ## 数据保留与升级
 - **升级**：`AppId` 固定（跨版本不变，因此是升级而不是并装两份）；只重写程序文件
@@ -68,7 +71,10 @@ PyInstaller `--onedir` 冻结进 `_internal/`。
   占用的旧版本，被占用的只报告。
 - **卸载**：交互卸载会明确询问「是否同时删除知识索引、配置与日志数据？」，
   默认按钮是**否**（保留数据）；静默卸载（`/SILENT`）**一律保留**数据，
-  绝不静默销毁索引。无论是否保留，都会删除安装器自己生成的 `client-commands.txt`。
+  绝不静默销毁索引。无论是否保留，都会删除安装器自己生成的 `client-commands.txt`
+  与 `agent-registration.txt`。卸载**不会**撤回客户端里的 `halcon` /
+  `halcon-runtime` 条目（那是用户账户下的配置，本程序没有可靠的跨客户端撤回
+  接口），交互卸载会明确披露这一点并给出对应 `mcp remove` 命令。
 
 ## 更新一致性
 - 只读客户端不使用 WAL（共享目录可能不可写 -wal/-shm）；索引以 `journal_mode=DELETE`

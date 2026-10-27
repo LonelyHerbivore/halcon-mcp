@@ -3,7 +3,8 @@
 这里**不运行 Setup.exe、不安装软件、不访问网络**：只验证
 - 元数据不含开发机固定盘符；
 - 审计能拒绝夹带 HALCON 受限内容/运行库的产物树；
-- Inno Setup 脚本保留升级/卸载数据策略、不注册客户端、不夹带 HALCON。
+- Inno Setup 脚本保留升级/卸载数据策略、按勾选注册 Agent（含回执与失败降级）、
+  卸载披露残留客户端条目，且不夹带 HALCON。
 """
 
 from __future__ import annotations
@@ -220,9 +221,10 @@ def test_installer_writes_client_commands_contract() -> None:
     # 生成逻辑必须写文件而不是调用 Run 段执行命令。
     assert "procedure WriteClientCommandsFile" in code
     assert "Lines.SaveToFile(Path)" in code
-    # 卸载时必须删除安装器自己生成的文件。
+    # 卸载时必须删除安装器自己生成的文件与注册回执。
     uninstall_delete = code.split("[UninstallDelete]", 1)[1].split("\n[", 1)[0]
     assert "client-commands.txt" in uninstall_delete
+    assert "agent-registration.txt" in uninstall_delete
 
     # Python 侧的同一契约：四条命令、都指向同一个可执行文件。
     commands = client_commands(Path(r"C:\Tools\HALCON-MCP\halcon-mcp.exe"))
@@ -261,19 +263,109 @@ def test_installer_script_exists_and_is_parameterized() -> None:
     assert "F:\\" not in text and "F:/" not in text and "D:\\" not in text
 
 
-def test_installer_does_not_register_clients_or_touch_halcon() -> None:
+def test_installer_registers_only_selected_agents() -> None:
+    """注册由用户勾选驱动，未勾选的 Agent 不产生任何注册动作。"""
     text = _iss_code()
 
-    # 注册命令只在用户勾选对应 Agent 后执行，且以原始用户上下文运行。
+    # 向导提供 Agent 多选页，两项：Codex、Claude Code。
+    assert "CreateInputOptionPage" in text
+    assert "AgentPage.Add('Codex')" in text
+    assert "AgentPage.Add('Claude Code')" in text
+    # 勾选判定按索引区分 Codex(0) / Claude(1)。
+    assert "function ShouldRegisterCodex" in text
+    assert "function ShouldRegisterClaude" in text
+    assert "AgentSelected(0)" in text and "AgentSelected(1)" in text
+    # 注册不在 [Run] 段执行（那里拿不到退出码，无法记录成败）。
     run_section = text.split("[Run]", 1)[1].split("\n[", 1)[0]
-    assert "codex mcp add halcon" in run_section.lower()
-    assert "claude mcp add" in run_section.lower()
-    assert "runasoriginaluser" in run_section.lower()
+    assert "codex" not in run_section.lower()
+    assert "claude" not in run_section.lower()
     assert "setup" in run_section and "Check: ShouldRunInit" in run_section
+    assert "procedure RegisterSelectedAgents" in text
     # 不修改 HALCON 安装：只有只读检测（读 version.txt / 注册表）。
     assert "ChangesEnvironment=no" in text
     files_section = text.split("[Files]", 1)[1].split("\n[", 1)[0]
     assert "Halcon" not in files_section and "MVTec" not in files_section
+
+
+def test_installer_agent_checkboxes_default_to_unselected() -> None:
+    """默认不勾选：用户必须显式选择，才改动客户端配置（Story 8）。"""
+    text = _iss_code()
+
+    wizard = text.split("procedure InitializeWizard", 1)[1].split("end;", 1)[0]
+    assert "AgentPage.Add('Codex')" in wizard
+    # 不得把任何一项默认置为 True：那会让用户一路回车就改掉两个客户端配置。
+    assert "AgentPage.Values[0] := True" not in wizard
+    assert "AgentPage.Values[1] := True" not in wizard
+
+
+def test_installer_uses_documented_command_shell() -> None:
+    """注册命令必须用已文档化的 {sys} 常量，而不是未定义的 {cmd}。"""
+    text = _iss_code()
+
+    assert "ExpandConstant('{sys}\\cmd.exe')" in text
+    # 未在 Inno 标准常量表中定义的简写不得出现在可执行位置。
+    assert '"{cmd}"' not in text
+
+
+def test_installer_registers_in_original_user_context() -> None:
+    """管理员安装进程直接执行会把用户级配置写进管理员账户。"""
+    text = _iss_code()
+
+    register_body = text.split("function RegisterOneCommand", 1)[1].split("\nend;", 1)[0]
+    assert "ExecAsOriginalUser(ExpandConstant('{sys}\\cmd.exe')" in register_body
+    # 静默安装不得因默认勾选而写配置：两个判定函数都排除 WizardSilent。
+    codex_fn = text.split("function ShouldRegisterCodex", 1)[1].split("end;", 1)[0]
+    claude_fn = text.split("function ShouldRegisterClaude", 1)[1].split("end;", 1)[0]
+    assert "WizardSilent" in codex_fn and "WizardSilent" in claude_fn
+
+
+def test_installer_records_registration_receipt_and_failure_retry() -> None:
+    """回执必须含选择结果、逐条状态与可重试命令；失败不回滚安装。"""
+    text = _iss_code()
+    register = text.split("procedure RegisterSelectedAgents", 1)[1].split("\nend;", 1)[0]
+
+    # 回执写到安装根，含选择结果与逐条状态（[OK]/[FAILED] 在单条执行函数里）。
+    assert "agent-registration.txt" in register
+    assert "Receipt.Add('# 选择: Codex='" in register
+    assert "[SKIPPED]" in register
+    assert "可重试命令" in register
+    one_command = text.split("function RegisterOneCommand", 1)[1].split("\nend;", 1)[0]
+    assert "Receipt.Add('[OK] '" in one_command
+    assert "Receipt.Add('[FAILED] '" in one_command
+    # 失败只累加计数，不中断安装。
+    assert "RegistrationFailures := Failures" in register
+    # 完成页在存在失败时披露失败条数与可重试文件路径。
+    step = text.split("procedure CurStepChanged", 1)[1]
+    assert "RegistrationFailures > 0" in step
+    assert "RegistrationReceiptPath" in step
+
+
+def test_installer_silent_install_skips_registration_receipt_state() -> None:
+    """静默安装必须在回执中留下 SKIPPED，且不执行任何注册命令。"""
+    text = _iss_code()
+    register = text.split("procedure RegisterSelectedAgents", 1)[1].split("\nend;", 1)[0]
+
+    assert "if WizardSilent then" in register
+    assert "[SKIPPED] 静默安装" in register
+    # 静默分支里不得调用注册执行函数。
+    silent_branch = register.split("if WizardSilent then", 1)[1].split("else", 1)[0]
+    assert "RegisterOneCommand" not in silent_branch
+
+
+def test_uninstall_discloses_remaining_client_registrations() -> None:
+    """卸载不会撤回客户端条目，必须披露清理命令（Story 15）。"""
+    text = _iss_code()
+    uninstall_code = text.split("{ ---------- 卸载：数据默认保留 ---------- }", 1)[1]
+
+    for command in (
+        "codex mcp remove halcon",
+        "codex mcp remove halcon-runtime",
+        "claude mcp remove --scope user halcon",
+        "claude mcp remove --scope user halcon-runtime",
+    ):
+        assert command in uninstall_code
+    # 静默卸载不弹窗，但仍保留数据。
+    assert "UninstallSilent" in uninstall_code
 
 
 def test_uninstall_never_recursively_deletes_user_chosen_install_root() -> None:
