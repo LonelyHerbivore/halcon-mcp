@@ -3,7 +3,7 @@
 约定：
 - 诊断信息一律走 stderr；``serve`` 的 stdout 只输出 MCP 协议消息；
 - 普通命令成功返回 0，失败返回非 0 并给出可操作原因；
-- 不自动修改任何 Agent 客户端配置，不写系统环境变量；
+- 安装器按向导选择注册 Agent 全局 MCP；CLI 本身不写客户端配置，不写系统环境变量；
 - ``hdev`` 只生成/校验 HDevelop XML 文件，不执行 HALCON、不改官方资源。
 """
 
@@ -79,7 +79,7 @@ def build_parser() -> argparse.ArgumentParser:
     doctor_parser.add_argument("--json", action="store_true", help="以 JSON 输出")
 
     setup_parser = sub.add_parser(
-        "setup", help="安装后初始化：发现 HALCON、写配置、建索引、自检、打印手动接入命令"
+        "setup", help="安装后初始化：发现 HALCON、写配置、建索引、自检、输出接入命令"
     )
     setup_parser.add_argument("--halcon-root", type=Path, default=None, help="HALCON 安装根")
     setup_parser.add_argument("--examples", type=Path, default=None, help="官方示例目录")
@@ -754,7 +754,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 
 
 def cmd_setup(args: argparse.Namespace) -> int:
-    """安装后初始化：发现 → 写配置 → 建索引 → 自检 → 打印手动接入命令。"""
+    """安装后初始化：发现 → 写配置 → 建索引 → 自检 → 输出接入命令。"""
     from halcon_mcp.install import run_setup
 
     config = _resolve_config(args)
@@ -774,7 +774,10 @@ def cmd_setup(args: argparse.Namespace) -> int:
             "halcon_root": str(result.layout_root) if result.layout_root else None,
             "halcon_version": result.halcon_version,
             "verify": result.verify,
-            "commands": [{"client": c.client, "command": c.command} for c in result.commands],
+            "commands": [
+                {"client": c.client, "server": c.server, "command": c.command}
+                for c in result.commands
+            ],
             "errors": list(result.errors),
             "notes": list(result.notes),
         }
@@ -807,11 +810,11 @@ def cmd_setup(args: argparse.Namespace) -> int:
                 f"counts={result.verify.get('counts')}"
             )
         if result.ok:
-            # 只打印命令，绝不执行：不注册、不修改任何客户端配置。
-            _info("手动接入（请自行在对应客户端执行，安装器不会自动注册）：")
+            # 只打印命令，绝不执行：全局注册由 Setup.exe 向导按勾选完成。
+            _info("接入命令（安装器按向导勾选注册；也可手动执行）：")
             for item in result.commands:
-                _info(f"  [{item.client}] {item.command}")
-            _info("启动后可为任意 stdio MCP 客户端提供 7 个 HALCON 知识工具。")
+                _info(f"  [{item.client}/{item.server}] {item.command}")
+            _info("halcon 为知识服务（7 个只读工具）；halcon-runtime 需显式启用执行服务。")
         else:
             _info("初始化未完成，请按上面的错误处理后重新运行 `halcon-mcp setup`。")
     return 0 if result.ok else 1

@@ -60,7 +60,8 @@ def build_metadata(*, python_version: str | None = None) -> dict[str, object]:
         "requires_python": ">=3.11",
         "bundled_python": True,
         "bundles_halcon_content": False,
-        "modifies_client_config": False,
+        # 安装向导会按用户勾选的 Agent 注册全局 MCP；静默安装不注册。
+        "modifies_client_config": True,
     }
 
 
