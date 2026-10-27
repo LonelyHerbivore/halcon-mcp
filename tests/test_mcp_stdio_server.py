@@ -99,7 +99,8 @@ def test_stdio_server_end_to_end(server_home: Path) -> None:
         "search_knowledge",
     ]
     schemas = captured["schemas"]
-    assert schemas["get_operator"] == ["name"]
+    # M13：仍是同一个 get_operator 工具，只多了向后兼容的可选参数。
+    assert schemas["get_operator"] == ["batch", "detail", "name"]
     assert schemas["read_example"] == ["example_id", "max_lines", "start_line"]
     # 分页参数必须真的暴露在协议 schema 上，否则客户端无法翻页。
     assert schemas["get_guide_links"] == ["limit", "offset", "topic"]

@@ -681,6 +681,8 @@ def _doctor_report(config: AppConfig) -> dict[str, object]:
             "operators": str(layout.operators_dir) if layout.operators_dir else None,
             "examples": str(layout.examples_dir) if layout.examples_dir else None,
             "guides": [str(path) for path in layout.manual_indexes],
+            # M13：procedure 只用于诊断，缺失不降低算子查询能力。
+            "procedures": str(layout.procedures_dir) if layout.procedures_dir else None,
         }
     # 索引入口可能是 legacy knowledge.db，也可能由 current.json 指向 versions/。
     try:
@@ -705,6 +707,9 @@ def _doctor_report(config: AppConfig) -> dict[str, object]:
                     "operators": conn.execute("SELECT count(*) FROM operators").fetchone()[0],
                     "examples": conn.execute("SELECT count(*) FROM examples").fetchone()[0],
                     "guides": conn.execute("SELECT count(*) FROM guides").fetchone()[0],
+                    "procedures": conn.execute(
+                        "SELECT count(*) FROM procedures"
+                    ).fetchone()[0],
                 }
                 report["index"] = {"meta": meta, "counts": counts}
                 mismatch = (
@@ -858,6 +863,7 @@ def cmd_index(args: argparse.Namespace) -> int:
                     "operators": stats.operators,
                     "examples": stats.examples,
                     "guides": stats.guides,
+                    "procedures": stats.procedures,
                     "params": stats.params,
                     "reused": stats.reused,
                     "parsed": stats.parsed,
@@ -981,6 +987,7 @@ def _verify_index(config: AppConfig, *, json_output: bool) -> int:
             "operators": conn.execute("SELECT count(*) FROM operators").fetchone()[0],
             "examples": conn.execute("SELECT count(*) FROM examples").fetchone()[0],
             "guides": conn.execute("SELECT count(*) FROM guides").fetchone()[0],
+            "procedures": conn.execute("SELECT count(*) FROM procedures").fetchone()[0],
         }
         fts_ok = True
         try:

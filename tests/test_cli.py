@@ -56,7 +56,12 @@ def test_init_json_reports_resources(workdir: Path, capsys: pytest.CaptureFixtur
     assert rc == 0
     assert payload["ok"] is True
     assert payload["halcon_version"] == "24.11.1.0"
-    assert payload["missing"] == {"operators": False, "examples": False, "guides": False}
+    assert payload["missing"] == {
+        "operators": False,
+        "examples": False,
+        "guides": False,
+        "procedures": False,
+    }
 
 
 def test_init_refuses_overwrite_without_force(workdir: Path, capsys: pytest.CaptureFixture[str]) -> None:

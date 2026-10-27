@@ -91,11 +91,18 @@ def create_server(ctx: tools.ToolContext | None = None) -> MCPServer:
         description=(
             "按精确算子名返回 HALCON 24.11 的 HDevelop 签名、输入输出参数、"
             "默认值、关联算子和帮助文档来源。名称不存在时返回 status=unavailable，"
-            "绝不猜测参数。"
+            "绝不猜测参数。需要核对多个算子时用 batch 一次查询（最多 10 个），"
+            "并可用 detail=\"compact\" 只要签名与来源，显著减少往返与上下文。"
         )
     )
-    def get_operator(name: str) -> str:
-        return tools.dumps(tools.get_operator(context, name))
+    def get_operator(
+        name: str | None = None,
+        batch: list[str] | None = None,
+        detail: str = "full",
+    ) -> str:
+        return tools.dumps(
+            tools.get_operator(context, name, batch=batch, detail=detail)
+        )
 
     @server.tool(
         description=(

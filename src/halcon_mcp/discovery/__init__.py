@@ -85,12 +85,16 @@ class ResourceLayout:
     examples_dir: Path | None = None
     guides_pdf_dir: Path | None = None
     manuals_html_dir: Path | None = None
+    # M13：官方 procedure 库（``<root>/procedures``）。与算子帮助页无关，
+    # 只用于把 get_operator 的 unavailable 诊断落到「这是官方 procedure」。
+    procedures_dir: Path | None = None
 
     def missing(self) -> dict[str, bool]:
         return {
             "operators": self.operators_dir is None,
             "examples": self.examples_dir is None or self.examples_index is None,
             "guides": not self.manual_indexes and self.guides_pdf_dir is None,
+            "procedures": self.procedures_dir is None,
         }
 
 
@@ -141,6 +145,8 @@ def probe_root(root: Path) -> tuple[ResourceLayout | None, list[str]]:
 
     guides_pdf = root / "doc" / "pdf" / "solution_guide"
     manuals_html = root / "doc" / "html" / "manuals"
+    # procedures 不是 v1 核心能力：缺失只影响诊断精度，不阻断发现。
+    procedures = root / "procedures"
 
     layout = ResourceLayout(
         root=root,
@@ -150,6 +156,7 @@ def probe_root(root: Path) -> tuple[ResourceLayout | None, list[str]]:
         examples_index=examples_index,
         guides_pdf_dir=guides_pdf if _is_dir(guides_pdf) else None,
         manuals_html_dir=manuals_html if _is_dir(manuals_html) else None,
+        procedures_dir=procedures if _is_dir(procedures) else None,
     )
     return layout, problems
 
@@ -331,6 +338,7 @@ def discover(
         examples_dir=examples_dir,
         guides_pdf_dir=layout.guides_pdf_dir,
         manuals_html_dir=layout.manuals_html_dir,
+        procedures_dir=layout.procedures_dir,
     )
     return DiscoveryResult(
         layout=layout,

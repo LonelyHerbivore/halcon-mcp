@@ -26,6 +26,11 @@ from halcon_mcp.knowledge import publish
 from halcon_mcp.knowledge.schema import SCHEMA_VERSION, create_schema
 from halcon_mcp.readers.hdevelop import HDevelopParseError, read_hdevelop
 from halcon_mcp.readers.operators import OperatorParseError, parse_operator_html
+from halcon_mcp.readers.procedures import (
+    PROCEDURE_SUFFIXES,
+    ProcedureParseError,
+    parse_procedure_file,
+)
 
 _OP_HELP_REL = Path("doc") / "html" / "reference" / "operators"
 _EXAMPLE_INDEX_FILES = ("index_examples_en_US.xml",)
@@ -42,6 +47,8 @@ class BuildStats:
     operators: int = 0
     examples: int = 0
     guides: int = 0
+    # M13：官方 procedure 库成员数（与算子分开计数，不参与「必须有算子」判定）。
+    procedures: int = 0
     params: int = 0
     reused: int = 0
     parsed: int = 0
@@ -64,6 +71,7 @@ class BuildStats:
             f"operators={self.operators}",
             f"examples={self.examples}",
             f"guides={self.guides}",
+            f"procedures={self.procedures}",
             f"params={self.params}",
             f"reused={self.reused}",
             f"parsed={self.parsed}",
@@ -418,6 +426,47 @@ def _index_examples(
         stats.parsed += 1
 
 
+def _index_procedures(
+    conn: sqlite3.Connection, layout: ResourceLayout, stats: BuildStats
+) -> None:
+    """索引官方 procedure 库（M13）。缺失不报错，只是诊断能力降级。
+
+    与算子索引完全分开：这些名字**不是**算子，任何签名都只来自库文件的
+    ``<interface>``，用于把 ``get_operator`` 的 unavailable 说清楚。
+    """
+    root = layout.procedures_dir
+    if root is None:
+        return
+    version = str(layout.version)
+    for path in sorted(root.rglob("*")):
+        if path.suffix.lower() not in PROCEDURE_SUFFIXES or not path.is_file():
+            continue
+        data = path.read_bytes()
+        source_id = _source_id(conn, "procedure", path, version, data)
+        try:
+            docs = parse_procedure_file(path, root=root)
+        except ProcedureParseError as exc:
+            stats.failed.append(f"{path.name}: {exc}")
+            continue
+        for doc in docs:
+            conn.execute(
+                "INSERT OR REPLACE INTO procedures("
+                " name, library, rel_path, abs_path, signature, summary,"
+                " halcon_version, source_id) VALUES (?,?,?,?,?,?,?,?)",
+                (
+                    doc.name.lower(),
+                    doc.library,
+                    doc.rel_path,
+                    str(path),
+                    doc.signature(),
+                    doc.summary,
+                    doc.halcon_version or version,
+                    source_id,
+                ),
+            )
+            stats.procedures += 1
+
+
 def _resolve_html_guide(halcon_root: Path, rel: str) -> Path | None:
     """指南索引里的 HTML 路径相对仓库的 ``doc/html/reference/operators``。"""
     candidate = halcon_root / "doc" / "html" / "reference" / "operators" / rel
@@ -544,6 +593,7 @@ def build_index(
         )
         _index_examples(conn, layout, stats, previous)
         _index_guides(conn, layout, stats)
+        _index_procedures(conn, layout, stats)
         conn.execute(
             "INSERT OR REPLACE INTO meta(key, value) VALUES ('halcon_version', ?)",
             (str(layout.version),),
@@ -573,7 +623,12 @@ def build_index(
         check = conn.execute("PRAGMA integrity_check").fetchone()
         content_sha = _content_fingerprint(
             conn,
-            {"operators": stats.operators, "examples": stats.examples, "guides": stats.guides},
+            {
+                "operators": stats.operators,
+                "examples": stats.examples,
+                "guides": stats.guides,
+                "procedures": stats.procedures,
+            },
         )
     except BaseException:
         # 建库中途失败（解析异常、磁盘错误…）也要清掉临时库，否则数据目录会
@@ -591,7 +646,12 @@ def build_index(
 
     # 发布：新库先落到 versions/（纯新增），再原子切换指针。旧版本文件仍被
     # 只读客户端打开着也不会影响这一步——详见 publish 模块的说明。
-    counts = {"operators": stats.operators, "examples": stats.examples, "guides": stats.guides}
+    counts = {
+        "operators": stats.operators,
+        "examples": stats.examples,
+        "guides": stats.guides,
+        "procedures": stats.procedures,
+    }
     try:
         published = publish.publish_version(
             temp_path,

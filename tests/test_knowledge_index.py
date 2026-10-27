@@ -62,6 +62,22 @@ EXAMPLE_HDEV = """<?xml version="1.0" encoding="UTF-8"?>
 </body></procedure>
 </hdevelop>"""
 
+PROCEDURE_LIB = """<?xml version="1.0" encoding="UTF-8"?>
+<hdevelop file_version="1.2" halcon_version="24.11.1.0">
+<procedure name="disp_message">
+<interface>
+<ic>
+<par name="WindowHandle" base_type="ctrl" dimension="0"/>
+<par name="Message" base_type="ctrl" dimension="0"/>
+</ic>
+<oc />
+</interface>
+<body>
+<c>* Write text into a window</c>
+<l>disp_message (WindowHandle, Message, '', 12, 12, Color, 'false')</l>
+</body></procedure>
+</hdevelop>"""
+
 MANUALS_XML = """<?xml version="1.0" encoding="UTF-8"?>
 <topics lang="en_US">
   <topic id="Thresholding" name="thresholding">
@@ -140,6 +156,11 @@ def _build_tree(root: Path) -> Path:
     (pdf_dir / "solution_guide_i.pdf").write_bytes(b"%PDF-1.4 not a real pdf")
     (pdf_dir / "solution_guide_ii.pdf").write_bytes(b"%PDF-1.4 not a real pdf")
 
+    # 官方 Procedure 库（M13）：与运算符参考是两回事，必须能被单独诊断。
+    proc_dir = halcon / "procedures" / "general"
+    proc_dir.mkdir(parents=True)
+    (proc_dir / "disp_message.hdvp").write_text(PROCEDURE_LIB, encoding="utf-8")
+
     examples = root / "AppData" / "examples"
     ex_dir = examples / "hdevelop" / "Image" / "Segmentation"
     ex_dir.mkdir(parents=True)
@@ -165,8 +186,34 @@ def index(workdir: Path) -> tuple[KnowledgeBase, Path]:
 def test_build_stats_and_counts(index: tuple[KnowledgeBase, Path]) -> None:
     kb, _ = index
     counts = kb.counts()
-    assert counts == {"operators": 2, "examples": 1, "guides": 5}
+    assert counts == {"operators": 2, "examples": 1, "guides": 5, "procedures": 1}
     assert kb.halcon_version == "24.11.1.0"
+
+
+# ---- M13：Procedure 与算子必须可区分 ----
+
+
+def test_get_operator_counts_do_not_include_procedures(index: tuple[KnowledgeBase, Path]) -> None:
+    """Procedure 索引不改变「算子」语义：disp_message 仍是可诊断的 procedure。"""
+    kb, _ = index
+    assert kb.get_operator("disp_message") is None
+    assert kb.procedure("disp_message") is not None
+    assert kb.counts()["operators"] == 2
+
+
+def test_procedure_record_carries_source_and_signature(
+    index: tuple[KnowledgeBase, Path],
+) -> None:
+    kb, _ = index
+    proc = kb.procedure("disp_message")
+    assert proc is not None
+    assert proc["name"] == "disp_message"
+    assert proc["kind"] == "procedure"
+    assert proc["source"].endswith("disp_message.hdvp")
+    assert proc["rel_path"] == "general/disp_message.hdvp"
+    assert proc["library"] == "general"
+    assert proc["halcon_version"] == "24.11.1.0"
+    assert "WindowHandle" in str(proc["signature"])
 
 
 def test_get_operator_returns_signature_and_params(index: tuple[KnowledgeBase, Path]) -> None:

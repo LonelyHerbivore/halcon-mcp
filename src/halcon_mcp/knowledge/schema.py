@@ -115,6 +115,20 @@ CREATE VIRTUAL TABLE IF NOT EXISTS operator_fts USING fts5(
     operator_name UNINDEXED, name, one_liner, signature, keywords,
     tokenize = 'unicode61 remove_diacritics 2'
 );
+-- M13：官方 HDevelop procedure 库（<root>/procedures）。
+-- 与 operators 严格分开：procedure 没有 Operator Reference 页面，不能当算子签名返回。
+CREATE TABLE IF NOT EXISTS procedures (
+    name TEXT PRIMARY KEY,
+    library TEXT NOT NULL DEFAULT '',
+    rel_path TEXT NOT NULL,
+    abs_path TEXT NOT NULL,
+    signature TEXT NOT NULL DEFAULT '',
+    summary TEXT NOT NULL DEFAULT '',
+    halcon_version TEXT,
+    source_id INTEGER REFERENCES sources(id)
+);
+CREATE INDEX IF NOT EXISTS idx_procedures_library ON procedures(library);
+
 CREATE VIRTUAL TABLE IF NOT EXISTS example_fts USING fts5(
     example_id UNINDEXED, title, description, keywords,
     tokenize = 'unicode61 remove_diacritics 2'

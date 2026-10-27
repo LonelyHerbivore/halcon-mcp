@@ -53,7 +53,12 @@ def test_index_update_publishes_versioned_db_and_pointer(workdir: Path) -> None:
     pointer = json.loads((data / "current.json").read_text(encoding="utf-8"))
     assert pointer["db_file"].startswith("versions/knowledge-")
     assert pointer["sha256"] == stats.sha256
-    assert pointer["counts"] == {"operators": 2, "examples": 1, "guides": 5}
+    assert pointer["counts"] == {
+        "operators": 2,
+        "examples": 1,
+        "guides": 5,
+        "procedures": 1,
+    }
     # 入口本身不再是数据库文件；实际数据在 versions/ 下。
     assert not db.exists()
     assert resolve_db_path(db).is_file()
