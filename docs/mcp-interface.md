@@ -96,16 +96,39 @@ default_value/suggested/value_range`）。未命中返回 `status="unavailable"`
   以 `batch` 为准。
 - 未收录名称**不产出算子签名**，按 `kind` 区分：`kind="procedure"` 表示它是本机
   `procedures/` 下的官方 procedure 库成员（如 `disp_message`、`dev_update_off`），
-  附 `call_form`（取自 `.hdvp` 的 `<interface>`，**不是**算子签名）与
-  `procedure={library, rel_path, source, version, summary}`；`kind="unknown"` 附
-  `next_steps[]` 检索指引。
+  附 `call_form`（取自 `.hdvp`/`.hdpl` 的 `<interface>`，**不是**算子签名）与
+  `procedure={library, official_library, rel_path, source, version, summary}`；
+  `kind="unknown"` 附 `next_steps[]` 检索指引。
+  - `call_form` 是 HDevelop 的**平铺参数列表** `name (p1, p2, …)`（procedure 调用
+    没有 `In : Out` 分隔），顺序取 `<interface>` 的文档顺序，**包含**
+    `<io>`/`<oo>` 里的对象参数（24.11 实测 66 个含 `<io>`、47 个含 `<oo>`）。
+  - `library` 是安装布局里的目录名（`general`/`dl`/`templates`）；
+    `official_library` 是官方 `<docu><library>`（如 `MVTec Standard Procedures`）。
+  - 同名 procedure 可能出现在多个库文件里（24.11：444 个 occurrence / 432 个名字，
+    12 个名字有 2 处定义，其中 6 处参数表不同）。此时响应额外带
+    `ambiguous=true` 与 `candidates[]`（每项含 `rel_path/source/call_form/…`），
+    **全部候选都列出**；顶层 `call_form` 与 `procedure` 只对应 `candidates[0]`，
+    不得当成唯一答案。`ambiguous` 为 false 时不出现这两个字段。
 - 官方 procedure 库缺失（安装不带 `procedures/`）时，这类名称退回
-  `kind="unknown"`；这是诊断精度降级，不影响算子查询。
-- 单名调用（不给 `batch`、不给 `detail`）的输出字段与 M13 之前**逐字一致**。
+  `kind="unknown"`；这是诊断精度降级，不影响算子查询。旧索引没有 `procedures`
+  表时同样按未收录处理，不让表名出现在用户可见错误里。
+- 单名调用的**算子命中**输出字段与 M13 之前一致；未收录名分支在 M13 起新增
+  `kind`/`next_steps`（procedure 命中时还有 `call_form`/`procedure`），
+  这是 M13 声明的契约变更，不是逐字兼容。
+- `batch` 中单个名称查询失败只影响该条（记 `status="unavailable"` + 原因），
+  其余条目照常返回。
 
-索引侧新增 `procedures` 表（`<root>/procedures` 下的 `.hdvp`/`.hdpl`），与
-`operators` 分开计数；`counts` 与 `index update --json` 多一个 `procedures` 字段，
+索引侧新增 `procedures` 表（`<root>/procedures` 下的 `.hdvp`/`.hdpl`），主键为
+`(name, rel_path)`：同名不同库文件各保留一行，不静默覆盖。与 `operators` 分开
+计数；`counts`、`index update --json`、`current.json` 的 `procedures` 都是
+**occurrence 数**（24.11 为 444），构建摘要另给去重名数与多定义名数。
 `procedures` 不参与「必须有算子」的构建门槛。
+
+**索引 schema 版本**：M13 复查把 `SCHEMA_VERSION` 升到 2（`procedures` 主键与新增
+`official_library` 列）。schema 1 的旧索引（含 M12、M13 初版）在启动时被判不可用，
+`get_operator` 返回结构化 `unavailable` 并提示 `halcon-mcp index update`；
+`doctor`/`index verify`/安装自检同样按版本给出原因，不在缺表处抛原始 sqlite 错误。
+升级只需重建索引，旧库保留到新版本发布成功后再清理。
 
 **search_examples**：`query` 与 `operator` 至少给一个；**两者同时给出时都会被应用**
 （FTS 命中与算子过滤在同一查询里叠加，结果额外带 `filters`），不会静默忽略关键词。

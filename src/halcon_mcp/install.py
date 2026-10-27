@@ -28,7 +28,7 @@ from halcon_mcp.discovery import (
 )
 from halcon_mcp.knowledge.build import BuildError, BuildStats, build_index
 from halcon_mcp.knowledge.publish import index_status, resolve_db_path
-from halcon_mcp.knowledge.schema import KnowledgeError, connect_readonly
+from halcon_mcp.knowledge.schema import KnowledgeError, connect_readonly, schema_problem
 
 SERVER_NAME = "halcon"
 
@@ -106,6 +106,12 @@ def verify_index(db_path: Path) -> dict[str, object]:
         report["db_file"] = str(db_file)
         report["integrity"] = conn.execute("PRAGMA integrity_check").fetchone()[0]
         report["meta"] = dict(conn.execute("SELECT key, value FROM meta").fetchall())
+        # 旧 schema 缺 procedures 表时要在版本层面说清楚，而不是在 count(*) 上
+        # 抛「no such table」——那既解释不了原因，也给不出迁移动作。
+        schema_issue = schema_problem(conn)
+        if schema_issue is not None:
+            report["schema_error"] = schema_issue
+            return report
         report["counts"] = {
             "operators": conn.execute("SELECT count(*) FROM operators").fetchone()[0],
             "examples": conn.execute("SELECT count(*) FROM examples").fetchone()[0],

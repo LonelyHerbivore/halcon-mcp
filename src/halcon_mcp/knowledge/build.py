@@ -48,7 +48,12 @@ class BuildStats:
     examples: int = 0
     guides: int = 0
     # M13：官方 procedure 库成员数（与算子分开计数，不参与「必须有算子」判定）。
+    # 这是 **occurrence** 数；同名定义在不同库文件里各算一次。
     procedures: int = 0
+    # 去重后的 procedure 名字数，用于把 444 个 occurrence 与 432 个名字说清楚。
+    procedure_names: set[str] = field(default_factory=set)
+    # 同名多定义的次数（name 出现在 >1 个库文件里）；>0 时摘要必须提示歧义。
+    procedure_name_collisions: int = 0
     params: int = 0
     reused: int = 0
     parsed: int = 0
@@ -71,7 +76,10 @@ class BuildStats:
             f"operators={self.operators}",
             f"examples={self.examples}",
             f"guides={self.guides}",
-            f"procedures={self.procedures}",
+            # 括号里必须同时出现：occurrence 总数、去重名字数、有多处定义的名字数。
+            f"procedures={self.procedures}"
+            f"(names={len(self.procedure_names)},"
+            f"multi_definition={self.procedure_name_collisions})",
             f"params={self.params}",
             f"reused={self.reused}",
             f"parsed={self.parsed}",
@@ -131,7 +139,11 @@ def _operator_keywords(name: str, one_liner: str, params: list[str]) -> str:
 
 
 def _previous_state(db_path: Path, layout: ResourceLayout) -> bool:
-    """旧库可增量的前提：schema 版本与 HALCON 版本都一致。"""
+    """旧库可增量的前提：schema 版本与 HALCON 版本都一致。
+
+    schema 升级（M13 复查把 procedures 主键改掉并升到 2）后旧库一律全量重建，
+    不能沿用旧行：表结构不同，``INSERT ... SELECT *`` 会按列序错位复制。
+    """
     import sqlite3 as _sqlite
 
     if not db_path.is_file():
@@ -433,29 +445,37 @@ def _index_procedures(
 
     与算子索引完全分开：这些名字**不是**算子，任何签名都只来自库文件的
     ``<interface>``，用于把 ``get_operator`` 的 unavailable 说清楚。
+
+    主键是 ``(name, rel_path)``：24.11 实测 444 个 occurrence 只有 432 个不同名字，
+    同名定义分散在不同库文件里且参数表可能不同。按 name 唯一会静默丢定义，
+    查询就会给出误导性的唯一 call_form，因此每个 occurrence 都保留一行。
     """
     root = layout.procedures_dir
     if root is None:
         return
     version = str(layout.version)
+    occurrences: dict[str, int] = {}
     for path in sorted(root.rglob("*")):
         if path.suffix.lower() not in PROCEDURE_SUFFIXES or not path.is_file():
             continue
-        data = path.read_bytes()
-        source_id = _source_id(conn, "procedure", path, version, data)
+        # 读文件与解析都要能降级：procedure 索引只是诊断能力，单个文件被占用
+        # 或权限不足不能把整次 index update 拖垮（与「缺失不报错」同一语义）。
         try:
+            data = path.read_bytes()
+            source_id = _source_id(conn, "procedure", path, version, data)
             docs = parse_procedure_file(path, root=root)
-        except ProcedureParseError as exc:
+        except (ProcedureParseError, OSError) as exc:
             stats.failed.append(f"{path.name}: {exc}")
             continue
         for doc in docs:
             conn.execute(
                 "INSERT OR REPLACE INTO procedures("
-                " name, library, rel_path, abs_path, signature, summary,"
-                " halcon_version, source_id) VALUES (?,?,?,?,?,?,?,?)",
+                " name, library, official_library, rel_path, abs_path, signature,"
+                " summary, halcon_version, source_id) VALUES (?,?,?,?,?,?,?,?,?)",
                 (
                     doc.name.lower(),
                     doc.library,
+                    doc.official_library,
                     doc.rel_path,
                     str(path),
                     doc.signature(),
@@ -465,6 +485,9 @@ def _index_procedures(
                 ),
             )
             stats.procedures += 1
+            stats.procedure_names.add(doc.name.lower())
+            occurrences[doc.name.lower()] = occurrences.get(doc.name.lower(), 0) + 1
+    stats.procedure_name_collisions = sum(1 for count in occurrences.values() if count > 1)
 
 
 def _resolve_html_guide(halcon_root: Path, rel: str) -> Path | None:

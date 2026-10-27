@@ -57,6 +57,8 @@ get_operator(batch=["threshold", "connection", "area_center"], detail="compact")
   字符的 `description` 与整张参数表；
 - 名称查不到时看 `kind`：`procedure` 表示它是官方 procedure 库成员（如
   `disp_message`），`unknown` 才需要换关键词检索；两者都**不会**给出算子签名。
+  procedure 的 `call_form` 是平铺参数列表（含对象参数）；同名 definition 出现在
+  多个库文件时会带 `ambiguous=true` 与 `candidates[]`，必须按候选选库文件。
 
 ### 生成可加载的 .hdev（M7）
 

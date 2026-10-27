@@ -406,21 +406,58 @@ def _verification(
         payload = tools.get_operator(ctx, name)
         if payload.get("kind") != "procedure":
             continue
-        source = Path(str((payload.get("procedure") or {}).get("source")))
-        call_form = str(payload.get("call_form") or "")
-        text = _html_text(source) if source.is_file() else ""
-        params_missing = [
-            param
-            for param in _call_form_params(call_form)
-            if f'name="{param}"' not in text
-        ]
+        # 同名 procedure 可能有多处定义：逐个候选都要回溯到各自库文件核对，
+        # 只看顶层 call_form 会漏掉「另一份定义参数不同」这件事。
+        entries = (
+            payload.get("candidates")
+            if payload.get("ambiguous")
+            else [
+                {
+                    "source": (payload.get("procedure") or {}).get("source"),
+                    "call_form": payload.get("call_form"),
+                }
+            ]
+        )
+        checked: list[dict[str, Any]] = []
+        for entry in entries or []:
+            source = Path(str(entry.get("source") or ""))
+            call_form = str(entry.get("call_form") or "")
+            text = _html_text(source) if source.is_file() else ""
+            params_missing = [
+                param
+                for param in _call_form_params(call_form)
+                if f'name="{param}"' not in text
+            ]
+            # 只查「名字出现过」会漏掉顺序/个数/对象参数被丢弃的情况：这里直接
+            # 用 reader 重解析官方文件，按 <interface> 的文档顺序逐位比对照。
+            expected = _official_param_names(source, name)
+            actual = _call_form_params(call_form)
+            checked.append(
+                {
+                    "source": str(source),
+                    "exists": source.is_file(),
+                    "call_form": call_form,
+                    "params_missing_in_source": params_missing,
+                    "official_params": expected,
+                    "params_match": expected == actual,
+                }
+            )
         procedures.append(
             {
                 "name": name,
-                "source": str(source),
-                "exists": source.is_file(),
-                "call_form": call_form,
-                "params_missing_in_source": params_missing,
+                "ambiguous": bool(payload.get("ambiguous")),
+                "occurrences": len(checked),
+                "candidates": checked,
+                "params_missing_in_source": [
+                    item
+                    for row in checked
+                    for item in row["params_missing_in_source"]
+                ],
+                "params_mismatch": [
+                    row["call_form"]
+                    for row in checked
+                    if not row["params_match"]
+                ],
             }
         )
     return {
@@ -434,6 +471,86 @@ def _verification(
             for row in procedures
             if row["params_missing_in_source"]
         ],
+        # 顺序/个数/对象参数被丢弃都会落在这里（名字出现过的检查发现不了）。
+        "procedure_order_mismatches": [
+            f"{row['name']}: {row['params_mismatch']}"
+            for row in procedures
+            if row["params_mismatch"]
+        ],
+    }
+
+
+def _official_param_names(source: Path, name: str) -> list[str]:
+    """从官方库文件重新读出该 procedure 的 <interface> 参数顺序。"""
+    from halcon_mcp.readers.procedures import parse_procedure_file
+
+    if not source.is_file():
+        return []
+    try:
+        docs = parse_procedure_file(source, root=source.parent)
+    except Exception:  # noqa: BLE001 - 核验脚本不该因单个文件解析失败中断
+        return []
+    for doc in docs:
+        if doc.name.lower() == name.lower():
+            return [param.name for param in doc.params]
+    return []
+
+
+def _procedure_collisions(kb: KnowledgeBase, halcon_root: Path) -> dict[str, Any]:
+    """E13-5：解析官方 procedures 的每个 occurrence，与索引逐条对照。
+
+    真实 24.11 有同名 procedure 分散在不同库文件里（参数表可能不同）。索引必须
+    保留全部 occurrence，查询必须把重名说成 ambiguous 并列出全部候选；只留一条
+    就会给出误导性的唯一 call_form。
+    """
+    from halcon_mcp.readers.procedures import PROCEDURE_SUFFIXES, parse_procedure_file
+
+    layout = discover(explicit_root=halcon_root).layout
+    if layout is None or layout.procedures_dir is None:
+        return {
+            "occurrences": 0,
+            "names": 0,
+            "collisions": {},
+            "covered_in_index": False,
+            "ambiguous_reported": False,
+        }
+    root = layout.procedures_dir
+    expected: dict[str, list[str]] = {}
+    for path in sorted(root.rglob("*")):
+        if path.suffix.lower() not in PROCEDURE_SUFFIXES or not path.is_file():
+            continue
+        for doc in parse_procedure_file(path, root=root):
+            expected.setdefault(doc.name.lower(), []).append(doc.rel_path)
+    collisions = {
+        name: sorted(rel_paths)
+        for name, rel_paths in expected.items()
+        if len(rel_paths) > 1
+    }
+    occurrences = sum(len(rel_paths) for rel_paths in expected.values())
+    counts = kb.counts()
+    covered = counts["procedures"] == occurrences
+    ambiguous_reported = True
+    for name, rel_paths in collisions.items():
+        found = kb.procedures(name)
+        if sorted(str(row["rel_path"]) for row in found) != rel_paths:
+            covered = False
+        # 有重名时单条兼容入口必须拒绝给答案，否则调用方会把它当唯一 call_form。
+        if kb.procedure(name) is not None:
+            ambiguous_reported = False
+    return {
+        "occurrences": occurrences,
+        "names": len(expected),
+        "collisions": collisions,
+        "index_procedures": counts["procedures"],
+        "covered_in_index": covered,
+        "ambiguous_reported": ambiguous_reported,
+        "samples": {
+            name: [
+                {"rel_path": row["rel_path"], "call_form": row["signature"]}
+                for row in kb.procedures(name)
+            ]
+            for name in sorted(collisions)[:3]
+        },
     }
 
 
@@ -454,7 +571,11 @@ def _signature_tokens(signature: str) -> list[str]:
 
 
 def _call_form_params(call_form: str) -> list[str]:
-    """``name (A, B : C)`` → ``["A", "B", "C"]``，用于核对官方 interface。"""
+    """``name (A, B, C)`` → ``["A", "B", "C"]``，用于核对官方 interface。
+
+    procedure 调用是平铺参数列表（HDevelop 没有 ``In : Out`` 分隔）；兼容旧式
+    带冒号的字符串，冒号当作普通分隔符处理。
+    """
     _, _, rest = call_form.partition("(")
     body = rest.rsplit(")", 1)[0] if ")" in rest else rest
     return [
@@ -609,7 +730,9 @@ def run(halcon_root: Path, home: Path) -> int:
         found = [row for row in verification["operators"] if row.get("tool_status") != "unavailable"]
         pages = sum(1 for row in found if row["exists"])
         mismatched = len(verification["signature_mismatches"])
-        proc_mismatched = len(verification["procedure_param_mismatches"])
+        proc_mismatched = len(verification["procedure_param_mismatches"]) + len(
+            verification["procedure_order_mismatches"]
+        )
         record(
             "E13-3 来源核验",
             "PASS"
@@ -617,9 +740,27 @@ def run(halcon_root: Path, home: Path) -> int:
             else "FAIL",
             (
                 f"帮助页存在 {pages}/{len(found)}；签名 token 不符 {mismatched} 个；"
-                f"procedure 参数不符 {proc_mismatched} 个"
+                f"procedure 参数/顺序不符 {proc_mismatched} 个"
+                f"（缺参数 {len(verification['procedure_param_mismatches'])}，"
+                f"顺序或个数 {len(verification['procedure_order_mismatches'])}）"
             ),
             verification=verification,
+        )
+        collisions = _procedure_collisions(kb, layout.root)
+        record(
+            "E13-5 procedure 重名与计数",
+            "PASS"
+            if collisions["occurrences"] > collisions["names"]
+            and bool(collisions["collisions"])
+            and collisions["covered_in_index"]
+            and collisions["ambiguous_reported"]
+            else "FAIL",
+            (
+                f"occurrences={collisions['occurrences']} names={collisions['names']} "
+                f"重名={len(collisions['collisions'])}；"
+                f"索引覆盖全部 occurrence={collisions['covered_in_index']}"
+            ),
+            collisions=collisions,
         )
 
         record(

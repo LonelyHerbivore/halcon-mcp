@@ -24,7 +24,7 @@ from halcon_mcp.config import AppConfig, load_config, render_config
 from halcon_mcp.discovery import discover, probe_root
 from halcon_mcp.knowledge.build import BuildError, build_index
 from halcon_mcp.knowledge.publish import index_status, resolve_db_path
-from halcon_mcp.knowledge.schema import KnowledgeError, connect_readonly
+from halcon_mcp.knowledge.schema import KnowledgeError, connect_readonly, schema_problem
 from halcon_mcp.writers.hdevelop import ProcedureSpec
 
 COMMANDS = ("init", "doctor", "serve", "index", "setup", "hdev", "runtime")
@@ -703,6 +703,12 @@ def _doctor_report(config: AppConfig) -> dict[str, object]:
         else:
             try:
                 meta = dict(conn.execute("SELECT key, value FROM meta").fetchall())
+                # 旧 schema 在版本层面报原因，避免在缺表时抛出无上下文的 sqlite 错误。
+                schema_issue = schema_problem(conn)
+                if schema_issue is not None:
+                    report["index"] = {"meta": meta, "schema_error": schema_issue}
+                    report["index_matches_install"] = False
+                    return report
                 counts = {
                     "operators": conn.execute("SELECT count(*) FROM operators").fetchone()[0],
                     "examples": conn.execute("SELECT count(*) FROM examples").fetchone()[0],
@@ -983,6 +989,10 @@ def _verify_index(config: AppConfig, *, json_output: bool) -> int:
     try:
         integrity = conn.execute("PRAGMA integrity_check").fetchone()[0]
         meta = dict(conn.execute("SELECT key, value FROM meta").fetchall())
+        schema_issue = schema_problem(conn)
+        if schema_issue is not None:
+            _err(f"索引不可用: {schema_issue}")
+            return 1
         counts = {
             "operators": conn.execute("SELECT count(*) FROM operators").fetchone()[0],
             "examples": conn.execute("SELECT count(*) FROM examples").fetchone()[0],

@@ -321,29 +321,48 @@ class KnowledgeBase:
             "params": [dict(param) for param in params],
         }
 
-    def procedure(self, name: str) -> dict[str, object] | None:
-        """按精确名查官方 procedure 库成员；查不到就是查不到，不做模糊替代。
+    def procedures(self, name: str) -> list[dict[str, object]]:
+        """按精确名查官方 procedure 库成员，返回**全部** occurrence。
 
-        ``get_operator`` 未命中时用它给出可信诊断：这类名字来自 MVTec 随安装
-        提供的 ``procedures`` 库，没有 Operator Reference 签名。
+        同一个名字可能出现在多个库文件里（24.11 实测 12 个名字有 2 处定义，其中
+        6 处参数表不同）。调用方必须看到全部候选再判断用哪一个，不能拿第一条
+        当唯一答案。排序固定为 ``rel_path``，保证结果可复现。
         """
         normalized = name.strip().lower()
         if not _OP_NAME.match(normalized):
-            return None
-        rows = self._rows("SELECT * FROM procedures WHERE name = ?", (normalized,))
-        if not rows:
-            return None
-        row = rows[0]
-        return {
-            "name": row["name"],
-            "kind": "procedure",
-            "library": row["library"],
-            "rel_path": row["rel_path"],
-            "source": row["abs_path"],
-            "signature": row["signature"],
-            "summary": row["summary"],
-            "halcon_version": row["halcon_version"],
-        }
+            return []
+        try:
+            rows = self._rows(
+                "SELECT * FROM procedures WHERE name = ? ORDER BY rel_path", (normalized,)
+            )
+        except KnowledgeError:
+            # 旧索引没有 procedures 表：这只是诊断能力降级，不能让 get_operator
+            # 把「未收录」报成查询失败（表名不该出现在用户可见错误里）。
+            return []
+        return [
+            {
+                "name": row["name"],
+                "kind": "procedure",
+                # library 是安装目录名；official_library 是官方 <docu><library>。
+                "library": row["library"],
+                "official_library": row["official_library"],
+                "rel_path": row["rel_path"],
+                "source": row["abs_path"],
+                "signature": row["signature"],
+                "summary": row["summary"],
+                "halcon_version": row["halcon_version"],
+            }
+            for row in rows
+        ]
+
+    def procedure(self, name: str) -> dict[str, object] | None:
+        """只取一个 occurrence 的兼容入口；调用方应先看 :meth:`procedures`。
+
+        名字恰好只有一个定义时返回该记录；有多个定义时返回 ``None``——返回
+        任意一条都会让调用方误以为它是唯一答案。
+        """
+        found = self.procedures(name)
+        return found[0] if len(found) == 1 else None
 
     def operator_names(self, names: list[str]) -> dict[str, dict[str, object] | None]:
         """批量精确查询：一次连接取多条，保持调用方给出的名称语义。
@@ -440,9 +459,18 @@ class KnowledgeBase:
 
     def counts(self) -> dict[str, int]:
         # 走 _rows：损坏的库统一转成 KnowledgeError，调用方才能降级而不是崩栈。
+        # procedures 缺失（旧索引）不拖垮算子/示例/指南计数：这里是只读诊断，
+        # 报告 0 并附索引状态比整批失败更有用；启动期的 schema 校验已拦截旧库。
+        procedures = self._count_optional("procedures")
         return {
             "operators": int(self._rows("SELECT count(*) AS c FROM operators")[0]["c"]),
             "examples": int(self._rows("SELECT count(*) AS c FROM examples")[0]["c"]),
             "guides": int(self._rows("SELECT count(*) AS c FROM guides")[0]["c"]),
-            "procedures": int(self._rows("SELECT count(*) AS c FROM procedures")[0]["c"]),
+            "procedures": procedures,
         }
+
+    def _count_optional(self, table: str) -> int:
+        try:
+            return int(self._rows(f"SELECT count(*) AS c FROM {table}")[0]["c"])
+        except KnowledgeError:
+            return 0

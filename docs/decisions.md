@@ -156,7 +156,9 @@ M9 据此实现执行服务。以下为本次确定的边界，后续阶段不�
 
 1. **工具数仍是七**：批量与精简通过既有 `get_operator` 的可选参数实现
    （`batch: list[str]`、`detail: "full"|"compact"`），不新增第八个知识工具，
-   也不改七工具冻结条款。单名旧调用输出字段保持逐字兼容。
+   也不改七工具冻结条款。单名**算子命中**输出字段保持兼容；未收录名分支在 M13
+   起按 `kind` 细分并附 `next_steps`（procedure 命中时还有 `call_form`），
+   属声明过的契约扩展。
 2. **批量上限 10 个名称**：超过即 `invalid_argument`；结果按请求顺序返回、重复项保留，
    便于调用方把「这一批算子」与自己的代码顺序对齐。
 3. **紧凑模式只砍正文，不砍来源**：`detail="compact"` 去掉 `description` 与
@@ -166,6 +168,12 @@ M9 据此实现执行服务。以下为本次确定的边界，后续阶段不�
    `procedures` 表，与 `operators` 分开计数。`get_operator` 未命中且确属官方
    procedure 时返回 `kind="procedure"` 与 `call_form`（取自库文件 `<interface>`，
    **不是**算子签名），否则返回 `kind="unknown"` 与检索指引。两类都不产出算子签名。
+4a. **每个 occurrence 都保留，重名必须披露**（2026-10-27 M13 复查）：`procedures`
+   主键为 `(name, rel_path)`，同名不同库文件不静默覆盖；查询返回全部候选，
+   有歧义时附 `ambiguous=true` 与 `candidates[]`，不得只给一条唯一 `call_form`。
+   `call_form` 按 `<interface>` 文档顺序平铺，包含 `<io>`/`<oo>` 对象参数。
+4b. **schema 版本随表结构升级**：M13 复查把 `SCHEMA_VERSION` 升到 2；schema 1 的
+   旧索引整体判不可用并给出 `index update` 指引，不做半可用降级。
 5. **标准化验证口径**：`scripts/e2e_m13_knowledge_efficiency.py` 固定使用复盘会话的
    32 个真实名称，比较调用次数与响应字符/字节；同时经真实 stdio MCP 子进程复算。
    真实客户端的 token 与费用在没有授权会话时一律标 UNVERIFIED，不编造。

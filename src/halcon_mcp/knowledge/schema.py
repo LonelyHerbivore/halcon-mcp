@@ -12,7 +12,9 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+# 2（M13 复查）：procedures 主键由 name 改为 (name, rel_path)，保留同名 procedure 的
+# 每个 occurrence；旧索引缺这张表的正确形态，必须整体不可用而不是半可用。
+SCHEMA_VERSION = 2
 DB_FILENAME = "knowledge.db"
 
 SCHEMA_SQL = """
@@ -117,15 +119,22 @@ CREATE VIRTUAL TABLE IF NOT EXISTS operator_fts USING fts5(
 );
 -- M13：官方 HDevelop procedure 库（<root>/procedures）。
 -- 与 operators 严格分开：procedure 没有 Operator Reference 页面，不能当算子签名返回。
+-- 主键含 rel_path：同一个名字可以出现在多个库文件里（24.11 实测 444 个 occurrence
+-- 只有 432 个名字，其中 6 个同名定义的参数表不同）。用 name 做唯一键会把它们
+-- 静默压成一条，查询时给出误导性的唯一 call_form。
+-- library 是安装布局里的目录名（general/dl/templates）；official_library 是官方
+-- <docu><library>（如 "MVTec Standard Procedures"）。两者不同，不能互相顶替。
 CREATE TABLE IF NOT EXISTS procedures (
-    name TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
     library TEXT NOT NULL DEFAULT '',
+    official_library TEXT,
     rel_path TEXT NOT NULL,
     abs_path TEXT NOT NULL,
     signature TEXT NOT NULL DEFAULT '',
     summary TEXT NOT NULL DEFAULT '',
     halcon_version TEXT,
-    source_id INTEGER REFERENCES sources(id)
+    source_id INTEGER REFERENCES sources(id),
+    PRIMARY KEY (name, rel_path)
 );
 CREATE INDEX IF NOT EXISTS idx_procedures_library ON procedures(library);
 
@@ -195,18 +204,33 @@ def validate_schema(conn: sqlite3.Connection) -> None:
     结构校验：没有 ``meta`` 表、或 ``schema_version`` 与当前版本不符，都
     转成 :class:`KnowledgeError`，让调用方走同一条结构化降级路径。
     """
+    # 旧索引（例如 M12 没有 procedures 表）在这里整体判不可用，工具层返回
+    # 结构化 unavailable；只有部分表存在会让 counts()/procedures() 在运行期
+    # 才抛错，那正是 M13 复查确认的缺陷。
+    problem = schema_problem(conn)
+    if problem is not None:
+        raise KnowledgeError(problem)
+
+
+def schema_problem(conn: sqlite3.Connection) -> str | None:
+    """非抛异常版的 schema 检查，供 doctor / index verify / 安装自检使用。
+
+    返回 ``None`` 表示与当前版本一致；否则返回**可读原因**（含 `index update`
+    指引）。旧索引缺表时不要让调用方在 ``count(*) FROM procedures`` 上撞原始
+    sqlite 错误——那既说不上版本，也给不出迁移动作。
+    """
     try:
         rows = dict(conn.execute("SELECT key, value FROM meta").fetchall())
     except sqlite3.Error as exc:
-        raise KnowledgeError(
-            f"知识库不是有效的 HALCON MCP 索引（缺少 meta 表）: {exc}"
-        ) from exc
+        return f"知识库不是有效的 HALCON MCP 索引（缺少 meta 表）: {exc}"
     found = rows.get("schema_version")
-    if found != str(SCHEMA_VERSION):
-        raise KnowledgeError(
-            f"知识库 schema 版本不匹配: 期望 {SCHEMA_VERSION}，实际 {found or '缺失'}。"
-            "请重新运行 `halcon-mcp index update` 生成索引。"
-        )
+    if found == str(SCHEMA_VERSION):
+        return None
+    return (
+        f"知识库 schema 版本不匹配: 期望 {SCHEMA_VERSION}，实际 {found or '缺失'}。"
+        "旧版索引缺少本版本新增的表/列，请以管理员身份运行 "
+        "`halcon-mcp index update` 重建索引。"
+    )
 
 
 def read_meta(conn: sqlite3.Connection) -> dict[str, str]:

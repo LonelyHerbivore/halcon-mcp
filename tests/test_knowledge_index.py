@@ -72,9 +72,53 @@ PROCEDURE_LIB = """<?xml version="1.0" encoding="UTF-8"?>
 </ic>
 <oc />
 </interface>
+<docu id="disp_message"><short>Write text into a window</short>
+<library>MVTec Standard Procedures</library></docu>
 <body>
 <c>* Write text into a window</c>
 <l>disp_message (WindowHandle, Message, '', 12, 12, Color, 'false')</l>
+</body></procedure>
+</hdevelop>"""
+
+# 带对象参数（<io>/<oo>）与 official library 的最小样本。真实 24.11 有 66 个
+# procedure 含 <io>、47 个含 <oo>；只读 <ic>/<oc> 会拼出缺参数的 call_form。
+PROCEDURE_WITH_OBJECTS = """<?xml version="1.0" encoding="UTF-8"?>
+<hdevelop file_version="1.2" halcon_version="24.11.1.0">
+<procedure name="scale_image_range">
+<interface>
+<io>
+<par name="Image" base_type="iconic" dimension="0"/>
+</io>
+<oo>
+<par name="ImageScaled" base_type="iconic" dimension="0"/>
+</oo>
+<ic>
+<par name="Min" base_type="ctrl" dimension="0"/>
+<par name="Max" base_type="ctrl" dimension="0"/>
+</ic>
+</interface>
+<docu id="scale_image_range"><short>Scale the gray values of an image</short>
+<library>MVTec Standard Procedures</library></docu>
+<body><l>scale_image_range (Image, ImageScaled, Min, Max)</l></body>
+</procedure>
+</hdevelop>"""
+
+# 同名 procedure 出现在两个库文件里，且参数表不同（对应真实 24.11 的
+# compute_top_k_error 等 12 个重名）。索引不得把它们压成一条。
+PROCEDURE_COLLISION_LIB = """<?xml version="1.0" encoding="UTF-8"?>
+<hdevelop file_version="1.2" halcon_version="24.11.1.0">
+<procedure name="disp_message">
+<interface>
+<ic>
+<par name="WindowHandle" base_type="ctrl" dimension="0"/>
+<par name="Row" base_type="ctrl" dimension="0"/>
+<par name="Column" base_type="ctrl" dimension="0"/>
+</ic>
+<oc />
+</interface>
+<body>
+<c>* Alternative text output helper</c>
+<l>comment (WindowHandle, Row, Column, 'text')</l>
 </body></procedure>
 </hdevelop>"""
 
@@ -214,6 +258,97 @@ def test_procedure_record_carries_source_and_signature(
     assert proc["library"] == "general"
     assert proc["halcon_version"] == "24.11.1.0"
     assert "WindowHandle" in str(proc["signature"])
+
+
+def test_procedure_call_form_includes_object_params_in_document_order(
+    workdir: Path,
+) -> None:
+    """<io>/<oo> 里的对象参数必须进入 call_form，且按 <interface> 文档顺序平铺。"""
+    halcon = _build_tree(workdir)
+    proc_dir = halcon / "procedures" / "general"
+    (proc_dir / "scale_image_range.hdvp").write_text(
+        PROCEDURE_WITH_OBJECTS, encoding="utf-8"
+    )
+    result = discover(explicit_root=halcon, explicit_examples=workdir / "AppData" / "examples")
+    assert result.layout is not None
+    db = workdir / "data" / "knowledge.db"
+    build_index(result.layout, db)
+    kb = KnowledgeBase(db)
+    try:
+        proc = kb.procedure("scale_image_range")
+        assert proc is not None
+        # HDevelop 的 procedure 调用是平铺列表，没有 "In : Out" 分隔。
+        assert proc["signature"] == "scale_image_range (Image, ImageScaled, Min, Max)"
+        # library 是安装目录名，official_library 才是官方 <docu><library>。
+        assert proc["library"] == "general"
+        assert proc["official_library"] == "MVTec Standard Procedures"
+        # 摘要取官方 <docu><short>，不是 body 里的实现注释。
+        assert proc["summary"] == "Scale the gray values of an image"
+    finally:
+        kb.close()
+
+
+def test_same_name_procedures_keep_every_occurrence(workdir: Path) -> None:
+    """同名不同库文件必须各留一行，不能被 name 主键静默覆盖。"""
+    halcon = _build_tree(workdir)
+    collision = halcon / "procedures" / "dl"
+    collision.mkdir(parents=True)
+    (collision / "disp_message.hdpl").write_text(PROCEDURE_COLLISION_LIB, encoding="utf-8")
+    result = discover(explicit_root=halcon, explicit_examples=workdir / "AppData" / "examples")
+    assert result.layout is not None
+    db = workdir / "data" / "knowledge.db"
+    stats = build_index(result.layout, db)
+    assert stats.procedures == 2
+    assert stats.procedure_name_collisions == 1
+    kb = KnowledgeBase(db)
+    try:
+        found = kb.procedures("disp_message")
+        assert [row["rel_path"] for row in found] == [
+            "dl/disp_message.hdpl",
+            "general/disp_message.hdvp",
+        ]
+        assert found[0]["signature"] != found[1]["signature"]
+        # 有歧义时不允许再提供一个「唯一」的兼容结果。
+        assert kb.procedure("disp_message") is None
+        assert kb.counts()["procedures"] == 2
+    finally:
+        kb.close()
+
+
+def test_old_schema_index_is_rejected_before_query(workdir: Path, index: tuple[KnowledgeBase, Path]) -> None:
+    """M12 旧索引（schema 1、无 procedures 表）必须整体判不可用并给出迁移指引。"""
+    from halcon_mcp.knowledge.publish import resolve_db_path
+    from halcon_mcp.knowledge.schema import SCHEMA_VERSION, validate_schema
+
+    _, db = index
+    source = resolve_db_path(db)
+    legacy = workdir / "legacy" / "knowledge.db"
+    legacy.parent.mkdir(parents=True)
+    legacy.write_bytes(source.read_bytes())
+    conn = sqlite3.connect(legacy)
+    try:
+        conn.executescript(
+            "DROP TABLE procedures; DROP INDEX IF EXISTS idx_procedures_library;"
+        )
+        conn.execute("UPDATE meta SET value = '1' WHERE key = 'schema_version'")
+        conn.commit()
+    finally:
+        conn.close()
+    assert SCHEMA_VERSION > 1
+    conn = connect_readonly(legacy)
+    try:
+        with pytest.raises(KnowledgeError) as exc:
+            validate_schema(conn)
+        assert "index update" in str(exc.value)
+    finally:
+        conn.close()
+    # 即便绕过启动校验，诊断路径也不能把表名当成查询失败抛给工具层。
+    kb = KnowledgeBase(legacy)
+    try:
+        assert kb.procedures("disp_message") == []
+        assert kb.counts()["operators"] == 2
+    finally:
+        kb.close()
 
 
 def test_get_operator_returns_signature_and_params(index: tuple[KnowledgeBase, Path]) -> None:

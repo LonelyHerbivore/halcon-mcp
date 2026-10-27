@@ -1,8 +1,8 @@
 {
   "milestone": "M13",
   "halcon_root": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady",
-  "home": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\local-loop-m13\\tmp\\m13-e2e",
-  "index_pointer_sha256": "7b2a2e8ee174f9d80c5550e48e03a4810b2ad13480f57845e4b4a163af4217b4",
+  "home": "D:\\Halcon MCP\\tmp\\m13-e2e-final",
+  "index_pointer_sha256": "dfcb54a876a2a80037869df1110c8a2fbba350f91b46540e07564bd5e1082fd3",
   "results": [
     {
       "name": "E13-0 资源发现",
@@ -16,7 +16,7 @@
     {
       "name": "E13-1 索引构建",
       "status": "PASS",
-      "detail": "operators=2387 examples=1002 guides=1599 procedures=444 params=10052 reused=3388 parsed=1 failed=1 elapsed=5.7s db=22999040 bytes sha256=2b43f74e7fed removed_versions=0 locked_versions=0 wall=5.7s",
+      "detail": "operators=2387 examples=1002 guides=1599 procedures=444(names=432,multi_definition=12) params=10052 reused=0 parsed=3389 failed=1 elapsed=25.0s db=22990848 bytes sha256=8471088243f6 removed_versions=0 locked_versions=0 wall=25.0s",
       "evidence": {
         "operators": 2387,
         "procedures": 444,
@@ -30,20 +30,20 @@
     {
       "name": "E13-2 计数与算子语义分离",
       "status": "PASS",
-      "detail": "operators=2387 procedures=432",
+      "detail": "operators=2387 procedures=444",
       "evidence": {
         "counts": {
           "operators": 2387,
           "examples": 1002,
           "guides": 1599,
-          "procedures": 432
+          "procedures": 444
         }
       }
     },
     {
       "name": "T13-4 同任务前后对照",
       "status": "PASS",
-      "detail": "调用 32 → 4，字符 109460 → 15713（-85.64%）",
+      "detail": "调用 32 → 4，字符 108954 → 15219（-86.03%）",
       "evidence": {
         "comparison": {
           "task": {
@@ -53,9 +53,9 @@
           "batch_size": 10,
           "legacy_full_per_name": {
             "calls": 32,
-            "chars": 109460,
-            "bytes": 110390,
-            "elapsed_ms": 11.1,
+            "chars": 108954,
+            "bytes": 109884,
+            "elapsed_ms": 6.1,
             "per_call": [
               {
                 "name": "estimate_background_illumination",
@@ -193,16 +193,16 @@
               {
                 "name": "dev_resize_window_fit_image",
                 "status": "unavailable",
-                "chars": 1227,
-                "bytes": 1365,
-                "utf8": 1365
+                "chars": 1034,
+                "bytes": 1172,
+                "utf8": 1172
               },
               {
                 "name": "disp_message",
                 "status": "unavailable",
-                "chars": 1204,
-                "bytes": 1342,
-                "utf8": 1342
+                "chars": 891,
+                "bytes": 1029,
+                "utf8": 1029
               },
               {
                 "name": "dev_set_draw",
@@ -285,9 +285,9 @@
           },
           "batch_compact": {
             "calls": 4,
-            "chars": 15713,
-            "bytes": 16317,
-            "elapsed_ms": 6.8,
+            "chars": 15219,
+            "bytes": 15823,
+            "elapsed_ms": 3.4,
             "per_call": [
               {
                 "names": [
@@ -321,9 +321,9 @@
                   "dev_resize_window_fit_image"
                 ],
                 "status": "ok",
-                "chars": 5065,
-                "bytes": 5221,
-                "utf8": 5221
+                "chars": 4876,
+                "bytes": 5032,
+                "utf8": 5032
               },
               {
                 "names": [
@@ -339,9 +339,9 @@
                   "closing_circle"
                 ],
                 "status": "ok",
-                "chars": 4899,
-                "bytes": 5055,
-                "utf8": 5055
+                "chars": 4590,
+                "bytes": 4746,
+                "utf8": 4746
               },
               {
                 "names": [
@@ -349,17 +349,17 @@
                   "dev_update_off"
                 ],
                 "status": "ok",
-                "chars": 1462,
-                "bytes": 1602,
-                "utf8": 1602
+                "chars": 1466,
+                "bytes": 1606,
+                "utf8": 1606
               }
             ]
           },
           "batch_full": {
             "calls": 4,
-            "chars": 117859,
-            "bytes": 118573,
-            "elapsed_ms": 8.4,
+            "chars": 117737,
+            "bytes": 118667,
+            "elapsed_ms": 5.3,
             "per_call": [
               {
                 "names": [
@@ -375,9 +375,9 @@
                   "area_center"
                 ],
                 "status": "ok",
-                "chars": 47393,
-                "bytes": 47599,
-                "utf8": 47599
+                "chars": 47579,
+                "bytes": 47893,
+                "utf8": 47893
               },
               {
                 "names": [
@@ -393,9 +393,9 @@
                   "dev_resize_window_fit_image"
                 ],
                 "status": "ok",
-                "chars": 37909,
-                "bytes": 38105,
-                "utf8": 38105
+                "chars": 37813,
+                "bytes": 38063,
+                "utf8": 38063
               },
               {
                 "names": [
@@ -411,9 +411,9 @@
                   "closing_circle"
                 ],
                 "status": "ok",
-                "chars": 28224,
-                "bytes": 28396,
-                "utf8": 28396
+                "chars": 28008,
+                "bytes": 28234,
+                "utf8": 28234
               },
               {
                 "names": [
@@ -421,9 +421,9 @@
                   "dev_update_off"
                 ],
                 "status": "ok",
-                "chars": 4333,
-                "bytes": 4473,
-                "utf8": 4473
+                "chars": 4337,
+                "bytes": 4477,
+                "utf8": 4477
               }
             ]
           },
@@ -434,15 +434,15 @@
               "ratio": 0.125
             },
             "chars": {
-              "before": 109460,
-              "after": 15713,
-              "ratio": 0.1436,
-              "reduction_percent": 85.64
+              "before": 108954,
+              "after": 15219,
+              "ratio": 0.1397,
+              "reduction_percent": 86.03
             },
             "bytes": {
-              "before": 110390,
-              "after": 16317,
-              "ratio": 0.1478
+              "before": 109884,
+              "after": 15823,
+              "ratio": 0.144
             }
           },
           "savings_full_vs_legacy": {
@@ -452,9 +452,9 @@
               "ratio": 0.125
             },
             "chars": {
-              "before": 109460,
-              "after": 117859,
-              "ratio": 1.0767
+              "before": 108954,
+              "after": 117737,
+              "ratio": 1.0806
             }
           }
         }
@@ -493,19 +493,19 @@
             "dev_resize_window_fit_image": {
               "kind": "procedure",
               "has_signature": false,
-              "call_form": "dev_resize_window_fit_image (Row, Column, WidthLimit, HeightLimit : )",
+              "call_form": "dev_resize_window_fit_image (Image, Row, Column, WidthLimit, HeightLimit)",
               "source": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady\\procedures\\general\\dev_resize_window_fit_image.hdvp"
             },
             "disp_message": {
               "kind": "procedure",
               "has_signature": false,
-              "call_form": "disp_message (WindowHandle, String, CoordSystem, Row, Column, Color, Box : )",
+              "call_form": "disp_message (WindowHandle, String, CoordSystem, Row, Column, Color, Box)",
               "source": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady\\procedures\\general\\disp_message.hdvp"
             },
             "dev_update_off": {
               "kind": "procedure",
               "has_signature": false,
-              "call_form": "dev_update_off ( : )",
+              "call_form": "dev_update_off ()",
               "source": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady\\procedures\\general\\dev_update_off.hdvp"
             }
           },
@@ -529,7 +529,7 @@
     {
       "name": "T13-4b 真实 stdio 往返",
       "status": "PASS",
-      "detail": "tools/call 32 → 4，content 字符 109460 → 15713（-85.64%）",
+      "detail": "tools/call 32 → 4，content 字符 108954 → 15219（-86.03%）",
       "evidence": {
         "stdio": {
           "schema": [
@@ -539,11 +539,11 @@
           ],
           "legacy": {
             "calls": 32,
-            "chars": 109460
+            "chars": 108954
           },
           "batch_compact": {
             "calls": 4,
-            "chars": 15713
+            "chars": 15219
           }
         }
       }
@@ -592,7 +592,7 @@
     {
       "name": "E13-3 来源核验",
       "status": "PASS",
-      "detail": "帮助页存在 28/28；签名 token 不符 0 个；procedure 参数不符 0 个",
+      "detail": "帮助页存在 28/28；签名 token 不符 0 个；procedure 参数/顺序不符 0 个（缺参数 0，顺序或个数 0）",
       "evidence": {
         "verification": {
           "operators_dir": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady\\doc\\html\\reference\\operators",
@@ -854,28 +854,169 @@
           "procedures": [
             {
               "name": "dev_resize_window_fit_image",
-              "source": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady\\procedures\\general\\dev_resize_window_fit_image.hdvp",
-              "exists": true,
-              "call_form": "dev_resize_window_fit_image (Row, Column, WidthLimit, HeightLimit : )",
-              "params_missing_in_source": []
+              "ambiguous": false,
+              "occurrences": 1,
+              "candidates": [
+                {
+                  "source": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady\\procedures\\general\\dev_resize_window_fit_image.hdvp",
+                  "exists": true,
+                  "call_form": "dev_resize_window_fit_image (Image, Row, Column, WidthLimit, HeightLimit)",
+                  "params_missing_in_source": [],
+                  "official_params": [
+                    "Image",
+                    "Row",
+                    "Column",
+                    "WidthLimit",
+                    "HeightLimit"
+                  ],
+                  "params_match": true
+                }
+              ],
+              "params_missing_in_source": [],
+              "params_mismatch": []
             },
             {
               "name": "disp_message",
-              "source": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady\\procedures\\general\\disp_message.hdvp",
-              "exists": true,
-              "call_form": "disp_message (WindowHandle, String, CoordSystem, Row, Column, Color, Box : )",
-              "params_missing_in_source": []
+              "ambiguous": false,
+              "occurrences": 1,
+              "candidates": [
+                {
+                  "source": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady\\procedures\\general\\disp_message.hdvp",
+                  "exists": true,
+                  "call_form": "disp_message (WindowHandle, String, CoordSystem, Row, Column, Color, Box)",
+                  "params_missing_in_source": [],
+                  "official_params": [
+                    "WindowHandle",
+                    "String",
+                    "CoordSystem",
+                    "Row",
+                    "Column",
+                    "Color",
+                    "Box"
+                  ],
+                  "params_match": true
+                }
+              ],
+              "params_missing_in_source": [],
+              "params_mismatch": []
             },
             {
               "name": "dev_update_off",
-              "source": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady\\procedures\\general\\dev_update_off.hdvp",
-              "exists": true,
-              "call_form": "dev_update_off ( : )",
-              "params_missing_in_source": []
+              "ambiguous": false,
+              "occurrences": 1,
+              "candidates": [
+                {
+                  "source": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady\\procedures\\general\\dev_update_off.hdvp",
+                  "exists": true,
+                  "call_form": "dev_update_off ()",
+                  "params_missing_in_source": [],
+                  "official_params": [],
+                  "params_match": true
+                }
+              ],
+              "params_missing_in_source": [],
+              "params_mismatch": []
             }
           ],
           "signature_mismatches": [],
-          "procedure_param_mismatches": []
+          "procedure_param_mismatches": [],
+          "procedure_order_mismatches": []
+        }
+      }
+    },
+    {
+      "name": "E13-5 procedure 重名与计数",
+      "status": "PASS",
+      "detail": "occurrences=444 names=432 重名=12；索引覆盖全部 occurrence=True",
+      "evidence": {
+        "collisions": {
+          "occurrences": 444,
+          "names": 432,
+          "collisions": {
+            "compute_top_k_error": [
+              "dl/dl_classification.hdpl",
+              "dl/dl_evaluation.hdpl"
+            ],
+            "get_distinct_colors": [
+              "dl/dl_visualization.hdpl",
+              "general/dev_display_pie_chart.hdpl"
+            ],
+            "analyze_graph_event": [
+              "general/debug_find_surface_model.hdpl",
+              "general/visualize_object_model_3d.hdpl"
+            ],
+            "disp_slider": [
+              "general/debug_find_surface_model.hdpl",
+              "general/deep_counting.hdpl"
+            ],
+            "disp_title_and_information": [
+              "general/debug_find_surface_model.hdpl",
+              "general/visualize_object_model_3d.hdpl"
+            ],
+            "dump_image_output": [
+              "general/debug_find_surface_model.hdpl",
+              "general/visualize_object_model_3d.hdpl"
+            ],
+            "gen_camera_object_model_3d": [
+              "general/debug_find_surface_model.hdpl",
+              "general/reconstruction_3d.hdpl"
+            ],
+            "get_trackball_center": [
+              "general/debug_find_surface_model.hdpl",
+              "general/visualize_object_model_3d.hdpl"
+            ],
+            "get_trackball_center_fixed": [
+              "general/debug_find_surface_model.hdpl",
+              "general/visualize_object_model_3d.hdpl"
+            ],
+            "max_line_width": [
+              "general/debug_find_surface_model.hdpl",
+              "general/visualize_object_model_3d.hdpl"
+            ],
+            "project_point_on_trackball": [
+              "general/debug_find_surface_model.hdpl",
+              "general/visualize_object_model_3d.hdpl"
+            ],
+            "trackball": [
+              "general/debug_find_surface_model.hdpl",
+              "general/visualize_object_model_3d.hdpl"
+            ]
+          },
+          "index_procedures": 444,
+          "covered_in_index": true,
+          "ambiguous_reported": true,
+          "samples": {
+            "analyze_graph_event": [
+              {
+                "rel_path": "general/debug_find_surface_model.hdpl",
+                "call_form": "analyze_graph_event (BackgroundImage, Parameters, MouseMapping, Button, Row, Column, WindowHandle, WindowHandleBuffer, VirtualTrackball, TrackballSize, SelectedObjectIn, Scene3D, AlphaOrig, ObjectModel3DID, CamParam, Labels, Title, Information, GenParamName, GenParamValue, PosesIn, ButtonHoldIn, TBCenter, TBSize, WindowCenteredRotationlIn, MaxNumModels, MessageQueue, PosesOut, SelectedObjectOut, ButtonHoldOut, WindowCenteredRotationOut)"
+              },
+              {
+                "rel_path": "general/visualize_object_model_3d.hdpl",
+                "call_form": "analyze_graph_event (BackgroundImage, MouseMapping, Button, Row, Column, WindowHandle, WindowHandleBuffer, VirtualTrackball, TrackballSize, SelectedObjectIn, Scene3D, AlphaOrig, ObjectModel3DID, CamParam, Labels, Title, Information, GenParamName, GenParamValue, PosesIn, ButtonHoldIn, TBCenter, TBSize, WindowCenteredRotationlIn, MaxNumModels, PosesOut, SelectedObjectOut, ButtonHoldOut, WindowCenteredRotationOut)"
+              }
+            ],
+            "compute_top_k_error": [
+              {
+                "rel_path": "dl/dl_classification.hdpl",
+                "call_form": "compute_top_k_error (DLClassifierHandle, DLClassifierResultID, GroundTruthLabels, Indices, K, TopKError)"
+              },
+              {
+                "rel_path": "dl/dl_evaluation.hdpl",
+                "call_form": "compute_top_k_error (ImageLabelIDs, TopKPredictions, K, TopKError)"
+              }
+            ],
+            "disp_slider": [
+              {
+                "rel_path": "general/debug_find_surface_model.hdpl",
+                "call_form": "disp_slider (WindowHandle, Row, TotalHeight, ColLabel, ColValue, ColSliderStart, ColSliderEnd, Label, ValueStart, ValueEnd, ValueCurr, FormatString)"
+              },
+              {
+                "rel_path": "general/deep_counting.hdpl",
+                "call_form": "disp_slider (WindowHandle, Row, TotalHeight, ColLabel, ColValue, ColSliderStart, ColSliderEnd, Label, ValueStart, ValueEnd, ValueCurr, FormatString)"
+              }
+            ]
+          }
         }
       }
     },
@@ -887,7 +1028,7 @@
     }
   ],
   "summary": {
-    "PASS": 12,
+    "PASS": 13,
     "FAIL": 0,
     "SKIP": 0,
     "UNVERIFIED": 1

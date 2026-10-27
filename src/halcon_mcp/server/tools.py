@@ -308,35 +308,67 @@ def _compact_operator(name: str, operator: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _procedure_of(ctx: ToolContext, name: str) -> dict[str, Any] | None:
-    """查官方 procedure；KB 实现没有这个方法时（测试桩）按未收录处理。"""
-    lookup = getattr(ctx.kb, "procedure", None)
-    if lookup is None:
-        return None
-    found = lookup(name)
-    return dict(found) if isinstance(found, dict) else None
+def _procedures_of(ctx: ToolContext, name: str) -> list[dict[str, Any]]:
+    """查官方 procedure 的全部 occurrence；测试桩没有该方法时按未收录处理。
+
+    ``KnowledgeError`` 在这里一律当作「没有 procedure 信息」：诊断路径失败不该
+    把「未收录」升级成整次查询失败。
+    """
+    try:
+        lookup = getattr(ctx.kb, "procedures", None)
+        if lookup is not None:
+            found = lookup(name)
+            return [dict(row) for row in found] if isinstance(found, list) else []
+        # 兼容只有单条接口的实现：它自己会拒绝有歧义的名字。
+        single = getattr(ctx.kb, "procedure", None)
+        if single is None:
+            return []
+        found = single(name)
+        return [dict(found)] if isinstance(found, dict) else []
+    except KnowledgeError:
+        return []
+
+
+def _procedure_candidates(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [
+        {
+            "library": row.get("library"),
+            "official_library": row.get("official_library"),
+            "rel_path": row.get("rel_path"),
+            "source": row.get("source"),
+            "version": row.get("halcon_version"),
+            "call_form": row.get("signature"),
+            "summary": row.get("summary") or "",
+        }
+        for row in rows
+    ]
 
 
 def _unavailable_entry(ctx: ToolContext, name: str, *, normalized: str) -> dict[str, Any]:
     """未收录名称的可信诊断：是官方 procedure 就说明白，否则给检索指引。
 
     两条路径都**不产出算子签名**——没有 Operator Reference 页面就没有官方签名。
+    同名 procedure 出现在多个库文件里时，必须给出全部候选并标 ambiguous，
+    不能挑一条当唯一 call_form。
     """
-    procedure = _procedure_of(ctx, normalized)
-    if procedure is not None:
-        return {
+    found = _procedures_of(ctx, normalized)
+    if found:
+        candidates = _procedure_candidates(found)
+        ambiguous = len(candidates) > 1
+        entry: dict[str, Any] = {
             "name": normalized,
             "kind": "procedure",
             "status": "unavailable",
             # 这里刻意不用 "signature" 字段：它取自 .hdvp 的 <interface>，只说明
             # 怎么调用这个 procedure，调用方不得当成官方算子签名引用。
-            "call_form": procedure.get("signature"),
+            "call_form": candidates[0].get("call_form"),
             "procedure": {
-                "library": procedure.get("library"),
-                "rel_path": procedure.get("rel_path"),
-                "source": procedure.get("source"),
-                "version": procedure.get("halcon_version"),
-                "summary": procedure.get("summary") or "",
+                "library": found[0].get("library"),
+                "official_library": found[0].get("official_library"),
+                "rel_path": found[0].get("rel_path"),
+                "source": found[0].get("source"),
+                "version": found[0].get("halcon_version"),
+                "summary": found[0].get("summary") or "",
             },
             "message": (
                 "该名称是 HALCON 24.11 官方 procedure 库成员，不是算子；"
@@ -348,6 +380,22 @@ def _unavailable_entry(ctx: ToolContext, name: str, *, normalized: str) -> dict[
                 "需要算子签名时改用 search_knowledge(kind=\"operator\", query=...)。",
             ],
         }
+        if ambiguous:
+            # 顶层 call_form / procedure 只是第一个候选，保持既有字段可用；
+            # ambiguous 与 candidates[] 才是完整事实，调用方必须按它选库文件。
+            entry["ambiguous"] = True
+            entry["candidates"] = candidates
+            entry["message"] = (
+                f"该名称在官方 procedure 库中有 {len(candidates)} 处同名定义"
+                "（参数表可能不同），这里不是算子；没有 Operator Reference 签名。"
+                "顶层 call_form 与 procedure 只对应 candidates[0]，"
+                "请按 candidates[] 选定要 import 的库文件，不要把它当成唯一签名。"
+            )
+            entry["next_steps"] = [
+                "先比对 candidates[].call_form，确认这次要用的库文件再传参。",
+                "需要算子签名时改用 search_knowledge(kind=\"operator\", query=...)。",
+            ]
+        return entry
     return {
         "name": normalized,
         "kind": "unknown",
@@ -399,7 +447,17 @@ def _batch_operator_payload(
         try:
             operator = ctx.kb.get_operator(text)  # type: ignore[union-attr]
         except KnowledgeError as exc:
-            return _error("query_failed", str(exc))
+            # 单个名称查询失败不能吞掉整批已查到的结果：逐条记录失败原因，
+            # 其余条目照常返回。
+            results.append(
+                {
+                    "name": text,
+                    "kind": "unknown",
+                    "status": "unavailable",
+                    "message": f"该名称查询失败: {exc}",
+                }
+            )
+            continue
         if operator is None:
             results.append(_unavailable_entry(ctx, text, normalized=text.lower()))
         elif detail == "compact":
@@ -409,9 +467,16 @@ def _batch_operator_payload(
             record.update({"status": "ok", **operator})
             description = str(record.get("description") or "")
             if len(description) > MAX_OPERATOR_DESCRIPTION_CHARS:
+                # 与单名路径保持同一组披露字段：调用方不该因为换了入口就
+                # 少拿到「已截断」的信号。
                 record["description"] = description[:MAX_OPERATOR_DESCRIPTION_CHARS]
                 record["description_truncated"] = True
                 record["description_total_chars"] = len(description)
+                record["truncated"] = True
+                record["note"] = (
+                    "description 已按输出上限截断；完整官方正文请打开 "
+                    "help_path 指向的本地帮助页。"
+                )
             results.append(record)
 
     payload = _base(ctx.kb)

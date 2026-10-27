@@ -219,6 +219,96 @@ def test_get_operator_single_reports_procedure_without_signature(
     assert payload["procedure"]["library"] == "general"
 
 
+def test_ambiguous_procedure_lists_all_candidates(workdir: Path) -> None:
+    """同名多定义必须披露歧义与全部候选，不能只给一条 call_form 当唯一答案。"""
+
+    class _StubKB:
+        halcon_version = "24.11.1.0"
+        built_at = "2026-10-23T00:00:00"
+
+        def get_operator(self, name: str) -> None:
+            return None
+
+        def procedures(self, name: str) -> list[dict[str, object]]:
+            return [
+                {
+                    "name": name,
+                    "library": "dl",
+                    "rel_path": "dl/dl_classification.hdpl",
+                    "source": "dl/dl_classification.hdpl",
+                    "signature": "compute_top_k_error (Labels, K : TopKError)",
+                    "summary": "",
+                    "halcon_version": "24.11.1.0",
+                },
+                {
+                    "name": name,
+                    "library": "dl",
+                    "rel_path": "dl/dl_evaluation.hdpl",
+                    "source": "dl/dl_evaluation.hdpl",
+                    "signature": "compute_top_k_error (ImageLabelIDs, K : TopKError)",
+                    "summary": "",
+                    "halcon_version": "24.11.1.0",
+                },
+            ]
+
+    config = AppConfig(home=workdir, halcon_root=None, db_path=workdir / "x.db")
+    payload = tools.get_operator(
+        tools.ToolContext(config=config, kb=_StubKB()),  # type: ignore[arg-type]
+        "compute_top_k_error",
+    )
+    assert payload["kind"] == "procedure"
+    assert payload["status"] == "unavailable"
+    assert payload["ambiguous"] is True
+    assert [row["rel_path"] for row in payload["candidates"]] == [
+        "dl/dl_classification.hdpl",
+        "dl/dl_evaluation.hdpl",
+    ]
+    assert payload["candidates"][0]["call_form"] != payload["candidates"][1]["call_form"]
+    assert "signature" not in payload
+    assert payload["call_form"] == payload["candidates"][0]["call_form"]
+
+
+def test_batch_keeps_other_rows_when_one_name_fails(workdir: Path) -> None:
+    """单个名称查询失败只能影响该条，不能吞掉整批已查到的算子。"""
+    from halcon_mcp.knowledge.schema import KnowledgeError
+
+    class _StubKB:
+        halcon_version = "24.11.1.0"
+        built_at = "2026-10-23T00:00:00"
+
+        def get_operator(self, name: str) -> dict[str, object] | None:
+            if name == "boom":
+                raise KnowledgeError("模拟查询失败")
+            if name != "threshold":
+                return None
+            return {
+                "name": name,
+                "signature": f"{name}( : : : )",
+                "one_liner": "",
+                "help_path": "x.html",
+            }
+
+        def procedures(self, name: str) -> list[dict[str, object]]:
+            raise KnowledgeError("模拟 procedure 查询失败")
+
+    config = AppConfig(home=workdir, halcon_root=None, db_path=workdir / "x.db")
+    payload = tools.get_operator(
+        tools.ToolContext(config=config, kb=_StubKB()),  # type: ignore[arg-type]
+        batch=["threshold", "boom"],
+        detail="compact",
+    )
+    rows = {row["name"]: row for row in payload["results"]}
+    assert rows["threshold"]["status"] == "ok"
+    assert rows["boom"]["status"] == "unavailable"
+    assert "模拟查询失败" in rows["boom"]["message"]
+    # procedure 诊断失败同样只降级为 unknown，不应抛穿。
+    unknown = tools.get_operator(
+        tools.ToolContext(config=config, kb=_StubKB()),  # type: ignore[arg-type]
+        "no_such_operator",
+    )
+    assert unknown["kind"] == "unknown"
+
+
 def test_get_operator_single_compact_keeps_old_fields_out(ctx: tools.ToolContext) -> None:
     payload = tools.get_operator(ctx, "threshold", detail="compact")
     assert payload["status"] == "ok"

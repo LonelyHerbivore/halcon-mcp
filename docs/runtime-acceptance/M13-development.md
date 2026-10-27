@@ -165,3 +165,37 @@
    是**响应文本字符数**，与 tokenizer 计数不是同一口径。
 3. procedure 索引只覆盖随安装提供的 `procedures/`；用户自建 procedure 不在只读知识范围。
 4. 构建期 1 条示例解析失败为既有问题，未在本阶段修复。
+
+## 9. 复查返修（2026-10-27/28，分支 `LonelyHerbivore/local-loop-m13-fix`）
+
+独立复查（另一个只读复核会话）在 M13 初版上确认了 5 个真实缺陷，本轮全部修复并
+补回归测试。所有判断都先在真实 24.11 资源上复现过，不靠推断。
+
+| # | 缺陷 | 真实证据 | 修复 |
+| --- | --- | --- | --- |
+| 1 | `procedures` 以 `name` 为主键 + `INSERT OR REPLACE`，同名 definition 被静默覆盖 | 444 个 occurrence / 432 个名字；12 个重名，其中 6 个参数表不同（如 `compute_top_k_error` 两种签名） | 主键改 `(name, rel_path)`；`KnowledgeBase.procedures()` 返回全部候选；工具层有歧义时给 `ambiguous=true` + `candidates[]` |
+| 2 | 新增 `procedures` 表但 `SCHEMA_VERSION` 仍为 1，M12 旧索引通过校验后在 `counts()`/`procedure()` 抛 `KnowledgeError` 并穿透成堆栈 | 复制真实索引删表后：`validate_schema` 通过，`get_operator` 抛 `查询失败: no such table: procedures` | `SCHEMA_VERSION=2`；`validate_schema` 提供可读迁移指引；`schema_problem()` 供 doctor/verify/安装自检在版本层面报原因；`counts()`/`procedures()` 对缺表做结构化降级 |
+| 3 | call_form 只读 `<ic>/<oc>`，对象参数被丢弃，且按算子式 `In : Out` 拼装 | 真实 `dev_resize_window_fit_image` 官方调用是 `(Image, 0, 0, -1, -1)`，工具给出 `(Row, Column, WidthLimit, HeightLimit : )`；66 个含 `<io>`、47 个含 `<oo>` | reader 按 `<interface>` 文档顺序保留全部四组参数，call_form 改为 HDevelop 的平铺形式；E13-3 增加顺序/个数逐位核对 |
+| 4 | summary 取 body 开头注释，body 首节点非注释时取到实现细节 | 62 个 procedure 的 body 首节点不是 `<c>`；`read_dl_dataset_ocr_recognition` 拿到 `Make sure, ImageDir ends with a '/'` | 优先取官方 `<docu><short>`/`<abstract>`（444/444 都有 docu，334 个有 abstract），仅缺失时回退 body 注释 |
+| 5 | `library` 用目录名冒充官方库名 | 真实 `<docu><library>`：443 个 `MVTec Standard Procedures`、1 个 `MVTec Procedure Templates` | 新增 `official_library` 列与字段；`library` 明确标注为安装目录名 |
+
+顺带修复的两处同源问题：`_index_procedures` 的读文件异常不再拖垮整次构建；
+`batch` 中单名查询失败只降级该条，不吞掉整批结果。
+
+### 验证结果（2026-10-28，HALCON 24.11.1.0）
+
+- `pytest -q --ignore=tests/test_check_gate.py --ignore=tests/test_lock_sync.py --ignore=tests/test_pytest_isolation.py`：
+  **1002 passed, 11 skipped**（skip 均为缺 `halcon` 绑定或硬币夹具，未计为通过）。
+- `ruff check src tests scripts packaging`：PASS；`mypy --strict`：44 源文件无问题。
+- `scripts/e2e_m13_knowledge_efficiency.py`（真实 24.11）：
+  **13 PASS / 0 FAIL / 0 SKIP / 1 UNVERIFIED**；其中 E13-5「procedure 重名与计数」
+  PASS（occurrences=444、names=432、重名 12，索引覆盖全部 occurrence）。
+- 索引重建（含 M12→schema 2 升级路径）：`procedures=444(names=432,multi_definition=12)`，
+  指针 `schema_version=2`；同名查询 `compute_top_k_error` 返回 2 个候选。
+
+### 仍未解决
+
+- `test_lock_sync` / `test_pytest_isolation` 在**工作树**环境失败：工作树没有自己的
+  `.venv`，且这些用例按 `PROJECT_ROOT` 解析会话根；在主仓库同样失败，属环境限制，
+  与本轮改动无关。未把它们计为通过。
+- E13-4（真实 Agent token/费用）仍为 UNVERIFIED。
