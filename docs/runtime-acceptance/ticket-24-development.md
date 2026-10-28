@@ -16,7 +16,7 @@
   30 条无案例故整条省略 `example`。
 - **测试**：`tests/test_batching_shard06.py`（9 项，聚焦本片外部行为）。
 - **端到端**：`scripts/e2e_issue24_batching.py` 走真实 HALCON 24.11 → `index update` →
-  已发布 SQLite → 真实 stdio 子进程，13 项全 PASS。
+  已发布 SQLite → 真实 stdio 子进程，12 项全 PASS。
 
 ## 2. 研究口径
 
@@ -66,11 +66,11 @@ Execution Information 的三种原文表述，不互相顶替，也不据此宣�
 
 | AC | 结论 | 证据 |
 | --- | --- | --- |
-| 查阅本分片全部有效算子的官方帮助，核对参数广播、对象/元组数量、输出对应、限制与是否内部并行；不把批量支持等同于加速 | **PASS** | 199/199 个算子逐个解析官方 HTML（`docs.json` 派生自真实页面，`missing html: []`）；每条 `input_rule`/`output_rule`/`parallel` 都抄官方原文；`benefit` 只写「不必 for 逐个…」「可能减少重复调用」，无任何加速断言 |
+| 查阅本分片全部有效算子的官方帮助，核对参数广播、对象/元组数量、输出对应、限制与是否内部并行；不把批量支持等同于加速 | **PASS** | 199/199 个算子逐个解析真实官方 HTML（`missing html: []`，无缺页）；每条 `input_rule`/`output_rule`/`parallel` 都抄官方原文；`benefit` 只写「不必 for 逐个…」「可能减少重复调用」，无任何加速断言 |
 | 有官方依据才输出 batching，注明文档版本与章节；无依据不写 batching，不引入逐算子审核状态或占位记录 | **PASS** | 39 条全部带 `source_url` + `source_section` + `halcon_version=24.11`；160 个算子无记录（缺字段只表示无策编知识）；`test_shard_06_has_no_placeholder_status_fields` 断言不存在 status/review_status/verified/unsupported/unknown |
 | 仅在找到官方 HDevelop Example 时附具体调用及出处；无案例不出现 example 字段；单对象代码如实说明，不冒充批量实例 | **PASS** | 9 条 `example` 均取自官方 `Example (HDevelop)` 段并带 `example_source`；30 条整条省略；`get_points_ellipse`、`get_rectangle_pose` 等单对象/结果切分用法在 `limits` 里注明其性质；`test_records_without_official_example_omit_the_field` 双向校验 |
 | 分片专属的版本化数据与 #18 契约兼容、名称无重复；汇总本分片有效算子总数、已实际查阅数、知识记录数及分片清单指纹，不存逐算子状态字段 | **PASS** | 39 条全部通过 `parse_record` 字段契约；`test_every_record_belongs_to_shard_06_and_stays_in_scope` 校验归属、排序、去重、官方 URL 前缀；本报告 §3 给出 199 / 199 / 39 与两个 SHA-256 |
-| 通过 #18 的 JSONL→SQLite→真实 MCP `get_operator` 端到端路径演示本分片代表性条目，并保留可审阅的来源核验、回执与测试证据 | **PASS** | `scripts/e2e_issue24_batching.py` 13 项全 PASS（`docs/runtime-acceptance/ticket-24-e2e.txt`）：`batching=43 records=43 unmatched=[] operators=2387`、`tools=7`、compact 带案例、full 带证据且无 example、`get_image_pointer3` 无 batching 且签名照常、batch 顺序保留 |
+| 通过 #18 的 JSONL→SQLite→真实 MCP `get_operator` 端到端路径演示本分片代表性条目，并保留可审阅的来源核验、回执与测试证据 | **PASS** | `scripts/e2e_issue24_batching.py` 12 项全 PASS（`docs/runtime-acceptance/ticket-24-e2e.txt`）：`batching=43 records=43 unmatched=[] operators=2387`、`tools=7`、compact 带案例、full 带证据且无 example、`get_image_pointer3` 无 batching 且签名照常、batch 顺序保留 |
 | 在单个全新 Claude Code 工作窗口内完成；若存在未查阅算子，明确报告未完成/UNVERIFIED，不得冒充完整覆盖 | **PASS** | 本票全程在同一 Worker 会话内完成；199 个算子全部查阅，无「未查阅」项；本片知识覆盖的**判定口径**（见 §5）属人工研究结论，无第二人复核 → 记为 UNVERIFIED |
 
 ## 5. 未验证与边界（UNVERIFIED）
@@ -78,10 +78,10 @@ Execution Information 的三种原文表述，不互相顶替，也不据此宣�
 1. **判定口径的人工复核**：39 条收录与 160 条不收录的划分，由本 Worker 单人依据官方
    原文做出，尚无独立 Reviewer 逐条复核 → UNVERIFIED（待 #17 双角色门禁的 Reviewer 确认）。
 2. **`-array` 型标注的收录标准**：本片对「只有类型标注 `-array`、正文无批量语义文字」
-   的算子（如 `get_image_size`、`get_image_type` 之外的多数 `get_*_param`）采取保守口径，
-   其中 `get_image_size`、`get_image_type`、`get_obj_class`、`get_lines_xld`、
-   `get_regress_params_xld` 因官方在 Parameters/Description 段给出对象数组语义而收录，
-   其余不收 → 该边界属研究判断，非官方原文断言 → UNVERIFIED。
+   的算子采取保守口径（多数 `get_*_param` 属此类，因此不收录）。相反，
+   `get_image_size`、`get_image_type`、`get_obj_class`、`get_lines_xld`、
+   `get_regress_params_xld` 因官方在 Parameters / Description 段明确给出对象数组语义
+   而收录。这条边界属研究判断而非官方原文断言 → UNVERIFIED。
 3. **未做 Runtime 实测**：按 #24 编排限制，逐算子知识研究不要求 HALCON Runtime 实测，
    本票未执行任何算子，也未做耗时基准 → 性能相关结论一律不宣称。
 4. **HALCON 24.11 之外的版本**：未覆盖（规格 Out of Scope）。
@@ -122,7 +122,7 @@ PY
 | `knowledge/batching/shards/shard-06.jsonl` | 本片 39 条策编记录（唯一数据改动） |
 | `tests/test_batching_shard06.py` | 9 项聚焦测试（归属、字段契约、compact/full、batch 顺序） |
 | `scripts/e2e_issue24_batching.py` | 真实 HALCON → SQLite → stdio 端到端核对脚本 |
-| `docs/runtime-acceptance/ticket-24-e2e.txt` | 端到端 13 项 PASS 原始输出 |
+| `docs/runtime-acceptance/ticket-24-e2e.txt` | 端到端 12 项 PASS 原始输出 |
 | `docs/runtime-acceptance/ticket-24-pytest.txt` | 全量 pytest 原始输出（1050 passed，10 failed 为基线既有失败） |
 | `docs/runtime-acceptance/ticket-24-pytest-focused.txt` | 本片 + #18 知识测试 28 passed |
 | `docs/runtime-acceptance/ticket-24-baseline-failures.txt` | 未改动 worktree 上的同一批 10 项失败复现（证明非本票引入） |
