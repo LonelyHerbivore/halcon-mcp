@@ -40,6 +40,21 @@
 - 持续履行官方闭环：worker-start → check --wait → 核对有效 worker_done →
   处理全部消息 → 决定资源归属 → ACK → 继续调度。
 
+## 固定算子分片专项流程（Issue #17）
+
+以下规则只适用于 Issue #17 的固定算子分片票 #19–#30，不改变普通工单和其他
+里程碑的通用流程：
+
+- #18 数据契约与 12 片清单完成并集成后，最多同时推进 6 个固定算子分片票。
+- 每个分片票必须配置两个独立 Claude Code 会话：一个 Worker 实施，一个 Reviewer
+  审查；Reviewer 不得复用 Worker 会话，也不得跨票修改代码。
+- Worker 完成后发送 `worker_done`，协调者核验提交、测试、官方证据和报告，再启动
+  对应 Reviewer。Reviewer 必须发送明确的 `review_passed` 或 `review_failed`。
+- `review_failed` 时由原 Worker 修复并重新发送 `worker_done`，再交 Reviewer 复审。
+  只有协调者收到并核验 `review_passed` 后，才能 ACK、结算资源并关闭该票。
+- 每个分片票的完成证据必须包含 Worker/Reviewer 的 Task、Dispatch、提交、报告、
+  原始测试日志和 PASS/FAIL/UNVERIFIED 结论。
+
 ## 上下文与交接
 
 - 在票据结算或明确阶段边界形成短检查点；记录有效权威、提交、证据、
