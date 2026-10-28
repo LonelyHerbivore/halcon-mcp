@@ -277,6 +277,8 @@ def test_installer_script_exists_and_is_parameterized() -> None:
     text = ISS.read_text(encoding="utf-8")
 
     assert "PrivilegesRequired=admin" in text
+    # 升级安装也必须允许用户重新选择程序安装根目录。
+    assert "DisableDirPage=no" in text
     # 版本号由构建脚本注入，不写死在安装脚本里。
     assert "#define MyAppVersion" in text and "MyAppVersion" in text
     # 不得把开发机盘符写进发行脚本。
@@ -402,6 +404,8 @@ def test_uninstall_discloses_remaining_client_registrations() -> None:
     assert "RemoveClientRegistrations" in uninstall_code
     assert "uninstall-registration.txt" in uninstall_code
     assert "ExecAsOriginalUser(ExpandConstant('{sys}\\cmd.exe')" in uninstall_code
+    assert "if CurUninstallStep = usUninstall then" in uninstall_code
+    assert "if CurUninstallStep <> usPostUninstall then" in uninstall_code
     # 静默卸载不弹窗，也不执行客户端清理。
     assert "UninstallSilent" in uninstall_code
     silent_branch = uninstall_code.split("if UninstallSilent then", 1)[1].split("end;", 1)[0]

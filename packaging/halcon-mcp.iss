@@ -28,6 +28,7 @@ AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
 AppPublisher={#MyAppPublisher}
 DefaultDirName={autopf}\HALCON-MCP
+DisableDirPage=no
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 OutputDir=..\dist
@@ -104,6 +105,8 @@ var
   DetectedRuntimePython: String;
   RegistrationFailures: Integer;
   RegistrationReceiptPath: String;
+  UninstallReceipt: TStringList;
+  UninstallReceiptPath: String;
 
 { ---------- HALCON 发现（只读：环境变量 + 卸载注册表项） ---------- }
 
@@ -547,58 +550,61 @@ begin
 end;
 
 procedure RemoveClientRegistrations(const AppDir: String);
-var
-  Receipt: TStringList;
-  Path: String;
 begin
-  Receipt := TStringList.Create;
-  try
-    Receipt.Add('# HALCON MCP 客户端注册清理回执');
-    Receipt.Add('# 执行身份：原始用户');
-    RemoveClientRegistration('Codex/halcon', 'codex mcp remove halcon', Receipt);
-    RemoveClientRegistration('Codex/halcon-runtime', 'codex mcp remove halcon-runtime', Receipt);
-    RemoveClientRegistration('Codex/halcon-e', 'codex mcp remove halcon-e', Receipt);
-    RemoveClientRegistration('Codex/halcon-runtime-e',
-      'codex mcp remove halcon-runtime-e', Receipt);
-    RemoveClientRegistration('Claude Code/halcon',
-      'claude mcp remove --scope user halcon', Receipt);
-    RemoveClientRegistration('Claude Code/halcon-runtime',
-      'claude mcp remove --scope user halcon-runtime', Receipt);
-    RemoveClientRegistration('Claude Code/halcon-e',
-      'claude mcp remove --scope user halcon-e', Receipt);
-    RemoveClientRegistration('Claude Code/halcon-runtime-e',
-      'claude mcp remove --scope user halcon-runtime-e', Receipt);
-    Path := AddBackslash(AppDir) + 'uninstall-registration.txt';
-    try
-      Receipt.SaveToFile(Path);
-    except
-      { 卸载不能因回执写入失败中断。 }
-    end;
-  finally
-    Receipt.Free;
-  end;
+  UninstallReceipt := TStringList.Create;
+  UninstallReceipt.Add('# HALCON MCP 客户端注册清理回执');
+  UninstallReceipt.Add('# 执行身份：原始用户');
+  RemoveClientRegistration('Codex/halcon', 'codex mcp remove halcon', UninstallReceipt);
+  RemoveClientRegistration('Codex/halcon-runtime', 'codex mcp remove halcon-runtime', UninstallReceipt);
+  RemoveClientRegistration('Codex/halcon-e', 'codex mcp remove halcon-e', UninstallReceipt);
+  RemoveClientRegistration('Codex/halcon-runtime-e',
+    'codex mcp remove halcon-runtime-e', UninstallReceipt);
+  RemoveClientRegistration('Claude Code/halcon',
+    'claude mcp remove --scope user halcon', UninstallReceipt);
+  RemoveClientRegistration('Claude Code/halcon-runtime',
+    'claude mcp remove --scope user halcon-runtime', UninstallReceipt);
+  RemoveClientRegistration('Claude Code/halcon-e',
+    'claude mcp remove --scope user halcon-e', UninstallReceipt);
+  RemoveClientRegistration('Claude Code/halcon-runtime-e',
+    'claude mcp remove --scope user halcon-runtime-e', UninstallReceipt);
+  UninstallReceiptPath := AddBackslash(AppDir) + 'uninstall-registration.txt';
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   AppDir: String;
 begin
-  if CurUninstallStep <> usPostUninstall then
-    Exit;
   AppDir := ExpandConstant('{app}');
   if UninstallSilent then
   begin
     { 静默卸载绝不静默销毁索引：按文档约定保留数据。 }
     Exit;
   end;
-  if MsgBox('是否同时移除当前用户 Codex / Claude Code 中的 HALCON MCP 注册？'
-      + #13#10#13#10 +
-      '将执行 halcon 与 halcon-runtime 的 remove 命令。'
-      + #13#10 + '如果这些同名条目后来被你改作其他用途，也会一并移除。'
-      + #13#10#13#10 + '执行结果会保存到：' + AddBackslash(AppDir)
-      + 'uninstall-registration.txt',
-      mbConfirmation, MB_YESNO or MB_DEFBUTTON1) = IDYES then
-    RemoveClientRegistrations(AppDir);
+  if CurUninstallStep = usUninstall then
+  begin
+    if MsgBox('是否同时移除当前用户 Codex / Claude Code 中的 HALCON MCP 注册？'
+        + #13#10#13#10 +
+        '将执行 halcon、halcon-runtime 及历史别名的 remove 命令。'
+        + #13#10 + '如果这些同名条目后来被你改作其他用途，也会一并移除。'
+        + #13#10#13#10 +
+        '执行结果会保存到：' + AddBackslash(AppDir)
+        + 'uninstall-registration.txt',
+        mbConfirmation, MB_YESNO or MB_DEFBUTTON1) = IDYES then
+      RemoveClientRegistrations(AppDir);
+    Exit;
+  end;
+  if CurUninstallStep <> usPostUninstall then
+    Exit;
+  if Assigned(UninstallReceipt) then
+  begin
+    try
+      UninstallReceipt.SaveToFile(UninstallReceiptPath);
+    except
+      { 卸载不能因回执写入失败中断。 }
+    end;
+    UninstallReceipt.Free;
+    UninstallReceipt := nil;
+  end;
   if MsgBox('是否同时删除知识索引、配置与日志数据？' + #13#10#13#10 +
       '默认保留（否），以便重新安装后继续使用已有索引。' + #13#10 +
       '配置与数据目录：' + AppDir + '\config、\data、\users、\logs',
