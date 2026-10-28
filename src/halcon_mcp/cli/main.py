@@ -22,6 +22,7 @@ from typing import Any
 from halcon_mcp import __version__
 from halcon_mcp.config import AppConfig, load_config, render_config
 from halcon_mcp.discovery import discover, probe_root
+from halcon_mcp.knowledge.batching import default_batching_root
 from halcon_mcp.knowledge.build import BuildError, build_index
 from halcon_mcp.knowledge.publish import index_status, resolve_db_path
 from halcon_mcp.knowledge.schema import KnowledgeError, connect_readonly, schema_problem
@@ -102,6 +103,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     index_parser.add_argument("--halcon-root", type=Path, default=None, help="HALCON 安装根")
     index_parser.add_argument("--examples", type=Path, default=None, help="官方示例目录")
+    index_parser.add_argument(
+        "--batching-root",
+        type=Path,
+        default=None,
+        help="策编批处理知识源根（默认 <安装根>/knowledge/batching）",
+    )
     index_parser.add_argument(
         "--keep",
         type=int,
@@ -842,6 +849,9 @@ def cmd_index(args: argparse.Namespace) -> int:
             result.layout,
             config.db_path,
             keep_versions=args.keep if args.keep is not None else None,
+            # 策编批处理知识随产品一起发行（仓库 knowledge/batching 或冻结包
+            # 内的同一路径）。显式 --batching-root 供研究/集成时指向别处。
+            batching_root=args.batching_root or default_batching_root(),
         )
     except BuildError as exc:
         _err(f"建索引失败: {exc}")
@@ -853,6 +863,16 @@ def cmd_index(args: argparse.Namespace) -> int:
         _info(f"内容未变化，沿用当前版本: {stats.db_file}")
     for failure in stats.failed[:10]:
         _err(f"跳过: {failure}")
+    if stats.batching_unmatched:
+        _err(
+            "策编批处理知识中有算子不在本机官方索引内（已跳过）: "
+            + ", ".join(stats.batching_unmatched[:10])
+            + (
+                f" …共 {len(stats.batching_unmatched)} 个"
+                if len(stats.batching_unmatched) > 10
+                else ""
+            )
+        )
     if len(stats.failed) > 10:
         _err(f"... 另有 {len(stats.failed) - 10} 条失败")
     if stats.skipped_versions:
@@ -872,6 +892,8 @@ def cmd_index(args: argparse.Namespace) -> int:
                     "examples": stats.examples,
                     "guides": stats.guides,
                     "procedures": stats.procedures,
+                    "batching": stats.batching,
+                    "batching_unmatched": stats.batching_unmatched,
                     "params": stats.params,
                     "reused": stats.reused,
                     "parsed": stats.parsed,

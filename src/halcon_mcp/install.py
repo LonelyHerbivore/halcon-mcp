@@ -26,6 +26,7 @@ from halcon_mcp.discovery import (
     discover,
     registry_candidates,
 )
+from halcon_mcp.knowledge.batching import default_batching_root
 from halcon_mcp.knowledge.build import BuildError, BuildStats, build_index
 from halcon_mcp.knowledge.publish import index_status, resolve_db_path
 from halcon_mcp.knowledge.schema import KnowledgeError, connect_readonly, schema_problem
@@ -320,7 +321,10 @@ def _build(
     config: AppConfig, layout: ResourceLayout, errors: list[str], notes: list[str]
 ) -> BuildStats | None:
     try:
-        stats = build_index(layout, config.db_path)
+        # 安装后初始化与 `index update` 用同一份策编批处理知识源，否则装机后
+        # `get_operator` 会缺 batching，而管理员手工重建后又有——同一台机器
+        # 两种结果。策编源不存在时 build_index 按「没有策编知识」降级。
+        stats = build_index(layout, config.db_path, batching_root=default_batching_root())
     except BuildError as exc:
         errors.append(f"建索引失败: {exc}")
         return None

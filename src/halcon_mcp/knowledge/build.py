@@ -23,6 +23,11 @@ from pathlib import Path
 
 from halcon_mcp.discovery import ResourceLayout
 from halcon_mcp.knowledge import publish
+from halcon_mcp.knowledge.batching import (
+    BatchingError,
+    load_batching,
+    version_compatible,
+)
 from halcon_mcp.knowledge.schema import SCHEMA_VERSION, create_schema
 from halcon_mcp.readers.hdevelop import HDevelopParseError, read_hdevelop
 from halcon_mcp.readers.operators import OperatorParseError, parse_operator_html
@@ -54,6 +59,10 @@ class BuildStats:
     procedure_names: set[str] = field(default_factory=set)
     # 同名多定义的次数（name 出现在 >1 个库文件里）；>0 时摘要必须提示歧义。
     procedure_name_collisions: int = 0
+    # Issue #18：导入的策编批处理记录数；unmatched 是策编源里有、本机官方索引里
+    # 没有的算子名（安装缺少某些模块时会出现，跳过并如实报告，不假装有这项知识）。
+    batching: int = 0
+    batching_unmatched: list[str] = field(default_factory=list)
     params: int = 0
     reused: int = 0
     parsed: int = 0
@@ -80,6 +89,8 @@ class BuildStats:
             f"procedures={self.procedures}"
             f"(names={len(self.procedure_names)},"
             f"multi_definition={self.procedure_name_collisions})",
+            f"batching={self.batching}"
+            f"(unmatched={len(self.batching_unmatched)})",
             f"params={self.params}",
             f"reused={self.reused}",
             f"parsed={self.parsed}",
@@ -490,6 +501,71 @@ def _index_procedures(
     stats.procedure_name_collisions = sum(1 for count in occurrences.values() if count > 1)
 
 
+def _index_batching(conn: sqlite3.Connection, source_dir: Path | None, stats: BuildStats) -> None:
+    """导入策编批处理知识（Issue #18）。
+
+    三件事必须同时成立，否则整次构建失败（旧索引不受影响）：
+
+    1. 记录合法（字段、受控词表、MVTec 官方来源）；
+    2. 关联得上已解析的官方算子 —— 策编知识以算子名为键，名字对不上说明
+       策编源与本机安装版本/拼写不一致，静默丢弃等于假装有这项知识；
+    3. 内容指纹覆盖面：JSONL 作为 ``sources`` 的一行登记，因此只改策编数据也会
+       得到不同的 ``content_sha`` 并发布新版本。
+
+    ``source_dir`` 为 ``None`` 或目录不存在表示本次安装没有策编源：这是合法的
+    降级（`get_operator` 照常给签名，只是不带 batching），不是错误。
+    """
+    if source_dir is None or not Path(source_dir).is_dir():
+        return
+    try:
+        records = load_batching(Path(source_dir))
+    except BatchingError as exc:
+        raise BuildError(f"策编批处理知识导入失败: {exc}") from exc
+    if not records:
+        return
+    mismatched = [
+        record.operator
+        for record in records
+        if not version_compatible(record.halcon_version, stats.version)
+    ]
+    if mismatched:
+        raise BuildError(
+            f"策编批处理知识的 HALCON 版本与本机安装 {stats.version} 不兼容: "
+            + ", ".join(mismatched[:10])
+            + f"（共 {len(mismatched)} 个）。不得用其他版本的批处理语义顶替。"
+        )
+    # 增量构建会把旧库的 sources 整体带过来（见 build_index 的 INSERT SELECT），
+    # 而策编源目录可以在研究/集成时指向别处。若不清理，历史路径会永久留在
+    # sources 里并被 `_content_fingerprint` 计入，导致「源内容相同却算出不同指纹」
+    # 的抖动。这里先删掉旧的策编类来源行，指纹只反映**当前**这一次的策编源。
+    conn.execute("DELETE FROM sources WHERE kind IN ('batching', 'batching_manifest')")
+    for path in sorted(Path(source_dir).rglob("*.jsonl")):
+        data = path.read_bytes()
+        _source_id(conn, "batching", path, str(stats.version), data)
+    manifest = Path(source_dir) / "halcon-24.11.manifest.json"
+    if manifest.is_file():
+        # 清单本身也参与指纹：改分片范围（而非条目）也必须算内容变化。
+        _source_id(conn, "batching_manifest", manifest, str(stats.version), manifest.read_bytes())
+    known = {row[0] for row in conn.execute("SELECT name FROM operators")}
+    for record in records:
+        if record.operator not in known:
+            # 策编源有、本机官方索引没有：多半是本机安装缺该模块或策编名拼错。
+            # 不能写进库（会给出本机不存在的算子知识），也不能静默丢掉——
+            # 计入 stats 并在 `index update` / 安装自检里逐条报告。
+            stats.batching_unmatched.append(record.operator)
+            continue
+        conn.execute(
+            "INSERT OR REPLACE INTO operator_batching(operator, halcon_version, payload, source_id)"
+            " VALUES (?,?,?,NULL)",
+            (
+                record.operator,
+                record.halcon_version,
+                json.dumps(record.stored_payload(), ensure_ascii=False, sort_keys=True),
+            ),
+        )
+        stats.batching += 1
+
+
 def _resolve_html_guide(halcon_root: Path, rel: str) -> Path | None:
     """指南索引里的 HTML 路径相对仓库的 ``doc/html/reference/operators``。"""
     candidate = halcon_root / "doc" / "html" / "reference" / "operators" / rel
@@ -571,6 +647,7 @@ def build_index(
     db_path: Path,
     *,
     keep_versions: int | None = None,
+    batching_root: Path | None = None,
 ) -> BuildStats:
     """在临时库中构建索引，校验后发布为新版本并切换指针。
 
@@ -578,6 +655,11 @@ def build_index(
     文件：M4 起索引按版本存放于 ``<data>/versions/``，由 ``current.json`` 指针
     指向当前生效版本。这样更新时正在查询的客户端仍持有旧版本文件，不会被
     Windows 的文件占用规则打断（见 :mod:`halcon_mcp.knowledge.publish`）。
+
+    ``batching_root`` 是**策编批处理知识源根**（``<root>/knowledge/batching``，
+    Issue #18）。``None`` 表示本次构建不导入策编知识——CLI `index update` 与
+    `setup` 会显式传入 :func:`~halcon_mcp.knowledge.batching.default_batching_root`；
+    测试用的合成树因此不受仓库策编源影响。
 
     增量策略：若指针指向的旧库存在且 HALCON 版本相同，未变化的源文件（sha256
     相同）直接复制旧行，不重新解析；变化的文件重解析。无论是否增量，最终都
@@ -617,6 +699,8 @@ def build_index(
         _index_examples(conn, layout, stats, previous)
         _index_guides(conn, layout, stats)
         _index_procedures(conn, layout, stats)
+        # 策编批处理知识：与官方算子按名字关联，放在算子建好之后。
+        _index_batching(conn, Path(batching_root) if batching_root is not None else None, stats)
         conn.execute(
             "INSERT OR REPLACE INTO meta(key, value) VALUES ('halcon_version', ?)",
             (str(layout.version),),

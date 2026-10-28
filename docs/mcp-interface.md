@@ -51,9 +51,13 @@
 输出：给 Agent 的标准使用说明：何时搜索、何时核对 operator 签名、如何组合示例、何时查官方在线来源、如何引用来源。
 规则：Tool 描述本身也要包含适用场景；Server Instructions 为增强，不能作为唯一入口。
 
-**ADR-0007 批量优先提示（已确定设计、尚未实施）：** 保持 `halcon_usage_guide` 现有 Tool 与 topic，计划在 `topic="workflow"` 的正文中补充一句：
-“编写多个对象的 HDevelop 操作时，优先考虑控制元组及原生批量算子，参考 `get_operator` 返回的批处理提示；若存在顺序依赖、逐对象分支或语义不等价，可使用 `for`。”
-批处理具体规则由 `get_operator` 结构化结果承载；不额外修改 Tool 描述、Server Instructions 或 Agent 客户端配置模板。
+**ADR-0007 批量优先提示（Issue #18 已实施）：** `halcon_usage_guide(topic="workflow")`
+的正文新增第 8 条（其余 topic 与 Tool 描述、Server Instructions 均未改动）：
+
+> 编写多个对象的 HDevelop 操作时，优先考虑控制元组及原生批量算子，参考 `get_operator`
+> 返回的批处理提示；若存在顺序依赖、逐对象分支或语义不等价，可使用 `for`。
+
+批处理具体规则由 `get_operator` 结构化结果承载；未修改 Agent 客户端配置模板。
 
 ## Server Instructions（开发实现应表达以下意图）
 在编写 HALCON 24.11 的 HDevelop 代码前，优先查目标算子的当前版本签名；方案涉及多个算子时查官方示例；涉及标定/匹配/测量/深度学习流程时查询官方技术指南；保留来源；不得声称已实际运行或验证代码。
@@ -122,6 +126,34 @@ default_value/suggested/value_range`）。未命中返回 `status="unavailable"`
 - `batch` 中单个名称查询失败只影响该条（记 `status="unavailable"` + 原因），
   其余条目照常返回。
 
+**get_operator 的批处理知识（Issue #18 / ADR-0007，工具数仍为七个）**
+
+策编 `knowledge/batching/shards/shard-NN.jsonl` 经 `index update` 写入
+`operator_batching` 表，`get_operator` 从同一 SQLite 快照读取。命中且有策编记录时：
+
+- `detail="compact"` 追加 `batching={mode, benefit[, example]}`。`mode` 取受控词表
+  `control_tuple` / `control_tuple_broadcast` / `iconic_object_array` /
+  `intra_operator_parallel` / `mixed`；`example` **仅在有官方案例时出现**，
+  没有就整键省略（不写 null、空串或占位）。
+- `detail="full"` 追加 `batching={mode, benefit[, input_rule][, output_rule]
+  [, parallel][, limits][, example][, example_source], source_url, source_section
+  [, halcon_version]}`。`parallel` 取 `not_parallelized` / `tuple_level` /
+  `internal_data_level`，分别对应官方 Execution Information 的三种表述——
+  **批量输入能力不等于算子内部并行**，两者是不同字段。
+- 没有策编记录的算子**不出现 `batching` 键**；这不是「不支持批处理」的断言，
+  只是本索引没有该算子的策编结论。`status` 仍是 `ok`，签名/来源/版本照常。
+- 批处理知识**不改变** `signature`、`one_liner`、`version`、`source`（compact）或
+  `help_path`（full），也不改变 `extras.execution`（官方 Execution Information 原样保留）。
+- `batch=[...]` 的每条结果同样按 `detail` 附加 `batching`，顺序与重复项语义不变。
+
+索引侧：`SCHEMA_VERSION` 升到 3（新增 `operator_batching` 表），schema 1/2 的旧索引
+按既有规则整体判不可用并提示 `index update`。策编 JSONL 与分片清单都登记进
+`sources`（kind 为 `batching` / `batching_manifest`），因此**只改策编数据也会改变
+`content_sha` 并发布新版本**；内容不变时重复构建仍不走新版本。`counts`、
+`index update --json` 与 `index verify --json` 新增 `batching` 计数
+（`index update --json` 另有 `batching_unmatched[]`，列出策编源有、本机官方索引
+没有而被跳过的算子名）。
+
 索引侧新增 `procedures` 表（`<root>/procedures` 下的 `.hdvp`/`.hdpl`），主键为
 `(name, rel_path)`：同名不同库文件各保留一行，不静默覆盖。与 `operators` 分开
 计数；`counts`、`index update --json`、`current.json` 的 `procedures` 都是
@@ -129,10 +161,10 @@ default_value/suggested/value_range`）。未命中返回 `status="unavailable"`
 `procedures` 不参与「必须有算子」的构建门槛。
 
 **索引 schema 版本**：M13 复查把 `SCHEMA_VERSION` 升到 2（`procedures` 主键与新增
-`official_library` 列）。schema 1 的旧索引（含 M12、M13 初版）在启动时被判不可用，
-`get_operator` 返回结构化 `unavailable` 并提示 `halcon-mcp index update`；
-`doctor`/`index verify`/安装自检同样按版本给出原因，不在缺表处抛原始 sqlite 错误。
-升级只需重建索引，旧库保留到新版本发布成功后再清理。
+`official_library` 列）；Issue #18 因新增 `operator_batching` 表升到 3。schema 1/2 的
+旧索引（含 M12、M13 初版）在启动时被判不可用，`get_operator` 返回结构化 `unavailable`
+并提示 `halcon-mcp index update`；`doctor`/`index verify`/安装自检同样按版本给出原因，
+不在缺表处抛原始 sqlite 错误。升级只需重建索引，旧库保留到新版本发布成功后再清理。
 
 **search_examples**：`query` 与 `operator` 至少给一个；**两者同时给出时都会被应用**
 （FTS 命中与算子过滤在同一查询里叠加，结果额外带 `filters`），不会静默忽略关键词。

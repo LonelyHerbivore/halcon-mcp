@@ -1,0 +1,5 @@
+# shard-01 策编批处理知识（HALCON 24.11 官方 Operator Reference）
+# 研究范围见 halcon-24.11.manifest.json 的 shards[0].operators；只允许登记本片算子。
+# 每条一行 JSON；字段契约见 docs/specs/halcon-operator-batching-knowledge.md 与
+# src/halcon_mcp/knowledge/batching.py。没有官方案例就整条省略 example。
+{"operator": "area_center", "halcon_version": "24.11", "mode": "iconic_object_array", "benefit": "一次传入多个 Region 就能拿到全部 Area/Row/Column，元组下标与输入 Region 下标一一对应，不必自己写 for 逐个取", "input_rule": "Regions 支持 region(-array)：多个区域可一次传入", "output_rule": "返回的 Area/Row/Column 元组按输入 Region 的顺序排列，同一个下标对应同一个输入区域", "parallel": "tuple_level", "limits": "空区域时各输出为 0.0（除非用 set_system 改了行为），0.0 不代表真实几何", "source_url": "https://www.mvtec.com/doc/halcon/2411/en/area_center.html", "source_section": "Description / Execution Information"}
