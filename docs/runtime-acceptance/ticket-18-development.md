@@ -3,7 +3,11 @@
 - 日期：2026-10-28（+08:00）
 - Issue：[#18 批处理知识最小纵向切片：JSONL → SQLite → get_operator 与指南](https://github.com/LonelyHerbivore/halcon-mcp/issues/18)，父规格 #17
 - 分支：`LonelyHerbivore/halcon-issue17-18`；工作树：`D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue17-18`（独立 worktree）
-- base：`fb333a1`（`integration/issue-16` tip，`git merge-base --is-ancestor fb333a1 HEAD` → 0）
+- base：`fb333a1`（`integration/issue-16` 起点，`git merge-base --is-ancestor fb333a1 HEAD` → 0）
+- 本票提交：`9725116`
+- 最新 integration 合并：`d36f0b8`（`Merge branch 'integration/issue-16'`，
+  合入 `12c4039`；仅 README / `packaging/halcon-mcp.iss` / `tests/test_packaging_installer.py`
+  三处与本票无冲突的改动）。合并后已重跑相关 210 passed、ruff、mypy 与真实 e2e（13 项全 PASS）
 - 依据：ADR-0007、`docs/specs/halcon-operator-batching-knowledge.md`、Issue #18 七条 AC
 
 ## 1. 交付概要
@@ -77,9 +81,9 @@ python -m pytest -q tests/test_batching_knowledge.py tests/test_knowledge_index.
   tests/test_cli.py tests/test_install_setup.py tests/test_packaging_installer.py
 # → 210 passed in 47.51s
 
-# 3) 全量
+# 3) 全量（合并 integration/issue-16 之后重跑，结果与合并前一致）
 python -m pytest -q
-# → 10 failed, 1040 passed, 11 skipped in 127.81s
+# → 10 failed, 1040 passed, 11 skipped in 122.71s
 
 # 4) 分片清单自洽 / 对真实安装核对
 python scripts/build_batching_manifest.py --check-only
