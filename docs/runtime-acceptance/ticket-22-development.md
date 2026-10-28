@@ -172,7 +172,7 @@ python -m pytest -q                          # → 10 failed, 1049 passed, 10 sk
 [PASS] shard-04-matches-official-pages — records=106 sections=286 examples=10
 [PASS] index-imports-shard04 — batching=110 unmatched=[] operators=2387
 [PASS] index-update-idempotent — new_version=False
-[PASS] current-json-published — db_file=versions/knowledge-20261028T225431-07784269.db
+[PASS] current-json-published — db_file=versions/knowledge-20261028T225657-e1ec0897.db
 [PASS] stdio-seven-tools — tools=7
 [PASS] compact-broadcast-with-example — {"mode": "control_tuple_broadcast", …,
         "example": "distance_pp (Row1, Column1, Row2, Column2, Distance)"}
