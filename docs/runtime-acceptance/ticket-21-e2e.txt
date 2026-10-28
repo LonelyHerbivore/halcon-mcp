@@ -1,0 +1,16 @@
+[PASS] shard03-curated-loads — records=40
+[PASS] index-update-imports-shard03 — batching=44 unmatched=0 operators=2387
+[PASS] current-json-published — db_file=versions/knowledge-20261028T221602-6893de2a.db sha256=6893de2aa141
+[PASS] index-update-idempotent — new_version=False
+[halcon-mcp] HALCON 24.11.1.0 索引已加载 (operators=2387, examples=1002, guides=1599)
+[PASS] stdio-seven-tools-preserved — tools=['get_guide_links', 'get_operator', 'halcon_usage_guide', 'read_example', 'read_guide_section', 'search_examples', 'search_knowledge']
+[PASS] stdio-compact-batching — {"mode": "mixed", "benefit": "Row/Column/Width/Height 可写成元组，一次从输入图中裁出多个矩形区域；官方原文为「cuts one or more rectangular area from each of the input images」"}
+[PASS] stdio-full-batching-evidence — {"parallel": "tuple_level", "source_url": "https://www.mvtec.com/doc/halcon/2411/en/crop_part.html"}
+[PASS] stdio-example-case-with-source — decode_bar_code_rectangle2 (Image, BHandle, 'EAN-13', R, C, Phi, L1, L2, Dec)
+[PASS] stdio-second-example-case — dev_disp_text ('Display some text in a box', 'window', 12, 12, 'black', [], [])
+[PASS] stdio-complex-broadcast — control_tuple_broadcast
+[PASS] stdio-no-curated-entry-omits-batching — signature=create_shape_model(Template : : NumLevels, Angle
+[PASS] stdio-batch-order-and-duplicates — names=['crop_domain', 'decompose3', 'dev_display', 'create_shape_model', 'crop_domain'] modes=['iconic_object_array', 'iconic_object_array', 'iconic_object_array', None, 'iconic_object_array']
+[PASS] stdio-workflow-guide-intact — 1. 先列出**这次真正要用的**算子（通常 5–10 个），用 get_operator(batch=[...], detail="compact") 一次核对签名与来源。    逐名称单查会把每次
+elapsed=27.7s home=D:\Halcon MCP\tmp\parallel-worktrees\Halcon MCP\halcon-issue17-21\tmp\issue21-e2e-home
+[PASS] shard-03-e2e
