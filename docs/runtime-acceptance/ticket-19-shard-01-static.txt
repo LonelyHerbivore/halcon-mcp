@@ -1,0 +1,4 @@
+All checks passed!
+ruff exit=0
+Success: no issues found in 45 source files
+mypy exit=0
