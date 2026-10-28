@@ -1,0 +1,7 @@
+# 静态检查（本票只新增数据、聚焦测试与 e2e 脚本）
+
+$ ruff check src tests scripts packaging
+All checks passed!
+
+$ mypy
+Success: no issues found in 45 source files

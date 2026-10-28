@@ -1,0 +1,15 @@
+# 基线复核：在未做本票改动的 halcon-issue17-24 worktree（HEAD 4598adc）上
+# 用同一解释器跑同一批模块，确认这 10 项失败与 shard-07 数据无关。
+# 命令：python -m pytest tests/test_check_gate.py tests/test_lock_sync.py tests/test_pytest_isolation.py -q
+
+FAILED tests/test_check_gate.py::test_dependency_gate_passes_when_uv_available
+FAILED tests/test_check_gate.py::test_installed_but_missing_from_path_is_discovered
+FAILED tests/test_check_gate.py::test_strict_mode_turns_critical_skips_into_failure
+FAILED tests/test_check_gate.py::test_check_sh_end_to_end_fails_without_uv_and_still_runs_static_checks
+FAILED tests/test_check_gate.py::test_critical_suites_run_without_skip_when_uv_available
+FAILED tests/test_lock_sync.py::test_venv_is_synchronized_with_lockfile_and_dev_extra
+FAILED tests/test_pytest_isolation.py::test_session_roots_are_unique_and_inside_project
+FAILED tests/test_pytest_isolation.py::test_fixed_basetemp_is_wiped_at_session_start
+FAILED tests/test_pytest_isolation.py::test_concurrent_sessions_do_not_delete_each_other
+FAILED tests/test_pytest_isolation.py::test_running_from_other_cwd_keeps_roots_in_project
+10 failed, 12 passed in 4.95s
