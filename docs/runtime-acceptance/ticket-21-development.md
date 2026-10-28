@@ -216,8 +216,14 @@ python scripts/tmp_e2e_issue21_review.py
 
 ### 8.4 复审后的残留边界
 
-- 42 条记录的官方引文（「」内）已用脚本对本机 24.11.1.0 页面逐条归一化比对，0 处不符。
+- 42 条记录的官方引文（「」内）已用脚本对本机 24.11.1.0 页面逐条归一化比对，0 处不符
+  （共 20 处「」引文，0 处不符）。
 - `source_section` 与 `example` 字段已一致：唯一仍列 `Example (HDevelop)` 而无 `example`
   的 `dev_close_inspect_ctrl`，其 `limits` 确实引用了示例内容，属可辩护情形。
+- **`test_index_publish.py::test_cleanup_keeps_live_temp_but_reports_dead_ones` 有已复现的
+  时间敏感抖动**：2026-10-29 复审期间 5 次单跑出现 1 次失败，整套连跑 3 次出现 1 次失败，
+  其余全绿。该用例只操作 `workdir` 内的假 DB 文件并调用 `cleanup_stale_temp_files`，
+  以 `min_age_seconds=0` 作为静置阈值，与 `knowledge/batching` 数据无任何耦合
+  （文件未 import batching）。判为既有时间窗口抖动，非本票回归，未修改该测试。
 - 逐算子知识仍为单人研究结论，收录/不收录边界待独立 Reviewer 复核；本报告不声称
   157 个未收录算子不支持批处理。
