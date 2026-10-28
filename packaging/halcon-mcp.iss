@@ -191,9 +191,11 @@ begin
     Result := EnvValue;
     Exit;
   end;
-  Candidate := AddBackslash(ExpandConstant('{app}')) +
+  { InitializeWizard runs before the install-directory constant is initialized.
+    WizardDirValue is the safe way to inspect the currently selected target. }
+  Candidate := AddBackslash(WizardDirValue) +
     '.venv-runtime\Scripts\python.exe';
-  if FileExists(Candidate) then
+  if (WizardDirValue <> '') and FileExists(Candidate) then
   begin
     Result := Candidate;
     Exit;
