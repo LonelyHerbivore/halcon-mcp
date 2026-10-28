@@ -180,9 +180,35 @@ begin
     Result := Found;
 end;
 
+function DetectRuntimePython: String;
+var
+  EnvValue, Candidate: String;
+begin
+  Result := '';
+  EnvValue := Trim(GetEnv('HALCON_MCP_RUNTIME_PYTHON'));
+  if FileExists(EnvValue) then
+  begin
+    Result := EnvValue;
+    Exit;
+  end;
+  Candidate := AddBackslash(ExpandConstant('{app}')) +
+    '.venv-runtime\Scripts\python.exe';
+  if FileExists(Candidate) then
+  begin
+    Result := Candidate;
+    Exit;
+  end;
+  Candidate := AddBackslash(ExpandConstant('{src}')) +
+    '.venv-runtime\Scripts\python.exe';
+  if FileExists(Candidate) then
+    Result := Candidate;
+end;
+
 { ---------- 向导页：HALCON 安装根 ---------- }
 
 procedure InitializeWizard;
+var
+  AgentAfterPage: Integer;
 begin
   RegistrationFailures := 0;
   RegistrationReceiptPath := '';
@@ -196,16 +222,23 @@ begin
   HalconPage.Add('HALCON 安装根：');
   if DetectedHalconRoot <> '' then
     HalconPage.Values[0] := DetectedHalconRoot;
-  DetectedRuntimePython := Trim(GetEnv('HALCON_MCP_RUNTIME_PYTHON'));
-  RuntimePythonPage := CreateInputFilePage(HalconPage.ID,
-    'Runtime Python 解释器',
-    '选择装有 mvtec-halcon 的 Python 解释器（可选）',
-    'Runtime MCP 需要外部 Python 解释器加载官方 mvtec-halcon 绑定。'
-    + '留空则只注册服务，不附加 HALCON_MCP_RUNTIME_PYTHON。');
-  RuntimePythonPage.Add('Runtime Python：', 'python.exe|*.exe|所有文件|*.*', '.exe');
-  if (DetectedRuntimePython <> '') and FileExists(DetectedRuntimePython) then
-    RuntimePythonPage.Values[0] := DetectedRuntimePython;
-  AgentPage := CreateInputOptionPage(RuntimePythonPage.ID,
+  DetectedRuntimePython := DetectRuntimePython;
+  if DetectedRuntimePython = '' then
+  begin
+    RuntimePythonPage := CreateInputFilePage(HalconPage.ID,
+      'Runtime Python 解释器',
+      '选择装有 mvtec-halcon 的 Python 解释器（可选）',
+      'Runtime MCP 需要外部 Python 解释器加载官方 mvtec-halcon 绑定。'
+      + '留空则只注册服务，不附加 HALCON_MCP_RUNTIME_PYTHON。');
+    RuntimePythonPage.Add('Runtime Python：', 'python.exe|*.exe|所有文件|*.*', '.exe');
+    AgentAfterPage := RuntimePythonPage.ID;
+  end
+  else
+  begin
+    RuntimePythonPage := nil;
+    AgentAfterPage := HalconPage.ID;
+  end;
+  AgentPage := CreateInputOptionPage(AgentAfterPage,
     '全局 MCP 注册',
     '选择要接入 HALCON MCP 的 Agent',
     '安装完成后会把 halcon（知识服务）与 halcon-runtime（执行服务）注册到所选'
@@ -234,7 +267,7 @@ begin
       Result := False;
     end;
   end;
-  if (CurPageID = RuntimePythonPage.ID) and
+  if (RuntimePythonPage <> nil) and (CurPageID = RuntimePythonPage.ID) and
      (Trim(RuntimePythonPage.Values[0]) <> '') and
      (not FileExists(Trim(RuntimePythonPage.Values[0]))) then
   begin
@@ -282,7 +315,10 @@ function RuntimePythonEnvArg(const Prefix: String): String;
 var
   Value: String;
 begin
-  Value := Trim(RuntimePythonPage.Values[0]);
+  if RuntimePythonPage <> nil then
+    Value := Trim(RuntimePythonPage.Values[0])
+  else
+    Value := DetectedRuntimePython;
   if Value = '' then
     Result := ''
   else
