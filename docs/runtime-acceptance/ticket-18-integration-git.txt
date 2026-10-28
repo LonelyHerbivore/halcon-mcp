@@ -1,0 +1,50 @@
+# ticket-18-integration 证据原始输出
+# 记录时间: 2026-10-28T19:51:57+08:00
+# HEAD: c234d219ac9fad48da015d0f09edbc3926a8f066
+# base(integration/issue-16): 7b08b98416b0bd9e474fab3dd1afc08ec5cad756
+# 合并源: c5403e374fd84182ae599a7136351c7d31a275a2
+
+## git log -1 --format='%H %P %s'
+c234d219ac9fad48da015d0f09edbc3926a8f066 7b08b98416b0bd9e474fab3dd1afc08ec5cad756 c5403e374fd84182ae599a7136351c7d31a275a2 merge(#18): 将 c5403e3 批处理知识最小纵向切片合入 integration/issue-16
+
+## git merge-base --is-ancestor 7b08b98 HEAD ; echo $?
+0
+
+## git merge-base --is-ancestor c5403e3 HEAD ; echo $?
+0
+
+## git status --porcelain（排除本报告的 6 个证据文件自身）
+(以上为空 = 除证据文件外工作树干净)
+
+## git diff --name-only 7b08b98 HEAD   （共 28 项）
+GLOSSARY.md
+docs/mcp-interface.md
+docs/runtime-acceptance/ticket-18-development.md
+docs/specs/halcon-operator-batching-knowledge.md
+knowledge/batching/halcon-24.11.manifest.json
+knowledge/batching/shards/shard-01.jsonl
+knowledge/batching/shards/shard-02.jsonl
+knowledge/batching/shards/shard-03.jsonl
+knowledge/batching/shards/shard-04.jsonl
+knowledge/batching/shards/shard-05.jsonl
+knowledge/batching/shards/shard-06.jsonl
+knowledge/batching/shards/shard-07.jsonl
+knowledge/batching/shards/shard-08.jsonl
+knowledge/batching/shards/shard-09.jsonl
+knowledge/batching/shards/shard-10.jsonl
+knowledge/batching/shards/shard-11.jsonl
+knowledge/batching/shards/shard-12.jsonl
+packaging/halcon-mcp.spec
+scripts/build_batching_manifest.py
+scripts/e2e_issue18_batching.py
+src/halcon_mcp/cli/main.py
+src/halcon_mcp/install.py
+src/halcon_mcp/knowledge/batching.py
+src/halcon_mcp/knowledge/build.py
+src/halcon_mcp/knowledge/query.py
+src/halcon_mcp/knowledge/schema.py
+src/halcon_mcp/server/tools.py
+tests/test_batching_knowledge.py
+
+## git diff c5403e3 HEAD -- <#18 涉及路径>（应为空）
+(以上为空 = 与源提交逐字节一致)

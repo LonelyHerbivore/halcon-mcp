@@ -1,0 +1,18 @@
+$ python scripts/e2e_issue18_batching.py --halcon-root F:/Halcon24/MVTec/HALCON-24.11-Progress-Steady
+# 时间: 2026-10-28T19:48:18+08:00  HEAD: c234d21
+[PASS] curated-source-loads — records=4
+[PASS] index-update-imports-batching — batching=4 unmatched=0 operators=2387
+[PASS] current-json-published — db_file=versions/knowledge-20261028T192935-700851b6.db sha256=700851b69779
+[PASS] index-update-idempotent — new_version=False
+[PASS] batching-change-publishes-new-version — new_version=True
+[PASS] index-restored-to-repo-source
+[halcon-mcp] HALCON 24.11.1.0 索引已加载 (operators=2387, examples=1002, guides=1599)
+[PASS] stdio-seven-tools-preserved — tools=7
+[PASS] stdio-compact-batching — {"mode": "control_tuple_broadcast", "benefit": "Row、Column、Radius 可写成长度 1 或 N 的元组，一次生成多个圆；可能减少循环内重复调用", "example": "gen_circle(Circle,300.0,200.0,150.5)"}
+[PASS] stdio-full-batching-evidence — {"parallel": "not_parallelized", "source_url": "https://www.mvtec.com/doc/halcon/2411/en/gen_circle.html"}
+[PASS] stdio-batch-carries-batching-in-request-order — modes=['control_tuple_broadcast', 'iconic_object_array', 'iconic_object_array', 'intra_operator_parallel']
+[PASS] stdio-no-curated-entry-omits-batching — name=gen_rectangle2
+[PASS] stdio-workflow-guide-batch-first-sentence
+
+[PASS] issue-18-e2e (32.9s)  home=D:\Halcon MCP\tmp\parallel-worktrees\Halcon MCP\halcon-issue17-integration\tmp\issue18-e2e-home
+exit=0
