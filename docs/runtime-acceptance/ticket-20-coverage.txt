@@ -1,0 +1,50 @@
+分片: shard-02 (02/12)
+清单登记算子数（输入数量）: 199
+实际生成记录数: 30
+未生成记录的算子数: 169
+记录全部属于本片: True
+记录按算子名升序: True
+
+mode 分布: {'control_tuple': 7, 'iconic_object_array': 13, 'intra_operator_parallel': 8, 'control_tuple_broadcast': 2}
+parallel 分布: {'not_parallelized': 14, 'tuple_level': 8, 'internal_data_level': 8}
+带官方案例的记录: 5
+带 input_rule/output_rule: 30 / 30
+
+来源核查方式: 本机 HALCON 24.11.1.0 官方页 doc/html/reference/operators/<name>.html
+每条 source_url 均为 https://www.mvtec.com/doc/halcon/2411/en/<name>.html: True
+
+算子清单指纹:
+  shards/shard-02.jsonl: sha256=3df1eb61e3980660c66a7c5d933b72192069c3c15eb551ccfa1275fb1a54b919 bytes=26705
+  halcon-24.11.manifest.json: sha256=4ae89023449e3411ac8e88d24d15adde4435fb409b71b08a0d528044f10dbe60 bytes=76948
+
+逐条记录（算子 / mode / parallel / 案例）:
+  clear_dl_classifier_train_result   control_tuple            not_parallelized   -
+  clear_message                      control_tuple            not_parallelized   -
+  clear_message_queue                control_tuple            not_parallelized   -
+  clear_metrology_object             control_tuple            not_parallelized   -
+  clear_rectangle                    control_tuple            not_parallelized   -
+  clip_contours_xld                  iconic_object_array      not_parallelized   -
+  clip_end_points_contours_xld       iconic_object_array      tuple_level        -
+  close_contours_xld                 iconic_object_array      not_parallelized   -
+  compactness                        iconic_object_array      tuple_level        -
+  compactness_xld                    iconic_object_array      tuple_level        -
+  compare_obj                        iconic_object_array      not_parallelized   -
+  concat_obj                         iconic_object_array      not_parallelized   -
+  connect_and_holes                  iconic_object_array      tuple_level        -
+  connection                         intra_operator_parallel  internal_data_level example
+  connection_object_model_3d         intra_operator_parallel  internal_data_level example
+  contlength                         iconic_object_array      tuple_level        -
+  convexity                          iconic_object_array      tuple_level        -
+  convexity_xld                      iconic_object_array      tuple_level        -
+  convol_image                       intra_operator_parallel  internal_data_level -
+  copy_metrology_object              control_tuple            not_parallelized   -
+  copy_obj                           iconic_object_array      not_parallelized   example
+  copy_rectangle                     control_tuple            not_parallelized   example
+  correlation_fft                    iconic_object_array      tuple_level        example
+  create_cam_pose_look_at_point      control_tuple_broadcast  not_parallelized   -
+  create_class_lut_gmm               intra_operator_parallel  internal_data_level -
+  create_class_lut_knn               intra_operator_parallel  internal_data_level -
+  create_class_lut_mlp               intra_operator_parallel  internal_data_level -
+  create_class_lut_svm               intra_operator_parallel  internal_data_level -
+  create_component_model             control_tuple_broadcast  not_parallelized   -
+  create_deformable_surface_model    intra_operator_parallel  internal_data_level -

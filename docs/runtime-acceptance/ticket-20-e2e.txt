@@ -1,0 +1,13 @@
+[PASS] shard-02-records-load — records=30 of total=33
+[PASS] index-imports-batching — batching=33 unmatched=[] operators=2387
+[PASS] current-published — db=versions/knowledge-20261028T205537-091a8500.db
+[halcon-mcp] HALCON 24.11.1.0 索引已加载 (operators=2387, examples=1002, guides=1599)
+[PASS] stdio-seven-tools — tools=7
+[PASS] compact-with-example — {"mode": "iconic_object_array", "benefit": "从对象元组里一次取出一段连续对象（NumObj 个，或 -1 表示到末尾），不必 for 逐个复制", "example": "copy_obj (Ci
+[PASS] compact-without-example — {"mode": "iconic_object_array", "benefit": "一次传入整批 Region 就能拿到每个区域的紧致度，输出元组下标与输入区域下标一一对应，不必 for 逐个算"}
+[PASS] full-complex-broadcast — {"mode": "control_tuple_broadcast", "benefit": "各输入控制参数可以给 1 个值，也可以给与输出相机位姿同样多的值；长度不足时按官方规则广播，一次算出整批相机位姿，不必 for 逐个拼参数", "input_rule": "官方原文：可为不同输入参数传入不同长度的元组，此时内部取所有输入控制参数中的最大元素数作为输出相机位姿数；随后每个参数可含单个值，
+[PASS] intra-parallel-not-batch-form — {"mode": "intra_operator_parallel", "benefit": "一次调用就求出整个 3D 对象模型的连通分量；官方 Execution Information 说明算子内部已按数据并行，不必在外层按点手工拆分
+[PASS] no-batching-keeps-signature — clip_region(Region : RegionClipped : Row1, Column1, Row2, Column2 : )
+[PASS] batch-order-preserved — returned=3
+[PASS] index-idempotent — new_version=False
+ALL PASS
