@@ -296,7 +296,8 @@ def test_installer_registers_only_selected_agents() -> None:
     assert "setup" in run_section and "Check: ShouldRunInit" in run_section
     assert "procedure RegisterSelectedAgents" in text
     assert "HALCON_MCP_RUNTIME_PYTHON" in text
-    assert "RuntimePythonPage" in text
+    assert "DetectRuntimePython" in text
+    assert "RuntimePythonPage" not in text
     # 不修改 HALCON 安装：只有只读检测（读 version.txt / 注册表）。
     assert "ChangesEnvironment=no" in text
     files_section = text.split("[Files]", 1)[1].split("\n[", 1)[0]

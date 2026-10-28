@@ -102,7 +102,6 @@ const
 
 var
   HalconPage: TInputDirWizardPage;
-  RuntimePythonPage: TInputFileWizardPage;
   AgentPage: TInputOptionWizardPage;
   DetectedHalconRoot: String;
   DetectedRuntimePython: String;
@@ -182,7 +181,8 @@ end;
 
 function DetectRuntimePython: String;
 var
-  EnvValue, Candidate: String;
+  EnvValue, Candidate, Base: String;
+  Version: Integer;
 begin
   Result := '';
   EnvValue := Trim(GetEnv('HALCON_MCP_RUNTIME_PYTHON'));
@@ -191,19 +191,38 @@ begin
     Result := EnvValue;
     Exit;
   end;
-  { InitializeWizard runs before the install-directory constant is initialized.
-    WizardDirValue is the safe way to inspect the currently selected target. }
-  Candidate := AddBackslash(WizardDirValue) +
+  Candidate := AddBackslash(ExpandConstant('{src}')) +
     '.venv-runtime\Scripts\python.exe';
-  if (WizardDirValue <> '') and FileExists(Candidate) then
+  if FileExists(Candidate) then
   begin
     Result := Candidate;
     Exit;
   end;
-  Candidate := AddBackslash(ExpandConstant('{src}')) +
-    '.venv-runtime\Scripts\python.exe';
-  if FileExists(Candidate) then
-    Result := Candidate;
+  { 常见的 per-user Python 安装位置。优先扫描较新版本，避免让用户手填路径。 }
+  Base := Trim(GetEnv('LOCALAPPDATA'));
+  if Base <> '' then
+    for Version := 313 downto 38 do
+    begin
+      Candidate := AddBackslash(Base) + 'Programs\Python\Python' +
+        IntToStr(Version) + '\python.exe';
+      if FileExists(Candidate) then
+      begin
+        Result := Candidate;
+        Exit;
+      end;
+    end;
+  Base := Trim(GetEnv('ProgramFiles'));
+  if Base <> '' then
+    for Version := 313 downto 38 do
+    begin
+      Candidate := AddBackslash(Base) + 'Python' + IntToStr(Version) +
+        '\python.exe';
+      if FileExists(Candidate) then
+      begin
+        Result := Candidate;
+        Exit;
+      end;
+    end;
 end;
 
 { ---------- 向导页：HALCON 安装根 ---------- }
@@ -225,21 +244,7 @@ begin
   if DetectedHalconRoot <> '' then
     HalconPage.Values[0] := DetectedHalconRoot;
   DetectedRuntimePython := DetectRuntimePython;
-  if DetectedRuntimePython = '' then
-  begin
-    RuntimePythonPage := CreateInputFilePage(HalconPage.ID,
-      'Runtime Python 解释器',
-      '选择装有 mvtec-halcon 的 Python 解释器（可选）',
-      'Runtime MCP 需要外部 Python 解释器加载官方 mvtec-halcon 绑定。'
-      + '留空则只注册服务，不附加 HALCON_MCP_RUNTIME_PYTHON。');
-    RuntimePythonPage.Add('Runtime Python：', 'python.exe|*.exe|所有文件|*.*', '.exe');
-    AgentAfterPage := RuntimePythonPage.ID;
-  end
-  else
-  begin
-    RuntimePythonPage := nil;
-    AgentAfterPage := HalconPage.ID;
-  end;
+  AgentAfterPage := HalconPage.ID;
   AgentPage := CreateInputOptionPage(AgentAfterPage,
     '全局 MCP 注册',
     '选择要接入 HALCON MCP 的 Agent',
@@ -268,14 +273,6 @@ begin
         mbError, MB_OK);
       Result := False;
     end;
-  end;
-  if (RuntimePythonPage <> nil) and (CurPageID = RuntimePythonPage.ID) and
-     (Trim(RuntimePythonPage.Values[0]) <> '') and
-     (not FileExists(Trim(RuntimePythonPage.Values[0]))) then
-  begin
-    MsgBox('Runtime Python 路径不存在，请选择有效的 python.exe，或留空跳过环境变量配置。',
-      mbError, MB_OK);
-    Result := False;
   end;
 end;
 
@@ -317,10 +314,7 @@ function RuntimePythonEnvArg(const Prefix: String): String;
 var
   Value: String;
 begin
-  if RuntimePythonPage <> nil then
-    Value := Trim(RuntimePythonPage.Values[0])
-  else
-    Value := DetectedRuntimePython;
+  Value := DetectedRuntimePython;
   if Value = '' then
     Result := ''
   else
