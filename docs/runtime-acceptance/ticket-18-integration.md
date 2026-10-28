@@ -9,6 +9,10 @@
 - 依据：ADR-0007、`docs/specs/halcon-operator-batching-knowledge.md`、
   `docs/runtime-acceptance/ticket-18-development.md`（#18 开发报告）
 
+> 提交分层：`c234d21` 是**功能集成点**（含全部 #18 产品代码、数据、测试）；
+> 其上仅有本报告与原始证据的 docs-only 提交。§4 的全部验证均针对 `c234d21`
+> 完成，其后的 docs-only 提交不触及 `src/`、`scripts/`、`tests/`、`knowledge/`。
+
 ## 0. 结论速览
 
 | 项 | 结论 |
