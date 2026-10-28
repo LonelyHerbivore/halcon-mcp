@@ -1,0 +1,7 @@
+# 静态检查（审查修复后重跑）
+
+$ ruff check src tests scripts packaging
+All checks passed!
+
+$ mypy
+Success: no issues found in 45 source files
