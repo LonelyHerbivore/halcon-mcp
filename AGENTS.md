@@ -49,7 +49,14 @@
   Region×Image 灰度/颜色统计（mean/stddev/variance/min/max/range/valid_pixel_count，
   可选 percentiles/histogram/entropy），以及 `release_runtime_objects`。Runtime MCP
   现为五工具；引用只在 Worker 进程内有效。报告见
-  `docs/runtime-acceptance/M10-development.md`。下一步是 **M11（Agent Viewport）**。
+  `docs/runtime-acceptance/M10-development.md`。
+- **M11 已完成**：Agent Viewport 的独立复验确认 viewport 功能面通过；Runtime
+  相关测试、真实 HALCON E2E 与 stdio 纯协议验证均有现场证据。门禁中的 `.venv`
+  packaging extra 差异与预存测试问题单独记录，不改变 M11 功能判定。
+- **M12、M13 已由项目负责人于 2026-10-28 正式宣布 PASS**：M12 的参数实验/
+  Golden 机制与 M13 的知识查询批量化、procedure 来源核验按现有验收证据结案。
+  M12 的 Golden 人工审核、M13 的真实 Agent token/费用测量仍作为后续风险记录，
+  不影响本次项目状态判定。下一步进入 **M14（Session Readiness）**。
 
 ## Orca使用策略
 承担 Orca 协调、派单、监督或交接职责时，先读 `docs/agents/orchestration.md`。

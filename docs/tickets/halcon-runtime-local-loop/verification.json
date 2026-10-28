@@ -1,0 +1,194 @@
+{
+  "verified_at": "2026-10-25T02:49:14.9364867+08:00",
+  "source_commit": "d62f19eac1162682b3b5dd7471314d90d1f22697",
+  "repository": "LonelyHerbivore/halcon-mcp",
+  "result": "PASS",
+  "ticket_count": 14,
+  "native_sub_issue_count": 14,
+  "dependency_count": 14,
+  "parent_number": 1,
+  "parent_state": "open",
+  "parent_body_sha256": "8a7478426fd5550ea54ca18b90fd2e6b2855e1bf80af54a57635df60146b7a27",
+  "parent_body_unchanged": true,
+  "parent_title_unchanged": true,
+  "parent_comments_unchanged": true,
+  "execution": "paused",
+  "issues": [
+    {
+      "order": 1,
+      "number": 2,
+      "title": "Golden 审核状态与证据校验",
+      "state": "open",
+      "body_match": true,
+      "label_match": true,
+      "parent_match": true,
+      "blocked_by": [],
+      "dependencies_match": true
+    },
+    {
+      "order": 2,
+      "number": 3,
+      "title": "图像身份与 Golden 证据链",
+      "state": "open",
+      "body_match": true,
+      "label_match": true,
+      "parent_match": true,
+      "blocked_by": [],
+      "dependencies_match": true
+    },
+    {
+      "order": 3,
+      "number": 4,
+      "title": "空间归因与评价回执修复",
+      "state": "open",
+      "body_match": true,
+      "label_match": true,
+      "parent_match": true,
+      "blocked_by": [],
+      "dependencies_match": true
+    },
+    {
+      "order": 4,
+      "number": 5,
+      "title": "自定义输出映射的参数实验",
+      "state": "open",
+      "body_match": true,
+      "label_match": true,
+      "parent_match": true,
+      "blocked_by": [],
+      "dependencies_match": true
+    },
+    {
+      "order": 5,
+      "number": 6,
+      "title": "Procedure 输入驱动的参数实验",
+      "state": "open",
+      "body_match": true,
+      "label_match": true,
+      "parent_match": true,
+      "blocked_by": [
+        5
+      ],
+      "dependencies_match": true
+    },
+    {
+      "order": 6,
+      "number": 7,
+      "title": "显式评价目标与候选排序",
+      "state": "open",
+      "body_match": true,
+      "label_match": true,
+      "parent_match": true,
+      "blocked_by": [
+        5
+      ],
+      "dependencies_match": true
+    },
+    {
+      "order": 7,
+      "number": 8,
+      "title": "MCP 取消与断连恢复",
+      "state": "open",
+      "body_match": true,
+      "label_match": true,
+      "parent_match": true,
+      "blocked_by": [],
+      "dependencies_match": true
+    },
+    {
+      "order": 8,
+      "number": 9,
+      "title": "参数实验总时限硬截止",
+      "state": "open",
+      "body_match": true,
+      "label_match": true,
+      "parent_match": true,
+      "blocked_by": [
+        8
+      ],
+      "dependencies_match": true
+    },
+    {
+      "order": 9,
+      "number": 10,
+      "title": "证据保留与磁盘不足处理",
+      "state": "open",
+      "body_match": true,
+      "label_match": true,
+      "parent_match": true,
+      "blocked_by": [],
+      "dependencies_match": true
+    },
+    {
+      "order": 10,
+      "number": 11,
+      "title": "M12 独立复验与人工 Golden 门禁",
+      "state": "open",
+      "body_match": true,
+      "label_match": true,
+      "parent_match": true,
+      "blocked_by": [
+        2,
+        3,
+        4,
+        6,
+        7,
+        9,
+        10
+      ],
+      "dependencies_match": true
+    },
+    {
+      "order": 11,
+      "number": 12,
+      "title": "M13 知识查询精简与来源核验",
+      "state": "open",
+      "body_match": true,
+      "label_match": true,
+      "parent_match": true,
+      "blocked_by": [
+        11
+      ],
+      "dependencies_match": true
+    },
+    {
+      "order": 12,
+      "number": 13,
+      "title": "M14 会话采集与导出就绪",
+      "state": "open",
+      "body_match": true,
+      "label_match": true,
+      "parent_match": true,
+      "blocked_by": [
+        12
+      ],
+      "dependencies_match": true
+    },
+    {
+      "order": 13,
+      "number": 14,
+      "title": "全新 Claude Code 硬币开发验收",
+      "state": "open",
+      "body_match": true,
+      "label_match": true,
+      "parent_match": true,
+      "blocked_by": [
+        13
+      ],
+      "dependencies_match": true
+    },
+    {
+      "order": 14,
+      "number": 15,
+      "title": "完整会话分析与交付汇总",
+      "state": "open",
+      "body_match": true,
+      "label_match": true,
+      "parent_match": true,
+      "blocked_by": [
+        14
+      ],
+      "dependencies_match": true
+    }
+  ]
+}

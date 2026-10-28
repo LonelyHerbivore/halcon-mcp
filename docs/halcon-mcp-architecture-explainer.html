@@ -1,0 +1,1234 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="blueprint" data-mode="light" data-style="80">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="generator" content="Answer me with HTML 0.4.9">
+<title>HALCON MCP · 架构全景图</title>
+<style>
+html[data-theme="blueprint"], html[data-theme="blueprint"][data-mode="light"] {
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  --radius: 0px;
+  --shadow: none;
+  --bw: 1.5px;
+  --head-font: var(--font-sans);
+  --bg: #f6f6f3;
+  --paper: #ffffff;
+  --ink: #16181d;
+  --ink-2: #4b5260;
+  --ink-3: #8b929e;
+  --line: #1d2026;
+  --line-2: #d6dae1;
+  --fill: #f3f5f8;
+  --accent: #1d5fbf;
+  --accent-bg: #e4ecf8;
+  --ok: #1d5fbf;
+  --ok-bg: #e4ecf8;
+  --err: #c62828;
+  --err-bg: #fbeaea;
+  --warn: #a8620a;
+  --warn-bg: #fdf3e2;
+  --head-bg: #16181d;
+  --head-fg: #ffffff;
+}
+html[data-theme="blueprint"][data-mode="dark"] {
+  --bg: #081322;
+  --paper: #0d1c31;
+  --ink: #e6edf7;
+  --ink-2: #a9b8cc;
+  --ink-3: #6b7f99;
+  --line: #c9d6e8;
+  --line-2: #23385a;
+  --fill: #12253f;
+  --accent: #6ea8ff;
+  --accent-bg: #16305a;
+  --ok: #6ea8ff;
+  --ok-bg: #16305a;
+  --err: #ff7070;
+  --err-bg: #3b1620;
+  --warn: #f0b14a;
+  --warn-bg: #3a2a10;
+  --head-bg: #e6edf7;
+  --head-fg: #081322;
+}
+@media (prefers-color-scheme: dark) {
+html[data-theme="blueprint"][data-mode="auto"] {
+  --bg: #081322;
+  --paper: #0d1c31;
+  --ink: #e6edf7;
+  --ink-2: #a9b8cc;
+  --ink-3: #6b7f99;
+  --line: #c9d6e8;
+  --line-2: #23385a;
+  --fill: #12253f;
+  --accent: #6ea8ff;
+  --accent-bg: #16305a;
+  --ok: #6ea8ff;
+  --ok-bg: #16305a;
+  --err: #ff7070;
+  --err-bg: #3b1620;
+  --warn: #f0b14a;
+  --warn-bg: #3a2a10;
+  --head-bg: #e6edf7;
+  --head-fg: #081322;
+}
+}
+
+html[data-theme="shadcn"], html[data-theme="shadcn"][data-mode="light"] {
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  --radius: 8px;
+  --shadow: 0 1px 2px 0 rgba(0,0,0,0.05);
+  --bw: 1px;
+  --head-font: var(--font-sans);
+  --bg: #fafafa;
+  --paper: #ffffff;
+  --ink: #09090b;
+  --ink-2: #71717a;
+  --ink-3: #a1a1aa;
+  --line: #e4e4e7;
+  --line-2: #f0f0f2;
+  --fill: #f4f4f5;
+  --accent: #2563eb;
+  --accent-bg: #eff6ff;
+  --ok: #16a34a;
+  --ok-bg: #f0fdf4;
+  --err: #dc2626;
+  --err-bg: #fef2f2;
+  --warn: #d97706;
+  --warn-bg: #fffbeb;
+  --head-bg: #18181b;
+  --head-fg: #fafafa;
+}
+html[data-theme="shadcn"][data-mode="dark"] {
+  --bg: #09090b;
+  --paper: #121215;
+  --ink: #fafafa;
+  --ink-2: #a1a1aa;
+  --ink-3: #71717a;
+  --line: #27272a;
+  --line-2: #1c1c1f;
+  --fill: #18181b;
+  --accent: #60a5fa;
+  --accent-bg: #172554;
+  --ok: #4ade80;
+  --ok-bg: #052e16;
+  --err: #f87171;
+  --err-bg: #450a0a;
+  --warn: #fbbf24;
+  --warn-bg: #451a03;
+  --head-bg: #fafafa;
+  --head-fg: #18181b;
+}
+@media (prefers-color-scheme: dark) {
+html[data-theme="shadcn"][data-mode="auto"] {
+  --bg: #09090b;
+  --paper: #121215;
+  --ink: #fafafa;
+  --ink-2: #a1a1aa;
+  --ink-3: #71717a;
+  --line: #27272a;
+  --line-2: #1c1c1f;
+  --fill: #18181b;
+  --accent: #60a5fa;
+  --accent-bg: #172554;
+  --ok: #4ade80;
+  --ok-bg: #052e16;
+  --err: #f87171;
+  --err-bg: #450a0a;
+  --warn: #fbbf24;
+  --warn-bg: #451a03;
+  --head-bg: #fafafa;
+  --head-fg: #18181b;
+}
+}
+
+html[data-theme="paper"], html[data-theme="paper"][data-mode="light"] {
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  --font-serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Songti SC", "STSong", "Noto Serif CJK SC", "Source Han Serif SC", serif;
+  --radius: 2px;
+  --shadow: none;
+  --bw: 1px;
+  --head-font: var(--font-serif);
+  --bg: #f5f2ea;
+  --paper: #fdfbf6;
+  --ink: #1f1c17;
+  --ink-2: #57514a;
+  --ink-3: #8c867b;
+  --line: #cbc3b4;
+  --line-2: #e5dfd3;
+  --fill: #f3eee4;
+  --accent: #8c2f1e;
+  --accent-bg: #f5e5df;
+  --ok: #2e6a3b;
+  --ok-bg: #e4efe5;
+  --err: #a3251b;
+  --err-bg: #f7e3e0;
+  --warn: #7f5300;
+  --warn-bg: #f6ecd6;
+  --head-bg: #1f1c17;
+  --head-fg: #fdfbf6;
+}
+html[data-theme="paper"][data-mode="dark"] {
+  --bg: #15130f;
+  --paper: #1c1a15;
+  --ink: #ebe5d8;
+  --ink-2: #b5ad9e;
+  --ink-3: #7b7467;
+  --line: #4a443a;
+  --line-2: #2d2a24;
+  --fill: #242119;
+  --accent: #e59a7d;
+  --accent-bg: #3a2219;
+  --ok: #8cc79a;
+  --ok-bg: #1c3122;
+  --err: #f0928a;
+  --err-bg: #3a1d1a;
+  --warn: #e3b866;
+  --warn-bg: #352a13;
+  --head-bg: #ebe5d8;
+  --head-fg: #15130f;
+}
+@media (prefers-color-scheme: dark) {
+html[data-theme="paper"][data-mode="auto"] {
+  --bg: #15130f;
+  --paper: #1c1a15;
+  --ink: #ebe5d8;
+  --ink-2: #b5ad9e;
+  --ink-3: #7b7467;
+  --line: #4a443a;
+  --line-2: #2d2a24;
+  --fill: #242119;
+  --accent: #e59a7d;
+  --accent-bg: #3a2219;
+  --ok: #8cc79a;
+  --ok-bg: #1c3122;
+  --err: #f0928a;
+  --err-bg: #3a1d1a;
+  --warn: #e3b866;
+  --warn-bg: #352a13;
+  --head-bg: #ebe5d8;
+  --head-fg: #15130f;
+}
+}
+
+html[lang="ja"][data-theme][data-mode] {
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Yu Gothic", Meiryo, "Noto Sans CJK JP", "Noto Sans JP", "PingFang SC", "Microsoft YaHei", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+/* Answer me with HTML base — uses theme variables only, never hard-coded colors (theme tokens and decorations: themes/<name>.js). Exception: the var() fallbacks of diagrams (flow / sequence) equal the blueprint light tokens, guarded by a test. */
+*, *::before, *::after { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body {
+  background: var(--bg); color: var(--ink);
+  font-family: var(--font-sans); font-size: 14px; line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+code, pre, kbd { font-family: var(--font-mono); }
+
+/* ── Toolbar ─────────────────────────────── */
+.am-toolbar {
+  position: fixed; top: 12px; right: 12px; z-index: 10; display: flex; gap: 6px;
+}
+.am-btn {
+  font: 12px/1 var(--font-sans); color: var(--ink); background: var(--paper);
+  border: 1px solid var(--line-2); border-radius: var(--radius); padding: 7px 10px; cursor: pointer;
+}
+.am-btn:hover { border-color: var(--ink-3); }
+.am-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* Theme and mode lists: a label and a native select inside one button-like box */
+.am-pick {
+  display: flex; align-items: center; gap: 6px; font: 12px/1 var(--font-sans); color: var(--ink-2); background: var(--paper);
+  border: 1px solid var(--line-2); border-radius: var(--radius); padding: 0 4px 0 10px;
+}
+.am-pick:hover { border-color: var(--ink-3); }
+.am-pick:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.am-pick select {
+  font: inherit; color: var(--ink); background: transparent; border: 0; padding: 6px 2px; cursor: pointer; outline: none;
+}
+.am-pick option { color: var(--ink); background: var(--paper); }
+
+/* ── Header ───────────────────────────────── */
+.am-head { margin: 0 0 20px; padding-right: 300px; }
+.am-head h1 { margin: 0; font-size: 24px; line-height: 1.25; letter-spacing: -0.01em; }
+.am-sub { margin: 4px 0 0; color: var(--ink-2); }
+.am-head-meta { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 10px; font-size: 12px; color: var(--ink-2); }
+.am-head-meta b { font-family: var(--font-mono); font-weight: 400; color: var(--ink-3); margin-right: 6px; }
+.am-intro { margin-top: 12px; max-width: 80ch; }
+
+/* ── sheet template ────────────────────────── */
+.am-sheet { max-width: 1680px; margin: 0 auto; padding: 32px 28px 40px; }
+.am-frame { position: relative; }
+.am-grid {
+  display: grid; grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr));
+  gap: 20px; align-items: start;
+}
+.am-ruler { display: none; }
+.am-ruler span { flex: 1; display: flex; align-items: center; justify-content: center; }
+.am-ruler--top, .am-ruler--bottom { left: 18px; right: 18px; height: 18px; }
+.am-ruler--top { top: 0; }
+.am-ruler--bottom { bottom: 0; }
+.am-ruler--left, .am-ruler--right { top: 18px; bottom: 18px; width: 18px; flex-direction: column; }
+.am-ruler--left { left: 0; }
+.am-ruler--right { right: 0; }
+.am-ruler--top span + span, .am-ruler--bottom span + span { border-left: 1px solid var(--line); }
+.am-ruler--left span + span, .am-ruler--right span + span { border-top: 1px solid var(--line); }
+
+/* ── Panels ───────────────────────────────── */
+.am-panel {
+  background: var(--paper); border: var(--bw) solid var(--line); border-radius: var(--radius);
+  box-shadow: var(--shadow); min-width: 0; overflow: hidden;
+}
+.am-panel-head {
+  display: flex; align-items: stretch; gap: 0; border-bottom: var(--bw) solid var(--line); min-height: 34px;
+}
+.am-panel-id {
+  display: flex; align-items: center; justify-content: center; min-width: 34px; padding: 0 8px;
+  background: var(--head-bg); color: var(--head-fg); font-weight: 600; font-size: 14px;
+}
+.am-panel-head h2 { margin: 0; padding: 7px 12px; font-size: 15px; font-weight: 600; flex: 1; display: flex; align-items: center; }
+.am-panel-meta { align-self: center; padding: 0 12px; font: 11px/1.3 var(--font-mono); color: var(--ink-2); text-align: right; }
+.am-panel-body { padding: 14px 16px 16px; }
+.am-panel-body > * + * { margin-top: 12px; }
+
+/* ── Markdown body ───────────────────────── */
+.am-md > :first-child { margin-top: 0; }
+.am-md > :last-child { margin-bottom: 0; }
+.am-md p { margin: 0 0 8px; }
+.am-md ul, .am-md ol { margin: 0 0 8px; padding-left: 20px; }
+.am-md li + li { margin-top: 3px; }
+.am-md h3, .am-md h4 { margin: 14px 0 6px; font-size: 13px; }
+.am-md a { color: var(--accent); }
+.am-md blockquote { margin: 0 0 8px; padding: 2px 12px; border-left: 3px solid var(--line-2); color: var(--ink-2); }
+.am-md :not(pre) > code { font-size: 0.9em; background: var(--fill); padding: 1px 5px; border-radius: 4px; }
+.am-md hr { border: 0; border-top: 1px solid var(--line-2); margin: 12px 0; }
+.am-md table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.am-md th {
+  text-align: left; font: 11px/1.3 var(--font-mono); color: var(--ink-2); font-weight: 400;
+  padding: 6px 10px; border-bottom: 1px solid var(--line-2);
+}
+/* th { text-align: left } outranks the align attribute from Markdown alignment, so restore right and center columns explicitly. */
+.am-md th[align="right"] { text-align: right; }
+.am-md th[align="center"] { text-align: center; }
+.am-md td { padding: 7px 10px; border-bottom: 1px solid var(--line-2); vertical-align: top; }
+.am-md tbody tr:nth-child(even) td { background: var(--fill); }
+.am-table-wrap { overflow-x: auto; }
+.am-code {
+  margin: 0; padding: 12px 14px; background: var(--fill); border: 1px solid var(--line-2);
+  border-radius: var(--radius); overflow-x: auto; font-size: 12.5px; line-height: 1.5;
+}
+
+/* ── Status badges ok / no / warn ──────────────── */
+.am-status { white-space: nowrap; font-weight: 500; }
+.am-status--ok { color: var(--ok); }
+.am-status--no { color: var(--err); }
+.am-status--warn { color: var(--warn); }
+.am-status-icon { display: inline-block; width: 1.1em; font-weight: 700; }
+
+/* ── callout ─────────────────────────────── */
+.am-callout {
+  border: 1px solid var(--line-2); border-left: 3px solid var(--accent); background: var(--accent-bg);
+  padding: 10px 14px; border-radius: var(--radius);
+}
+.am-callout--ok { border-left-color: var(--ok); background: var(--ok-bg); }
+.am-callout--warn { border-left-color: var(--warn); background: var(--warn-bg); }
+.am-callout--err { border-left-color: var(--err); background: var(--err-bg); }
+.am-callout-title { font-weight: 600; margin-bottom: 4px; }
+
+/* ── kv title block ─────────────────────────── */
+.am-kv {
+  display: grid; grid-template-columns: repeat(var(--kv-cols, 2), minmax(0, 1fr)); margin: 0;
+  border-top: var(--bw) solid var(--line); border-left: var(--bw) solid var(--line);
+}
+.am-kv-cell { border-right: var(--bw) solid var(--line); border-bottom: var(--bw) solid var(--line); padding: 6px 10px 8px; min-width: 0; }
+.am-kv-cell--wide { grid-column: 1 / -1; }
+.am-kv dt { font: 11px/1.4 var(--font-mono); color: var(--ink-2); }
+.am-kv dd { margin: 2px 0 0; font-size: 14px; font-weight: 500; overflow-wrap: anywhere; }
+.am-kv-cell--wide dd { font-size: 17px; font-weight: 600; }
+
+/* ── timeline ────────────────────────────── */
+.am-timeline { list-style: none; margin: 0; padding: 0; }
+.am-timeline--h { display: grid; grid-template-columns: repeat(var(--n, 1), minmax(0, 1fr)); padding-top: 4px; }
+.am-timeline--h li { position: relative; text-align: center; padding: 0 6px; }
+.am-timeline--h li::before {
+  content: ""; position: absolute; top: 31px; left: 0; right: 0; border-top: var(--bw) solid var(--line);
+}
+.am-timeline--h li:first-child::before { left: 50%; }
+.am-timeline--h li:last-child::before { right: 50%; }
+.am-tl-when { display: block; font-size: 15px; font-weight: 500; height: 24px; }
+.am-tl-dot {
+  position: relative; display: block; width: 11px; height: 11px; margin: 2px auto 8px;
+  border: var(--bw) solid var(--line); border-radius: 50%; background: var(--paper);
+}
+.am-tl-item--hi .am-tl-dot { background: var(--accent); border-color: var(--accent); }
+.am-tl-title { display: block; font-size: 12.5px; font-weight: 500; }
+.am-tl-text { display: block; font-size: 12px; color: var(--ink-2); line-height: 1.45; }
+.am-timeline--v li { position: relative; padding: 0 0 14px 22px; }
+.am-timeline--v li::before { content: ""; position: absolute; left: 5px; top: 6px; bottom: -6px; border-left: var(--bw) solid var(--line-2); }
+.am-timeline--v li:last-child::before { display: none; }
+.am-timeline--v .am-tl-dot { position: absolute; left: 0; top: 4px; margin: 0; }
+.am-timeline--v .am-tl-when { display: inline; height: auto; font: 12px var(--font-mono); color: var(--ink-2); margin-right: 8px; }
+.am-timeline--v .am-tl-title { display: inline; font-size: 14px; }
+.am-timeline--v .am-tl-text { margin-top: 2px; }
+
+/* ── annot sentence notes ──────────────────────── */
+.am-annot + .am-annot { border-top: 1px solid var(--line-2); padding-top: 12px; }
+.am-annot-head { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; font-weight: 600; margin-bottom: 8px; }
+.am-annot-meta { font: 11px var(--font-mono); font-weight: 400; color: var(--ink-2); }
+.am-annot-scroll { overflow-x: auto; }
+.am-annot-line {
+  position: relative; display: inline-block; white-space: pre; font: 14px/1.6 var(--font-mono);
+  padding-bottom: calc(var(--rows, 0) * 17px + 14px);
+}
+.am-annot-line--wrap { display: block; white-space: normal; padding-bottom: 10px; }
+.am-annot-line--wrap .am-seg { white-space: nowrap; }
+.am-seg { position: relative; }
+.am-seg::after {
+  content: ""; position: absolute; left: 1px; right: 1px; top: calc(100% + 1px); height: 5px;
+  border: 1px solid var(--accent); border-top: 0;
+}
+.am-seg-n {
+  position: absolute; left: 0; top: calc(100% + 8px + var(--row, 0) * 17px);
+  font: 11px/16px var(--font-sans); color: var(--accent); white-space: nowrap;
+}
+.am-seg--err { color: var(--err); }
+.am-seg--err::after { border-color: var(--err); }
+.am-seg--err .am-seg-n { color: var(--err); }
+.am-annot-caption { font-size: 12px; color: var(--ink-2); }
+
+/* ── limits bars ───────────────────────── */
+.am-lim + .am-lim { margin-top: 14px; }
+.am-lim-head { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; margin-bottom: 4px; }
+.am-lim-val { font: 12px var(--font-mono); color: var(--accent); white-space: nowrap; }
+.am-lim-track { position: relative; height: 12px; border: 1px solid var(--line-2); background: var(--fill); border-radius: calc(var(--radius) / 2); }
+.am-lim-fill { position: absolute; left: 0; top: 0; bottom: 0; background: var(--accent-bg); border-right: 1px solid var(--accent); }
+.am-lim-mark { position: absolute; top: -4px; bottom: -4px; border-left: 2px solid var(--accent); }
+.am-lim.is-over .am-lim-fill { background: var(--err-bg); border-right-color: var(--err); }
+.am-lim.is-over .am-lim-val { color: var(--err); }
+.am-lim-ticks { position: relative; height: 16px; font: 10px/16px var(--font-mono); color: var(--ink-3); }
+.am-lim-ticks span { position: absolute; transform: translateX(-50%); }
+.am-lim-ticks span:first-child { transform: none; }
+.am-lim-note { font-size: 11px; color: var(--ink-2); margin-left: 6px; }
+
+/* ── tree ─────────────────────────── */
+.am-tree { font-size: 13px; }
+.am-tree-root { display: flex; justify-content: center; position: relative; padding-bottom: 18px; }
+.am-tree-root::after { content: ""; position: absolute; bottom: 0; left: 50%; height: 18px; border-left: var(--bw) solid var(--line); }
+.am-tree-root--solo { padding-bottom: 12px; }
+.am-tree-root--solo::after { display: none; }
+.am-tree-box {
+  border: var(--bw) solid var(--line); background: var(--paper); padding: 6px 14px; text-align: center;
+  border-radius: var(--radius); font-weight: 600;
+}
+.am-tree-box small { display: block; font-weight: 400; color: var(--ink-2); font-size: 12px; }
+.am-tree-box--root { background: var(--accent-bg); font-size: 15px; padding: 8px 28px; }
+.am-tree-cols { display: grid; grid-template-columns: repeat(var(--n, 1), minmax(0, 1fr)); }
+.am-tree-col { position: relative; padding: 18px 8px 0; min-width: 0; }
+.am-tree-col::before { content: ""; position: absolute; top: 0; left: 0; right: 0; border-top: var(--bw) solid var(--line); }
+.am-tree-col:first-child::before { left: 50%; }
+.am-tree-col:last-child::before { right: 50%; }
+.am-tree-col::after { content: ""; position: absolute; top: 0; left: 50%; height: 18px; border-left: var(--bw) solid var(--line); }
+.am-tree-list, .am-tree-list ul { list-style: none; margin: 0; padding: 0; }
+.am-tree-col > .am-tree-list { margin: 8px 0 0 14px; }
+.am-tree-list ul { margin-left: 16px; }
+.am-tree-list li { position: relative; padding: 3px 0 3px 18px; }
+.am-tree-list li::before { content: ""; position: absolute; left: 0; top: 0.95em; width: 12px; border-top: 1px solid var(--ink-3); }
+.am-tree-list li::after { content: ""; position: absolute; left: 0; top: 0; bottom: 0; border-left: 1px solid var(--ink-3); }
+.am-tree-list li:last-child::after { bottom: auto; height: 0.95em; }
+.am-tree-tag { font: 11px var(--font-mono); color: var(--ink-3); margin-right: 4px; }
+.am-tree code { font: 12px var(--font-mono); }
+.am-tree-sub { display: block; font-size: 11.5px; color: var(--ink-2); }
+.am-tree-hi > .am-tree-label { color: var(--accent); font-weight: 600; }
+
+/* ── Diagrams (flow / sequence) ───────────────── */
+.am-diagram { margin: 0; overflow-x: auto; text-align: center; }
+/* Embedded previews can lose html[data-theme]; the fallbacks keep diagrams readable, and defined theme variables still win. */
+.am-diagram svg { max-width: 100%; height: auto; font-family: var(--font-sans, sans-serif); }
+.am-diagram text { fill: var(--ink, #16181d); font-size: 13px; }
+.am-node-shape { fill: var(--paper, #ffffff); stroke: var(--line, #1d2026); stroke-width: var(--bw, 1.5px); }
+.am-node--hi .am-node-shape { fill: var(--accent-bg, #e4ecf8); stroke: var(--accent, #1d5fbf); }
+.am-node--hi text { fill: var(--accent, #1d5fbf); font-weight: 600; }
+.am-edge { fill: none; stroke: var(--ink-2, #4b5260); stroke-width: 1.3; }
+.am-edge--dashed { stroke-dasharray: 5 4; }
+.am-arrow { fill: var(--ink-2, #4b5260); }
+.am-edge-label rect { fill: var(--paper, #ffffff); }
+.am-diagram .am-edge-label text { fill: var(--accent, #1d5fbf); font-size: 11.5px; }
+.am-cluster { fill: var(--fill, #f3f5f8); stroke: var(--line-2, #d6dae1); stroke-width: 1; stroke-dasharray: 4 3; }
+.am-diagram .am-cluster-label { fill: var(--ink-2, #4b5260); font: 11px var(--font-mono, monospace); }
+.am-lifeline { stroke: var(--ink-3, #8b929e); stroke-width: 1; stroke-dasharray: 4 4; }
+.am-actor { fill: var(--paper, #ffffff); stroke: var(--line, #1d2026); stroke-width: var(--bw, 1.5px); }
+.am-note { fill: var(--warn-bg, #fdf3e2); stroke: var(--warn, #a8620a); stroke-width: 1; }
+.am-diagram .am-step { fill: var(--ink-3, #8b929e); font: 10px var(--font-mono, monospace); }
+
+/* ── doc template ────────────────────────── */
+.am-doc { max-width: 1120px; margin: 0 auto; padding: 40px 28px 64px; }
+.am-doc-layout { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 32px; align-items: start; }
+.am-doc-layout--notoc { grid-template-columns: minmax(0, 1fr); max-width: 860px; }
+.am-toc { position: sticky; top: 24px; font-size: 13px; }
+.am-toc a { display: block; color: var(--ink-2); text-decoration: none; padding: 4px 0 4px 10px; border-left: 2px solid var(--line-2); }
+.am-toc a:hover { color: var(--ink); border-left-color: var(--accent); }
+.am-doc-body > .am-panel + .am-panel { margin-top: 20px; }
+
+/* ── Responsive and print ─────────────────────────── */
+@media (max-width: 1100px) {
+  .am-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .am-grid > .am-panel { grid-column: auto !important; }
+  .am-grid > .am-panel.am-span-wide { grid-column: 1 / -1 !important; }
+}
+@media (max-width: 760px) {
+  .am-sheet, .am-doc { padding: 56px 12px 24px; }
+  .am-head { padding-right: 0; }
+  .am-grid { grid-template-columns: minmax(0, 1fr); }
+  .am-grid > .am-panel.am-span-wide { grid-column: auto !important; }
+  .am-doc-layout { grid-template-columns: minmax(0, 1fr); }
+  .am-toc { position: static; }
+  .am-timeline--h { grid-template-columns: minmax(0, 1fr); }
+  .am-tree-cols { grid-template-columns: minmax(0, 1fr); }
+  /* Tables and diagrams keep their size: the wrapper scrolls horizontally when they overflow. */
+  .am-md th, .am-md td { min-width: 6em; }
+  .am-diagram svg { max-width: none; }
+}
+.am-colophon { text-align: center; padding: 0 0 28px; font: 11px var(--font-mono); color: var(--ink-3); }
+
+@media print {
+  .am-toolbar { display: none; }
+  body { background: var(--paper); }
+  .am-panel { break-inside: avoid; box-shadow: none; }
+}
+.am-panel--bare { border: 0; background: transparent; box-shadow: none; }
+.am-panel--bare > .am-panel-body { padding: 0; }
+.am-panel--bare .am-kv { background: var(--paper); }
+
+
+html[data-theme="blueprint"] .am-frame { border: 1px solid var(--line); padding: 30px; }
+html[data-theme="blueprint"] .am-frame::before {
+  content: ""; position: absolute; inset: 18px; border: 1px solid var(--line); pointer-events: none;
+}
+html[data-theme="blueprint"] .am-ruler {
+  display: flex; position: absolute; font: 10px/1 var(--font-mono); color: var(--ink-3);
+}
+@media (max-width: 760px) {
+  html[data-theme="blueprint"] .am-frame { padding: 0; border: 0; }
+  html[data-theme="blueprint"] .am-frame::before, html[data-theme="blueprint"] .am-ruler { display: none; }
+}
+
+html[data-theme="shadcn"] .am-panel-id { border-radius: 6px; min-width: 24px; height: 24px; margin: 9px 0 9px 14px; font-size: 12px; }
+html[data-theme="shadcn"] .am-panel-head { border-bottom-width: 1px; }
+html[data-theme="shadcn"] .am-kv { border-color: var(--line); border-radius: var(--radius); overflow: hidden; }
+
+html[data-theme="paper"][lang="ja"][data-mode] { --font-serif: "Iowan Old Style", Palatino, Georgia, "Hiragino Mincho ProN", "Yu Mincho", "Noto Serif CJK JP", "Noto Serif JP", "Songti SC", serif; }
+html[data-theme="paper"] .am-head h1, html[data-theme="paper"] .am-panel-head h2, html[data-theme="paper"] .am-md, html[data-theme="paper"] .am-intro, html[data-theme="paper"] .am-callout { font-family: var(--font-serif); }
+html[data-theme="paper"] .am-head h1 { font-weight: 600; letter-spacing: 0; }
+html[data-theme="paper"] .am-md p, html[data-theme="paper"] .am-md li, html[data-theme="paper"] .am-md blockquote, html[data-theme="paper"] .am-intro { font-size: 15.5px; line-height: 1.75; }
+html[data-theme="paper"] .am-md p { margin-bottom: 12px; }
+html[data-theme="paper"] .am-md table { font-family: var(--font-sans); }
+</style>
+</head>
+<body>
+<div class="am-toolbar">
+<label class="am-pick">主题<select data-am="theme"><option value="blueprint" selected>图纸</option><option value="shadcn">卡片</option><option value="paper">纸张</option></select></label>
+<label class="am-pick">明暗<select data-am="mode"><option value="auto">跟随系统</option><option value="light" selected>亮</option><option value="dark">暗</option></select></label>
+<button class="am-btn" type="button" data-am="copy" data-done="已复制 ✓">复制源稿</button>
+</div>
+<main class="am-sheet">
+<header class="am-head"><h1>HALCON MCP · 架构全景图</h1><p class="am-sub">你现在究竟建成了什么？从 Agent 查算子到执行、观察、验证，一页看懂</p><div class="am-head-meta"><span><b>source</b>D:\Halcon MCP · README / MCP 接口契约 / Runtime 源码 · 2026-10-28</span></div><div class="am-intro am-md"><div class="am-md"><p>你可以把 HALCON MCP 理解为给 AI Agent 配备了两套独立设备：<strong>一本可查询的 HALCON 官方手册</strong>，以及<strong>一台能真正运行、观察 HDevelop 的实验台</strong>。Agent 负责把它们串成完整工作流程。</p>
+</div></div></header>
+<div class="am-frame">
+<div class="am-ruler am-ruler--top" aria-hidden="true"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span></div><div class="am-ruler am-ruler--bottom" aria-hidden="true"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span></div><div class="am-ruler am-ruler--left" aria-hidden="true"><span>A</span><span>B</span><span>C</span><span>D</span></div><div class="am-ruler am-ruler--right" aria-hidden="true"><span>A</span><span>B</span><span>C</span><span>D</span></div>
+<div class="am-grid" style="--cols: 3">
+<section class="am-panel am-span-wide" id="panel-A" style="grid-column: span 3" data-span="3">
+<header class="am-panel-head"><span class="am-panel-id">A</span><h2>全局架构：谁指挥谁？</h2></header>
+<div class="am-panel-body"><figure class="am-diagram am-flow"><svg viewBox="0 0 1217 236" width="1217" height="236" role="img" aria-label="流程图：用户需求、Agent、halcon 知识 MCP、halcon-runtime 执行 MCP、SQLite FTS5 官方索引、HALCON 24.11 官方资料、Runtime Controller、独立 Python Worker" xmlns="http://www.w3.org/2000/svg"><defs><marker id="am1-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="am-arrow" d="M0,0 L10,5 L0,10 z"/></marker></defs><g></g><g><g data-step="0"><path class="am-edge" d="M106,79.8 L117.5,79.8 Q129,79.8 140.5,79.8 L152,79.8" marker-end="url(#am1-arrow)"/></g><g data-step="1"><path class="am-edge" d="M216,93.9 L244.9,106.7 Q273.8,119.5 313.9,119.5 L354.1,119.5" marker-end="url(#am1-arrow)"/><g class="am-edge-label"><rect x="257.3" y="110.5" width="33" height="18" rx="3"/><text x="273.8" y="119.5" text-anchor="middle" dominant-baseline="central">查询</text></g></g><g data-step="2"><path class="am-edge" d="M216,65.6 L244.9,52.8 Q273.8,40 308.9,40 L344.1,40" marker-end="url(#am1-arrow)"/><g class="am-edge-label"><rect x="240" y="31" width="67.5" height="18" rx="3"/><text x="273.8" y="40" text-anchor="middle" dominant-baseline="central">执行与观察</text></g></g><g data-step="3"><path class="am-edge" d="M485.3,119.5 L528.4,119.5 Q571.5,119.5 603.2,128 L635,136.4" marker-end="url(#am1-arrow)"/><g class="am-edge-label"><rect x="543.5" y="110.5" width="56" height="18" rx="3"/><text x="571.5" y="119.5" text-anchor="middle" dominant-baseline="central">只读查询</text></g></g><g data-step="4"><path class="am-edge" d="M508,197.5 L539.7,197.5 Q571.5,197.5 603.2,189 L635,180.6" marker-end="url(#am1-arrow)"/><g class="am-edge-label"><rect x="532" y="188.5" width="79" height="18" rx="3"/><text x="571.5" y="197.5" text-anchor="middle" dominant-baseline="central">管理员建索引</text></g></g><g data-step="5"><path class="am-edge" d="M495.4,40 L533.4,40 Q571.5,40 609.5,40 L647.6,40" marker-end="url(#am1-arrow)"/></g><g data-step="6"><path class="am-edge" d="M788.4,40 L806.2,40 Q824,40 835.5,40 L847,40" marker-end="url(#am1-arrow)"/></g><g data-step="7"><path class="am-edge" d="M992.3,40 L1003.8,40 Q1015.3,40 1026.8,40 L1038.3,40" marker-end="url(#am1-arrow)"/></g></g><g><g class="am-node am-node--round" data-key="用户需求" data-step="0"><rect class="am-node-shape" x="14" y="62.3" width="92" height="35" rx="17.5"/><text x="60" y="79.8" text-anchor="middle" dominant-baseline="central">用户需求</text></g><g class="am-node am-node--rect am-node--hi" data-key="Agent" data-step="0"><rect class="am-node-shape" x="152" y="62.3" width="64" height="35" rx="3"/><text x="184" y="79.8" text-anchor="middle" dominant-baseline="central">Agent</text></g><g class="am-node am-node--rect" data-key="halcon 知识 MCP" data-step="1"><rect class="am-node-shape" x="354.1" y="102" width="131.2" height="35" rx="3"/><text x="419.7" y="119.5" text-anchor="middle" dominant-baseline="central">halcon 知识 MCP</text></g><g class="am-node am-node--rect" data-key="halcon-runtime 执行 MCP" data-step="2"><rect class="am-node-shape" x="344.1" y="14" width="151.2" height="52" rx="3"/><text x="419.7" y="31.5" text-anchor="middle" dominant-baseline="central">halcon-runtime 执行</text><text x="419.7" y="48.5" text-anchor="middle" dominant-baseline="central">MCP</text></g><g class="am-node am-node--db" data-key="SQLite FTS5 官方索引" data-step="3"><path class="am-node-shape" d="M635,141 A83,7 0 0 1 801,141 V176 A83,7 0 0 1 635,176 Z"/><path class="am-node-shape" d="M635,141 A83,7 0 0 0 801,141"/><text x="718" y="162.5" text-anchor="middle" dominant-baseline="central">SQLite FTS5 官方索引</text></g><g class="am-node am-node--db" data-key="HALCON 24.11 官方资料" data-step="4"><path class="am-node-shape" d="M331.5,180 A88.2,7 0 0 1 508,180 V215 A88.2,7 0 0 1 331.5,215 Z"/><path class="am-node-shape" d="M331.5,180 A88.2,7 0 0 0 508,180"/><text x="419.7" y="201.5" text-anchor="middle" dominant-baseline="central">HALCON 24.11 官方资料</text></g><g class="am-node am-node--rect" data-key="Runtime Controller" data-step="5"><rect class="am-node-shape" x="647.6" y="22.5" width="140.8" height="35" rx="3"/><text x="718" y="40" text-anchor="middle" dominant-baseline="central">Runtime Controller</text></g><g class="am-node am-node--rect" data-key="独立 Python Worker" data-step="6"><rect class="am-node-shape" x="847" y="22.5" width="145.3" height="35" rx="3"/><text x="919.7" y="40" text-anchor="middle" dominant-baseline="central">独立 Python Worker</text></g><g class="am-node am-node--rect" data-key="HALCON HDevEngine" data-step="7"><rect class="am-node-shape" x="1038.3" y="22.5" width="164" height="35" rx="3"/><text x="1120.3" y="40" text-anchor="middle" dominant-baseline="central">HALCON HDevEngine</text></g></g></svg></figure>
+<div class="am-md"><ul>
+<li><strong>Agent 是总指挥</strong>：Claude Code、Codex 等客户端向两个 MCP 发送请求。</li>
+<li><strong>两个 MCP 是独立进程</strong>：共用安装包，不相互调用。Knowledge 不执行程序。</li>
+<li><strong>HALCON 才是真正的计算引擎</strong>：MCP 负责连接、输入输出、对象检查与可观测性。</li>
+</ul>
+</div></div>
+</section>
+<section class="am-panel" id="panel-B">
+<header class="am-panel-head"><span class="am-panel-id">B</span><h2>为什么分成两个 MCP？</h2></header>
+<div class="am-panel-body"><div class="am-md"><div class="am-table-wrap"><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>halcon · 知识服务</th>
+<th>halcon-runtime · 执行服务</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>角色</td>
+<td>官方知识查询器</td>
+<td>HDevelop 实验台</td>
+</tr>
+<tr>
+<td>核心能力</td>
+<td>查算子、范例、指南</td>
+<td>加载、运行、检查、看图、参数实验</td>
+</tr>
+<tr>
+<td>是否运行算法</td>
+<td><span class="am-status am-status--no"><span class="am-status-icon" aria-hidden="true">✗</span></span></td>
+<td><span class="am-status am-status--ok"><span class="am-status-icon" aria-hidden="true">✓</span></span></td>
+</tr>
+<tr>
+<td>数据依赖</td>
+<td>预建的 SQLite 索引</td>
+<td>本机 HALCON + HDevEngine Python 绑定</td>
+</tr>
+<tr>
+<td>启动命令</td>
+<td><code>halcon-mcp serve</code></td>
+<td><code>halcon-mcp runtime serve</code></td>
+</tr>
+<tr>
+<td>工具数量</td>
+<td><strong>7</strong></td>
+<td><strong>12</strong></td>
+</tr>
+<tr>
+<td>使用边界</td>
+<td>不执行用户脚本</td>
+<td>只执行授权工作目录内的脚本</td>
+</tr>
+</tbody></table></div>
+</div></div>
+</section>
+<section class="am-panel" id="panel-C">
+<header class="am-panel-head"><span class="am-panel-id">C</span><h2>知识 MCP：七个查询工具</h2></header>
+<div class="am-panel-body"><div class="am-tree"><div class="am-tree-root am-tree-root--solo"><div class="am-tree-box am-tree-box--root" data-key="halcon · 只读知识" data-step="0">halcon · 只读知识</div></div><ul class="am-tree-list"><li data-key="统一搜索" data-step="1"><span class="am-tree-label">统一搜索</span><ul><li data-key="search_knowledge" data-step="2"><span class="am-tree-label">search_knowledge</span><span class="am-tree-sub">找相关算子、示例、指南</span></li></ul></li><li data-key="官方算子" data-step="3"><span class="am-tree-label">官方算子</span><ul><li data-key="get_operator" data-step="4"><span class="am-tree-label">get_operator</span><span class="am-tree-sub">准确签名、参数、来源；支持 batch 和 compact</span></li></ul></li><li data-key="官方示例" data-step="5"><span class="am-tree-label">官方示例</span><ul><li data-key="search_examples" data-step="6"><span class="am-tree-label">search_examples</span><span class="am-tree-sub">找官方 HDevelop 范例</span></li><li data-key="read_example" data-step="7"><span class="am-tree-label">read_example</span><span class="am-tree-sub">读取具体范例代码</span></li></ul></li><li data-key="官方技术指南" data-step="8"><span class="am-tree-label">官方技术指南</span><ul><li data-key="get_guide_links" data-step="9"><span class="am-tree-label">get_guide_links</span><span class="am-tree-sub">找技术手册与章节</span></li><li data-key="read_guide_section" data-step="10"><span class="am-tree-label">read_guide_section</span><span class="am-tree-sub">读取章节文字</span></li></ul></li><li data-key="Agent 说明书" data-step="11"><span class="am-tree-label">Agent 说明书</span><ul><li data-key="halcon_usage_guide" data-step="12"><span class="am-tree-label">halcon_usage_guide</span><span class="am-tree-sub">告诉 Agent 应怎样使用知识</span></li></ul></li></ul></div>
+<div class="am-md"><p>知识来自用户合法安装的 HALCON 24.11 官方资料。更新时先构建新 SQLite，再校验并切换 <code>data/current.json</code> 指针。不会向 Agent 倾倒整套帮助文档。</p>
+</div></div>
+</section>
+<section class="am-panel" id="panel-D">
+<header class="am-panel-head"><span class="am-panel-id">D</span><h2>Runtime MCP：十二个工具各管什么？</h2></header>
+<div class="am-panel-body"><div class="am-tree"><div class="am-tree-root"><div class="am-tree-box am-tree-box--root" data-key="halcon-runtime · 真实实验" data-step="0">halcon-runtime · 真实实验</div></div><div class="am-tree-cols" style="--n: 4"><div class="am-tree-col"><div class="am-tree-box" data-key="第一步：执行与取值" data-step="1">第一步：执行与取值</div><ul class="am-tree-list"><li data-key="validate_hdevelop" data-step="2"><span class="am-tree-label">validate_hdevelop</span><span class="am-tree-sub">真正加载检查，尚不执行</span></li><li data-key="run_hdevelop" data-step="3"><span class="am-tree-label">run_hdevelop</span><span class="am-tree-sub">真正运行 HDevelop，产生 run_id</span></li><li data-key="get_run_variables" data-step="4"><span class="am-tree-label">get_run_variables</span><span class="am-tree-sub">读取已保存的控制变量</span></li></ul></div><div class="am-tree-col"><div class="am-tree-box" data-key="第二步：检查对象" data-step="5">第二步：检查对象</div><ul class="am-tree-list"><li data-key="inspect_runtime" data-step="6"><span class="am-tree-label">inspect_runtime</span><span class="am-tree-sub">Image、Region、XLD、Tuple 的指标</span></li><li data-key="release_runtime_objects" data-step="7"><span class="am-tree-label">release_runtime_objects</span><span class="am-tree-sub">释放 Worker 中保留的对象</span></li></ul></div><div class="am-tree-col"><div class="am-tree-box" data-key="第三步：观察图像" data-step="8">第三步：观察图像</div><ul class="am-tree-list"><li data-key="open_view" data-step="9"><span class="am-tree-label">open_view</span><span class="am-tree-sub">建立图像与覆盖层视图</span></li><li data-key="update_view" data-step="10"><span class="am-tree-label">update_view</span><span class="am-tree-sub">缩放、平移、聚焦</span></li><li data-key="capture_view" data-step="11"><span class="am-tree-label">capture_view</span><span class="am-tree-sub">取得预览图、指定区域</span></li></ul></div><div class="am-tree-col"><div class="am-tree-box" data-key="第四步：比较实验" data-step="12">第四步：比较实验</div><ul class="am-tree-list"><li data-key="sweep_parameters" data-step="13"><span class="am-tree-label">sweep_parameters</span><span class="am-tree-sub">运行多组参数</span></li><li data-key="compare_runs" data-step="14"><span class="am-tree-label">compare_runs</span><span class="am-tree-sub">比较不同运行与空间结果</span></li><li data-key="build_golden" data-step="15"><span class="am-tree-label">build_golden</span><span class="am-tree-sub">创建人工审核用的基准候选</span></li><li data-key="get_experiment_status" data-step="16"><span class="am-tree-label">get_experiment_status</span><span class="am-tree-sub">查询实验状态与归属</span></li></ul></div></div></div>
+<div class="am-md"><p><strong>注意</strong>：Golden 需要真实审核证据。执行成功、Region 数量相等，都不代表检测正确。</p>
+</div></div>
+</section>
+<section class="am-panel am-span-wide" id="panel-E" style="grid-column: span 3" data-span="3">
+<header class="am-panel-head"><span class="am-panel-id">E</span><h2>一个完整实例：让 Agent 找出图片中所有硬币</h2></header>
+<div class="am-panel-body"><figure class="am-diagram am-seq"><svg viewBox="0 0 856 702" width="856" height="702" role="img" aria-label="时序图：用户、Agent、知识MCP、HDevelop文件、Runtime" xmlns="http://www.w3.org/2000/svg"><defs><marker id="am2-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="am-arrow" d="M0,0 L10,5 L0,10 z"/></marker></defs><line class="am-lifeline" x1="54" y1="42" x2="54" y2="698"/><g data-key="用户"><rect class="am-actor" x="12" y="8" width="84" height="34" rx="2"/><text x="54" y="25" text-anchor="middle" dominant-baseline="central" font-weight="600">用户</text></g><line class="am-lifeline" x1="316.3" y1="42" x2="316.3" y2="698"/><g data-key="Agent"><rect class="am-actor" x="274.3" y="8" width="84" height="34" rx="2"/><text x="316.3" y="25" text-anchor="middle" dominant-baseline="central" font-weight="600">Agent</text></g><line class="am-lifeline" x1="547.1" y1="42" x2="547.1" y2="698"/><g data-key="知识MCP"><rect class="am-actor" x="505.1" y="8" width="84" height="34" rx="2"/><text x="547.1" y="25" text-anchor="middle" dominant-baseline="central" font-weight="600">知识MCP</text></g><line class="am-lifeline" x1="674.4" y1="42" x2="674.4" y2="698"/><g data-key="HDevelop文件"><rect class="am-actor" x="617.1" y="8" width="114.6" height="34" rx="2"/><text x="674.4" y="25" text-anchor="middle" dominant-baseline="central" font-weight="600">HDevelop文件</text></g><line class="am-lifeline" x1="801.7" y1="42" x2="801.7" y2="698"/><g data-key="Runtime"><rect class="am-actor" x="759.7" y="8" width="84" height="34" rx="2"/><text x="801.7" y="25" text-anchor="middle" dominant-baseline="central" font-weight="600">Runtime</text></g><g data-step="0"><text x="185.1" y="70" text-anchor="middle">请定位图片中所有硬币</text><path class="am-edge" d="M54,80 L314.3,80" marker-end="url(#am2-arrow)"/><text class="am-step" x="60" y="74" text-anchor="start">1</text></g><g data-step="1"><text x="431.7" y="110" text-anchor="middle">get_operator / search_examples</text><path class="am-edge" d="M316.3,120 L545.1,120" marker-end="url(#am2-arrow)"/><text class="am-step" x="322.3" y="114" text-anchor="start">2</text></g><g data-step="2"><text x="431.7" y="150" text-anchor="middle">官方签名与参考代码</text><path class="am-edge am-edge--dashed" d="M547.1,160 L318.3,160" marker-end="url(#am2-arrow)"/><text class="am-step" x="541.1" y="154" text-anchor="end">3</text></g><g data-step="3"><text x="495.3" y="190" text-anchor="middle">创建或修改合法 XML 格式 .hdev</text><path class="am-edge" d="M316.3,200 L672.4,200" marker-end="url(#am2-arrow)"/><text class="am-step" x="322.3" y="194" text-anchor="start">4</text></g><g data-step="4"><text x="559" y="230" text-anchor="middle">validate_hdevelop</text><path class="am-edge" d="M316.3,240 L799.7,240" marker-end="url(#am2-arrow)"/><text class="am-step" x="322.3" y="234" text-anchor="start">5</text></g><g data-step="5"><text x="559" y="270" text-anchor="middle">加载验证结果</text><path class="am-edge am-edge--dashed" d="M801.7,280 L318.3,280" marker-end="url(#am2-arrow)"/><text class="am-step" x="795.7" y="274" text-anchor="end">6</text></g><g data-step="6"><text x="559" y="310" text-anchor="middle">run_hdevelop + capture_iconic</text><path class="am-edge" d="M316.3,320 L799.7,320" marker-end="url(#am2-arrow)"/><text class="am-step" x="322.3" y="314" text-anchor="start">7</text></g><g data-step="7"><text x="559" y="350" text-anchor="middle">run_id、结果变量、object_ref</text><path class="am-edge am-edge--dashed" d="M801.7,360 L318.3,360" marker-end="url(#am2-arrow)"/><text class="am-step" x="795.7" y="354" text-anchor="end">8</text></g><g data-step="8"><text x="559" y="390" text-anchor="middle">inspect_runtime</text><path class="am-edge" d="M316.3,400 L799.7,400" marker-end="url(#am2-arrow)"/><text class="am-step" x="322.3" y="394" text-anchor="start">9</text></g><g data-step="9"><text x="559" y="430" text-anchor="middle">Region 数量、面积、中心等</text><path class="am-edge am-edge--dashed" d="M801.7,440 L318.3,440" marker-end="url(#am2-arrow)"/><text class="am-step" x="795.7" y="434" text-anchor="end">10</text></g><g data-step="10"><text x="559" y="470" text-anchor="middle">open_view / update_view /</text><text x="559" y="486" text-anchor="middle">capture_view</text><path class="am-edge" d="M316.3,496 L799.7,496" marker-end="url(#am2-arrow)"/><text class="am-step" x="322.3" y="490" text-anchor="start">11</text></g><g data-step="11"><text x="559" y="526" text-anchor="middle">局部图像与覆盖层</text><path class="am-edge am-edge--dashed" d="M801.7,536 L318.3,536" marker-end="url(#am2-arrow)"/><text class="am-step" x="795.7" y="530" text-anchor="end">12</text></g><g data-step="12"><text x="559" y="566" text-anchor="middle">sweep_parameters / compare_runs（</text><text x="559" y="582" text-anchor="middle">需要时）</text><path class="am-edge" d="M316.3,592 L799.7,592" marker-end="url(#am2-arrow)"/><text class="am-step" x="322.3" y="586" text-anchor="start">13</text></g><g data-step="13"><text x="559" y="622" text-anchor="middle">多组参数的对比证据</text><path class="am-edge am-edge--dashed" d="M801.7,632 L318.3,632" marker-end="url(#am2-arrow)"/><text class="am-step" x="795.7" y="626" text-anchor="end">14</text></g><g data-step="14"><text x="185.1" y="662" text-anchor="middle">.hdev、检测结果、已验证与未验证事项</text><path class="am-edge am-edge--dashed" d="M316.3,672 L56,672" marker-end="url(#am2-arrow)"/><text class="am-step" x="310.3" y="666" text-anchor="end">15</text></g></svg></figure>
+<div class="am-md"><p>这才是完整工作链。<strong>知识 MCP 不会自动替 Agent 写代码</strong>，Runtime 也不会自动认定检测结果正确。</p>
+</div></div>
+</section>
+<section class="am-panel" id="panel-F">
+<header class="am-panel-head"><span class="am-panel-id">F</span><h2>为什么有 object_ref、run_id 和视口？</h2></header>
+<div class="am-panel-body"><figure class="am-diagram am-flow"><svg viewBox="0 0 408 435" width="408" height="435" role="img" aria-label="流程图：run_hdevelop 执行、捕获指定 Image / Region / XLD / HTuple、Worker 内存中的原始对象、inspect_runtime: 原始数值与属性、Viewport: 缩放 / 叠加 / 局部预览、发给 Agent 的 PNG 视图" xmlns="http://www.w3.org/2000/svg"><defs><marker id="am3-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="am-arrow" d="M0,0 L10,5 L0,10 z"/></marker></defs><g></g><g><g data-step="0"><path class="am-edge" d="M203.5,49 L203.5,60.5 Q203.5,72 203.5,83.5 L203.5,95" marker-end="url(#am3-arrow)"/></g><g data-step="1"><path class="am-edge" d="M203.5,147 L203.5,158.5 Q203.5,170 203.5,181.5 L203.5,193" marker-end="url(#am3-arrow)"/></g><g data-step="2"><path class="am-edge" d="M256.7,242 L281.7,253.5 Q306.8,265 306.8,276.5 L306.8,288" marker-end="url(#am3-arrow)"/></g><g data-step="3"><path class="am-edge" d="M150.2,242 L125.2,253.5 Q100.1,265 100.1,276.5 L100.1,288" marker-end="url(#am3-arrow)"/></g><g data-step="4"><path class="am-edge" d="M100.1,340 L100.1,351.5 Q100.1,363 100.1,374.5 L100.1,386" marker-end="url(#am3-arrow)"/></g></g><g><g class="am-node am-node--rect" data-key="run_hdevelop 执行" data-step="0"><rect class="am-node-shape" x="133.9" y="14" width="139" height="35" rx="3"/><text x="203.5" y="31.5" text-anchor="middle" dominant-baseline="central">run_hdevelop 执行</text></g><g class="am-node am-node--rect" data-key="捕获指定 Image / Region / XLD / HTuple" data-step="0"><rect class="am-node-shape" x="117" y="95" width="172.8" height="52" rx="3"/><text x="203.5" y="112.5" text-anchor="middle" dominant-baseline="central">捕获指定 Image /</text><text x="203.5" y="129.5" text-anchor="middle" dominant-baseline="central">Region / XLD / HTuple</text></g><g class="am-node am-node--db" data-key="Worker 内存中的原始对象" data-step="1"><path class="am-node-shape" d="M114.8,200 A88.6,7 0 0 1 292.1,200 V235 A88.6,7 0 0 1 114.8,235 Z"/><path class="am-node-shape" d="M114.8,200 A88.6,7 0 0 0 292.1,200"/><text x="203.5" y="221.5" text-anchor="middle" dominant-baseline="central">Worker 内存中的原始对象</text></g><g class="am-node am-node--rect" data-key="inspect_runtime: 原始数值与属性" data-step="2"><rect class="am-node-shape" x="220.5" y="288" width="172.6" height="52" rx="3"/><text x="306.8" y="305.5" text-anchor="middle" dominant-baseline="central">inspect_runtime: 原始数</text><text x="306.8" y="322.5" text-anchor="middle" dominant-baseline="central">值与属性</text></g><g class="am-node am-node--rect" data-key="Viewport: 缩放 / 叠加 / 局部预览" data-step="3"><rect class="am-node-shape" x="15.8" y="288" width="168.7" height="52" rx="3"/><text x="100.1" y="305.5" text-anchor="middle" dominant-baseline="central">Viewport: 缩放 / 叠加 /</text><text x="100.1" y="322.5" text-anchor="middle" dominant-baseline="central">局部预览</text></g><g class="am-node am-node--rect" data-key="发给 Agent 的 PNG 视图" data-step="4"><rect class="am-node-shape" x="14" y="386" width="172.3" height="35" rx="3"/><text x="100.1" y="403.5" text-anchor="middle" dominant-baseline="central">发给 Agent 的 PNG 视图</text></g></g></svg></figure>
+<div class="am-md"><ul>
+<li><code>run_id</code> 用于辨别哪一次执行，<code>object_ref</code> 用于引用留在 Worker 内存中的对象。</li>
+<li><strong>原始 Image、Region、XLD 保留在 HALCON 侧</strong>。PNG 是供模型阅读的视图，不替代原始像素和坐标。</li>
+<li>只有显式 <code>capture_iconic</code> / <code>capture_control</code> 的对象才会保留。释放、逐出或 Worker 重启后，引用失效。</li>
+</ul>
+</div></div>
+</section>
+<section class="am-panel am-span-wide" id="panel-G" style="grid-column: span 2">
+<header class="am-panel-head"><span class="am-panel-id">G</span><h2>一套安装包，三层软件</h2></header>
+<div class="am-panel-body"><div class="am-tree"><div class="am-tree-root"><div class="am-tree-box am-tree-box--root" data-key="HALCON MCP 安装与源码" data-step="0">HALCON MCP 安装与源码</div></div><div class="am-tree-cols" style="--n: 4"><div class="am-tree-col"><div class="am-tree-box" data-key="入口层" data-step="1">入口层</div><ul class="am-tree-list"><li data-key="Setup.exe" data-step="2"><span class="am-tree-label">Setup.exe</span><span class="am-tree-sub">安装、初始化、可选注册客户端</span></li><li data-key="CLI" data-step="3"><span class="am-tree-label">CLI</span><span class="am-tree-sub">init / doctor / index / hdev / runtime</span></li></ul></div><div class="am-tree-col"><div class="am-tree-box" data-key="两个 MCP 服务" data-step="4">两个 MCP 服务</div><ul class="am-tree-list"><li data-key="halcon" data-step="5"><span class="am-tree-label">halcon</span><span class="am-tree-sub">只读官方知识，7 工具</span></li><li data-key="halcon-runtime" data-step="6"><span class="am-tree-label">halcon-runtime</span><span class="am-tree-sub">执行与观察，12 工具</span></li></ul></div><div class="am-tree-col"><div class="am-tree-box" data-key="持久资料" data-step="7">持久资料</div><ul class="am-tree-list"><li data-key="config/" data-step="8"><span class="am-tree-label">config/</span><span class="am-tree-sub">本地配置</span></li><li data-key="data/versions/" data-step="9"><span class="am-tree-label">data/versions/</span><span class="am-tree-sub">已校验的 SQLite 版本</span></li><li data-key="data/current.json" data-step="10"><span class="am-tree-label">data/current.json</span><span class="am-tree-sub">当前可读索引指针</span></li><li data-key="users/runtime/runs/" data-step="11"><span class="am-tree-label">users/runtime/runs/</span><span class="am-tree-sub">运行记录与实验元数据</span></li></ul></div><div class="am-tree-col"><div class="am-tree-box" data-key="本机依赖" data-step="12">本机依赖</div><ul class="am-tree-list"><li data-key="HALCON 24.11 安装" data-step="13"><span class="am-tree-label">HALCON 24.11 安装</span><span class="am-tree-sub">官方程序、资料及算子</span></li><li data-key="Runtime Python" data-step="14"><span class="am-tree-label">Runtime Python</span><span class="am-tree-sub">mvtec-halcon / HDevEngine</span></li></ul></div></div></div>
+<div class="am-md"><p><code>hdev new</code>、<code>hdev check</code>、<code>index update</code> 是 <strong>CLI 命令</strong>，并不自动算进 19 个 MCP 工具。安装器中的客户端接入选项是用户主动选择，不能假设所有客户端都已成功注册。</p>
+</div></div>
+</section>
+<section class="am-panel am-span-wide" id="panel-H" style="grid-column: span 3" data-span="3">
+<header class="am-panel-head"><span class="am-panel-id">H</span><h2>现状与我们刚讨论的改造</h2></header>
+<div class="am-panel-body"><div class="am-md"><div class="am-table-wrap"><table>
+<thead>
+<tr>
+<th>能力</th>
+<th>状态</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>只读知识七工具</td>
+<td><span class="am-status am-status--ok"><span class="am-status-icon" aria-hidden="true">✓</span>已实现</span></td>
+<td>官方资料索引、签名、示例、指南</td>
+</tr>
+<tr>
+<td><code>get_operator(batch, detail=compact)</code></td>
+<td><span class="am-status am-status--ok"><span class="am-status-icon" aria-hidden="true">✓</span>已实现</span></td>
+<td>M13 已支持一次查询多个算子</td>
+</tr>
+<tr>
+<td>逐算子批处理语义提示</td>
+<td><span class="am-status am-status--warn"><span class="am-status-icon" aria-hidden="true">!</span>规划/实施进度待验收</span></td>
+<td>ADR-0007；不能把设计稿当正式能力</td>
+</tr>
+<tr>
+<td>Runtime 十二工具</td>
+<td><span class="am-status am-status--ok"><span class="am-status-icon" aria-hidden="true">✓</span>接口已实现</span></td>
+<td>执行、Inspector、Viewport、参数实验</td>
+</tr>
+<tr>
+<td>同次 <code>run_hdevelop</code> 自动返回统计与预览</td>
+<td><span class="am-status am-status--no"><span class="am-status-icon" aria-hidden="true">✗</span>尚未实现</span></td>
+<td>本轮讨论的可选 <code>observe</code> 增强</td>
+</tr>
+<tr>
+<td>删除 <code>inspect_runtime</code> 或 Viewport 工具</td>
+<td><span class="am-status am-status--no"><span class="am-status-icon" aria-hidden="true">✗</span>不建议立即删除</span></td>
+<td>它们仍承担深入观察与原始数据查看</td>
+</tr>
+<tr>
+<td>Setup 清洁机和真实客户端接入</td>
+<td><span class="am-status am-status--warn"><span class="am-status-icon" aria-hidden="true">!</span>未全面实测</span></td>
+<td>不能把静态检查当成真实部署成功</td>
+</tr>
+</tbody></table></div>
+</div>
+<div class="am-callout am-callout--ok" role="note"><div class="am-callout-title">最容易记住的分工</div><div class="am-callout-body am-md"><p><strong>查资料找 halcon；跑算法找 halcon-runtime；写代码和决定下一步的是 Agent；真正计算的是 HALCON。</strong> 新讨论的 <code>observe</code> 只是未来让运行后快速看结果更方便，并非第三个 MCP。</p>
+</div></div></div>
+</section>
+</div>
+</div>
+</main>
+<footer class="am-colophon">Generated by Answer me with HTML 0.4.9 · 2026-10-28 16:50</footer>
+<textarea id="am-source" hidden readonly aria-hidden="true">---
+title: HALCON MCP · 架构全景图
+subtitle: 你现在究竟建成了什么？从 Agent 查算子到执行、观察、验证，一页看懂
+template: sheet
+theme: blueprint
+lang: zh
+cols: 3
+source: D:\Halcon MCP · README / MCP 接口契约 / Runtime 源码 · 2026-10-28
+---
+你可以把 HALCON MCP 理解为给 AI Agent 配备了两套独立设备：**一本可查询的 HALCON 官方手册**，以及**一台能真正运行、观察 HDevelop 的实验台**。Agent 负责把它们串成完整工作流程。
+
+## A 全局架构：谁指挥谁？ {span=3}
+```flow LR
+(用户需求) -&gt; *Agent
+*Agent -&gt; [halcon 知识 MCP]: 查询
+*Agent -&gt; [halcon-runtime 执行 MCP]: 执行与观察
+[halcon 知识 MCP] -&gt; [(SQLite FTS5 官方索引)]: 只读查询
+[(HALCON 24.11 官方资料)] -&gt; [(SQLite FTS5 官方索引)]: 管理员建索引
+[halcon-runtime 执行 MCP] -&gt; [Runtime Controller]
+[Runtime Controller] -&gt; [独立 Python Worker]
+[独立 Python Worker] -&gt; [HALCON HDevEngine]
+```
+- **Agent 是总指挥**：Claude Code、Codex 等客户端向两个 MCP 发送请求。
+- **两个 MCP 是独立进程**：共用安装包，不相互调用。Knowledge 不执行程序。
+- **HALCON 才是真正的计算引擎**：MCP 负责连接、输入输出、对象检查与可观测性。
+
+## B 为什么分成两个 MCP？
+| 维度 | halcon · 知识服务 | halcon-runtime · 执行服务 |
+|---|---|---|
+| 角色 | 官方知识查询器 | HDevelop 实验台 |
+| 核心能力 | 查算子、范例、指南 | 加载、运行、检查、看图、参数实验 |
+| 是否运行算法 | no | ok |
+| 数据依赖 | 预建的 SQLite 索引 | 本机 HALCON + HDevEngine Python 绑定 |
+| 启动命令 | `halcon-mcp serve` | `halcon-mcp runtime serve` |
+| 工具数量 | **7** | **12** |
+| 使用边界 | 不执行用户脚本 | 只执行授权工作目录内的脚本 |
+
+## C 知识 MCP：七个查询工具
+```tree
+halcon · 只读知识
+  统一搜索
+    search_knowledge | 找相关算子、示例、指南
+  官方算子
+    get_operator | 准确签名、参数、来源；支持 batch 和 compact
+  官方示例
+    search_examples | 找官方 HDevelop 范例
+    read_example | 读取具体范例代码
+  官方技术指南
+    get_guide_links | 找技术手册与章节
+    read_guide_section | 读取章节文字
+  Agent 说明书
+    halcon_usage_guide | 告诉 Agent 应怎样使用知识
+```
+知识来自用户合法安装的 HALCON 24.11 官方资料。更新时先构建新 SQLite，再校验并切换 `data/current.json` 指针。不会向 Agent 倾倒整套帮助文档。
+
+## D Runtime MCP：十二个工具各管什么？
+```tree
+halcon-runtime · 真实实验
+  第一步：执行与取值
+    validate_hdevelop | 真正加载检查，尚不执行
+    run_hdevelop | 真正运行 HDevelop，产生 run_id
+    get_run_variables | 读取已保存的控制变量
+  第二步：检查对象
+    inspect_runtime | Image、Region、XLD、Tuple 的指标
+    release_runtime_objects | 释放 Worker 中保留的对象
+  第三步：观察图像
+    open_view | 建立图像与覆盖层视图
+    update_view | 缩放、平移、聚焦
+    capture_view | 取得预览图、指定区域
+  第四步：比较实验
+    sweep_parameters | 运行多组参数
+    compare_runs | 比较不同运行与空间结果
+    build_golden | 创建人工审核用的基准候选
+    get_experiment_status | 查询实验状态与归属
+```
+**注意**：Golden 需要真实审核证据。执行成功、Region 数量相等，都不代表检测正确。
+
+## E 一个完整实例：让 Agent 找出图片中所有硬币 {span=3}
+```sequence num
+participants: 用户, Agent, 知识MCP, HDevelop文件, Runtime
+用户 -&gt; Agent: 请定位图片中所有硬币
+Agent -&gt; 知识MCP: get_operator / search_examples
+知识MCP --&gt; Agent: 官方签名与参考代码
+Agent -&gt; HDevelop文件: 创建或修改合法 XML 格式 .hdev
+Agent -&gt; Runtime: validate_hdevelop
+Runtime --&gt; Agent: 加载验证结果
+Agent -&gt; Runtime: run_hdevelop + capture_iconic
+Runtime --&gt; Agent: run_id、结果变量、object_ref
+Agent -&gt; Runtime: inspect_runtime
+Runtime --&gt; Agent: Region 数量、面积、中心等
+Agent -&gt; Runtime: open_view / update_view / capture_view
+Runtime --&gt; Agent: 局部图像与覆盖层
+Agent -&gt; Runtime: sweep_parameters / compare_runs（需要时）
+Runtime --&gt; Agent: 多组参数的对比证据
+Agent --&gt; 用户: .hdev、检测结果、已验证与未验证事项
+```
+这才是完整工作链。**知识 MCP 不会自动替 Agent 写代码**，Runtime 也不会自动认定检测结果正确。
+
+## F 为什么有 object_ref、run_id 和视口？
+```flow
+[run_hdevelop 执行] -&gt; [捕获指定 Image / Region / XLD / HTuple]
+[捕获指定 Image / Region / XLD / HTuple] -&gt; [(Worker 内存中的原始对象)]
+[(Worker 内存中的原始对象)] -&gt; [inspect_runtime: 原始数值与属性]
+[(Worker 内存中的原始对象)] -&gt; [Viewport: 缩放 / 叠加 / 局部预览]
+[Viewport: 缩放 / 叠加 / 局部预览] -&gt; [发给 Agent 的 PNG 视图]
+```
+- `run_id` 用于辨别哪一次执行，`object_ref` 用于引用留在 Worker 内存中的对象。
+- **原始 Image、Region、XLD 保留在 HALCON 侧**。PNG 是供模型阅读的视图，不替代原始像素和坐标。
+- 只有显式 `capture_iconic` / `capture_control` 的对象才会保留。释放、逐出或 Worker 重启后，引用失效。
+
+## G 一套安装包，三层软件
+```tree
+HALCON MCP 安装与源码
+  入口层
+    Setup.exe | 安装、初始化、可选注册客户端
+    CLI | init / doctor / index / hdev / runtime
+  两个 MCP 服务
+    halcon | 只读官方知识，7 工具
+    halcon-runtime | 执行与观察，12 工具
+  持久资料
+    config/ | 本地配置
+    data/versions/ | 已校验的 SQLite 版本
+    data/current.json | 当前可读索引指针
+    users/runtime/runs/ | 运行记录与实验元数据
+  本机依赖
+    HALCON 24.11 安装 | 官方程序、资料及算子
+    Runtime Python | mvtec-halcon / HDevEngine
+```
+`hdev new`、`hdev check`、`index update` 是 **CLI 命令**，并不自动算进 19 个 MCP 工具。安装器中的客户端接入选项是用户主动选择，不能假设所有客户端都已成功注册。
+
+## H 现状与我们刚讨论的改造 {span=3}
+| 能力 | 状态 | 说明 |
+|---|---|---|
+| 只读知识七工具 | ok 已实现 | 官方资料索引、签名、示例、指南 |
+| `get_operator(batch, detail=compact)` | ok 已实现 | M13 已支持一次查询多个算子 |
+| 逐算子批处理语义提示 | warn 规划/实施进度待验收 | ADR-0007；不能把设计稿当正式能力 |
+| Runtime 十二工具 | ok 接口已实现 | 执行、Inspector、Viewport、参数实验 |
+| 同次 `run_hdevelop` 自动返回统计与预览 | no 尚未实现 | 本轮讨论的可选 `observe` 增强 |
+| 删除 `inspect_runtime` 或 Viewport 工具 | no 不建议立即删除 | 它们仍承担深入观察与原始数据查看 |
+| Setup 清洁机和真实客户端接入 | warn 未全面实测 | 不能把静态检查当成真实部署成功 |
+
+```callout ok 最容易记住的分工
+**查资料找 halcon；跑算法找 halcon-runtime；写代码和决定下一步的是 Agent；真正计算的是 HALCON。** 新讨论的 `observe` 只是未来让运行后快速看结果更方便，并非第三个 MCP。
+```
+</textarea>
+<script>
+(() => {
+  const root = document.documentElement;
+  // Each toolbar list sets one root attribute; its options name the values, so the runtime names no theme or mode.
+  for (const [name, attr] of [['theme', 'data-theme'], ['mode', 'data-mode']]) {
+    const select = document.querySelector(`select[data-am="${name}"]`);
+    if (!select) continue;
+    select.value = root.getAttribute(attr);
+    select.addEventListener('change', () => root.setAttribute(attr, select.value));
+  }
+
+  const copyBtn = document.querySelector('[data-am="copy"]');
+  copyBtn?.addEventListener('click', async () => {
+    const nodes = document.querySelectorAll('#am-source');
+    const text = nodes[nodes.length - 1]?.value ?? '';
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const ta = Object.assign(document.createElement('textarea'), { value: text });
+      document.body.append(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    }
+    const original = copyBtn.textContent;
+    copyBtn.textContent = copyBtn.dataset.done;
+    setTimeout(() => { copyBtn.textContent = original; }, 1400);
+  });
+})();
+(() => {
+// Pure planner for justified ("photo wall") rows on sheet pages. No DOM access.
+//
+// This file must stay inlinable into the page script: top-level declarations only, no imports, and the exports are
+// `planLayout` and the constants the DOM adapter shares (STEP, MAX_SCALE, MIN_SCALE). The page build strips the `export ` keyword,
+// and test/layout-plan.test.js checks that this still works.
+//
+// planLayout({ width, gap, cols, panels }) -> { rows: [{ columns: [{ panels: [index, ...], width }], height }] }
+//
+// Input (all lengths in px):
+//   width   container width
+//   gap     space between columns, and between two panels stacked in one column
+//   cols    most columns in one row (the planner never uses more than MAX_COLUMNS, but spans stay shares of `cols`)
+//   panels  one entry per panel, in reading order:
+//     samples   [{ w, h }] panel height at sampled widths, ascending by w (heights between samples are interpolated)
+//     minWidth  narrowest feasible width (clamped to `width`)
+//     maxWidth  widest useful width; beyond it the panel only gains empty space (default: no limit)
+//     natural   natural diagram width for a diagram-only panel (default: none)
+//     pad       panel width not used by the diagram (padding and border; default 0)
+//     span      the author's width hint in grid columns (default 1); span >= cols keeps the panel alone in its row
+//
+// Output: { rows, maxScale }. Rows are in reading order; a row is a list of columns (at most `cols`); a column holds one panel or two
+// consecutive panels, stacked. For integer inputs the column widths plus the gaps between them equal `width`.
+// Rows are chosen by dynamic programming over break points; widths by a search in STEP px steps. Cost per row:
+//   H = tallest column; waste = sum((H - columnHeight) * columnWidth) + sum over diagrams wider than maxWidth of (w - maxWidth) * h
+//   dev = sum(((w - preferred) / oneColumn)^2) + SCALE_WEIGHT * sum over diagrams of (ln(scale) / ln(MAX_SCALE))^2
+//   cost = waste / 1000 + PREF_WEIGHT * dev * H
+// Scale band: diagrams on one page stay at similar sizes. With the result's `maxScale` as the diagram size limit, a diagram is
+// shown at scale min(maxScale, (width - pad) / natural). The planner tries a few bands [lo, lo * BAND_RATIO] (lo in BAND_LOS) and
+// keeps the cheapest plan in which no diagram is narrower than scale lo and none is shown above the band's top, so the largest and
+// smallest diagram scale on the page differ by at most BAND_RATIO. A panel wider than its diagram's top size keeps the diagram at
+// that size, and the page script must set the diagram's max-width to natural * maxScale. The band starts no higher than the
+// largest scale the page allows the least roomy diagram, so one wide diagram lowers the band for the others.
+// If no band is feasible the plan is made without a band (maxScale = MAX_SCALE); if no plan fits (or the input is unusable) the
+// result is a single column: one panel per row at the full width.
+
+const STEP = 10;
+const MAX_SCALE = 1.25;
+const MIN_SCALE = 0.75; // the narrowest a diagram is shown, as a share of its natural width
+const MAX_COLUMNS = 6; // rows with more columns are unreadable, and the search grows steeply with the column count
+const BAND_RATIO = 1.25; // the largest and smallest diagram scale on a page differ by at most this
+const BAND_LOS = [MIN_SCALE, 0.85, 0.95, 1]; // lower ends tried for the band; lo * BAND_RATIO is the upper end (1.25 means no upper limit)
+const SCALE_WEIGHT = 3;
+const PREF_WEIGHT = 0.15;
+
+function heightAt(samples, w) {
+  const i = samples.findIndex((s) => s.w >= w);
+  if (i === -1) return samples[samples.length - 1].h;
+  if (i === 0) return samples[0].h;
+  const a = samples[i - 1];
+  const b = samples[i];
+  return a.h + ((b.h - a.h) * (w - a.w)) / (b.w - a.w);
+}
+
+// Every way to split `len` consecutive panels into columns of 1 or 2 panels, as lists of column sizes.
+function splits(len) {
+  if (len === 0) return [[]];
+  return [1, 2].filter((k) => k <= len).flatMap((k) => splits(len - k).map((rest) => [k, ...rest]));
+}
+
+function singleColumn(width, panels) {
+  return { rows: panels.map((_, i) => ({ columns: [{ panels: [i], width }], height: 0 })) };
+}
+
+function planLayout({ width, gap = 0, cols = 3, panels }) {
+  const usable = Number.isFinite(width) && width > 0 && panels.every((p) => Array.isArray(p.samples) && p.samples.length > 0);
+  if (!usable) return singleColumn(width, panels);
+
+  // `cols` stays the unit of the author's spans; no row gets more than MAX_COLUMNS columns however large `cols` is.
+  const maxColumns = Math.min(cols, MAX_COLUMNS);
+  const oneColumn = Math.max(1, (width - gap * (cols - 1)) / cols);
+  // Per-panel limits. With a band [lo, lo * BAND_RATIO], a diagram is no narrower than scale lo and shown at most at the top of the
+  // band: a wider panel keeps it at that size and gains empty space, which the cost counts as waste.
+  const prepare = (lo) => panels.map((p) => {
+    const pad = p.pad ?? 0;
+    const diagram = lo > 0 && p.natural > 0;
+    const scaleCap = diagram ? Math.min(MAX_SCALE, lo * BAND_RATIO) : MAX_SCALE;
+    return {
+      ...p,
+      minWidth: Math.min(width, Math.max(Math.ceil(p.minWidth || 0), diagram ? Math.ceil(p.natural * lo + pad) : 0)),
+      maxWidth: Math.min(p.maxWidth ?? Infinity, diagram ? p.natural * scaleCap + pad : Infinity),
+      scaleCap,
+      pad,
+      preferred: Math.min(width, (p.span ?? 1) * oneColumn + ((p.span ?? 1) - 1) * gap),
+      alone: (p.span ?? 1) >= cols,
+    };
+  });
+  let info = prepare(0);
+  // Beyond its maxWidth a panel only gains empty space, so its height stops changing there (matters when a band lowers maxWidth).
+  const heightOf = (p, w) => heightAt(p.samples, Math.min(w, p.maxWidth));
+  const columnHeight = (col, w) => col.reduce((h, k) => h + heightOf(info[k], w), 0) + gap * (col.length - 1);
+
+  function bestColumns(columns) {
+    const avail = width - gap * (columns.length - 1);
+    const mins = columns.map((c) => Math.max(...c.map((k) => info[k].minWidth)));
+    const minsFrom = mins.map((_, n) => mins.slice(n).reduce((s, w) => s + w, 0));
+    if (minsFrom[0] > avail) return null;
+    let best = null;
+    const evaluate = (ws) => {
+      const hs = ws.map((w, n) => columnHeight(columns[n], w));
+      const H = Math.max(...hs);
+      let waste = 0;
+      let dev = 0;
+      ws.forEach((w, n) => {
+        waste += (H - hs[n]) * w;
+        for (const k of columns[n]) {
+          const p = info[k];
+          if (w > p.maxWidth) waste += (w - p.maxWidth) * heightOf(p, w);
+          dev += ((w - p.preferred) / oneColumn) ** 2;
+          if (p.natural > 0) {
+            const scale = Math.min(p.scaleCap, Math.max(w - p.pad, 1) / p.natural);
+            dev += SCALE_WEIGHT * (Math.log(scale) / Math.log(MAX_SCALE)) ** 2;
+          }
+        }
+      });
+      const cost = waste / 1000 + PREF_WEIGHT * dev * H;
+      if (!best || cost < best.cost) best = { cost, ws, height: H, columns };
+    };
+    const choose = (n, used, ws) => {
+      if (n === columns.length - 1) {
+        const w = avail - used;
+        if (w >= mins[n]) evaluate([...ws, w]);
+        return;
+      }
+      for (let w = mins[n]; used + w + minsFrom[n + 1] <= avail; w += STEP) choose(n + 1, used + w, [...ws, w]);
+    };
+    choose(0, 0, []);
+    return best;
+  }
+
+  // Best columns for one row of panels i..j.
+  function bestRow(i, j) {
+    if (j > i && info.slice(i, j + 1).some((p) => p.alone)) return null;
+    let best = null;
+    for (const split of splits(j - i + 1)) {
+      if (split.length > maxColumns) continue;
+      let next = i;
+      const columns = split.map((size) => Array.from({ length: size }, () => next++));
+      const r = bestColumns(columns);
+      if (r && (!best || r.cost < best.cost)) best = r;
+    }
+    return best;
+  }
+
+  // Row breaks in reading order, for the band set up in `info`. A row holds at most 2 * maxColumns panels. Null if nothing fits.
+  function solve() {
+    const n = panels.length;
+    const total = Array(n + 1).fill(Infinity);
+    const from = Array(n + 1).fill(-1);
+    const chosen = Array(n + 1).fill(null);
+    total[0] = 0;
+    for (let j = 1; j <= n; j++) {
+      for (let i = Math.max(0, j - 2 * maxColumns); i < j; i++) {
+        if (total[i] === Infinity) continue;
+        const r = bestRow(i, j - 1);
+        if (r && total[i] + r.cost < total[j]) {
+          total[j] = total[i] + r.cost;
+          from[j] = i;
+          chosen[j] = r;
+        }
+      }
+    }
+    if (total[n] === Infinity) return null;
+    const rows = [];
+    for (let j = n; j > 0; j = from[j]) {
+      const r = chosen[j];
+      rows.unshift({ columns: r.columns.map((panelsInColumn, c) => ({ panels: panelsInColumn, width: r.ws[c] })), height: r.height });
+    }
+    return { rows, cost: total[n] };
+  }
+
+  let best = null;
+  const diagrams = panels.filter((p) => p.natural > 0);
+  if (diagrams.length > 1) {
+    // No diagram can be shown larger than the page allows, so the band cannot start above the smallest of those limits.
+    const reach = Math.min(...diagrams.map((p) => Math.min(MAX_SCALE, Math.max(width - (p.pad ?? 0), 1) / p.natural)));
+    for (const lo of new Set([...BAND_LOS.filter((x) => x < reach), reach])) {
+      info = prepare(lo);
+      const r = solve();
+      if (r && (!best || r.cost < best.cost)) best = { ...r, maxScale: Math.min(MAX_SCALE, lo * BAND_RATIO) };
+    }
+    info = prepare(0);
+  }
+  best ??= solve();
+  return best ? { rows: best.rows, maxScale: best.maxScale ?? MAX_SCALE } : singleColumn(width, panels);
+}
+
+// DOM adapter for the sheet's justified ("photo wall") layout. Not a module: compose.js puts it after src/runtime/layout-plan.js
+// (which defines planLayout and the shared STEP, MAX_SCALE, MIN_SCALE) inside one function scope of the page script.
+//
+// It measures every panel at sampled widths, asks planLayout for rows and column widths, and applies them with flexbox.
+// The rendered HTML keeps the plain CSS grid: with JavaScript off, at the single-column breakpoint, or while printing, the grid is what
+// shows (the planned widths belong to the screen width, so print never gets a mix of the two); after printing the layout comes back.
+
+const grid = document.querySelector('.am-grid');
+const panels = grid ? [...grid.children].filter((el) => el.classList.contains('am-panel')) : [];
+
+if (panels.length > 1) {
+  const SINGLE_COLUMN = '(max-width: 760px)'; // the single-column breakpoint in src/themes/base.css
+  const TWO_COLUMNS = '(max-width: 1100px)'; // below this the CSS grid has two columns
+  const SAMPLE_STEP = 20; // width sampling step, px; the planner interpolates between samples
+  const TEXT_MIN = 260; // text keeps at least about 16 CJK characters per line
+  const TABLE_COL_MIN = 96; // per table column, px
+  const DIAGRAM_MIN = 160;
+  const RESIZE_DELAY = 150;
+  const OVERFLOWING = '.am-table-wrap, .am-diagram, .am-annot-scroll, pre';
+
+  const original = new Map([grid, ...panels, ...grid.querySelectorAll('.am-diagram > svg')].map((el) => [el, el.getAttribute('style')]));
+  const restoreStyle = (el) => (original.get(el) === null ? el.removeAttribute('style') : el.setAttribute('style', original.get(el)));
+
+  // Back to the plain grid markup and styles.
+  const restore = () => {
+    for (const box of grid.querySelectorAll(':scope > .am-col')) box.replaceWith(...box.children);
+    for (const el of original.keys()) restoreStyle(el);
+  };
+
+  // The author's width hint, rendered as data-span only when the author wrote one. The inline grid-column is the no-JavaScript fallback
+  // and may hold spans the server added, so it is never read here.
+  const spanHint = (el) => Number(el.dataset.span) || 1;
+  const diagramOnly = (el) => {
+    const body = el.querySelector(':scope > .am-panel-body');
+    return body && body.children.length === 1 ? body.querySelector(':scope > .am-diagram > svg') : null;
+  };
+  const naturalWidth = (svg) => Number(svg.getAttribute('width')) || 0;
+
+  // Height (and, for panels with tables or code, the narrowest width without sideways scrolling) at sampled widths.
+  // Only one panel is displayed while it is measured, so each width change lays out that panel alone.
+  function measure(width) {
+    grid.style.display = 'block';
+    for (const el of panels) {
+      el.style.display = 'none';
+      el.style.boxSizing = 'border-box';
+      for (const svg of el.querySelectorAll('.am-diagram > svg')) {
+        svg.style.width = '100%';
+        svg.style.maxWidth = `${naturalWidth(svg) * MAX_SCALE}px`;
+      }
+    }
+    const info = panels.map((el) => {
+      const svg = diagramOnly(el);
+      const svgs = [...el.querySelectorAll('.am-diagram > svg')];
+      const scrollers = el.querySelectorAll(OVERFLOWING);
+      const tableCols = Math.max(0, ...[...el.querySelectorAll('table tr:first-child')].map((tr) => tr.children.length));
+      el.style.display = '';
+      el.style.width = `${width}px`;
+      const pad = svg ? el.offsetWidth - svg.parentElement.clientWidth : 0;
+      const natural = svg ? naturalWidth(svg) : 0;
+      const shrunk = Math.max(0, ...svgs.map((s) => naturalWidth(s) * MIN_SCALE)) + (svg ? pad : 34);
+      const floor = svg ? Math.max(DIAGRAM_MIN, natural * MIN_SCALE + pad) : Math.max(TEXT_MIN, shrunk, tableCols * TABLE_COL_MIN + 34);
+      const from = Math.min(width, Math.floor(floor / STEP) * STEP);
+      const samples = [];
+      let fits = null;
+      for (let w = from; ; w += SAMPLE_STEP) {
+        w = Math.min(w, width);
+        el.style.width = `${w}px`;
+        if (fits === null && !svg && scrollers.length && ![...scrollers].some((s) => s.scrollWidth > s.clientWidth + 1)) fits = w;
+        samples.push({ w, h: el.offsetHeight });
+        if (w === width) break;
+      }
+      el.style.display = 'none';
+      return {
+        samples,
+        minWidth: svg ? floor : Math.max(floor, fits ?? (scrollers.length ? width : 0)),
+        maxWidth: svg ? natural * MAX_SCALE + pad : Infinity,
+        natural,
+        pad,
+        span: spanHint(el),
+      };
+    });
+    for (const el of panels) {
+      el.style.display = '';
+      el.style.width = '';
+    }
+    return info;
+  }
+
+  // Each column gets a fixed width. A row adds up to the full width, so flex-wrap breaks rows by itself.
+  // Stacked panels go into a column wrapper whose last panel absorbs the extra height.
+  function apply(plan, gap) {
+    grid.style.display = 'flex';
+    grid.style.flexWrap = 'wrap';
+    grid.style.alignItems = 'stretch';
+    grid.style.gap = `${gap}px`;
+    for (const el of panels) {
+      el.style.gridColumn = '';
+      el.style.gridRow = '';
+      el.style.flex = '0 0 auto';
+    }
+    for (const row of plan.rows) {
+      for (const col of row.columns) {
+        const width = `${col.width}px`;
+        if (col.panels.length === 1) {
+          panels[col.panels[0]].style.width = width;
+          continue;
+        }
+        const box = document.createElement('div');
+        box.className = 'am-col';
+        box.style.cssText = `width:${width};flex:0 0 auto;display:flex;flex-direction:column;gap:${gap}px`;
+        panels[col.panels[0]].before(box);
+        for (const k of col.panels) {
+          panels[k].style.width = '';
+          box.append(panels[k]);
+        }
+        panels[col.panels[col.panels.length - 1]].style.flex = '1 1 auto';
+      }
+    }
+  }
+
+  // Diagram-only panels show their diagram at most at the top of the page's scale band; a wider panel gains empty space instead.
+  function capDiagrams(maxScale) {
+    for (const el of panels) {
+      const svg = diagramOnly(el);
+      if (svg) svg.style.maxWidth = `${naturalWidth(svg) * maxScale}px`;
+    }
+  }
+
+  const containerWidth = () => Math.floor(grid.getBoundingClientRect().width);
+
+  function justify() {
+    if (printing || printQuery.matches) return;
+    try {
+      // A vertical scrollbar can appear or vanish once the rows change height; plan again if the width moved.
+      let planned = -1;
+      for (let pass = 0; pass < 3 && planned !== containerWidth(); pass++) {
+        restore();
+        if (matchMedia(SINGLE_COLUMN).matches) return;
+        planned = containerWidth();
+        const gap = parseFloat(getComputedStyle(grid).columnGap) || 0;
+        const cols = Math.max(1, Number(getComputedStyle(grid).getPropertyValue('--cols')) || 3);
+        const plan = planLayout({ width: planned, gap, cols: matchMedia(TWO_COLUMNS).matches ? Math.min(cols, 2) : cols, panels: measure(planned) });
+        apply(plan, gap);
+        capDiagrams(plan.maxScale);
+      }
+      // The width never settled: columns planned for another width would overflow or leave gaps, so show the plain grid.
+      if (planned !== containerWidth()) restore();
+    } catch {
+      restore();
+    }
+  }
+
+  // Printing: back to the plain grid (spans and all), and the layout again afterwards. Browsers disagree on which of the
+  // `beforeprint` event and the print media query change fires first, or at all, so listen to both; both are idempotent.
+  // While `printing` is set (beforeprint to afterprint) justify() does nothing, so a late resize cannot bring flex widths into the print layout.
+  let printing = false;
+  const printQuery = matchMedia('print');
+  let timer = 0;
+  const later = () => {
+    clearTimeout(timer);
+    timer = setTimeout(justify, RESIZE_DELAY);
+  };
+  const toPrint = () => {
+    clearTimeout(timer);
+    restore();
+  };
+  justify();
+  addEventListener('resize', later);
+  addEventListener('beforeprint', () => {
+    printing = true;
+    toPrint();
+  });
+  addEventListener('afterprint', () => {
+    printing = false;
+    later();
+  });
+  printQuery.addEventListener('change', (e) => (e.matches ? toPrint() : later()));
+  // Late changes to panel heights: web fonts arriving, and images inside the grid finishing their load (load does not bubble, so capture it).
+  document.fonts?.ready.then(later);
+  grid.addEventListener('load', later, true);
+  // Switching theme changes paddings and fonts, hence panel heights.
+  document.querySelector('[data-am="theme"]')?.addEventListener('click', later);
+}
+})();
+</script>
+</body>
+</html>
