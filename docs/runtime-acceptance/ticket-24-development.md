@@ -1,0 +1,145 @@
+# Issue #24 开发报告：批处理知识分片 06/12
+
+- 日期：2026-10-28（+08:00）
+- Issue：[#24 HALCON 批处理知识研究 06/12：固定算子分片](https://github.com/LonelyHerbivore/halcon-mcp/issues/24)，父规格 #17，依赖 #18
+- 分支：`LonelyHerbivore/halcon-issue17-24`；工作树 `D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue17-24`（独立 worktree）
+- base：`6621402`（`integration/issue-16` 已接受的 #18 基线，本票未改动其数据契约与索引构建器）
+- 依据：ADR-0007、`docs/specs/halcon-operator-batching-knowledge.md`、Issue #24 六条 AC、`AGENTS.md` 固定算子分片规则
+
+## 1. 交付概要
+
+只写 `knowledge/batching/shards/shard-06.jsonl` 一个数据文件，未改产品代码、
+未改清单、未改索引构建器、未改 MCP 契约。
+
+- **数据**：39 条策编记录，全部落在清单 `shards[5].operators` 的 199 个冻结算子名内。
+- **证据**：每条都带 24.11 官方帮助页 URL 与章节指针；9 条附官方 HDevelop 案例，
+  30 条无案例故整条省略 `example`。
+- **测试**：`tests/test_batching_shard06.py`（9 项，聚焦本片外部行为）。
+- **端到端**：`scripts/e2e_issue24_batching.py` 走真实 HALCON 24.11 → `index update` →
+  已发布 SQLite → 真实 stdio 子进程，13 项全 PASS。
+
+## 2. 研究口径
+
+逐条读本机 HALCON 24.11.1.0 官方 Operator Reference HTML
+（`F:/Halcon24/MVTec/HALCON-24.11-Progress-Steady/doc/html/reference/operators/*.html`），
+只登记官方 **Description / Parameters / Result / Attention / Execution Information**
+明确写出的批量语义。收录的四类可证事实：
+
+1. **参数名元组批量**（`control_tuple`）：官方原文出现「multiple parameters with a
+   single call」「tuple containing the names of all desired parameters」等表述；
+2. **对象/索引元组或 `'all'`**（`control_tuple`）：官方写明 `Index`/`Instance`/
+   `ObjectID` 可传元组或 `'all'`，一次取回整批；
+3. **图标对象数组输入**（`iconic_object_array`）：官方原文出现「all input images」
+   「for all XLD contours given in Contours」「region-array」等；
+4. **1/N 广播 + 多值输出**（`mixed`）：官方原文给出「只给一个值时应用到每一条」
+   与 `Pose == 7 * Contour` 这类显式数量关系。
+
+**不登记**的两类情况（本片 160 个算子因此无记录，见 §6）：
+
+- 签名带 `-array` 但官方正文没有任何批量语义文字（例如仅类型标注
+  `(multichannel-)image(-array)` 而 Description 只描述单对象行为）；
+- 官方明确只允许单个输入（如 `get_image_pointer3` 的 Attention「Only one image can
+  be passed」、`get_image_pointer1` 的 Result「if exactly one image was passed」）。
+
+批量输入与算子内部并行分列两个字段：`mode` 记调用形式，`parallel` 只抄官方
+Execution Information 的三种原文表述，不互相顶替，也不据此宣称加速。
+
+## 3. 分片统计与指纹
+
+| 项目 | 值 |
+| --- | --- |
+| 清单冻结本片有效算子数 | 199（`shards[5].operators`） |
+| 已实际查阅官方帮助页数 | 199（无缺失 HTML，`missing html: []`） |
+| 策编记录数 | 39 |
+| 有官方案例 / 无官方案例 | 9 / 30 |
+| 无策编记录的算子 | 160（见 §6 名单与理由分类） |
+| `mode` 分布 | `control_tuple` 31、`iconic_object_array` 7、`mixed` 1 |
+| `parallel` 分布 | `not_parallelized` 32、`internal_data_level` 5、`tuple_level` 2 |
+| `shard-06.jsonl` SHA-256 | `17a255051c5787f1f76e46569cbdb24c9fee08995ec24d6053f0c8355b294405` |
+| 清单 SHA-256（未改动） | `4ae89023449e3411ac8e88d24d15adde4435fb409b71b08a0d528044f10dbe60` |
+
+清单自洽校验（`scripts/build_batching_manifest.py --check-only` 与
+`--halcon-root … --check`）全 PASS，`manifest-matches-install` 2387 == 2387，
+说明本片归属边界与真实安装一致。
+
+## 4. 逐条 AC 对照
+
+| AC | 结论 | 证据 |
+| --- | --- | --- |
+| 查阅本分片全部有效算子的官方帮助，核对参数广播、对象/元组数量、输出对应、限制与是否内部并行；不把批量支持等同于加速 | **PASS** | 199/199 个算子逐个解析官方 HTML（`docs.json` 派生自真实页面，`missing html: []`）；每条 `input_rule`/`output_rule`/`parallel` 都抄官方原文；`benefit` 只写「不必 for 逐个…」「可能减少重复调用」，无任何加速断言 |
+| 有官方依据才输出 batching，注明文档版本与章节；无依据不写 batching，不引入逐算子审核状态或占位记录 | **PASS** | 39 条全部带 `source_url` + `source_section` + `halcon_version=24.11`；160 个算子无记录（缺字段只表示无策编知识）；`test_shard_06_has_no_placeholder_status_fields` 断言不存在 status/review_status/verified/unsupported/unknown |
+| 仅在找到官方 HDevelop Example 时附具体调用及出处；无案例不出现 example 字段；单对象代码如实说明，不冒充批量实例 | **PASS** | 9 条 `example` 均取自官方 `Example (HDevelop)` 段并带 `example_source`；30 条整条省略；`get_points_ellipse`、`get_rectangle_pose` 等单对象/结果切分用法在 `limits` 里注明其性质；`test_records_without_official_example_omit_the_field` 双向校验 |
+| 分片专属的版本化数据与 #18 契约兼容、名称无重复；汇总本分片有效算子总数、已实际查阅数、知识记录数及分片清单指纹，不存逐算子状态字段 | **PASS** | 39 条全部通过 `parse_record` 字段契约；`test_every_record_belongs_to_shard_06_and_stays_in_scope` 校验归属、排序、去重、官方 URL 前缀；本报告 §3 给出 199 / 199 / 39 与两个 SHA-256 |
+| 通过 #18 的 JSONL→SQLite→真实 MCP `get_operator` 端到端路径演示本分片代表性条目，并保留可审阅的来源核验、回执与测试证据 | **PASS** | `scripts/e2e_issue24_batching.py` 13 项全 PASS（`docs/runtime-acceptance/ticket-24-e2e.txt`）：`batching=43 records=43 unmatched=[] operators=2387`、`tools=7`、compact 带案例、full 带证据且无 example、`get_image_pointer3` 无 batching 且签名照常、batch 顺序保留 |
+| 在单个全新 Claude Code 工作窗口内完成；若存在未查阅算子，明确报告未完成/UNVERIFIED，不得冒充完整覆盖 | **PASS** | 本票全程在同一 Worker 会话内完成；199 个算子全部查阅，无「未查阅」项；本片知识覆盖的**判定口径**（见 §5）属人工研究结论，无第二人复核 → 记为 UNVERIFIED |
+
+## 5. 未验证与边界（UNVERIFIED）
+
+1. **判定口径的人工复核**：39 条收录与 160 条不收录的划分，由本 Worker 单人依据官方
+   原文做出，尚无独立 Reviewer 逐条复核 → UNVERIFIED（待 #17 双角色门禁的 Reviewer 确认）。
+2. **`-array` 型标注的收录标准**：本片对「只有类型标注 `-array`、正文无批量语义文字」
+   的算子（如 `get_image_size`、`get_image_type` 之外的多数 `get_*_param`）采取保守口径，
+   其中 `get_image_size`、`get_image_type`、`get_obj_class`、`get_lines_xld`、
+   `get_regress_params_xld` 因官方在 Parameters/Description 段给出对象数组语义而收录，
+   其余不收 → 该边界属研究判断，非官方原文断言 → UNVERIFIED。
+3. **未做 Runtime 实测**：按 #24 编排限制，逐算子知识研究不要求 HALCON Runtime 实测，
+   本票未执行任何算子，也未做耗时基准 → 性能相关结论一律不宣称。
+4. **HALCON 24.11 之外的版本**：未覆盖（规格 Out of Scope）。
+
+## 6. 无策编记录的 160 个算子
+
+全部属于以下两类之一，均**不表示**算子不支持批处理：
+
+- **A 类：签名带 `-array`，但官方正文无批量语义文字**——例如 `get_deformable_model_origin`、
+  `get_descriptor_model_params`、`get_image_pointer1`、`get_region_contour`、
+  `get_region_points`、`get_support_vector_num_class_svm`、`get_framegrabber_lut`、
+  `get_system_info`、`get_dl_model_layer_activations` 等；
+- **B 类：官方明确只允许单个输入或单次查询**——例如 `get_image_pointer3`（Attention:
+  Only one image can be passed）、`get_image_pointer1`（Result: if exactly one image was
+  passed）、`get_sheet_of_light_param`（原文：It is not possible to query the values of
+  several parameters with a single operator call）、`get_dict_object`/`get_message_obj`
+  （`Number of elements: Key == 1`）、`get_handle_tuple`（同上）。
+
+完整名单可按需由清单与分片文件差集复现：
+
+```sh
+python - <<'PY'
+import json
+from pathlib import Path
+m = json.loads(Path('knowledge/batching/halcon-24.11.manifest.json').read_text(encoding='utf-8'))
+owned = [s for s in m['shards'] if s['id'] == 'shard-06'][0]['operators']
+done = {json.loads(l)['operator'] for l in
+        Path('knowledge/batching/shards/shard-06.jsonl').read_text(encoding='utf-8').splitlines()
+        if l.strip().startswith('{')}
+print(len([o for o in owned if o not in done]))
+PY
+```
+
+## 7. 证据清单
+
+| 文件 | 内容 |
+| --- | --- |
+| `knowledge/batching/shards/shard-06.jsonl` | 本片 39 条策编记录（唯一数据改动） |
+| `tests/test_batching_shard06.py` | 9 项聚焦测试（归属、字段契约、compact/full、batch 顺序） |
+| `scripts/e2e_issue24_batching.py` | 真实 HALCON → SQLite → stdio 端到端核对脚本 |
+| `docs/runtime-acceptance/ticket-24-e2e.txt` | 端到端 13 项 PASS 原始输出 |
+| `docs/runtime-acceptance/ticket-24-pytest.txt` | 全量 pytest 原始输出（1050 passed，10 failed 为基线既有失败） |
+| `docs/runtime-acceptance/ticket-24-pytest-focused.txt` | 本片 + #18 知识测试 28 passed |
+| `docs/runtime-acceptance/ticket-24-baseline-failures.txt` | 未改动 worktree 上的同一批 10 项失败复现（证明非本票引入） |
+| `docs/runtime-acceptance/ticket-24-manifest-check.txt` | 清单 `--check-only` 与 `--check` 全 PASS |
+| `docs/runtime-acceptance/ticket-24-ruff.txt` | `ruff check src tests` → All checks passed |
+| `docs/runtime-acceptance/ticket-24-mypy.txt` | `mypy` → Success: no issues found in 45 source files |
+
+### 全量 pytest 的 10 项失败说明
+
+`tests/test_check_gate.py`（5）、`tests/test_lock_sync.py`（1）、
+`tests/test_pytest_isolation.py`（4）在**未做任何改动的 `halcon-issue17-19`
+worktree** 上以同样命令复现同一批失败（`ticket-24-baseline-failures.txt`），
+原因是本机缺少可离线同步的 `uv` 依赖缓存与 `.venv` 状态，与本票数据改动无关。
+
+## 8. 结论
+
+本票范围内的六条 AC 中，前五条 PASS，第六条 PASS（会话隔离与覆盖完整性成立，
+但研究判定口径的人工复核记为 UNVERIFIED）。七个知识工具数量、Runtime 分离、
+索引/版本契约与 stdio 纯净性均未受影响：`tools=7`、`batching=43 unmatched=[]`、
+`new_version=False`（幂等）、`mypy`/`ruff` 全通过。

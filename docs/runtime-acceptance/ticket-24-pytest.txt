@@ -1,0 +1,448 @@
+..............................FFFFF..................................... [  6%]
+.....................................ss................................. [ 13%]
+.......................................................F................ [ 20%]
+........................................................................ [ 27%]
+..................FFF..F................................................ [ 33%]
+........................................................................ [ 40%]
+........................................................................ [ 47%]
+................................s....................................... [ 54%]
+........................................................................ [ 60%]
+........................................................................ [ 67%]
+........................................................................ [ 74%]
+........ss.............................................................. [ 81%]
+........................................................................ [ 87%]
+...................................................s.................... [ 94%]
+..........................................................               [100%]
+================================== FAILURES ===================================
+________________ test_dependency_gate_passes_when_uv_available ________________
+
+    def test_dependency_gate_passes_when_uv_available() -> None:
+        proc = _run([_bash(), str(CHECK_DEPS_SH)], dict(os.environ))
+        combined = proc.stdout + proc.stderr
+>       assert proc.returncode == 0, combined
+E       AssertionError: [env] PROJECT_ROOT=/d/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue17-24
+E         [env] TEMP=D:\Halcon MCP\tmp\parallel-worktrees\Halcon MCP\halcon-issue17-24\tmp
+E         [env] PYTHON=/d/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue17-24/.venv/Scripts/python.exe
+E         [info] uv=/c/Users/asus/.local/bin/uv  uv 0.11.3 (45da18ac3 2026-04-01 x86_64-pc-windows-msvc)
+E         
+E         --- uv lock --check --offline ---
+E         [PASS] uv lock --check --offline
+E         
+E         --- uv sync --locked --extra dev --check --offline ---
+E         [FAIL] uv sync --locked --extra dev --check --offline
+E         
+E         DEPENDENCY GATE FAILED
+E         Resolved 51 packages in 4ms
+E         Would use project environment at: .venv
+E         Resolved 51 packages in 2ms
+E         Would download 43 packages
+E         Would install 43 packages
+E          + annotated-types==0.8.0
+E          + anyio==4.15.1
+E          + attrs==26.1.0
+E          + cffi==2.1.1
+E          + click==8.5.0
+E          + colorama==0.4.6
+E          + cryptography==50.0.2
+E          + h11==0.16.0
+E          + halcon-mcp @ file:///D:/Halcon%20MCP/tmp/parallel-worktrees/Halcon%20MCP/halcon-issue17-24
+E          + httpcore2==2.16.0
+E          + httpx2==2.16.0
+E          + idna==3.20
+E          + iniconfig==2.3.1
+E          + jsonschema==4.26.0
+E          + jsonschema-specifications==2025.9.1
+E          + librt==0.16.0
+E          + mcp==2.3.0
+E          + mcp-types==2.3.0
+E          + mypy==1.19.0
+E          + mypy-extensions==1.1.0
+E          + opentelemetry-api==1.45.1
+E          + packaging==26.3
+E          + pathspec==1.1.1
+E          + pluggy==1.7.0
+E          + pycparser==3.11
+E          + pydantic==2.14.1
+E          + pydantic-core==2.50.1
+E          + pygments==2.21.0
+E          + pyjwt==2.15.1
+E          + pypdf==6.21.2
+E          + pytest==8.4.2
+E          + pytest-timeout==2.4.0
+E          + python-multipart==0.0.32
+E          + pywin32==312
+E          + referencing==0.37.0
+E          + rpds-py==2026.9.1
+E          + ruff==0.14.5
+E          + sse-starlette==3.5.0
+E          + starlette==1.9.0
+E          + truststore==0.10.5
+E          + typing-extensions==4.16.0
+E          + typing-inspection==0.4.4
+E          + uvicorn==0.54.0
+E         The environment is outdated; run `uv sync` to update the environment
+E         
+E       assert 1 == 0
+E        +  where 1 = CompletedProcess(args=['F:\\Git\\usr\\bin\\bash.EXE', 'D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\halcon-iss... typing-inspection==0.4.4\n + uvicorn==0.54.0\nThe environment is outdated; run `uv sync` to update the environment\n').returncode
+
+tests\test_check_gate.py:126: AssertionError
+_____________ test_installed_but_missing_from_path_is_discovered ______________
+
+    def test_installed_but_missing_from_path_is_discovered() -> None:
+        """uv \u5df2\u5b89\u88c5\u4f46\u4e0d\u5728 PATH\uff08\u4e0d\u540c Agent \u8fd0\u884c\u5668 PATH \u4e0d\u4e00\u81f4\uff09\u65f6\u4e0d\u5f97\u8bef\u5224\u4e3a\u7f3a\u5931\u3002"""
+        uv = _find_uv()
+        assert uv is not None, "\u9700\u8981\u672c\u673a\u5df2\u5b89\u88c5 uv"
+        # HALCON_MCP_UV \u5141\u8bb8\u5199\u6210 Windows \u8def\u5f84\uff08\u4e0d\u540c\u8fd0\u884c\u5668\u4f20\u53c2\u4e60\u60ef\u4e0d\u540c\uff09\uff0cenv.sh \u4f1a\u8f6c\u6362\u3002
+        env = _env_without_uv(HALCON_MCP_UV=uv)
+        env["HALCON_MCP_UV_DISCOVERY"] = "on"
+        proc = _run([_bash(), str(CHECK_DEPS_SH)], env)
+        combined = proc.stdout + proc.stderr
+>       assert proc.returncode == 0, f"\u5e94\u901a\u8fc7 HALCON_MCP_UV \u53d1\u73b0 uv:\\n{combined}"
+E       AssertionError: \u5e94\u901a\u8fc7 HALCON_MCP_UV \u53d1\u73b0 uv:
+E         [env] PROJECT_ROOT=/d/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue17-24
+E         [env] TEMP=D:\Halcon MCP\tmp\parallel-worktrees\Halcon MCP\halcon-issue17-24\tmp
+E         [env] PYTHON=/d/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue17-24/.venv/Scripts/python.exe
+E         [info] uv=/c/Users/asus/.local/bin/uv  uv 0.11.3 (45da18ac3 2026-04-01 x86_64-pc-windows-msvc)
+E         
+E         --- uv lock --check --offline ---
+E         [PASS] uv lock --check --offline
+E         
+E         --- uv sync --locked --extra dev --check --offline ---
+E         [FAIL] uv sync --locked --extra dev --check --offline
+E         
+E         DEPENDENCY GATE FAILED
+E         Resolved 51 packages in 2ms
+E         Would use project environment at: .venv
+E         Resolved 51 packages in 2ms
+E         Would download 43 packages
+E         Would install 43 packages
+E          + annotated-types==0.8.0
+E          + anyio==4.15.1
+E          + attrs==26.1.0
+E          + cffi==2.1.1
+E          + click==8.5.0
+E          + colorama==0.4.6
+E          + cryptography==50.0.2
+E          + h11==0.16.0
+E          + halcon-mcp @ file:///D:/Halcon%20MCP/tmp/parallel-worktrees/Halcon%20MCP/halcon-issue17-24
+E          + httpcore2==2.16.0
+E          + httpx2==2.16.0
+E          + idna==3.20
+E          + iniconfig==2.3.1
+E          + jsonschema==4.26.0
+E          + jsonschema-specifications==2025.9.1
+E          + librt==0.16.0
+E          + mcp==2.3.0
+E          + mcp-types==2.3.0
+E          + mypy==1.19.0
+E          + mypy-extensions==1.1.0
+E          + opentelemetry-api==1.45.1
+E          + packaging==26.3
+E          + pathspec==1.1.1
+E          + pluggy==1.7.0
+E          + pycparser==3.11
+E          + pydantic==2.14.1
+E          + pydantic-core==2.50.1
+E          + pygments==2.21.0
+E          + pyjwt==2.15.1
+E          + pypdf==6.21.2
+E          + pytest==8.4.2
+E          + pytest-timeout==2.4.0
+E          + python-multipart==0.0.32
+E          + pywin32==312
+E          + referencing==0.37.0
+E          + rpds-py==2026.9.1
+E          + ruff==0.14.5
+E          + sse-starlette==3.5.0
+E          + starlette==1.9.0
+E          + truststore==0.10.5
+E          + typing-extensions==4.16.0
+E          + typing-inspection==0.4.4
+E          + uvicorn==0.54.0
+E         The environment is outdated; run `uv sync` to update the environment
+E         
+E       assert 1 == 0
+E        +  where 1 = CompletedProcess(args=['F:\\Git\\usr\\bin\\bash.EXE', 'D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\halcon-iss... typing-inspection==0.4.4\n + uvicorn==0.54.0\nThe environment is outdated; run `uv sync` to update the environment\n').returncode
+
+tests\test_check_gate.py:141: AssertionError
+_____________ test_strict_mode_turns_critical_skips_into_failure ______________
+
+    def test_strict_mode_turns_critical_skips_into_failure() -> None:
+        """\u540c\u4e00\u6279\u7528\u4f8b\uff1a\u9ed8\u8ba4\u6a21\u5f0f skip\u2192rc0\uff08\u65e7\u6f0f\u6d1e\uff09\uff0c\u4e25\u683c\u6a21\u5f0f skip\u2192rc\u22600\u3002"""
+        loose = _run(
+            [str(PYTHON), "-m", "pytest", "tests/test_lock_sync.py", "-q", "-p", "no:cacheprovider"],
+            _env_without_uv(),
+        )
+>       assert loose.returncode == 0, f"\u7f3a\u5c11 uv \u65f6\u975e\u4e25\u683c\u6a21\u5f0f\u786e\u5b9e\u4f1a skip \u5e76\u8fd4\u56de 0\uff08\u65e7\u6f0f\u6d1e\uff09:\\n{loose.stdout}"
+E       AssertionError: \u7f3a\u5c11 uv \u65f6\u975e\u4e25\u683c\u6a21\u5f0f\u786e\u5b9e\u4f1a skip \u5e76\u8fd4\u56de 0\uff08\u65e7\u6f0f\u6d1e\uff09:
+E         
+E       assert 1 == 0
+E        +  where 1 = CompletedProcess(args=['D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\halcon-issue17-24\\.venv\\Scripts\\python...con MCP\\tmp\\parallel-worktrees\\Halcon MCP\\halcon-issue17-24\\.venv\\Scripts\\python.exe: No module named pytest\n').returncode
+
+tests\test_check_gate.py:151: AssertionError
+___ test_check_sh_end_to_end_fails_without_uv_and_still_runs_static_checks ____
+
+    def test_check_sh_end_to_end_fails_without_uv_and_still_runs_static_checks() -> None:
+        proc = _run([_bash(), str(CHECK_SH)], _env_without_uv())
+        output = proc.stdout + proc.stderr
+        assert proc.returncode != 0, f"\u7f3a uv \u65f6 check.sh \u4e0d\u5f97\u8fd4\u56de 0:\\n{output}"
+        assert "CHECKS FAILED" in output
+        assert "ALL CHECKS PASSED" not in output
+        assert "[FAIL] deps" in output
+        assert "[FAIL] pytest" in output
+        # ruff/mypy \u4ecd\u5e94\u5404\u81ea\u901a\u8fc7\uff1a\u5931\u8d25\u5fc5\u987b\u53ef\u5f52\u56e0\u5230 uv\uff0c\u800c\u4e0d\u662f\u8bef\u4f24\u9759\u6001\u68c0\u67e5\u3002
+>       assert "[PASS] ruff" in output
+E       assert '[PASS] ruff' in '[env] PROJECT_ROOT=/d/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue17-24\n[env] TEMP=D:\\Halcon MCP\\tmp\...e_mcp_sdk.py", line 23, in <module>\n    from mcp import ClientSession\nModuleNotFoundError: No module named \'mcp\'\n'
+
+tests\test_check_gate.py:171: AssertionError
+___________ test_critical_suites_run_without_skip_when_uv_available ___________
+
+    def test_critical_suites_run_without_skip_when_uv_available() -> None:
+        """uv \u53ef\u7528\u65f6\uff0c\u4e24\u6761\u5173\u952e\u8bc1\u636e\u94fe\u5fc5\u987b\u771f\u5b9e\u6267\u884c\uff1a0 skipped\u30010 failed\u3002"""
+        env = dict(os.environ)
+        env[NESTED_ENV] = "1"
+        env["HALCON_MCP_STRICT_SKIPS"] = "1"
+        proc = _run(
+            [
+                str(PYTHON),
+                "-m",
+                "pytest",
+                "tests/test_lock_sync.py",
+                "tests/test_env_isolation.py",
+                "-q",
+                "-rs",
+            ],
+            env,
+        )
+        output = proc.stdout + proc.stderr
+>       assert proc.returncode == 0, output
+E       AssertionError: D:\Halcon MCP\tmp\parallel-worktrees\Halcon MCP\halcon-issue17-24\.venv\Scripts\python.exe: No module named pytest
+E         
+E       assert 1 == 0
+E        +  where 1 = CompletedProcess(args=['D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\halcon-issue17-24\\.venv\\Scripts\\python...con MCP\\tmp\\parallel-worktrees\\Halcon MCP\\halcon-issue17-24\\.venv\\Scripts\\python.exe: No module named pytest\n').returncode
+
+tests\test_check_gate.py:193: AssertionError
+____________ test_venv_is_synchronized_with_lockfile_and_dev_extra ____________
+
+    def test_venv_is_synchronized_with_lockfile_and_dev_extra() -> None:
+        proc = _run_uv(
+            ["sync", "--locked", "--extra", "dev", "--check", "--offline"],
+            PROJECT_ROOT,
+        )
+>       assert proc.returncode == 0, f".venv \u4e0e\u9501\u5b9a\u4f9d\u8d56\u4e0d\u540c\u6b65:\\n{proc.stdout}\\n{proc.stderr}"
+E       AssertionError: .venv \u4e0e\u9501\u5b9a\u4f9d\u8d56\u4e0d\u540c\u6b65:
+E         
+E         Would use project environment at: .venv
+E         Resolved 51 packages in 1ms
+E         Would download 43 packages
+E         Would install 43 packages
+E          + annotated-types==0.8.0
+E          + anyio==4.15.1
+E          + attrs==26.1.0
+E          + cffi==2.1.1
+E          + click==8.5.0
+E          + colorama==0.4.6
+E          + cryptography==50.0.2
+E          + h11==0.16.0
+E          + halcon-mcp @ file:///D:/Halcon%20MCP/tmp/parallel-worktrees/Halcon%20MCP/halcon-issue17-24
+E          + httpcore2==2.16.0
+E          + httpx2==2.16.0
+E          + idna==3.20
+E          + iniconfig==2.3.1
+E          + jsonschema==4.26.0
+E          + jsonschema-specifications==2025.9.1
+E          + librt==0.16.0
+E          + mcp==2.3.0
+E          + mcp-types==2.3.0
+E          + mypy==1.19.0
+E          + mypy-extensions==1.1.0
+E          + opentelemetry-api==1.45.1
+E          + packaging==26.3
+E          + pathspec==1.1.1
+E          + pluggy==1.7.0
+E          + pycparser==3.11
+E          + pydantic==2.14.1
+E          + pydantic-core==2.50.1
+E          + pygments==2.21.0
+E          + pyjwt==2.15.1
+E          + pypdf==6.21.2
+E          + pytest==8.4.2
+E          + pytest-timeout==2.4.0
+E          + python-multipart==0.0.32
+E          + pywin32==312
+E          + referencing==0.37.0
+E          + rpds-py==2026.9.1
+E          + ruff==0.14.5
+E          + sse-starlette==3.5.0
+E          + starlette==1.9.0
+E          + truststore==0.10.5
+E          + typing-extensions==4.16.0
+E          + typing-inspection==0.4.4
+E          + uvicorn==0.54.0
+E         The environment is outdated; run `uv sync` to update the environment
+E         
+E       assert 1 == 0
+E        +  where 1 = CompletedProcess(args=['uv', 'sync', '--locked', '--extra', 'dev', '--check', '--offline'], returncode=1, stdout='', s... typing-inspection==0.4.4\n + uvicorn==0.54.0\nThe environment is outdated; run `uv sync` to update the environment\n').returncode
+
+tests\test_lock_sync.py:71: AssertionError
+______________ test_session_roots_are_unique_and_inside_project _______________
+
+    def test_session_roots_are_unique_and_inside_project() -> None:
+        """\u4f1a\u8bdd\u6839\u5fc5\u987b\u5e26 PID+uuid\uff0c\u4e14\u843d\u5728\u9879\u76ee\u5185\uff08\u4e0d\u5141\u8bb8 C \u76d8\uff09\u3002"""
+        source = CONFTEST.read_text(encoding="utf-8")
+        assert "_SESSION_TAG" in source and "os.getpid()" in source
+        assert "uuid.uuid4()" in source
+    
+        proc = subprocess.run(
+            [str(PYTHON), "-m", "pytest", "--collect-only", "-q", "tests/test_env_isolation.py"],
+            cwd=str(PROJECT_ROOT),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            env=_env(),
+            timeout=CONCURRENT_TIMEOUT,
+        )
+        roots = _parse_roots(proc.stdout)
+>       assert roots is not None, f"\u672a\u62ff\u5230\u4f1a\u8bdd\u6839:\\n{proc.stdout}\\n{proc.stderr}"
+E       AssertionError: \u672a\u62ff\u5230\u4f1a\u8bdd\u6839:
+E         
+E         D:\Halcon MCP\tmp\parallel-worktrees\Halcon MCP\halcon-issue17-24\.venv\Scripts\python.exe: No module named pytest
+E         
+E       assert None is not None
+
+tests\test_pytest_isolation.py:86: AssertionError
+________________ test_fixed_basetemp_is_wiped_at_session_start ________________
+
+tmp_path = WindowsPath('D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue17-24/.cache/pytest-basetemp/run-32988-66241e2e/test_fixed_basetemp_is_wiped_a0')
+
+    def test_fixed_basetemp_is_wiped_at_session_start(tmp_path: Path) -> None:
+        """\u673a\u5236\u8d1f\u4f8b\uff1a\u7ed9\u5b9a basetemp \u65f6 pytest \u5728\u4f1a\u8bdd\u5f00\u59cb\u65f6\u6e05\u7a7a\u8be5\u76ee\u5f55\u3002
+    
+        \u8fd9\u5c31\u662f\u300c\u4e24\u4e2a\u5e76\u53d1\u4f1a\u8bdd\u7528\u540c\u4e00 basetemp \u5fc5\u7136\u4e92\u5220\u300d\u7684\u786e\u5b9a\u6027\u8bc1\u636e\u3002
+        \u672c\u6b21\u6545\u610f\u5728\u9879\u76ee\u7684 `tests/` \u4e4b\u5916\uff08tmp_path\uff09\u5efa\u4e00\u4e2a\u6700\u5c0f\u6d4b\u8bd5\u4e0e\u6700\u5c0f conftest\uff0c
+        \u907f\u514d\u4f7f\u7528\u9879\u76ee conftest \u7684\u4f1a\u8bdd\u552f\u4e00\u5316\u903b\u8f91\u3002
+        """
+        sandbox = tmp_path / "sandbox"
+        sandbox.mkdir()
+        (sandbox / "conftest.py").write_text("", encoding="utf-8")
+        # \u5fc5\u987b\u771f\u7684\u7528\u5230 tmp_path\uff1apytest \u662f\u61d2\u521b\u5efa basetemp \u7684\uff0c\u4e0d\u7528\u5c31\u6c38\u8fdc\u4e0d\u4f1a
+        # \u89e6\u53d1 `rm_rf(basetemp)`\uff0c\u8d1f\u4f8b\u53cd\u800c\u4f1a\u300c\u901a\u8fc7\u300d\u800c\u5931\u53bb\u8bf4\u670d\u529b\u3002
+        (sandbox / "test_trivial.py").write_text(
+            "def test_ok(tmp_path):\n    assert tmp_path.is_dir()\n", encoding="utf-8"
+        )
+        basetemp = sandbox / "fixed-basetemp"
+        basetemp.mkdir()
+        victim = basetemp / "left-by-previous-session.txt"
+        victim.write_text("would be deleted by a concurrent session", encoding="utf-8")
+    
+        proc = subprocess.run(
+            [str(PYTHON), "-m", "pytest", "-q", "--basetemp", str(basetemp), "test_trivial.py"],
+            cwd=str(sandbox),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            env=_env(),
+            timeout=CONCURRENT_TIMEOUT,
+        )
+>       assert proc.returncode == 0, proc.stdout + proc.stderr
+E       AssertionError: D:\Halcon MCP\tmp\parallel-worktrees\Halcon MCP\halcon-issue17-24\.venv\Scripts\python.exe: No module named pytest
+E         
+E       assert 1 == 0
+E        +  where 1 = CompletedProcess(args=['D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\halcon-issue17-24\\.venv\\Scripts\\python...con MCP\\tmp\\parallel-worktrees\\Halcon MCP\\halcon-issue17-24\\.venv\\Scripts\\python.exe: No module named pytest\n').returncode
+
+tests\test_pytest_isolation.py:125: AssertionError
+______________ test_concurrent_sessions_do_not_delete_each_other ______________
+
+tmp_path = WindowsPath('D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue17-24/.cache/pytest-basetemp/run-32988-66241e2e/test_concurrent_sessions_do_no0')
+
+    def test_concurrent_sessions_do_not_delete_each_other(tmp_path: Path) -> None:
+        """\u771f\u5b9e\u5e76\u53d1\u6b63\u4f8b\uff1a\u4e24\u4e2a\u72ec\u7acb pytest \u8fdb\u7a0b\u540c\u65f6\u8dd1\u540c\u4e00\u6279\u6b63/\u8d1f\u4f8b\uff0c\u90fd\u901a\u8fc7\u3002
+    
+        \u7b2c\u4e09\u8f6e\u590d\u9a8c\u7684\u590d\u73b0\u65b9\u5f0f\u5373\u300c\u540c\u65f6\u542f\u52a8\u4e24\u4e2a pytest \u8dd1 test_lock_sync.py\u300d\uff1b
+        \u56fa\u5b9a basetemp \u65f6\u4f1a\u51fa\u73b0 1 failed + 1 error\uff0c\u6539\u4e3a\u4f1a\u8bdd\u552f\u4e00\u540e\u5fc5\u987b\u4e24\u8fb9\u5168\u8fc7\uff0c
+        \u4e14\u4e24\u4e2a\u8fdb\u7a0b\u62a5\u544a\u7684 basetemp \u4e92\u4e0d\u76f8\u540c\u3002
+    
+        \u8fd9\u91cc\u540c\u65f6\u8dd1\u9501\u540c\u6b65\uff08\u6b63/\u8d1f\u4f8b\uff09\u3001\u8def\u5f84\u5b89\u5168\uff08\u542b junction \u68c0\u6d4b\uff09\u4e0e SQLite
+        \uff08\u6587\u4ef6\u53e5\u67c4\uff09\u4e09\u7ec4\uff0c\u8986\u76d6\u4e24\u7c7b\u771f\u5b9e\u7684\u5e76\u53d1\u51b2\u7a81\u3002
+        """
+        procs = [
+            subprocess.Popen(
+                [str(PYTHON), "-m", "pytest", *CONCURRENT_TARGETS, "-q"],
+                cwd=str(PROJECT_ROOT),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                env=_env(),
+            )
+            for _ in range(2)
+        ]
+        outputs = [p.communicate(timeout=CONCURRENT_TIMEOUT)[0] for p in procs]
+        codes = [p.returncode for p in procs]
+    
+        for index, (code, output) in enumerate(zip(codes, outputs, strict=True)):
+>           assert code == 0, f"\u5e76\u53d1\u8fdb\u7a0b {index} \u5931\u8d25\uff08rc={code}\uff09:\\n{output}"
+E           AssertionError: \u5e76\u53d1\u8fdb\u7a0b 0 \u5931\u8d25\uff08rc=1\uff09:
+E             D:\Halcon MCP\tmp\parallel-worktrees\Halcon MCP\halcon-issue17-24\.venv\Scripts\python.exe: No module named pytest
+E             
+E           assert 1 == 0
+
+tests\test_pytest_isolation.py:156: AssertionError
+_____________ test_running_from_other_cwd_keeps_roots_in_project ______________
+
+tmp_path = WindowsPath('D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue17-24/.cache/pytest-basetemp/run-32988-66241e2e/test_running_from_other_cwd_ke0')
+
+    def test_running_from_other_cwd_keeps_roots_in_project(tmp_path: Path) -> None:
+        """\u4ece\u522b\u7684\u5de5\u4f5c\u76ee\u5f55\u8c03\u7528\u4e5f\u65e0\u6cd5\u628a\u4e34\u65f6\u6839\u5e26\u51fa\u9879\u76ee\uff08rootdir \u56fa\u5b9a\u4e3a\u9879\u76ee\u6839\uff09\u3002"""
+        proc = subprocess.run(
+            [
+                str(PYTHON),
+                "-m",
+                "pytest",
+                str(PROJECT_ROOT / "tests" / "test_env_isolation.py"),
+                "--collect-only",
+                "-q",
+            ],
+            cwd=str(tmp_path),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            env=_env(),
+            timeout=CONCURRENT_TIMEOUT,
+        )
+        roots = _parse_roots(proc.stdout)
+>       assert roots is not None, proc.stdout + proc.stderr
+E       AssertionError: D:\Halcon MCP\tmp\parallel-worktrees\Halcon MCP\halcon-issue17-24\.venv\Scripts\python.exe: No module named pytest
+E         
+E       assert None is not None
+
+tests\test_pytest_isolation.py:261: AssertionError
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_runtime_experiment_halcon.py:44: could not import 'halcon': No module named 'halcon'
+SKIPPED [1] tests\test_runtime_halcon.py:40: could not import 'halcon': No module named 'halcon'
+SKIPPED [1] tests\test_runtime_procedure_sweep_halcon.py:35: could not import 'halcon': No module named 'halcon'
+SKIPPED [1] tests\test_runtime_viewport_halcon.py:31: could not import 'halcon': No module named 'halcon'
+SKIPPED [1] tests\\test_e2e_ticket09_preflight.py:292: 1122Z \u771f\u5b9e\u8bc1\u636e\u4e0d\u5728\u672c\u673a
+SKIPPED [1] tests\\test_e2e_ticket09_preflight.py:323: 1122Z \u771f\u5b9e\u8bc1\u636e\u4e0d\u5728\u672c\u673a
+SKIPPED [1] tests\\test_runtime_evidence_halcon.py:35: \u7f3a\u5c11\u786c\u5e01\u5939\u5177\uff08halcon test/ \u672a\u590d\u5236\u5230\u5de5\u4f5c\u6811\uff09
+SKIPPED [1] tests\test_runtime_probes.py:297: could not import 'halcon': No module named 'halcon'
+SKIPPED [1] tests\test_runtime_probes.py:306: could not import 'halcon': No module named 'halcon'
+SKIPPED [1] tests\test_runtime_worker.py:137: could not import 'halcon': No module named 'halcon'
+FAILED tests/test_check_gate.py::test_dependency_gate_passes_when_uv_available
+FAILED tests/test_check_gate.py::test_installed_but_missing_from_path_is_discovered
+FAILED tests/test_check_gate.py::test_strict_mode_turns_critical_skips_into_failure
+FAILED tests/test_check_gate.py::test_check_sh_end_to_end_fails_without_uv_and_still_runs_static_checks
+FAILED tests/test_check_gate.py::test_critical_suites_run_without_skip_when_uv_available
+FAILED tests/test_lock_sync.py::test_venv_is_synchronized_with_lockfile_and_dev_extra
+FAILED tests/test_pytest_isolation.py::test_session_roots_are_unique_and_inside_project
+FAILED tests/test_pytest_isolation.py::test_fixed_basetemp_is_wiped_at_session_start
+FAILED tests/test_pytest_isolation.py::test_concurrent_sessions_do_not_delete_each_other
+FAILED tests/test_pytest_isolation.py::test_running_from_other_cwd_keeps_roots_in_project
+10 failed, 1050 passed, 10 skipped in 137.98s (0:02:17)
