@@ -14,8 +14,8 @@ JSONL；再通过 #18 已冻结的 JSONL → SQLite → `get_operator` 路径验
 
 - **改动文件**：`knowledge/batching/shards/shard-04.jsonl`（唯一产品数据改动，106 条记录）
 - **本票新增的验证资产**：`tests/test_shard04_batching.py`（8 项分片专属回归）、
-  `scripts/e2e_issue22_shard04.py`（12 项真实 e2e，与既有 `e2e_issue18_batching.py`
-  同一形态），以及 §6 的 5 份证据文件。
+  `scripts/e2e_issue22_shard04.py`（13 项真实 e2e，与既有 `e2e_issue18_batching.py`
+  同一形态），以及 §6 的 4 份证据文件。
 - **未改动**：导入器 `knowledge/batching.py`、`knowledge/build.py`、七个知识工具、
   `halcon_usage_guide`、Runtime MCP、`current.json` 发布逻辑、其他 11 个分片、清单文件。
 
@@ -64,13 +64,15 @@ Attention / Parameters / Execution Information / Example (HDevelop) 五个章节
 
 **PASS**。10 条带 `example` 的记录，其 `example` 均为该页 `Example (HDevelop)`
 章节里**原文出现**的调用片段（校验脚本做空白归一与续行 `\` 归一后逐字比对，
-10/10 命中）。其中 8 条在 `limits` 里显式写明「官方示例只调用一次 / 在 for 循环里
-逐次调用，不是批量示例」：
+10/10 命中）。其中 9 条在 `limits` 里显式写明官方示例不是批量示例：
 
 - `distance_pl` / `distance_pp` / `distance_ps`：单次单组参数调用；
 - `distance_sl` / `distance_sr` / `distance_ss`：示例用 `for` 循环逐次调用单组参数；
 - `disp_ellipse` / `elliptic_axis`：示例把批量算子的输出喂给显示，本身仍是单组调用；
-- `expand_region` / `dual_rank`：示例一次传入整批/单张，按实际情况分别表述。
+- `dual_rank`：示例只传一张图。
+
+`expand_region` 是唯一真正的批量示例（示例把 `connection` 的输出整批传入一次调用），
+该条已如实标注为批量用法。
 
 无案例的 96 条记录**完全没有** `example` / `example_source` 键（不是 null、不是空串）。
 
@@ -121,12 +123,19 @@ full 模式另给出 `input_rule` / `output_rule` / `parallel` / `source_url` / 
 
 | 分类 | 数量 | 说明 |
 | --- | --- | --- |
-| 交互式绘制/显示 | 20 | `draw_*`（19 个）与 `disp_caltab`：等待鼠标交互，无批量语义 |
-| 语言构造 / 无正文页 | 11 | `else` `elseif` `endfor` `endif` `endswitch` `endtry` `endwhile` `exit` `executable_expression` `export_def` `encrypt_serialized_item`：页面无 Description/Execution |
+| 交互式绘制 | 20 | `draw_*`：正文明确要求鼠标交互，无批量语义 |
+| 语言构造 / 页面无执行信息 | 11 | `else` `elseif` `endfor` `endif` `endswitch` `endtry` `endwhile` `exit` `executable_expression` `export_def` `encrypt_serialized_item`：属语法构造，页面无 Execution Information，无批处理语义 |
+| 单帧可视化 | 1 | `disp_caltab`：把标定板模型投影到窗口，输入为单个标定板描述与相机参数，无批量语义 |
 | HDevelop 开发态设置 | 12 | `dev_*`：窗口/工具/更新开关，控制参数本身是单值 |
-| 单对象或无批量证据 | 50 | 如 `dual_quat_compose`、`evaluate_class_*`、`eigenvalues_*`、`do_ocr_single*`、`drag_region2/3`、`disp_image`、`dist_ellipse_contour_xld`、`edges_sub_pix`、`edges_object_model_3d`、`distance_transform` 等：页面未写可批量输入，或仅写内部并行而无批量调用形式 |
+| 单对象或无批量证据 | 49 | 如 `dual_quat_compose`、`evaluate_class_*`、`eigenvalues_*`、`do_ocr_single*`、`disp_image`、`edges_sub_pix`、`edges_object_model_3d` 等：页面未写可批量输入，或仅写内部并行而无批量调用形式 |
 
 **缺 `batching` 字段只表示本分片没有策编知识，不表示该算子不支持批处理。**
+
+其中 9 个算子的官方参数表已标注对象数组输入（`difference_closed_contours_xld`、
+`difference_closed_polygons_xld`、`disp_obj`、`disp_xld`、`dist_ellipse_contour_xld`、
+`distance_contours_xld`、`distance_transform`、`drag_region2`、`drag_region3`），
+本票未为其单独策编记录。这是**覆盖缺口**，需在后续补研时按官方正文决定是否登记，
+不能据此认定它们没有批量语义。
 
 ## 4. 实际命令与结果
 
@@ -208,9 +217,11 @@ Execution Information 原文逐字一致**、**10 条 `example` 全部能在官�
 - **`disp_arc` 的批量语义存在文档内部张力**：正文说可一次画多条弧，但参数类型标注
   只把起点标为数组。记录如实保留这一矛盾并提示以实机行为为准，**该条目的批量调用
   形式未在 HALCON 中实跑验证**，标 **UNVERIFIED**。
-- **`expand_gray` / `expand_gray_ref` / `expand_region` 的官方示例是 C++ 代码**
-  （`ExpandGray1` / `ExpandGrayRef`），不是 HDevelop 片段，因此**未摘录 `example`**；
-  批量调用的 HDevelop 形式未实跑，标 **UNVERIFIED**。
+- **`expand_gray` / `expand_gray_ref` 的官方示例是 C++ 代码**：本机页面的
+  `Example (HDevelop)` 章节里实际放的是 C++ 片段（`ExpandGray1` / `ExpandGrayRef`），
+  不是 HDevelop 调用，因此**未摘录 `example`**；批量调用的 HDevelop 形式未实跑，
+  标 **UNVERIFIED**。（`expand_region` 不属此列：该页有真正的 HDevelop 示例，
+  已按原文摘录。）
 - **冻结发行包内策编源可读性**：沿用 #18 的结论，本票未构建 PyInstaller/Setup，
   分片能否在冻结产物中被 `default_batching_root()` 读到仍为 **UNVERIFIED**。
 - **`check.sh` 未运行**：依赖 `uv` 与完整 `.venv`，该 worktree 无此环境；改以
