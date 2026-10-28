@@ -293,7 +293,8 @@ def test_installer_registers_only_selected_agents() -> None:
     run_section = text.split("[Run]", 1)[1].split("\n[", 1)[0]
     assert "codex" not in run_section.lower()
     assert "claude" not in run_section.lower()
-    assert "setup" in run_section and "Check: ShouldRunInit" in run_section
+    assert "setup" in run_section and "skipifsilent" in run_section
+    assert "[Tasks]" not in text
     assert "procedure RegisterSelectedAgents" in text
     assert "HALCON_MCP_RUNTIME_PYTHON" in text
     assert "DetectRuntimePython" in text

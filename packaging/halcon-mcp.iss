@@ -58,9 +58,6 @@ VersionInfoDescription={#MyAppName} Setup
 Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
-[Tasks]
-Name: "runsetup"; Description: "安装后立即发现 HALCON 并构建知识索引"; GroupDescription: "初始化:"; Flags: checkedonce
-
 [Dirs]
 ; 运行期可写目录：全部在安装根内，不在别处另建可写位置。
 Name: "{app}\config"
@@ -81,10 +78,10 @@ Source: "..\build\pyinstaller\dist\halcon-mcp\*"; DestDir: "{app}"; Flags: ignor
 ; 安装后初始化：发现 HALCON → 写 config.toml → 建索引 → 自检 → 输出接入命令。
 ; Agent 全局注册**不放在这里**：[Run] 条目拿不到退出码，无法把每条命令的成败
 ; 写进安装回执。注册改在 [Code] 的 RegisterSelectedAgents 里显式执行。
-; 只有确认了 HALCON 安装根才运行，避免把「找不到 HALCON」变成安装失败。
+; 交互式安装必须完成初始化；静默安装按约定跳过客户端接入与初始化。
 Filename: "{app}\{#MyAppExeName}"; Parameters: "setup{code:GetHalconArgs}"; \
   StatusMsg: "正在初始化：发现 HALCON、构建知识索引（可能需要 20-40 秒）…"; \
-  Flags: waituntilterminated skipifsilent; Check: ShouldRunInit
+  Flags: waituntilterminated skipifsilent
 
 [UninstallDelete]
 ; 无论是否保留用户数据，都清掉安装器自己生成的文件。
@@ -263,13 +260,13 @@ var
   Value: String;
 begin
   Result := True;
-  if (CurPageID = HalconPage.ID) and (Trim(HalconPage.Values[0]) <> '') then
+  if CurPageID = HalconPage.ID then
   begin
     Value := Trim(HalconPage.Values[0]);
-    if not LooksLikeHalcon2411(Value) then
+    if (Value = '') or (not LooksLikeHalcon2411(Value)) then
     begin
-      MsgBox('该目录不是 HALCON ' + HalconVersionPrefix + '.x 安装根（缺少 version.txt 或版本不符）。'
-        + #13#10 + '可以留空继续安装，之后再运行 halcon-mcp setup --halcon-root <路径>。',
+      MsgBox('必须指定 HALCON ' + HalconVersionPrefix + '.x 安装根（含 version.txt 与 doc 目录）。'
+        + #13#10 + '该目录缺失、为空或版本不符。',
         mbError, MB_OK);
       Result := False;
     end;
@@ -294,13 +291,6 @@ begin
     Result := ''
   else
     Result := ' --halcon-root "' + Value + '"';
-end;
-
-{ 没有可用 HALCON 时不要执行初始化：把「资料缺失」变成安装失败会让用户以为
-  安装本身坏了。此时只提示如何在安装后手动指定路径。 }
-function ShouldRunInit: Boolean;
-begin
-  Result := WizardIsTaskSelected('runsetup') and (Trim(HalconPage.Values[0]) <> '');
 end;
 
 { ---------- 接入命令：Knowledge 与 Runtime 共用同一 exe，只差启动参数 ---------- }
