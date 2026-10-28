@@ -77,8 +77,11 @@ async def _stdio_calls(home: Path) -> dict[str, object]:
         captured["batch"] = await call(
             "get_operator", {"batch": list(REPRESENTATIVE), "detail": "compact"}
         )
+        # 负例：本分片内确实没有官方批量依据的算子（gen_random_region 的官方页面
+        # 既无 Parameter Broadcasting，也没有任何 (-array) 参数）。不能用
+        # gen_rectangle2 —— 它属于 shard-05 且官方明确支持参数广播（Issue #23）。
         captured["no_batching"] = await call(
-            "get_operator", {"name": "gen_rectangle2", "detail": "compact"}
+            "get_operator", {"name": "gen_random_region", "detail": "compact"}
         )
         captured["usage"] = await call("halcon_usage_guide", {"topic": "workflow"})
     return captured

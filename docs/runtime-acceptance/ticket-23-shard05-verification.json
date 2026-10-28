@@ -1,0 +1,20 @@
+{
+  "issue": 23,
+  "shard": "shard-05",
+  "halcon_version": "24.11.1.0",
+  "halcon_root": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady",
+  "operators_in_shard": 199,
+  "operators_reviewed": 199,
+  "records": 88,
+  "coverage": 0.4422,
+  "mode_distribution": {
+    "iconic_object_array": 40,
+    "intra_operator_parallel": 20,
+    "control_tuple": 18,
+    "control_tuple_broadcast": 13
+  },
+  "records_with_example": 20,
+  "shard_sha256": "aa1ae4f014f28688fda9fd21b143c74f539df407358d563deef27eca1d88839d",
+  "manifest_sha256": "4ae89023449e3411ac8e88d24d15adde4435fb409b71b08a0d528044f10dbe60",
+  "all_pass": true
+}
