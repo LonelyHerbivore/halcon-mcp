@@ -420,6 +420,19 @@ begin
   end;
 end;
 
+procedure TryRemoveLegacyRegistration(const CommandLine: String);
+var
+  ResultCode: Integer;
+begin
+  ResultCode := -1;
+  try
+    ExecAsOriginalUser(ExpandConstant('{sys}\cmd.exe'), '/C ' + CommandLine,
+      '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  except
+    { Legacy aliases are best-effort cleanup and must not block installation. }
+  end;
+end;
+
 procedure RegisterSelectedAgents;
 var
   Receipt: TStringList;
@@ -439,6 +452,11 @@ begin
       Receipt.Add('[SKIPPED] 静默安装：未选择 Agent，不注册任何客户端配置。')
     else
     begin
+      { 清理旧测试别名，避免历史 halcon-e 条目在重装后继续占据客户端列表。 }
+      TryRemoveLegacyRegistration('codex mcp remove halcon-e');
+      TryRemoveLegacyRegistration('codex mcp remove halcon-runtime-e');
+      TryRemoveLegacyRegistration('claude mcp remove --scope user halcon-e');
+      TryRemoveLegacyRegistration('claude mcp remove --scope user halcon-runtime-e');
       if ShouldRegisterCodex then
       begin
         if not RegisterOneCommand('Codex/halcon', CodexKnowledgeCommand, Receipt) then
@@ -544,10 +562,17 @@ begin
     Receipt.Add('# 执行身份：原始用户');
     RemoveClientRegistration('Codex/halcon', 'codex mcp remove halcon', Receipt);
     RemoveClientRegistration('Codex/halcon-runtime', 'codex mcp remove halcon-runtime', Receipt);
+    RemoveClientRegistration('Codex/halcon-e', 'codex mcp remove halcon-e', Receipt);
+    RemoveClientRegistration('Codex/halcon-runtime-e',
+      'codex mcp remove halcon-runtime-e', Receipt);
     RemoveClientRegistration('Claude Code/halcon',
       'claude mcp remove --scope user halcon', Receipt);
     RemoveClientRegistration('Claude Code/halcon-runtime',
       'claude mcp remove --scope user halcon-runtime', Receipt);
+    RemoveClientRegistration('Claude Code/halcon-e',
+      'claude mcp remove --scope user halcon-e', Receipt);
+    RemoveClientRegistration('Claude Code/halcon-runtime-e',
+      'claude mcp remove --scope user halcon-runtime-e', Receipt);
     Path := AddBackslash(AppDir) + 'uninstall-registration.txt';
     try
       Receipt.SaveToFile(Path);
