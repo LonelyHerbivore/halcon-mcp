@@ -1,0 +1,12 @@
+All checks passed!
+ruff exit=0
+Success: no issues found in 45 source files
+mypy exit=0
+[PASS] manifest-self-consistent — D:\Halcon MCP\tmp\parallel-worktrees\Halcon MCP\halcon-issue17-22\knowledge\batching\halcon-24.11.manifest.json
+[PASS] shard-count-12
+[PASS] no-duplicates — total=2387
+[PASS] sorted
+[PASS] balanced — sizes=198..199
+[PASS] shard-files-exist
+[PASS] operator-count-matches — declared=2387 actual=2387
+manifest exit=0

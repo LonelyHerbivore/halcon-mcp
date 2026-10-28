@@ -1,0 +1,16 @@
+[PASS] curated-source-loads — records=110
+[PASS] shard-04-data-contract — records=106/199 sorted+unique+in-scope
+[PASS] shard-04-matches-official-pages — records=106 sections=286 examples=10
+[PASS] index-imports-shard04 — batching=110 unmatched=[] operators=2387
+[PASS] index-update-idempotent — new_version=False
+[PASS] current-json-published — db_file=versions/knowledge-20261028T225657-e1ec0897.db
+[halcon-mcp] HALCON 24.11.1.0 索引已加载 (operators=2387, examples=1002, guides=1599)
+[PASS] stdio-seven-tools — tools=7
+[PASS] compact-broadcast-with-example — {"mode": "control_tuple_broadcast", "benefit": "点对距离可批量算：四个坐标参数都可写成长度 1 或 N 的元组，一次得到 N 个距离", "example": "distance_pp (Row1, Column1, Row2, Column2, Distance)"}
+[PASS] full-broadcast-rules — {"parallel": "internal_data_level", "source_url": "https://www.mvtec.com/doc/halcon/2411/en/distance_pp.html"}
+[PASS] compact-control-tuple-no-example — {"mode": "control_tuple", "benefit": "官方说明可用元组参数一次画多个圆，不必 for 每个圆调用"}
+[PASS] compact-iconic-array-with-example — {"mode": "iconic_object_array", "benefit": "一批 Region 的等效椭圆 Ra/Rb/Phi 一次算出，输出下标与输入 Region 下标一一对应", "example": "elliptic_axis(Seg,Ra,Rb,Phi)"}
+[PASS] operator-without-curated-entry-omits-batching — signature=dev_set_system( : : SystemParameter, Value : )
+[PASS] batch-keeps-order-and-batching — modes=['control_tuple_broadcast', 'control_tuple', None]
+RESULT: PASS
+exit=0
