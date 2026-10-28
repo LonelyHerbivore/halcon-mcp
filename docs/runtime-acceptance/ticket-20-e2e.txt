@@ -1,0 +1,27 @@
+[PASS] shard-02-records-load — records=30 of total=33
+[PASS] index-imports-batching — batching=33 unmatched=[] operators=2387
+[PASS] current-published — db=versions/knowledge-20261028T205537-091a8500.db
+[halcon-mcp] HALCON 24.11.1.0 索引已加载 (operators=2387, examples=1002, guides=1599)
+[PASS] stdio-seven-tools — tools=7
+[PASS] compact-with-example — {"mode": "iconic_object_array", "benefit": "从对象元组里一次取出一段连续对象（NumObj 个，或 -1 表示到末尾），不必 for 逐个复制", "example": "copy_obj (Ci
+[PASS] compact-without-example — {"mode": "iconic_object_array", "benefit": "一次传入整批 Region 就能拿到每个区域的紧致度，输出元组下标与输入区域下标一一对应，不必 for 逐个算"}
+[PASS] full-complex-broadcast — {"mode": "control_tuple_broadcast", "benefit": "各输入控制参数可以给 1 个值，也可以给与输出相机位姿同样多的值；长度不足时按官方规则广播，一次算出整批相机位姿，不必 for 逐个拼参数", "input_rule": "官方原文：可为不同输入参数传入不同长度的元组，此时内部取所有输入控制参数中的最大元素数作为输出相机位姿数；随后每个参数可含单个值，
+[PASS] intra-parallel-not-batch-form — {"mode": "intra_operator_parallel", "benefit": "一次调用就求出整个 3D 对象模型的连通分量；官方 Execution Information 说明算子内部已按数据并行，不必在外层按点手工拆分
+[PASS] no-batching-keeps-signature — clip_region(Region : RegionClipped : Row1, Column1, Row2, Column2 : )
+[PASS] batch-order-preserved — returned=3
+[PASS] index-idempotent — new_version=False
+ALL PASS
+
+# ---- review_failed 修复后重跑（第 2 轮，2026-10-28）----
+# 真实 HALCON 24.11.1.0 + 真实 stdio 子进程，只针对被修正的 create_component_model 一条
+[info] batching=33 unmatched=[] operators=2387
+[PASS] stdio-seven-tools — tools=7
+[PASS] full-mode-control_tuple_broadcast
+[PASS] full-parallel-not_parallelized
+[PASS] limits-says-train-not-needed
+[PASS] limits-no-forced-prereq
+[PASS] full-source-is-official-page
+[PASS] signature-preserved
+[limits] 官方原文：与 create_trained_component_model 不同，调用本算子前无需 train_model_components 训练；ModelImage 只支持 byte / uint2；VariationRow、VariationColumn、VariationAngle 与所有带 Comp 后缀参数只能含 1 个元素或与 ComponentRegions 元素数相同；两个滞回阈值都要自动确定时 ContrastLowComp 与 ContrastHighComp 必须同为 'auto'，只自动确定一个时 ContrastLowComp='auto' 且 ContrastHighComp 取任意非 'auto' 值；MinScoreComp 需与 find_component_model 搜索时用的值大致一致，旋转对称性与组件相似性分析才有意义；RootRanking 只是粗估，且假设图像尺寸与系统参数 'border_shape_models' 在 create_component_model 与 find_component_model 两次调用时相同
+[compact] {"mode": "control_tuple_broadcast", "benefit": "组件相关控制参数可以只给 1 个值（对所有组件生效），也可以给与组件数相同的值（逐个对应），一次建立含多个组件的模型，不必 for 逐个建"}
+ALL PASS

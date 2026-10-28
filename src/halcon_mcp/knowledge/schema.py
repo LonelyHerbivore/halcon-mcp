@@ -14,7 +14,10 @@ from pathlib import Path
 
 # 2（M13 复查）：procedures 主键由 name 改为 (name, rel_path)，保留同名 procedure 的
 # 每个 occurrence；旧索引缺这张表的正确形态，必须整体不可用而不是半可用。
-SCHEMA_VERSION = 2
+# 3（Issue #18）：新增 operator_batching 表（逐算子策编批处理知识）。批处理知识
+# 只对已有算子行有意义，因此构建时按算子名与 operators 关联；旧索引没有这张表，
+# 与 schema 2 一样整体判不可用，重建后才有结构化 batching 字段。
+SCHEMA_VERSION = 3
 DB_FILENAME = "knowledge.db"
 
 SCHEMA_SQL = """
@@ -137,6 +140,19 @@ CREATE TABLE IF NOT EXISTS procedures (
     PRIMARY KEY (name, rel_path)
 );
 CREATE INDEX IF NOT EXISTS idx_procedures_library ON procedures(library);
+
+-- Issue #18：逐算子策编批处理知识（ADR-0007）。
+-- 独立成表而不是塞进 operators.extras：策编源是人工维护、按算子名关联的独立
+-- 数据源，混进 extras 会让「官方解析结果」与「策编结论」无法区分，且策编内容
+-- 的增减会改写官方解析行。这里保持 operators 是纯官方解析结果。
+-- 无行 = 没有策编知识；**不得**据此断言算子不支持批处理（不设状态字段）。
+-- payload 是 JSON：只含有官方依据的字段，缺字段表示没有该证据。
+CREATE TABLE IF NOT EXISTS operator_batching (
+    operator TEXT PRIMARY KEY,
+    halcon_version TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    source_id INTEGER REFERENCES sources(id)
+);
 
 CREATE VIRTUAL TABLE IF NOT EXISTS example_fts USING fts5(
     example_id UNINDEXED, title, description, keywords,

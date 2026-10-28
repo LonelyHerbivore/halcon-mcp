@@ -10,6 +10,7 @@
 | 逐算子批处理知识 / curated batching knowledge | 基于 HALCON 24.11 官方 Operator 文档逐项研究并版本化保存的批处理语义、简短用途提示和官方来源；有官方案例则附具体代码，没有就省略，不设置逐算子状态字段；按算子名供 `get_operator` 查询。 |
 | 批量优先 / batch-first default | Agent 编写 HDevelop 时，语义正确、维护方便的情况下默认优先使用控制元组和原生批量算子；有顺序依赖、逐对象分支等合理原因时允许 `for`，不设置逐循环强制审核。 |
 | 批处理知识源 / batching JSONL | 由项目维护的版本化逐算子结构化文件；执行 `index update` 时导入现有 SQLite，并参与索引内容指纹，`get_operator` 从发布后的 SQLite 快照读取。 |
+| 12 分片清单 / shard manifest | `knowledge/batching/halcon-24.11.manifest.json`：把官方 Operator 索引里的有效算子名排序后近似等量切成 12 份，先冻结算子名归属，各片写各自的 `shards/shard-NN.jsonl`。分片互不重叠，因此多个研究 Worker 的产物不会互相覆盖；重复登记、越片登记、名不在清单内都在构建阶段报错。 |
 | 可选官方案例 / batching.example | 在官方 HDevelop Example 或独立 `.hdev/.hdvp` 找到真实案例时登记具体调用片段与来源；没有官方案例时不提供该字段，也不增加缺口状态标签。 |
 | Procedure / 过程 | HDevelop 程序中的过程或外部过程库；名称和来源需单独核对。 |
 | 原生 HDevelop XML | `.hdev/.hdvp` 的 XML 文档结构，由生成器构建；语句和注释分别写入对应节点。 |

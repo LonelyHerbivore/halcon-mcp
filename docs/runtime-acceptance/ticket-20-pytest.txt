@@ -1,0 +1,14 @@
+# review_failed 修复后重跑（第 2 轮，2026-10-28）
+# 聚焦：python -m pytest -q tests/test_batching_shard02.py
+..........                                                               [100%]
+10 passed in 1.47s
+
+# 聚焦 + 相关回归：tests/test_batching_knowledge.py tests/test_batching_shard02.py
+#   tests/test_mcp_tools.py tests/test_mcp_stdio_server.py tests/test_knowledge_index.py
+#   tests/test_index_publish.py tests/test_cli.py
+........................................................................ [ 43%]
+........................................................................ [ 86%]
+.......................                                                  [100%]
+167 passed in 41.93s
+
+# 上一轮（提交 8dbf80b，保留原回执供对照）：166 passed in 44.71s

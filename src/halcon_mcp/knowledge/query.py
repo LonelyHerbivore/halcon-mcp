@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 import threading
@@ -319,7 +320,31 @@ class KnowledgeBase:
             "alternatives": row["alternatives"].split(),
             "extras": row["extras"],
             "params": [dict(param) for param in params],
+            **self._batching_payload(normalized),
         }
+
+    def _batching_payload(self, operator: str) -> dict[str, object]:
+        """取该算子的策编批处理证据（Issue #18）；没有记录就返回空 dict。
+
+        返回的是**完整证据集**，投影到 compact/full 由工具层决定。表不存在
+        （旧索引）按「没有策编知识」处理：这是能力降级，不该让签名查询失败。
+        """
+        try:
+            rows = self._rows(
+                "SELECT payload FROM operator_batching WHERE operator = ?", (operator,)
+            )
+        except KnowledgeError:
+            return {}
+        if not rows:
+            return {}
+        try:
+            payload = json.loads(rows[0]["payload"])
+        except (TypeError, ValueError):
+            # 库内 payload 被就地改坏：不猜测语义，按没有批处理知识处理。
+            return {}
+        if not isinstance(payload, dict):
+            return {}
+        return {"batching": payload}
 
     def procedures(self, name: str) -> list[dict[str, object]]:
         """按精确名查官方 procedure 库成员，返回**全部** occurrence。

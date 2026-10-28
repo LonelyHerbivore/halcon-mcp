@@ -22,7 +22,12 @@ a = Analysis(
     [os.path.join(ROOT, "packaging", "entry_halcon_mcp.py")],
     pathex=[SRC],
     binaries=[],
-    datas=[],
+    # 策编批处理知识（Issue #18）随产品发行：这是项目自己维护的 JSONL 数据，
+    # 不是 MVTec 官方受限内容。`index update` / 安装后初始化按
+    # halcon_mcp.knowledge.batching.default_batching_root() 在运行时定位它
+    # （冻结版命中 sys._MEIPASS/knowledge/batching）。缺失时构建降级为
+    # 「没有策编知识」，`get_operator` 照常给签名。
+    datas=[(os.path.join(ROOT, "knowledge", "batching"), os.path.join("knowledge", "batching"))],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},
