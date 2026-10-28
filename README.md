@@ -161,9 +161,11 @@ python -m halcon_mcp.cli.main runtime serve \
    ```
 3. `setup` 会写入 `config\config.toml`、构建索引、自检
    （`integrity_check` + FTS + 计数）并发布到 `data\versions\`。
-4. 向导提供 Runtime Python 解释器（可选）以及 Codex 与 Claude Code 两个 Agent 选项
-   （默认都不勾选）。Runtime Python 应指向安装了 `mvtec-halcon` 的 `python.exe`；
-   选中 Agent 后，两个 MCP 条目都会写入 `HALCON_MCP_RUNTIME_PYTHON`。安装器随后注册两个全局 MCP：
+4. 安装器优先读取 `HALCON_MCP_RUNTIME_PYTHON`，并探测安装根或安装包旁的
+   `.venv-runtime\Scripts\python.exe`；探测不到时才显示 Runtime Python 选择页。
+   该解释器应安装 `mvtec-halcon`。向导还提供 Codex 与 Claude Code 两个 Agent 选项
+   （默认都不勾选）。选中 Agent 后，两个 MCP 条目都会写入
+   `HALCON_MCP_RUNTIME_PYTHON`。安装器随后注册两个全局 MCP：
    `halcon`（知识服务）与 `halcon-runtime`（Runtime 服务）；同样的四条命令保存到
    `<安装根>\client-commands.txt`，供复核或手动重试。每条注册动作的成功/失败状态、
    选择结果与可重试命令另存到 `<安装根>\agent-registration.txt`；注册失败只记录状态，

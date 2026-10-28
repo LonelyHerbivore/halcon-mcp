@@ -218,9 +218,16 @@ def test_installer_writes_client_commands_contract() -> None:
     assert "claude mcp add --transport stdio --scope user halcon" in text
     assert "codex mcp add halcon-runtime" in text
     assert "claude mcp add --transport stdio --scope user halcon-runtime" in text
+    # RuntimePythonEnvArg 必须在选项前补空格，否则会把 halcon 拼成 halcon-e。
+    assert "Result := ' ' + Prefix + ' \"HALCON_MCP_RUNTIME_PYTHON=" in text
     # 生成逻辑必须写文件而不是调用 Run 段执行命令。
     assert "procedure WriteClientCommandsFile" in code
     assert "Lines.SaveToFile(Path)" in code
+    # 安装阶段只注册用户选择的 Agent，不主动清理历史客户端别名。
+    registration_block = code.split("procedure RegisterSelectedAgents", 1)[1].split(
+        "procedure CurStepChanged", 1
+    )[0]
+    assert "TryRemoveLegacyRegistration(" not in registration_block
     # 卸载时必须删除安装器自己生成的文件与注册回执。
     uninstall_delete = code.split("[UninstallDelete]", 1)[1].split("\n[", 1)[0]
     assert "client-commands.txt" in uninstall_delete
@@ -270,6 +277,8 @@ def test_installer_script_exists_and_is_parameterized() -> None:
     text = ISS.read_text(encoding="utf-8")
 
     assert "PrivilegesRequired=admin" in text
+    # 升级安装也必须允许用户重新选择程序安装根目录。
+    assert "DisableDirPage=no" in text
     # 版本号由构建脚本注入，不写死在安装脚本里。
     assert "#define MyAppVersion" in text and "MyAppVersion" in text
     # 不得把开发机盘符写进发行脚本。
@@ -293,10 +302,12 @@ def test_installer_registers_only_selected_agents() -> None:
     run_section = text.split("[Run]", 1)[1].split("\n[", 1)[0]
     assert "codex" not in run_section.lower()
     assert "claude" not in run_section.lower()
-    assert "setup" in run_section and "Check: ShouldRunInit" in run_section
+    assert "setup" in run_section and "skipifsilent" in run_section
+    assert "[Tasks]" not in text
     assert "procedure RegisterSelectedAgents" in text
     assert "HALCON_MCP_RUNTIME_PYTHON" in text
-    assert "RuntimePythonPage" in text
+    assert "DetectRuntimePython" in text
+    assert "RuntimePythonPage" not in text
     # 不修改 HALCON 安装：只有只读检测（读 version.txt / 注册表）。
     assert "ChangesEnvironment=no" in text
     files_section = text.split("[Files]", 1)[1].split("\n[", 1)[0]
@@ -307,7 +318,9 @@ def test_installer_agent_checkboxes_default_to_unselected() -> None:
     """默认不勾选：用户必须显式选择，才改动客户端配置（Story 8）。"""
     text = _iss_code()
 
-    wizard = text.split("procedure InitializeWizard", 1)[1].split("end;", 1)[0]
+    wizard = text.split("procedure InitializeWizard", 1)[1].split(
+        "procedure NextButtonClick", 1
+    )[0]
     assert "AgentPage.Add('Codex')" in wizard
     # 不得把任何一项默认置为 True：那会让用户一路回车就改掉两个客户端配置。
     assert "AgentPage.Values[0] := True" not in wizard
@@ -391,6 +404,8 @@ def test_uninstall_discloses_remaining_client_registrations() -> None:
     assert "RemoveClientRegistrations" in uninstall_code
     assert "uninstall-registration.txt" in uninstall_code
     assert "ExecAsOriginalUser(ExpandConstant('{sys}\\cmd.exe')" in uninstall_code
+    assert "if CurUninstallStep = usUninstall then" in uninstall_code
+    assert "if CurUninstallStep <> usPostUninstall then" in uninstall_code
     # 静默卸载不弹窗，也不执行客户端清理。
     assert "UninstallSilent" in uninstall_code
     silent_branch = uninstall_code.split("if UninstallSilent then", 1)[1].split("end;", 1)[0]

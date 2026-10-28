@@ -28,6 +28,7 @@ AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
 AppPublisher={#MyAppPublisher}
 DefaultDirName={autopf}\HALCON-MCP
+DisableDirPage=no
 DefaultGroupName={#MyAppName}
 DisableProgramGroupPage=yes
 OutputDir=..\dist
@@ -58,9 +59,6 @@ VersionInfoDescription={#MyAppName} Setup
 Name: "chinesesimplified"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
-[Tasks]
-Name: "runsetup"; Description: "安装后立即发现 HALCON 并构建知识索引"; GroupDescription: "初始化:"; Flags: checkedonce
-
 [Dirs]
 ; 运行期可写目录：全部在安装根内，不在别处另建可写位置。
 Name: "{app}\config"
@@ -81,10 +79,10 @@ Source: "..\build\pyinstaller\dist\halcon-mcp\*"; DestDir: "{app}"; Flags: ignor
 ; 安装后初始化：发现 HALCON → 写 config.toml → 建索引 → 自检 → 输出接入命令。
 ; Agent 全局注册**不放在这里**：[Run] 条目拿不到退出码，无法把每条命令的成败
 ; 写进安装回执。注册改在 [Code] 的 RegisterSelectedAgents 里显式执行。
-; 只有确认了 HALCON 安装根才运行，避免把「找不到 HALCON」变成安装失败。
+; 交互式安装必须完成初始化；静默安装按约定跳过客户端接入与初始化。
 Filename: "{app}\{#MyAppExeName}"; Parameters: "setup{code:GetHalconArgs}"; \
   StatusMsg: "正在初始化：发现 HALCON、构建知识索引（可能需要 20-40 秒）…"; \
-  Flags: waituntilterminated skipifsilent; Check: ShouldRunInit
+  Flags: waituntilterminated skipifsilent
 
 [UninstallDelete]
 ; 无论是否保留用户数据，都清掉安装器自己生成的文件。
@@ -102,12 +100,13 @@ const
 
 var
   HalconPage: TInputDirWizardPage;
-  RuntimePythonPage: TInputFileWizardPage;
   AgentPage: TInputOptionWizardPage;
   DetectedHalconRoot: String;
   DetectedRuntimePython: String;
   RegistrationFailures: Integer;
   RegistrationReceiptPath: String;
+  UninstallReceipt: TStringList;
+  UninstallReceiptPath: String;
 
 { ---------- HALCON 发现（只读：环境变量 + 卸载注册表项） ---------- }
 
@@ -180,9 +179,57 @@ begin
     Result := Found;
 end;
 
+function DetectRuntimePython: String;
+var
+  EnvValue, Candidate, Base: String;
+  Version: Integer;
+begin
+  Result := '';
+  EnvValue := Trim(GetEnv('HALCON_MCP_RUNTIME_PYTHON'));
+  if FileExists(EnvValue) then
+  begin
+    Result := EnvValue;
+    Exit;
+  end;
+  Candidate := AddBackslash(ExpandConstant('{src}')) +
+    '.venv-runtime\Scripts\python.exe';
+  if FileExists(Candidate) then
+  begin
+    Result := Candidate;
+    Exit;
+  end;
+  { 常见的 per-user Python 安装位置。优先扫描较新版本，避免让用户手填路径。 }
+  Base := Trim(GetEnv('LOCALAPPDATA'));
+  if Base <> '' then
+    for Version := 313 downto 38 do
+    begin
+      Candidate := AddBackslash(Base) + 'Programs\Python\Python' +
+        IntToStr(Version) + '\python.exe';
+      if FileExists(Candidate) then
+      begin
+        Result := Candidate;
+        Exit;
+      end;
+    end;
+  Base := Trim(GetEnv('ProgramFiles'));
+  if Base <> '' then
+    for Version := 313 downto 38 do
+    begin
+      Candidate := AddBackslash(Base) + 'Python' + IntToStr(Version) +
+        '\python.exe';
+      if FileExists(Candidate) then
+      begin
+        Result := Candidate;
+        Exit;
+      end;
+    end;
+end;
+
 { ---------- 向导页：HALCON 安装根 ---------- }
 
 procedure InitializeWizard;
+var
+  AgentAfterPage: Integer;
 begin
   RegistrationFailures := 0;
   RegistrationReceiptPath := '';
@@ -196,16 +243,9 @@ begin
   HalconPage.Add('HALCON 安装根：');
   if DetectedHalconRoot <> '' then
     HalconPage.Values[0] := DetectedHalconRoot;
-  DetectedRuntimePython := Trim(GetEnv('HALCON_MCP_RUNTIME_PYTHON'));
-  RuntimePythonPage := CreateInputFilePage(HalconPage.ID,
-    'Runtime Python 解释器',
-    '选择装有 mvtec-halcon 的 Python 解释器（可选）',
-    'Runtime MCP 需要外部 Python 解释器加载官方 mvtec-halcon 绑定。'
-    + '留空则只注册服务，不附加 HALCON_MCP_RUNTIME_PYTHON。');
-  RuntimePythonPage.Add('Runtime Python：', 'python.exe|*.exe|所有文件|*.*', '.exe');
-  if (DetectedRuntimePython <> '') and FileExists(DetectedRuntimePython) then
-    RuntimePythonPage.Values[0] := DetectedRuntimePython;
-  AgentPage := CreateInputOptionPage(RuntimePythonPage.ID,
+  DetectedRuntimePython := DetectRuntimePython;
+  AgentAfterPage := HalconPage.ID;
+  AgentPage := CreateInputOptionPage(AgentAfterPage,
     '全局 MCP 注册',
     '选择要接入 HALCON MCP 的 Agent',
     '安装完成后会把 halcon（知识服务）与 halcon-runtime（执行服务）注册到所选'
@@ -223,24 +263,16 @@ var
   Value: String;
 begin
   Result := True;
-  if (CurPageID = HalconPage.ID) and (Trim(HalconPage.Values[0]) <> '') then
+  if CurPageID = HalconPage.ID then
   begin
     Value := Trim(HalconPage.Values[0]);
-    if not LooksLikeHalcon2411(Value) then
+    if (Value = '') or (not LooksLikeHalcon2411(Value)) then
     begin
-      MsgBox('该目录不是 HALCON ' + HalconVersionPrefix + '.x 安装根（缺少 version.txt 或版本不符）。'
-        + #13#10 + '可以留空继续安装，之后再运行 halcon-mcp setup --halcon-root <路径>。',
+      MsgBox('必须指定 HALCON ' + HalconVersionPrefix + '.x 安装根（含 version.txt 与 doc 目录）。'
+        + #13#10 + '该目录缺失、为空或版本不符。',
         mbError, MB_OK);
       Result := False;
     end;
-  end;
-  if (CurPageID = RuntimePythonPage.ID) and
-     (Trim(RuntimePythonPage.Values[0]) <> '') and
-     (not FileExists(Trim(RuntimePythonPage.Values[0]))) then
-  begin
-    MsgBox('Runtime Python 路径不存在，请选择有效的 python.exe，或留空跳过环境变量配置。',
-      mbError, MB_OK);
-    Result := False;
   end;
 end;
 
@@ -264,13 +296,6 @@ begin
     Result := ' --halcon-root "' + Value + '"';
 end;
 
-{ 没有可用 HALCON 时不要执行初始化：把「资料缺失」变成安装失败会让用户以为
-  安装本身坏了。此时只提示如何在安装后手动指定路径。 }
-function ShouldRunInit: Boolean;
-begin
-  Result := WizardIsTaskSelected('runsetup') and (Trim(HalconPage.Values[0]) <> '');
-end;
-
 { ---------- 接入命令：Knowledge 与 Runtime 共用同一 exe，只差启动参数 ---------- }
 
 function ExePath: String;
@@ -282,11 +307,11 @@ function RuntimePythonEnvArg(const Prefix: String): String;
 var
   Value: String;
 begin
-  Value := Trim(RuntimePythonPage.Values[0]);
+  Value := DetectedRuntimePython;
   if Value = '' then
     Result := ''
   else
-    Result := Prefix + ' "HALCON_MCP_RUNTIME_PYTHON=' + Value + '"';
+    Result := ' ' + Prefix + ' "HALCON_MCP_RUNTIME_PYTHON=' + Value + '"';
 end;
 
 function CodexKnowledgeCommand: String;
@@ -395,6 +420,19 @@ begin
     else
       Receipt.Add('[FAILED] ' + ClientLabel + ' (无法启动 cmd.exe): ' + CommandLine);
     Result := False;
+  end;
+end;
+
+procedure TryRemoveLegacyRegistration(const CommandLine: String);
+var
+  ResultCode: Integer;
+begin
+  ResultCode := -1;
+  try
+    ExecAsOriginalUser(ExpandConstant('{sys}\cmd.exe'), '/C ' + CommandLine,
+      '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  except
+    { Legacy aliases are best-effort cleanup and must not block installation. }
   end;
 end;
 
@@ -512,51 +550,61 @@ begin
 end;
 
 procedure RemoveClientRegistrations(const AppDir: String);
-var
-  Receipt: TStringList;
-  Path: String;
 begin
-  Receipt := TStringList.Create;
-  try
-    Receipt.Add('# HALCON MCP 客户端注册清理回执');
-    Receipt.Add('# 执行身份：原始用户');
-    RemoveClientRegistration('Codex/halcon', 'codex mcp remove halcon', Receipt);
-    RemoveClientRegistration('Codex/halcon-runtime', 'codex mcp remove halcon-runtime', Receipt);
-    RemoveClientRegistration('Claude Code/halcon',
-      'claude mcp remove --scope user halcon', Receipt);
-    RemoveClientRegistration('Claude Code/halcon-runtime',
-      'claude mcp remove --scope user halcon-runtime', Receipt);
-    Path := AddBackslash(AppDir) + 'uninstall-registration.txt';
-    try
-      Receipt.SaveToFile(Path);
-    except
-      { 卸载不能因回执写入失败中断。 }
-    end;
-  finally
-    Receipt.Free;
-  end;
+  UninstallReceipt := TStringList.Create;
+  UninstallReceipt.Add('# HALCON MCP 客户端注册清理回执');
+  UninstallReceipt.Add('# 执行身份：原始用户');
+  RemoveClientRegistration('Codex/halcon', 'codex mcp remove halcon', UninstallReceipt);
+  RemoveClientRegistration('Codex/halcon-runtime', 'codex mcp remove halcon-runtime', UninstallReceipt);
+  RemoveClientRegistration('Codex/halcon-e', 'codex mcp remove halcon-e', UninstallReceipt);
+  RemoveClientRegistration('Codex/halcon-runtime-e',
+    'codex mcp remove halcon-runtime-e', UninstallReceipt);
+  RemoveClientRegistration('Claude Code/halcon',
+    'claude mcp remove --scope user halcon', UninstallReceipt);
+  RemoveClientRegistration('Claude Code/halcon-runtime',
+    'claude mcp remove --scope user halcon-runtime', UninstallReceipt);
+  RemoveClientRegistration('Claude Code/halcon-e',
+    'claude mcp remove --scope user halcon-e', UninstallReceipt);
+  RemoveClientRegistration('Claude Code/halcon-runtime-e',
+    'claude mcp remove --scope user halcon-runtime-e', UninstallReceipt);
+  UninstallReceiptPath := AddBackslash(AppDir) + 'uninstall-registration.txt';
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   AppDir: String;
 begin
-  if CurUninstallStep <> usPostUninstall then
-    Exit;
   AppDir := ExpandConstant('{app}');
   if UninstallSilent then
   begin
     { 静默卸载绝不静默销毁索引：按文档约定保留数据。 }
     Exit;
   end;
-  if MsgBox('是否同时移除当前用户 Codex / Claude Code 中的 HALCON MCP 注册？'
-      + #13#10#13#10 +
-      '将执行 halcon 与 halcon-runtime 的 remove 命令。'
-      + #13#10 + '如果这些同名条目后来被你改作其他用途，也会一并移除。'
-      + #13#10#13#10 + '执行结果会保存到：' + AddBackslash(AppDir)
-      + 'uninstall-registration.txt',
-      mbConfirmation, MB_YESNO or MB_DEFBUTTON1) = IDYES then
-    RemoveClientRegistrations(AppDir);
+  if CurUninstallStep = usUninstall then
+  begin
+    if MsgBox('是否同时移除当前用户 Codex / Claude Code 中的 HALCON MCP 注册？'
+        + #13#10#13#10 +
+        '将执行 halcon、halcon-runtime 及历史别名的 remove 命令。'
+        + #13#10 + '如果这些同名条目后来被你改作其他用途，也会一并移除。'
+        + #13#10#13#10 +
+        '执行结果会保存到：' + AddBackslash(AppDir)
+        + 'uninstall-registration.txt',
+        mbConfirmation, MB_YESNO or MB_DEFBUTTON1) = IDYES then
+      RemoveClientRegistrations(AppDir);
+    Exit;
+  end;
+  if CurUninstallStep <> usPostUninstall then
+    Exit;
+  if Assigned(UninstallReceipt) then
+  begin
+    try
+      UninstallReceipt.SaveToFile(UninstallReceiptPath);
+    except
+      { 卸载不能因回执写入失败中断。 }
+    end;
+    UninstallReceipt.Free;
+    UninstallReceipt := nil;
+  end;
   if MsgBox('是否同时删除知识索引、配置与日志数据？' + #13#10#13#10 +
       '默认保留（否），以便重新安装后继续使用已有索引。' + #13#10 +
       '配置与数据目录：' + AppDir + '\config、\data、\users、\logs',
