@@ -201,6 +201,25 @@ def test_every_record_belongs_to_shard_02_and_stays_in_scope() -> None:
     assert names == sorted(names), "分片文件必须按算子名排序"
 
 
+def test_create_component_model_limits_follow_official_text() -> None:
+    """`create_component_model` 的 limits 必须与 24.11 官方 Description 一致。
+
+    官方原文：与 `create_trained_component_model` 不同，调用本算子前无需
+    `train_model_components` 训练。此前把训练写成了强制前置，属错误语义。
+    """
+    by_name = {rec.operator: rec for rec in _shard02_records()}
+    rec = by_name["create_component_model"]
+    limits = rec.limits or ""
+    assert "train_model_components" in limits
+    assert "无需" in limits
+    assert "必须先完成" not in limits
+    assert "必须先" not in limits
+    # 官方限制项同样落在 limits 里，便于 Agent 直接看到真实边界。
+    assert "ComponentRegions" in limits
+    assert "'auto'" in limits
+    assert rec.source_section.startswith("Description")
+
+
 def test_shard_02_has_no_placeholder_status_fields() -> None:
     """不设逐算子 status/review_status/unknown；缺字段只表示没有策编知识。"""
     path = batching_source_dir(PROJECT_ROOT) / "shards" / f"{SHARD_ID}.jsonl"

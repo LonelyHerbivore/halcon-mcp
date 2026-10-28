@@ -14,7 +14,7 @@ parallel 分布: {'not_parallelized': 14, 'tuple_level': 8, 'internal_data_level
 每条 source_url 均为 https://www.mvtec.com/doc/halcon/2411/en/<name>.html: True
 
 算子清单指纹:
-  shards/shard-02.jsonl: sha256=3df1eb61e3980660c66a7c5d933b72192069c3c15eb551ccfa1275fb1a54b919 bytes=26705
+  shards/shard-02.jsonl: sha256=c2aee572ee5809eddde2fc63d65ee1b2908296fea3a6507b2062537a5e8c4444 bytes=27425
   halcon-24.11.manifest.json: sha256=4ae89023449e3411ac8e88d24d15adde4435fb409b71b08a0d528044f10dbe60 bytes=76948
 
 逐条记录（算子 / mode / parallel / 案例）:

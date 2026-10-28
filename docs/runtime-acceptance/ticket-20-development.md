@@ -82,7 +82,7 @@ parallel 分布：`not_parallelized` 14、`tuple_level` 8、`internal_data_level
 ## 4. 分片清单指纹
 
 ```
-shards/shard-02.jsonl          sha256=3df1eb61e3980660c66a7c5d933b72192069c3c15eb551ccfa1275fb1a54b919  bytes=26705
+shards/shard-02.jsonl          sha256=c2aee572ee5809eddde2fc63d65ee1b2908296fea3a6507b2062537a5e8c4444  bytes=27425
 halcon-24.11.manifest.json     sha256=4ae89023449e3411ac8e88d24d15adde4435fb409b71b08a0d528044f10dbe60  bytes=76948
 ```
 
@@ -115,7 +115,7 @@ python scripts/build_batching_manifest.py \
 python -m pytest -q tests/test_batching_knowledge.py tests/test_batching_shard02.py \
   tests/test_mcp_tools.py tests/test_mcp_stdio_server.py tests/test_knowledge_index.py \
   tests/test_index_publish.py tests/test_cli.py
-# → 166 passed in 44.71s
+# → 167 passed in 41.93s（review_failed 修复后重跑，含新增 limits 断言）
 ```
 
 真实 e2e（`docs/runtime-acceptance/ticket-20-e2e.txt`，真实 HALCON 24.11.1.0 +
@@ -171,3 +171,45 @@ ALL PASS
 按协调者更新后的流程，本票走
 **Worker → worker_done → 独立 Reviewer → review_passed → 协调者 ACK/关闭**。
 本 Worker 只提交实现与证据，不关闭 Issue、不代替审查。
+
+## 11. review_failed 修复记录（第 2 轮）
+
+Reviewer 指出唯一阻塞：`create_component_model` 的 `limits` 写成「调用前必须先完成
+`train_model_components` 训练」，与 HALCON 24.11 官方帮助页矛盾。
+
+**官方原文（本机 `doc/html/reference/operators/create_component_model.html`，Description 段）**：
+
+> In contrast to `create_trained_component_model`, no preceding training with
+> `train_model_components` needs to be performed before calling `create_component_model`.
+
+即：需要先训练的是 `create_trained_component_model`，`create_component_model` 恰恰**不需要**。
+原记录把前置语义套到了错误的算子上，属事实性错误。
+
+**修复内容**：
+
+| 项 | 改动 |
+| --- | --- |
+| `knowledge/batching/shards/shard-02.jsonl` | 仅改 `create_component_model` 一条的 `limits`：删除强制训练前置，改为官方原文口径，并补入官方明写的真实边界（`ModelImage` 仅 byte/uint2；`VariationRow`/`VariationColumn`/`VariationAngle` 与 `Comp` 后缀参数只能 1 个或与 `ComponentRegions` 等长；滞回阈值 `'auto'` 组合规则；`MinScoreComp` 需与 `find_component_model` 搜索值大致一致；`RootRanking` 为粗估且假设图像尺寸与 `'border_shape_models'` 两次调用一致） |
+| `tests/test_batching_shard02.py` | 新增 `test_create_component_model_limits_follow_official_text`：断言 `limits` 提到 `train_model_components`、写「无需」、不含「必须先完成/必须先」，且含官方边界项；用例数 9 → 10 |
+| `docs/runtime-acceptance/ticket-20-coverage.txt`、本报告 §4 | 更新 shard-02 指纹（`sha256=c2aee572…`，`bytes=27425`） |
+| `docs/runtime-acceptance/ticket-20-pytest.txt` | 重跑回执（167 passed，聚焦 10 passed） |
+
+**未改动**：`src/` 全部代码、数据契约、其他 29 条记录、其他 11 个分片、七个工具、
+Runtime MCP、Setup 打包；基线提交 `8dbf80b` 及其证据全部保留，修复以新 commit 叠加。
+
+**重跑结果**：
+
+```
+ruff check src tests scripts packaging   → All checks passed!
+mypy                                     → Success: no issues found in 45 source files
+pytest tests/test_batching_shard02.py    → 10 passed in 1.47s
+pytest（聚焦 + 相关回归 7 个文件）       → 167 passed in 41.93s
+build_batching_manifest.py --check-only  → 7 项 PASS
+build_batching_manifest.py --check       → 8 项 PASS（含 manifest-matches-install）
+真实 HALCON 24.11.1.0 + 真实索引重建     → 7 项断言全 PASS，batching=33 unmatched=[]
+真实 stdio 子进程 e2e（本算子）          → 7 项 PASS（含 limits-says-train-not-needed）
+```
+
+**本轮边界**：`ticket-20-e2e.txt` 第 2 轮只针对被修正的 `create_component_model`
+一条做真实 stdio 回执，未重跑全量 11 项（其余记录本轮未改动，上一轮回执保留在
+同文件上半部分）。冻结发行包与 `check.sh` 的结论仍为 UNVERIFIED（原因见 §8）。
