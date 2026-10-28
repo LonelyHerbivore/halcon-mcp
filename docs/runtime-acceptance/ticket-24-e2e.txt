@@ -1,0 +1,14 @@
+[PASS] shard-06-records-load — records=36
+[PASS] shard-06-representatives-present — representatives=['get_dict_tuple', 'get_object_model_3d_params', 'get_domain']
+[PASS] index-imports-batching — batching=40 records=40 unmatched=[] operators=2387
+[PASS] current-published — db=versions/knowledge-20261029T004008-4316f651.db
+[PASS] index-idempotent — new_version=False
+[halcon-mcp] HALCON 24.11.1.0 索引已加载 (operators=2387, examples=1002, guides=1599)
+[PASS] stdio-seven-tools-preserved — tools=7
+[PASS] stdio-compact-with-example — {"mode": "control_tuple", "benefit": "Key 传一个键元组就能一次取回多个键的元组值，不必 for 逐个 get_dict_tuple", "example": "get_dict_tuple (Dict, ['key1','key2','key3'], MultipleValues)"}
+[PASS] stdio-full-multi-model-evidence — {"mode": "control_tuple", "benefit": "ObjectModel3D 与 GenParamName 都可传元组，官方原文明确支持一次访问多个 3D 对象模型和多个属性，不必 for 逐个取", "input_rule": "ObjectModel3D 官方标注为 object_model_3d(-array)，GenParamName 为 attribute.name-array；官方原文：get_object_model_3d_params 支持一次访问多个 3D 对象模型和多个属性", "output_rule": "GenParamValue 为 attribute.value(-array)；官方原文：属性/元数据的长度可以不同，标准属性的长度可先用 'num_points'、'num_triangles' 等查询，输出不能假定与输入属性等长", "parallel": "internal_data_level", "limits": "各属性长度不一致（点坐标按点数、标量属性长度为 1），因此输出不能按「属性个数」或「对象个数」单一口径切分；请求不存在的属性会抛异常", "source_url": "https://www.mvtec.com/doc/halcon/2411/en/get_object_model_3d_params.html", "source_section": "Description / Parameters / Result / Execution Information", "halcon_version": "24.11"}
+[PASS] stdio-iconic-array-and-tuple-parallel — {"mode": "iconic_object_array", "benefit": "一次传入整批图像就能拿到每张图的定义域，输出 region 元组与输入图像元组一一对应，不必 for 逐张取域", "input_rule": "Image 类型为 (multichannel-)image(-array)；官方原文：返回全部输入图像的定义域，作为 region 返回", "output_rule": "Domain 为 region(-array)，每个元素是对应输入图像的定义域，输出个数等于输入图像个数", "parallel": "tuple_level", "source_url": "https://www.mvtec.com/doc/halcon/2411/en/get_domain.html", "source_section": "Description / Parameters / Execution Information", "halcon_version": "24.11"}
+[PASS] stdio-no-record-keeps-signature — get_image_pointer3(ImageRGB : : : PointerRed, PointerGreen, PointerBlue, Type, Width, Height)
+[PASS] stdio-batch-order-preserved — modes=['control_tuple', 'control_tuple', 'iconic_object_array']
+
+[PASS] issue-24-e2e (13.2s)  home=D:\Halcon MCP\tmp\parallel-worktrees\Halcon MCP\halcon-issue17-24-review\tmp\review-e2e-home
