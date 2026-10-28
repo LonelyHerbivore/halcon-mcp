@@ -51,6 +51,10 @@
 输出：给 Agent 的标准使用说明：何时搜索、何时核对 operator 签名、如何组合示例、何时查官方在线来源、如何引用来源。
 规则：Tool 描述本身也要包含适用场景；Server Instructions 为增强，不能作为唯一入口。
 
+**ADR-0007 批量优先提示（已确定设计、尚未实施）：** 保持 `halcon_usage_guide` 现有 Tool 与 topic，计划在 `topic="workflow"` 的正文中补充一句：
+“编写多个对象的 HDevelop 操作时，优先考虑控制元组及原生批量算子，参考 `get_operator` 返回的批处理提示；若存在顺序依赖、逐对象分支或语义不等价，可使用 `for`。”
+批处理具体规则由 `get_operator` 结构化结果承载；不额外修改 Tool 描述、Server Instructions 或 Agent 客户端配置模板。
+
 ## Server Instructions（开发实现应表达以下意图）
 在编写 HALCON 24.11 的 HDevelop 代码前，优先查目标算子的当前版本签名；方案涉及多个算子时查官方示例；涉及标定/匹配/测量/深度学习流程时查询官方技术指南；保留来源；不得声称已实际运行或验证代码。
 
