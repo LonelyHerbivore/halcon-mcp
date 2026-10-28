@@ -55,7 +55,9 @@
 承担 Orca 协调、派单、监督或交接职责时，先读 `docs/agents/orchestration.md`。
 Issue #17 的固定算子分片票执行双角色门禁：每票一个 Claude Code Worker 实施、
 一个独立 Claude Code Reviewer 审查；#18 集成完成后最多并行 6 个分片票。
-只有协调者核验 Reviewer 明确 `review_passed` 后，才可关闭对应票。
+Reviewer 发现问题时可直接在其独立审查工作树修复，并负责派生 subagent
+进行二次复核；可重复“修复 → subagent 复核”直到明确 `review_passed`。
+只有协调者核验 Reviewer 或其复核链明确 `review_passed` 后，才可关闭对应票。
 
 ## M7 生成规范（强制）
 - HALCON 24.11 的 `.hdev` / `.hdvp` 是 UTF-8 XML：语句进 `<l>`、注释进 `<c>`（**非空注释文本必须以 `*` 开头**；空 / 纯空白 `<c>` 实测可加载，无需补星号），文本按 XML 规则转义。

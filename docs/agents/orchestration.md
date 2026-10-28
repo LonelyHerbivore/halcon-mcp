@@ -50,8 +50,12 @@
   审查；Reviewer 不得复用 Worker 会话，也不得跨票修改代码。
 - Worker 完成后发送 `worker_done`，协调者核验提交、测试、官方证据和报告，再启动
   对应 Reviewer。Reviewer 必须发送明确的 `review_passed` 或 `review_failed`。
-- `review_failed` 时由原 Worker 修复并重新发送 `worker_done`，再交 Reviewer 复审。
-  只有协调者收到并核验 `review_passed` 后，才能 ACK、结算资源并关闭该票。
+- `review_failed` 时，Reviewer 可直接在其独立审查工作树修改必要文件并提交修复；
+  Reviewer 随后必须派生独立 subagent 复核修复 diff。Reviewer 可重复“修改 →
+  subagent 复核”循环，直到 subagent 明确 `review_passed`；原 Worker 修复回路
+  仅作为 Reviewer 无法安全修改时的备选路径。
+- 协调者核验 Reviewer/subagent 的 `review_passed`、最终提交和证据后，才能 ACK、
+  结算资源并关闭该票。Reviewer 不得把未复核的自改提交直接判定为通过。
 - 每个分片票的完成证据必须包含 Worker/Reviewer 的 Task、Dispatch、提交、报告、
   原始测试日志和 PASS/FAIL/UNVERIFIED 结论。
 
