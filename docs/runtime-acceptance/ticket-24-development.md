@@ -45,12 +45,18 @@
 `get_image_size`、`get_image_type`、`get_lines_xld` 三页的 Description 分别只写
 「returns the image size … of the input image」「returns the image type」、
 「returns the XLD polygon Polygon as a set of lines」，没有多对象调用的文字，
-也无 HDevelop 案例演示元组调用，故按本条不登记。同理，`get_measure_param` 与
-`get_surface_model_param` 虽有「names of the desired properties … corresponding
-values」这类泛化句，但没有「several parameters with a single call」式的明确批量
-表述，与已收录的 `get_stereo_model_param`（官方明写「provide a list (i.e., tuple)
-of parameter names and get a list (tuple) of values that has the same length」）
-不同级，本片不登记。
+也无 HDevelop 案例演示元组调用，故按本条不登记。
+
+`get_measure_param` 与 `get_surface_model_param` 同样不登记，理由是同一条判据的
+另一面：两页正文只有「The names of the desired properties are passed in …
+GenParamName, the corresponding values are returned in GenParamValue」这一句泛化
+描述，既没有「several parameters with a single call」式的明确批量表述，也没有
+`Index` 可取 `'all'` 的索引批量文字。作为对照，已收录的同类算子都另有更强的正文
+依据：`get_metrology_object_param` / `get_metrology_object_fuzzy_param` 的同一句
+后接「in the same order」，且正文写明 `Index` 设为 `'all'` 时访问全部对象；
+`get_stereo_model_param` 明写「provide a list (i.e., tuple) of parameter names and
+get a list (tuple) of values that has the same length」。这条例外的判定属研究
+判断而非官方原文断言，已在 §5 记为 UNVERIFIED。
 
 批量输入与算子内部并行分列两个字段：`mode` 记调用形式，`parallel` 只抄官方
 Execution Information 的三种原文表述，不互相顶替，也不据此宣称加速。
@@ -94,10 +100,16 @@ Execution Information 的三种原文表述，不互相顶替，也不据此宣�
    `get_region_index`（「all regions in Regions」）、`get_regress_params_xld`
    （「for all XLD contours given in Contours」）因此收录；`get_image_size`、
    `get_image_type`、`get_lines_xld` 正文只描述单个对象、无案例演示元组调用，
-   因此不收录。这条边界属研究判断而非官方原文断言 → UNVERIFIED。
-3. **未做 Runtime 实测**：按 #24 编排限制，逐算子知识研究不要求 HALCON Runtime 实测，
+   因此不收录。
+3. **`get_measure_param` / `get_surface_model_param` 的边界判断**：两页的
+   「names of the desired properties … corresponding values」与已收录的
+   `get_metrology_object_param` 等句式接近，区别在于后者另有「in the same order」
+   与 `Index` 可取 `'all'` 的文字，前者两项都缺。按本片口径不登记，但这属研究
+   判断而非官方原文断言 → UNVERIFIED；若 Reviewer 认为该泛化句已足够，这两条
+   应补录（不影响已发布的其余记录）。
+4. **未做 Runtime 实测**：按 #24 编排限制，逐算子知识研究不要求 HALCON Runtime 实测，
    本票未执行任何算子，也未做耗时基准 → 性能相关结论一律不宣称。
-4. **HALCON 24.11 之外的版本**：未覆盖（规格 Out of Scope）。
+5. **HALCON 24.11 之外的版本**：未覆盖（规格 Out of Scope）。
 
 ## 6. 无策编记录的 163 个算子
 
