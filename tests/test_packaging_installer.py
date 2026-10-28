@@ -218,9 +218,16 @@ def test_installer_writes_client_commands_contract() -> None:
     assert "claude mcp add --transport stdio --scope user halcon" in text
     assert "codex mcp add halcon-runtime" in text
     assert "claude mcp add --transport stdio --scope user halcon-runtime" in text
+    # RuntimePythonEnvArg 必须在选项前补空格，否则会把 halcon 拼成 halcon-e。
+    assert "Result := ' ' + Prefix + ' \"HALCON_MCP_RUNTIME_PYTHON=" in text
     # 生成逻辑必须写文件而不是调用 Run 段执行命令。
     assert "procedure WriteClientCommandsFile" in code
     assert "Lines.SaveToFile(Path)" in code
+    # 安装阶段只注册用户选择的 Agent，不主动清理历史客户端别名。
+    registration_block = code.split("procedure RegisterSelectedAgents", 1)[1].split(
+        "procedure CurStepChanged", 1
+    )[0]
+    assert "TryRemoveLegacyRegistration(" not in registration_block
     # 卸载时必须删除安装器自己生成的文件与注册回执。
     uninstall_delete = code.split("[UninstallDelete]", 1)[1].split("\n[", 1)[0]
     assert "client-commands.txt" in uninstall_delete

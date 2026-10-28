@@ -308,7 +308,7 @@ begin
   if Value = '' then
     Result := ''
   else
-    Result := Prefix + ' "HALCON_MCP_RUNTIME_PYTHON=' + Value + '"';
+    Result := ' ' + Prefix + ' "HALCON_MCP_RUNTIME_PYTHON=' + Value + '"';
 end;
 
 function CodexKnowledgeCommand: String;
@@ -452,11 +452,6 @@ begin
       Receipt.Add('[SKIPPED] 静默安装：未选择 Agent，不注册任何客户端配置。')
     else
     begin
-      { 清理旧测试别名，避免历史 halcon-e 条目在重装后继续占据客户端列表。 }
-      TryRemoveLegacyRegistration('codex mcp remove halcon-e');
-      TryRemoveLegacyRegistration('codex mcp remove halcon-runtime-e');
-      TryRemoveLegacyRegistration('claude mcp remove --scope user halcon-e');
-      TryRemoveLegacyRegistration('claude mcp remove --scope user halcon-runtime-e');
       if ShouldRegisterCodex then
       begin
         if not RegisterOneCommand('Codex/halcon', CodexKnowledgeCommand, Receipt) then
