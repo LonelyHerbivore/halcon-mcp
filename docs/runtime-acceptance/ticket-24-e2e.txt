@@ -1,7 +1,7 @@
-[PASS] shard-06-records-load — records=39
+[PASS] shard-06-records-load — records=36
 [PASS] shard-06-representatives-present — representatives=['get_dict_tuple', 'get_object_model_3d_params', 'get_domain']
-[PASS] index-imports-batching — batching=43 records=43 unmatched=[] operators=2387
-[PASS] current-published — db=versions/knowledge-20261028T215329-2e525c2e.db
+[PASS] index-imports-batching — batching=40 records=40 unmatched=[] operators=2387
+[PASS] current-published — db=versions/knowledge-20261029T004008-4316f651.db
 [PASS] index-idempotent — new_version=False
 [halcon-mcp] HALCON 24.11.1.0 索引已加载 (operators=2387, examples=1002, guides=1599)
 [PASS] stdio-seven-tools-preserved — tools=7
@@ -11,4 +11,4 @@
 [PASS] stdio-no-record-keeps-signature — get_image_pointer3(ImageRGB : : : PointerRed, PointerGreen, PointerBlue, Type, Width, Height)
 [PASS] stdio-batch-order-preserved — modes=['control_tuple', 'control_tuple', 'iconic_object_array']
 
-[PASS] issue-24-e2e (51.3s)  home=D:\Halcon MCP\tmp\parallel-worktrees\Halcon MCP\halcon-issue17-24\tmp\issue24-e2e-home
+[PASS] issue-24-e2e (13.2s)  home=D:\Halcon MCP\tmp\parallel-worktrees\Halcon MCP\halcon-issue17-24-review\tmp\review-e2e-home

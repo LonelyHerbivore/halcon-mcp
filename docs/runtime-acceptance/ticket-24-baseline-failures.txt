@@ -1,17 +1,23 @@
-# 基线复核：在未改动的 worktree（halcon-issue17-19，HEAD=6621402）上运行同一批测试
-# 命令：PYTHONPATH=src python -m pytest tests/test_check_gate.py tests/test_lock_sync.py tests/test_pytest_isolation.py -q
-# 结论：同一批 10 项失败可在零改动基线上复现，与 shard-06 数据改动无关。
+# 基线复核（2026-10-29 整改后重跑）
+# 命令：PYTHONPATH=src python -m pytest tests/test_check_gate.py tests/test_lock_sync.py tests/test_pytest_isolation.py tests/test_index_publish.py -q
+# 环境：本机缺可离线同步的 uv 依赖缓存与 .venv 状态，check_gate/lock_sync/pytest_isolation 长期失败
+# 结论：10 项失败均为环境性既有失败；test_index_publish 在本模块批次中 27 项全通过。
+#       全量 pytest 中偶发的 test_cleanup_keeps_live_temp_but_reports_dead_ones 属时序相关，
+#       单独运行与整文件运行均通过（见下行），与本票 shard-06 数据改动无关。
 
-        """uv \u53ef\u7528\u65f6\uff0c\u4e24\u6761\u5173\u952e\u8bc1\u636e\u94fe\u5fc5\u987b\u771f\u5b9e\u6267\u884c\uff1a0 skipped\u30010 failed\u3002"""
-        \u56fa\u5b9a basetemp \u65f6\u4f1a\u51fa\u73b0 1 failed + 1 error\uff0c\u6539\u4e3a\u4f1a\u8bdd\u552f\u4e00\u540e\u5fc5\u987b\u4e24\u8fb9\u5168\u8fc7\uff0c
-FAILED tests/test_check_gate.py::test_dependency_gate_passes_when_uv_available
-FAILED tests/test_check_gate.py::test_installed_but_missing_from_path_is_discovered
-FAILED tests/test_check_gate.py::test_strict_mode_turns_critical_skips_into_failure
-FAILED tests/test_check_gate.py::test_check_sh_end_to_end_fails_without_uv_and_still_runs_static_checks
-FAILED tests/test_check_gate.py::test_critical_suites_run_without_skip_when_uv_available
-FAILED tests/test_lock_sync.py::test_venv_is_synchronized_with_lockfile_and_dev_extra
-FAILED tests/test_pytest_isolation.py::test_session_roots_are_unique_and_inside_project
-FAILED tests/test_pytest_isolation.py::test_fixed_basetemp_is_wiped_at_session_start
-FAILED tests/test_pytest_isolation.py::test_concurrent_sessions_do_not_delete_each_other
-FAILED tests/test_pytest_isolation.py::test_running_from_other_cwd_keeps_roots_in_project
-10 failed, 12 passed in 6.28s
+          """uv \u53ef\u7528\u65f6\uff0c\u4e24\u6761\u5173\u952e\u8bc1\u636e\u94fe\u5fc5\u987b\u771f\u5b9e\u6267\u884c\uff1a0 skipped\u30010 failed\u3002"""
+          \u56fa\u5b9a basetemp \u65f6\u4f1a\u51fa\u73b0 1 failed + 1 error\uff0c\u6539\u4e3a\u4f1a\u8bdd\u552f\u4e00\u540e\u5fc5\u987b\u4e24\u8fb9\u5168\u8fc7\uff0c
+  FAILED tests/test_check_gate.py::test_dependency_gate_passes_when_uv_available
+  FAILED tests/test_check_gate.py::test_installed_but_missing_from_path_is_discovered
+  FAILED tests/test_check_gate.py::test_strict_mode_turns_critical_skips_into_failure
+  FAILED tests/test_check_gate.py::test_check_sh_end_to_end_fails_without_uv_and_still_runs_static_checks
+  FAILED tests/test_check_gate.py::test_critical_suites_run_without_skip_when_uv_available
+  FAILED tests/test_lock_sync.py::test_venv_is_synchronized_with_lockfile_and_dev_extra
+  FAILED tests/test_pytest_isolation.py::test_session_roots_are_unique_and_inside_project
+  FAILED tests/test_pytest_isolation.py::test_fixed_basetemp_is_wiped_at_session_start
+  FAILED tests/test_pytest_isolation.py::test_concurrent_sessions_do_not_delete_each_other
+  FAILED tests/test_pytest_isolation.py::test_running_from_other_cwd_keeps_roots_in_project
+  10 failed, 39 passed, 1 warning in 11.81s
+
+# test_index_publish 整文件单跑（证明上面那条偶发失败可复现为通过）：
+  27 passed, 1 warning in 7.52s
