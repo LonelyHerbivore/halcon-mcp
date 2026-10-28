@@ -1,0 +1,3 @@
+# shard-02 策编批处理知识（HALCON 24.11 官方 Operator Reference）
+# 研究范围见 halcon-24.11.manifest.json 的 shards[1].operators；只允许登记本片算子。
+{"operator": "connection", "halcon_version": "24.11", "mode": "intra_operator_parallel", "benefit": "一次调用求出输入区域的全部连通域；算子内部已按数据并行，不必在外层按像素或按区域手工拆分", "input_rule": "Region 支持 region(-array)；邻域由 set_system('neighborhood',<4/8>) 控制，默认 8 邻域", "output_rule": "ConnectedRegions 是连通分量的 region-array，分量个数受 set_system('max_connection',<Num>) 限制，默认 0 表示全部返回", "parallel": "internal_data_level", "limits": "本算子是 union1 的逆运算；输出分量个数由 max_connection 与邻域设置共同决定", "source_url": "https://www.mvtec.com/doc/halcon/2411/en/connection.html", "source_section": "Description / Execution Information"}

@@ -1,0 +1,3 @@
+# shard-10 策编批处理知识（HALCON 24.11 官方 Operator Reference）
+# 研究范围见 halcon-24.11.manifest.json 的 shards[9].operators；只允许登记本片算子。
+{"operator": "select_shape", "halcon_version": "24.11", "mode": "iconic_object_array", "benefit": "对一批 Region 逐个计算指定特征并按阈值筛选，一次调用完成；不必自己 for 每个对象再判断", "input_rule": "Regions 是 region-array，可一次传入多个区域；Features 可给出多个特征名，Min/Max 按同一顺序给出对应界限", "output_rule": "SelectedRegions 只保留满足条件的输入区域，保持输入顺序；Operation='and' 要求全部特征在界限内，'or' 要求至少一个", "parallel": "tuple_level", "limits": "Min/Max 可写 'min'/'max' 表示该侧不限；筛选不合并、不修改区域几何", "source_url": "https://www.mvtec.com/doc/halcon/2411/en/select_shape.html", "source_section": "Description / Parameters / Execution Information"}

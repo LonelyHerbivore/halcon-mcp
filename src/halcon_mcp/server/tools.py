@@ -84,7 +84,10 @@ USAGE_GUIDE: dict[str, dict[str, str]] = {
             "6. 不要声称已运行过这些代码——本服务从不执行 .hdev。\n"
             "7. 要落地脚本时先读 topic=generating：用 XML 模板或 `halcon-mcp hdev new` "
             "生成骨架，用 `hrun.exe -b -P` 确认能加载，再扩展算法。顺序上**先出可加载"
-            "初稿再回头补细节**，不要先把整份文档读完。"
+            "初稿再回头补细节**，不要先把整份文档读完。\n"
+            "8. 编写多个对象的 HDevelop 操作时，优先考虑控制元组及原生批量算子，"
+            "参考 `get_operator` 返回的批处理提示；若存在顺序依赖、逐对象分支或"
+            "语义不等价，可使用 `for`。"
         ),
     },
     "version_policy": {
@@ -288,6 +291,63 @@ def search_knowledge(
 
 _OPERATOR_DETAILS = ("full", "compact")
 
+# Issue #18 / ADR-0007：批处理知识的两种投影。
+# compact 只给「要不要用批量」的判断依据与存在的官方案例；full 追加经官方文档
+# 核验的输入/输出规则、并行与限制、出处。**缺字段就是没有该证据**——这里不做
+# 默认值填充，也不输出 null/占位，故绝不能补一个空字符串进去。
+_BATCHING_COMPACT_FIELDS = ("mode", "benefit", "example")
+_BATCHING_FULL_FIELDS = (
+    "mode",
+    "benefit",
+    "input_rule",
+    "output_rule",
+    "parallel",
+    "limits",
+    "example",
+    "example_source",
+    "source_url",
+    "source_section",
+    "halcon_version",
+)
+
+
+def _batching_view(operator: dict[str, Any], detail: str) -> dict[str, str] | None:
+    """按 detail 投影``operator["batching"]``；没有策编知识时返回 ``None``。
+
+    返回 ``None`` 而不是空 dict：调用方据此**完全不写** batching 键，避免客户端
+    把「字段在但为空」读成「已核对且不支持批量」。
+    """
+    raw = operator.get("batching")
+    if not isinstance(raw, dict):
+        return None
+    fields = _BATCHING_COMPACT_FIELDS if detail == "compact" else _BATCHING_FULL_FIELDS
+    view: dict[str, str] = {}
+    for key in fields:
+        value = raw.get(key)
+        if isinstance(value, str) and value.strip():
+            view[key] = value.strip()
+    if not view.get("mode") or not view.get("benefit"):
+        return None
+    return view
+
+
+def _with_batching(record: dict[str, Any], operator: dict[str, Any], detail: str) -> dict[str, Any]:
+    """把批处理证据附加到记录上（有则加，无则不加）。"""
+    view = _batching_view(operator, detail)
+    if view is not None:
+        record["batching"] = view
+    return record
+
+
+def _operator_fields(operator: dict[str, Any]) -> dict[str, Any]:
+    """full 模式的算子树：去掉库内原始 batching，换成 full 投影。
+
+    投影保证「没有证据的字段不出现」，而原始 payload 是存储形态（含版本等
+    内部字段），直接透传会把存储细节漏成公开契约。
+    """
+    fields = {key: value for key, value in operator.items() if key != "batching"}
+    return _with_batching(fields, operator, "full")
+
 _UNKNOWN_NEXT_STEPS = (
     "用 search_knowledge(kind=\"operator\", query=...) 核对官方名称拼写。",
     "官方 procedure 库成员（如 disp_message、dev_update_off）不是算子，没有 Operator Reference 签名。",
@@ -296,8 +356,12 @@ _UNKNOWN_NEXT_STEPS = (
 
 
 def _compact_operator(name: str, operator: dict[str, Any]) -> dict[str, Any]:
-    """精简记录：只保留「写代码要用的那一行」和可核验来源。"""
-    return {
+    """精简记录：只保留「写代码要用的那一行」和可核验来源。
+
+    Issue #18：有策编批处理知识时再附 compact 投影（mode/benefit/可选 example）；
+    没有就一个 batching 键都不加。
+    """
+    record = {
         "name": str(operator.get("name") or name),
         "kind": "operator",
         "status": "ok",
@@ -306,6 +370,7 @@ def _compact_operator(name: str, operator: dict[str, Any]) -> dict[str, Any]:
         "version": operator.get("version"),
         "source": operator.get("help_path"),
     }
+    return _with_batching(record, operator, "compact")
 
 
 def _procedures_of(ctx: ToolContext, name: str) -> list[dict[str, Any]]:
@@ -416,7 +481,7 @@ def _single_operator_payload(
         payload.update(_compact_operator(normalized, operator))
         payload["detail"] = "compact"
         return payload
-    payload.update({"status": "ok", **operator})
+    payload.update({"status": "ok", **_operator_fields(operator)})
     description = str(payload.get("description") or "")
     if len(description) > MAX_OPERATOR_DESCRIPTION_CHARS:
         payload["description"] = description[:MAX_OPERATOR_DESCRIPTION_CHARS]
@@ -464,7 +529,7 @@ def _batch_operator_payload(
             results.append(_compact_operator(text, operator))
         else:
             record = _base(ctx.kb)
-            record.update({"status": "ok", **operator})
+            record.update({"status": "ok", **_operator_fields(operator)})
             description = str(record.get("description") or "")
             if len(description) > MAX_OPERATOR_DESCRIPTION_CHARS:
                 # 与单名路径保持同一组披露字段：调用方不该因为换了入口就

@@ -152,6 +152,29 @@ HALCON Agent 编写 HDevelop 时容易对多个 Region/Image/XLD 对象或控制
 - Orca、Codex、Claude Code 本身的功能开发，额外客户端配置模板或自动接入。
 - 在本次 to-spec 阶段立即启动 Codex/Claude Code、创建实施 tickets、修改产品源码、安装 Setup 或运行用户原图算法。
 
+## 实施记录（Issue #18，2026-10-28）
+
+本规格的最小纵向切片已落地，实施取舍记录如下（细节与证据见
+`docs/runtime-acceptance/ticket-18-development.md`）：
+
+- **落位**：策编源在 `knowledge/batching/`（`halcon-24.11.manifest.json` +
+  `shards/shard-01..12.jsonl`），解析与校验在
+  `src/halcon_mcp/knowledge/batching.py`，导入在
+  `src/halcon_mcp/knowledge/build.py::_index_batching`。
+- **存储**：独立 `operator_batching(operator, halcon_version, payload, source_id)` 表
+  （`SCHEMA_VERSION` 3），不把策编结论塞进 `operators.extras` —— 后者保持「纯官方
+  解析结果」，两类数据因此可分辨，且策编内容的增减不会改写官方解析行。
+- **分片与并发**：分片清单先冻结算子名归属（真实 24.11 为 2387 个有效算子名，
+  12 片 198–199 个），各片文件独立非重叠；清单/分片自洽校验在
+  `scripts/build_batching_manifest.py`，可 `--write` / `--check` / `--check-only`。
+- **降级**：策编源不存在时 `build_index` 正常完成（`batching=0`），`get_operator`
+  照常给签名；策编源里有、本机官方索引没有的算子名计入 `batching_unmatched`
+  并跳过，`index update` 逐条报告，不写进库。
+- **失败面**：坏 JSON、字段越界、受控词表外的取值、非 MVTec 官方来源、重复名、
+  跨片登记、版本不匹配（非 24.11.x）都在构建阶段抛错，旧索引与指针保持不动。
+- 本票只落地接口与 4 条示范算子（`gen_circle` / `area_center` / `select_shape` /
+  `connection`），其余 2383 个算子的逐项研究属于后续分片任务。
+
 ## Further Notes
 
 - ADR-0007 为本规格的设计来源；已确认：强默认允许例外、逐算子官方文档研究、可选官方案例、无逐算子状态、版本化 JSONL 导入 SQLite、get_operator 的 compact/full、halcon_usage_guide 的 workflow 简短提示。
