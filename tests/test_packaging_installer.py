@@ -307,7 +307,9 @@ def test_installer_agent_checkboxes_default_to_unselected() -> None:
     """默认不勾选：用户必须显式选择，才改动客户端配置（Story 8）。"""
     text = _iss_code()
 
-    wizard = text.split("procedure InitializeWizard", 1)[1].split("end;", 1)[0]
+    wizard = text.split("procedure InitializeWizard", 1)[1].split(
+        "procedure NextButtonClick", 1
+    )[0]
     assert "AgentPage.Add('Codex')" in wizard
     # 不得把任何一项默认置为 True：那会让用户一路回车就改掉两个客户端配置。
     assert "AgentPage.Values[0] := True" not in wizard
