@@ -67,24 +67,45 @@ def executable_path(home: Path) -> Path:
     return (home / "halcon-mcp.exe").resolve()
 
 
-def client_commands(executable: Path) -> tuple[ClientCommand, ...]:
-    """返回知识与 Runtime MCP 的接入命令（只生成文本，绝不执行）。"""
+def client_commands(
+    executable: Path, runtime_python: Path | None = None
+) -> tuple[ClientCommand, ...]:
+    """返回知识与 Runtime MCP 的接入命令（只生成文本，绝不执行）。
+
+    冻结版服务不携带 ``mvtec-halcon``，因此可选的 Runtime 解释器会作为
+    两个 MCP server 的环境变量写入客户端配置。
+    """
     quoted = f'"{executable}"'
+    env = (
+        f' --env "HALCON_MCP_RUNTIME_PYTHON={runtime_python}"'
+        if runtime_python is not None
+        else ""
+    )
+    claude_env = (
+        f' -e "HALCON_MCP_RUNTIME_PYTHON={runtime_python}"'
+        if runtime_python is not None
+        else ""
+    )
     return (
-        ClientCommand("codex", f"codex mcp add {SERVER_NAME} -- {quoted} serve", SERVER_NAME),
+        ClientCommand(
+            "codex",
+            f"codex mcp add {SERVER_NAME}{env} -- {quoted} serve",
+            SERVER_NAME,
+        ),
         ClientCommand(
             "claude",
-            f"claude mcp add --transport stdio --scope user {SERVER_NAME} -- {quoted} serve",
+            f"claude mcp add --transport stdio --scope user {SERVER_NAME}{claude_env} -- "
+            f"{quoted} serve",
             SERVER_NAME,
         ),
         ClientCommand(
             "codex",
-            f"codex mcp add halcon-runtime -- {quoted} runtime serve",
+            f"codex mcp add halcon-runtime{env} -- {quoted} runtime serve",
             "halcon-runtime",
         ),
         ClientCommand(
             "claude",
-            f"claude mcp add --transport stdio --scope user halcon-runtime -- "
+            f"claude mcp add --transport stdio --scope user halcon-runtime{claude_env} -- "
             f"{quoted} runtime serve",
             "halcon-runtime",
         ),

@@ -101,8 +101,10 @@ const
 
 var
   HalconPage: TInputDirWizardPage;
+  RuntimePythonPage: TInputFileWizardPage;
   AgentPage: TInputOptionWizardPage;
   DetectedHalconRoot: String;
+  DetectedRuntimePython: String;
   RegistrationFailures: Integer;
   RegistrationReceiptPath: String;
 
@@ -193,7 +195,16 @@ begin
   HalconPage.Add('HALCON 安装根：');
   if DetectedHalconRoot <> '' then
     HalconPage.Values[0] := DetectedHalconRoot;
-  AgentPage := CreateInputOptionPage(HalconPage.ID,
+  DetectedRuntimePython := Trim(GetEnv('HALCON_MCP_RUNTIME_PYTHON'));
+  RuntimePythonPage := CreateInputFilePage(HalconPage.ID,
+    'Runtime Python 解释器',
+    '选择装有 mvtec-halcon 的 Python 解释器（可选）',
+    'Runtime MCP 需要外部 Python 解释器加载官方 mvtec-halcon 绑定。'
+    + '留空则只注册服务，不附加 HALCON_MCP_RUNTIME_PYTHON。');
+  RuntimePythonPage.Add('Runtime Python：', 'python.exe|*.exe|所有文件|*.*', '.exe');
+  if (DetectedRuntimePython <> '') and FileExists(DetectedRuntimePython) then
+    RuntimePythonPage.Values[0] := DetectedRuntimePython;
+  AgentPage := CreateInputOptionPage(RuntimePythonPage.ID,
     '全局 MCP 注册',
     '选择要接入 HALCON MCP 的 Agent',
     '安装完成后会把 halcon（知识服务）与 halcon-runtime（执行服务）注册到所选'
@@ -221,6 +232,14 @@ begin
         mbError, MB_OK);
       Result := False;
     end;
+  end;
+  if (CurPageID = RuntimePythonPage.ID) and
+     (Trim(RuntimePythonPage.Values[0]) <> '') and
+     (not FileExists(Trim(RuntimePythonPage.Values[0]))) then
+  begin
+    MsgBox('Runtime Python 路径不存在，请选择有效的 python.exe，或留空跳过环境变量配置。',
+      mbError, MB_OK);
+    Result := False;
   end;
 end;
 
@@ -258,25 +277,39 @@ begin
   Result := ExpandConstant('{app}\{#MyAppExeName}');
 end;
 
+function RuntimePythonEnvArg(const Prefix: String): String;
+var
+  Value: String;
+begin
+  Value := Trim(RuntimePythonPage.Values[0]);
+  if Value = '' then
+    Result := ''
+  else
+    Result := Prefix + ' "HALCON_MCP_RUNTIME_PYTHON=' + Value + '"';
+end;
+
 function CodexKnowledgeCommand: String;
 begin
-  Result := 'codex mcp add halcon -- "' + ExePath + '" serve';
+  Result := 'codex mcp add halcon' + RuntimePythonEnvArg('--env')
+    + ' -- "' + ExePath + '" serve';
 end;
 
 function CodexRuntimeCommand: String;
 begin
-  Result := 'codex mcp add halcon-runtime -- "' + ExePath + '" runtime serve';
+  Result := 'codex mcp add halcon-runtime' + RuntimePythonEnvArg('--env')
+    + ' -- "' + ExePath + '" runtime serve';
 end;
 
 function ClaudeKnowledgeCommand: String;
 begin
-  Result := 'claude mcp add --transport stdio --scope user halcon -- "' + ExePath + '" serve';
+  Result := 'claude mcp add --transport stdio --scope user halcon'
+    + RuntimePythonEnvArg('-e') + ' -- "' + ExePath + '" serve';
 end;
 
 function ClaudeRuntimeCommand: String;
 begin
-  Result := 'claude mcp add --transport stdio --scope user halcon-runtime -- "'
-    + ExePath + '" runtime serve';
+  Result := 'claude mcp add --transport stdio --scope user halcon-runtime'
+    + RuntimePythonEnvArg('-e') + ' -- "' + ExePath + '" runtime serve';
 end;
 
 function ManualCommands: String;
@@ -439,8 +472,9 @@ begin
           + IntToStr(RegistrationFailures) + ' 条命令失败）。' + #13#10 +
           '程序本身已安装完成，可按下列文件中的命令重试：' + #13#10 +
           RegistrationReceiptPath + #13#10#13#10;
-      Summary := Summary + '接入命令：' + #13#10 + ManualCommands + #13#10#13#10 +
-        '同样的命令已保存到 ' + ExpandConstant('{app}\client-commands.txt') + '。';
+      Summary := Summary + '接入命令已保存到：' + #13#10 +
+        ExpandConstant('{app}\client-commands.txt') + #13#10 +
+        '注册状态回执：' + #13#10 + RegistrationReceiptPath;
       MsgBox(Summary, mbInformation, MB_OK);
     end;
   end;

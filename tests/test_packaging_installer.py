@@ -214,10 +214,10 @@ def test_installer_writes_client_commands_contract() -> None:
     text = ISS.read_text(encoding="utf-8")
     code = _iss_code()
     # 文件里同时出现两条命令的前缀、并以 serve 结尾。
-    assert "codex mcp add halcon -- " in text
-    assert "claude mcp add --transport stdio --scope user halcon -- " in text
-    assert "codex mcp add halcon-runtime -- " in text
-    assert "claude mcp add --transport stdio --scope user halcon-runtime -- " in text
+    assert "codex mcp add halcon" in text
+    assert "claude mcp add --transport stdio --scope user halcon" in text
+    assert "codex mcp add halcon-runtime" in text
+    assert "claude mcp add --transport stdio --scope user halcon-runtime" in text
     # 生成逻辑必须写文件而不是调用 Run 段执行命令。
     assert "procedure WriteClientCommandsFile" in code
     assert "Lines.SaveToFile(Path)" in code
@@ -250,6 +250,20 @@ def test_installer_writes_client_commands_contract() -> None:
         "claude mcp add --transport stdio --scope user halcon-runtime -- "
         '"C:\\Tools\\HALCON-MCP\\halcon-mcp.exe" runtime serve'
     )
+    configured = client_commands(
+        Path(r"C:\Tools\HALCON-MCP\halcon-mcp.exe"),
+        Path(r"C:\Python312\python.exe"),
+    )
+    assert all(
+        'HALCON_MCP_RUNTIME_PYTHON=C:\\Python312\\python.exe' in item.command
+        for item in configured
+    )
+    assert configured[0].command.startswith(
+        'codex mcp add halcon --env "HALCON_MCP_RUNTIME_PYTHON='
+    )
+    assert configured[1].command.startswith(
+        'claude mcp add --transport stdio --scope user halcon -e '
+    )
 
 
 def test_installer_script_exists_and_is_parameterized() -> None:
@@ -281,6 +295,8 @@ def test_installer_registers_only_selected_agents() -> None:
     assert "claude" not in run_section.lower()
     assert "setup" in run_section and "Check: ShouldRunInit" in run_section
     assert "procedure RegisterSelectedAgents" in text
+    assert "HALCON_MCP_RUNTIME_PYTHON" in text
+    assert "RuntimePythonPage" in text
     # 不修改 HALCON 安装：只有只读检测（读 version.txt / 注册表）。
     assert "ChangesEnvironment=no" in text
     files_section = text.split("[Files]", 1)[1].split("\n[", 1)[0]
@@ -350,6 +366,14 @@ def test_installer_silent_install_skips_registration_receipt_state() -> None:
     # 静默分支里不得调用注册执行函数。
     silent_branch = register.split("if WizardSilent then", 1)[1].split("else", 1)[0]
     assert "RegisterOneCommand" not in silent_branch
+
+
+def test_installer_completion_popup_points_to_receipts() -> None:
+    text = _iss_code()
+    step = text.split("procedure CurStepChanged", 1)[1]
+    assert "接入命令已保存到：" in step
+    assert "RegistrationReceiptPath" in step
+    assert "Summary := Summary + '接入命令：'" not in step
 
 
 def test_uninstall_discloses_remaining_client_registrations() -> None:

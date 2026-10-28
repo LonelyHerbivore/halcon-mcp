@@ -161,7 +161,9 @@ python -m halcon_mcp.cli.main runtime serve \
    ```
 3. `setup` 会写入 `config\config.toml`、构建索引、自检
    （`integrity_check` + FTS + 计数）并发布到 `data\versions\`。
-4. 向导提供 Codex 与 Claude Code 两个可选项（默认都不勾选）。对选中的 Agent，安装器注册两个全局 MCP：
+4. 向导提供 Runtime Python 解释器（可选）以及 Codex 与 Claude Code 两个 Agent 选项
+   （默认都不勾选）。Runtime Python 应指向安装了 `mvtec-halcon` 的 `python.exe`；
+   选中 Agent 后，两个 MCP 条目都会写入 `HALCON_MCP_RUNTIME_PYTHON`。安装器随后注册两个全局 MCP：
    `halcon`（知识服务）与 `halcon-runtime`（Runtime 服务）；同样的四条命令保存到
    `<安装根>\client-commands.txt`，供复核或手动重试。每条注册动作的成功/失败状态、
    选择结果与可重试命令另存到 `<安装根>\agent-registration.txt`；注册失败只记录状态，
@@ -182,10 +184,10 @@ CLI：`halcon-mcp.exe setup`（安装后初始化）、`init`、`doctor`、
 假设安装于 `D:\Tools\HALCON-MCP`（实际路径以安装器输出为准）：
 
 ```bash
-codex mcp add halcon -- "D:\Tools\HALCON-MCP\halcon-mcp.exe" serve
-codex mcp add halcon-runtime -- "D:\Tools\HALCON-MCP\halcon-mcp.exe" runtime serve
-claude mcp add --transport stdio --scope user halcon -- "D:\Tools\HALCON-MCP\halcon-mcp.exe" serve
-claude mcp add --transport stdio --scope user halcon-runtime -- "D:\Tools\HALCON-MCP\halcon-mcp.exe" runtime serve
+codex mcp add halcon --env "HALCON_MCP_RUNTIME_PYTHON=D:\Halcon MCP\.venv-runtime\Scripts\python.exe" -- "D:\Tools\HALCON-MCP\halcon-mcp.exe" serve
+codex mcp add halcon-runtime --env "HALCON_MCP_RUNTIME_PYTHON=D:\Halcon MCP\.venv-runtime\Scripts\python.exe" -- "D:\Tools\HALCON-MCP\halcon-mcp.exe" runtime serve
+claude mcp add --transport stdio --scope user halcon -e "HALCON_MCP_RUNTIME_PYTHON=D:\Halcon MCP\.venv-runtime\Scripts\python.exe" -- "D:\Tools\HALCON-MCP\halcon-mcp.exe" serve
+claude mcp add --transport stdio --scope user halcon-runtime -e "HALCON_MCP_RUNTIME_PYTHON=D:\Halcon MCP\.venv-runtime\Scripts\python.exe" -- "D:\Tools\HALCON-MCP\halcon-mcp.exe" runtime serve
 ```
 
 命令需在对应客户端版本核验。WebCodex 集成不在 v1 范围。
