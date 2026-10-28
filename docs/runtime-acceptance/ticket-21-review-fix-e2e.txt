@@ -1,0 +1,13 @@
+[PASS] curated-source-loads — records=46
+[PASS] index-update-imports-all — batching=46 unmatched=0 operators=2387
+[halcon-mcp] HALCON 24.11.1.0 索引已加载 (operators=2387, examples=1002, guides=1599)
+[PASS] stdio-seven-tools-preserved — tools=['get_guide_links', 'get_operator', 'halcon_usage_guide', 'read_example', 'read_guide_section', 'search_examples', 'search_knowledge']
+[PASS] new-determine-shape-compact — {"mode": "control_tuple", "benefit": "Parameters 是 string(-array)，一次点选多个待自动确定的参数，省掉逐参数多次调用"}
+[PASS] new-determine-ncc-full-evidence — parallel=not_parallelized section=Description / Parameters / Execution Information
+[PASS] new-determine-deformable-full — limits=未被点名的 NumLevels/Optimization/Contrast/MinContrast 必须给有效值且不得为 'auto'；点名为 'optimiz
+[PASS] svm-quote-corrected — Features 声明为 string(-array)，官方原文为「can contain a tuple of feature names」（本页无 several 字样，mlp/knn 页才写 several）；Ch
+[PASS] component-model-optimizationcomp-type — MinContrastComp/MinScoreComp/NumLevelsComp/AngleStepComp/MetricComp/PregenerationComp 在参数表中均声明为 (-array)；Optim
+[PASS] matmul-no-longer-curated — batching=None
+[PASS] batch-order-and-duplicates — names=['determine_shape_model_params', 'determine_ncc_model_params', 'determine_deformable_model_params', 'crop_domain', 'crop_domain']
+elapsed=7.2s home=D:\Halcon MCP\tmp\parallel-worktrees\Halcon MCP\halcon-issue17-21-review\tmp\issue21-review-e2e-home
+[PASS] issue21-review-e2e
