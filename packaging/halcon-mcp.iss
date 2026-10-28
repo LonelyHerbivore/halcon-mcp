@@ -91,6 +91,7 @@ Filename: "{app}\{#MyAppExeName}"; Parameters: "setup{code:GetHalconArgs}"; \
 ; 客户端里的 MCP 条目不在安装根内，卸载不会自动撤回（见卸载时的披露）。
 Type: files; Name: "{app}\client-commands.txt"
 Type: files; Name: "{app}\agent-registration.txt"
+Type: files; Name: "{app}\uninstall-registration.txt"
 Type: dirifempty; Name: "{app}\logs"
 Type: dirifempty; Name: "{app}"
 
@@ -480,7 +481,61 @@ begin
   end;
 end;
 
-{ ---------- 卸载：数据默认保留 ---------- }
+{ ---------- 卸载：客户端注册与数据默认保留 ---------- }
+
+function RemoveClientRegistration(ClientLabel, CommandLine: String;
+  Receipt: TStringList): Boolean;
+var
+  ResultCode: Integer;
+begin
+  ResultCode := -1;
+  try
+    Result := ExecAsOriginalUser(ExpandConstant('{sys}\cmd.exe'), '/C ' + CommandLine,
+      '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  except
+    Result := False;
+  end;
+  if Result and (ResultCode = 0) then
+  begin
+    Receipt.Add('[OK] ' + ClientLabel);
+    Result := True;
+  end
+  else
+  begin
+    if Result then
+      Receipt.Add('[FAILED] ' + ClientLabel + ' (exit code ' + IntToStr(ResultCode) + '): '
+        + CommandLine)
+    else
+      Receipt.Add('[FAILED] ' + ClientLabel + ' (无法启动 cmd.exe): ' + CommandLine);
+    Result := False;
+  end;
+end;
+
+procedure RemoveClientRegistrations(const AppDir: String);
+var
+  Receipt: TStringList;
+  Path: String;
+begin
+  Receipt := TStringList.Create;
+  try
+    Receipt.Add('# HALCON MCP 客户端注册清理回执');
+    Receipt.Add('# 执行身份：原始用户');
+    RemoveClientRegistration('Codex/halcon', 'codex mcp remove halcon', Receipt);
+    RemoveClientRegistration('Codex/halcon-runtime', 'codex mcp remove halcon-runtime', Receipt);
+    RemoveClientRegistration('Claude Code/halcon',
+      'claude mcp remove --scope user halcon', Receipt);
+    RemoveClientRegistration('Claude Code/halcon-runtime',
+      'claude mcp remove --scope user halcon-runtime', Receipt);
+    Path := AddBackslash(AppDir) + 'uninstall-registration.txt';
+    try
+      Receipt.SaveToFile(Path);
+    except
+      { 卸载不能因回执写入失败中断。 }
+    end;
+  finally
+    Receipt.Free;
+  end;
+end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
@@ -489,22 +544,19 @@ begin
   if CurUninstallStep <> usPostUninstall then
     Exit;
   AppDir := ExpandConstant('{app}');
-  { 卸载不撤回客户端里的 MCP 条目：那是用户账户下的配置，本程序没有可靠的
-    跨客户端撤回接口。必须明确披露，并由用户自行清理（Story 15）。 }
-  if not UninstallSilent then
-    MsgBox('提示：卸载不会移除 Codex / Claude Code 中已注册的 halcon 与'
-      + ' halcon-runtime 条目。' + #13#10 + '如需清理，请在对应客户端中执行：'
-      + #13#10#13#10 +
-      'codex mcp remove halcon' + #13#10 +
-      'codex mcp remove halcon-runtime' + #13#10 +
-      'claude mcp remove --scope user halcon' + #13#10 +
-      'claude mcp remove --scope user halcon-runtime',
-      mbInformation, MB_OK);
   if UninstallSilent then
   begin
     { 静默卸载绝不静默销毁索引：按文档约定保留数据。 }
     Exit;
   end;
+  if MsgBox('是否同时移除当前用户 Codex / Claude Code 中的 HALCON MCP 注册？'
+      + #13#10#13#10 +
+      '将执行 halcon 与 halcon-runtime 的 remove 命令。'
+      + #13#10 + '如果这些同名条目后来被你改作其他用途，也会一并移除。'
+      + #13#10#13#10 + '执行结果会保存到：' + AddBackslash(AppDir)
+      + 'uninstall-registration.txt',
+      mbConfirmation, MB_YESNO or MB_DEFBUTTON1) = IDYES then
+    RemoveClientRegistrations(AppDir);
   if MsgBox('是否同时删除知识索引、配置与日志数据？' + #13#10#13#10 +
       '默认保留（否），以便重新安装后继续使用已有索引。' + #13#10 +
       '配置与数据目录：' + AppDir + '\config、\data、\users、\logs',

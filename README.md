@@ -175,9 +175,10 @@ CLI：`halcon-mcp.exe setup`（安装后初始化）、`init`、`doctor`、
 ### 升级与卸载的数据处理
 - **升级**：保留 `config\`、`data\`、`users\`、`logs\`；`setup` 沿用已有配置里的
   HALCON 路径；索引内容未变时不新增版本。
-- **卸载**：交互卸载询问「是否一并删除索引/配置/日志」，默认**保留**；
-  静默卸载一律保留数据。卸载会明确提示 Codex / Claude Code 中的 `halcon` 与
-  `halcon-runtime` 条目仍然存在，并给出对应的 `mcp remove` 清理命令。
+- **卸载**：交互卸载先询问是否移除当前用户 Codex / Claude Code 中的
+  `halcon` 与 `halcon-runtime` 条目，并记录逐条结果；静默卸载跳过客户端清理。
+  随后询问是否一并删除索引/配置/日志，默认**保留**。客户端清理回执保存为
+  `<安装根>\uninstall-registration.txt`。
   删除时不会碰 HALCON 安装目录。
 
 ### 接入命令示例

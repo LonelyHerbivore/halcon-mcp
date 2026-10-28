@@ -377,9 +377,9 @@ def test_installer_completion_popup_points_to_receipts() -> None:
 
 
 def test_uninstall_discloses_remaining_client_registrations() -> None:
-    """卸载不会撤回客户端条目，必须披露清理命令（Story 15）。"""
+    """卸载提供客户端条目清理确认，并记录逐条结果。"""
     text = _iss_code()
-    uninstall_code = text.split("{ ---------- 卸载：数据默认保留 ---------- }", 1)[1]
+    uninstall_code = text.split("{ ---------- 卸载：客户端注册与数据默认保留 ---------- }", 1)[1]
 
     for command in (
         "codex mcp remove halcon",
@@ -388,8 +388,13 @@ def test_uninstall_discloses_remaining_client_registrations() -> None:
         "claude mcp remove --scope user halcon-runtime",
     ):
         assert command in uninstall_code
-    # 静默卸载不弹窗，但仍保留数据。
+    assert "RemoveClientRegistrations" in uninstall_code
+    assert "uninstall-registration.txt" in uninstall_code
+    assert "ExecAsOriginalUser(ExpandConstant('{sys}\\cmd.exe')" in uninstall_code
+    # 静默卸载不弹窗，也不执行客户端清理。
     assert "UninstallSilent" in uninstall_code
+    silent_branch = uninstall_code.split("if UninstallSilent then", 1)[1].split("end;", 1)[0]
+    assert "RemoveClientRegistrations" not in silent_branch
 
 
 def test_uninstall_never_recursively_deletes_user_chosen_install_root() -> None:
@@ -399,7 +404,7 @@ def test_uninstall_never_recursively_deletes_user_chosen_install_root() -> None:
     只能 RemoveDir（仅空目录才移除），不得 DelTree 递归。
     """
     text = _iss_code()
-    uninstall_code = text.split("{ ---------- 卸载：数据默认保留 ---------- }", 1)[1]
+    uninstall_code = text.split("{ ---------- 卸载：客户端注册与数据默认保留 ---------- }", 1)[1]
 
     assert "RemoveDir(AppDir)" in uninstall_code
     assert "DelTree(AppDir," not in uninstall_code
