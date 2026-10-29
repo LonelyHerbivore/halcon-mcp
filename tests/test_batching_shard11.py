@@ -345,3 +345,46 @@ def test_examples_come_from_the_official_hdevelop_section() -> None:
         assert re.sub(r"\s+", " ", rec.example) in normalized, (
             f"{rec.operator} 的 example 不是官方 HDevelop 示例原文"
         )
+
+
+def test_benefit_does_not_promise_loop_replacement_for_scalar_outputs() -> None:
+    """输出是单个标量的聚合算子，不得在 benefit 里承诺「不必 for 逐个判断」。
+
+    compact 只输出 ``mode`` + ``benefit``，若 benefit 把整体聚合说成可替代逐元素
+    循环，Agent 会误以为能拿到逐元素结果。这类算子必须改写为「结果为单个值」
+    并指向对应的 ``_elem`` 算子（#29 复核修正项）。
+    """
+    scalar_aggregates = {
+        "tuple_equal",
+        "tuple_find_first",
+        "tuple_find_last",
+        "tuple_greater",
+        "tuple_greater_equal",
+        "tuple_less",
+        "tuple_is_handle",
+        "tuple_is_int",
+        "tuple_is_mixed",
+        "tuple_is_real",
+        "tuple_is_serializable",
+        "tuple_is_string",
+    }
+    by_name = {rec.operator: rec for rec in _shard11_records()}
+    for name in scalar_aggregates:
+        benefit = by_name[name].benefit
+        assert not re.search(r"不必\s*for|不必逐", benefit), (
+            f"{name} 的输出是单个标量，benefit 不得承诺省去逐元素循环：{benefit}"
+        )
+        assert "单个" in benefit or "单值" in benefit, (
+            f"{name} 的 benefit 应说明结果为单个值：{benefit}"
+        )
+
+
+def test_generator_records_declare_scalar_inputs() -> None:
+    """生成器类算子的官方参数表没有输入 -array，记录必须如实说明批量在输出侧。"""
+    generators = ("tuple_gen_const", "tuple_gen_sequence")
+    by_name = {rec.operator: rec for rec in _shard11_records()}
+    for name in generators:
+        rec = by_name[name]
+        assert "无输入 -array" in (rec.input_rule or ""), (
+            f"{name} 的参数表没有输入 -array，input_rule 必须如实说明：{rec.input_rule}"
+        )
