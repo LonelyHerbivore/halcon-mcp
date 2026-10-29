@@ -91,7 +91,7 @@
 | `mode` 分布 | `iconic_object_array` 64、`control_tuple` 17、`control_tuple_broadcast` 1 |
 | `parallel` 分布 | `tuple_level` 62、`not_parallelized` 11、`internal_data_level` 9 |
 | 带 `limits` 的记录 | 19 |
-| `shard-08.jsonl` SHA-256 | `55ad88341c0dcb4f2944d373fa5fac0e6457178de1d06520f918d3135c98da2b` |
+| `shard-08.jsonl` SHA-256 | `6edeadf02142dbd475f0317b86e31ec3494e3e116955620a347126a21db938a4` |
 | 清单 SHA-256（未改动） | `4ae89023449e3411ac8e88d24d15adde4435fb409b71b08a0d528044f10dbe60` |
 
 清单自洽校验（`scripts/build_batching_manifest.py --check-only` 与

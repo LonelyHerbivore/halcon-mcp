@@ -28,7 +28,7 @@
 8. **覆盖完整性**：117 个无记录算子逐个解析官方参数表，复核「无 `-array` 输入」与
    「聚合/配置类」两类排除理由是否成立。
 
-## 2. 发现并已修复的缺陷（4 类，20 条记录）
+## 2. 发现并已修复的缺陷（4 类，38 条记录）
 
 ### 缺陷 1：`projective_trans_object_model_3d` mode 与参数种类错配（事实性）
 
@@ -43,12 +43,28 @@
 
 ### 缺陷 2：`source_section` 未覆盖引文实际出处（可追溯性）
 
-- 17 条记录的 `output_rule` 逐字引用官方 **Description** 段原文
+- 首轮发现 17 条记录的 `output_rule` 逐字引用官方 **Description** 段原文
   （`moments_region_2nd` 系列 7 条、`orientation_region`、`pluecker_*` / `point*_to_pluecker_line`
   4 条、`pose_compose`、`pose_invert`、`move_rectangle`、`mult_image`、`phase_correlation_fft`），
   但 `source_section` 只写 `Parameters / Execution Information`。
 - 违反 #26 AC「注明文档版本与章节」的可复核要求：按声明的章节指针找不到该原文。
 - 修复：这 17 条的 `source_section` 前置 `Description / `，使指针覆盖真实出处。
+
+**首轮修复不完整，经独立 subagent 复核后追加第二批 18 条。** 首轮脚本按正文文本标记
+（`Name` / `Signature` / `Description`…）切段，遇到「Description 后紧跟 Attention 再跟
+Execution Information」这类没有 Attention 段的页面会漏判，导致另有 18 条同类记录未被覆盖。
+第二批按 `<h2 id="sec_*">` 边界重新切段、并对每条引文做「章节归属 + 原文偏移反查 +
+`difflib` 逐字符比对」三重互证后确认：
+
+`min_image`、`moments_points_xld`、`moments_xld`、`obj_to_integer`、
+`orientation_points_xld`、`orientation_xld`、`polar_trans_region`、`polar_trans_region_inv`、
+`pose_to_dual_quat`、`pose_to_quat`、`project_3d_point`、`project_hom_point_hom_mat3d`、
+`project_point_hom_mat3d`、`projection_pl`、`projective_trans_hom_point_3d`、
+`projective_trans_pixel`、`projective_trans_point_2d`、`projective_trans_point_3d`
+—— 共 18 条，同样前置 `Description / `。
+
+修复后按 `<h2 id>` 切段复验：引文章节缺口 **0 例**；全片共 35 条记录的 `source_section`
+含 `Description`。
 
 ### 缺陷 3：`opening_seg` 收录的「案例」是注释，不是真实调用（AC 第 3 条）
 
@@ -93,7 +109,7 @@
 # 数据核验（自建脚本）
 records 82  PROBLEMS 0                       # 引文逐字性
 mode/kind 一致性 issues: 0                    # J/K/L 三项
-引文实际章节 vs source_section: 0             # 17 条已修正
+引文实际章节 vs source_section: 0             # 35 条已修正（17 + 18）
 example 逐字回读: 0 不符
 
 # 聚焦测试
@@ -122,7 +138,7 @@ python scripts/e2e_issue26_batching.py --home <review worktree>/tmp/e2e-home2
 | `mode` 分布 | `iconic_object_array` 64、`control_tuple` 17、`control_tuple_broadcast` 1 |
 | `parallel` 分布 | `tuple_level` 62、`not_parallelized` 11、`internal_data_level` 9 |
 | 带 `limits` 的记录 | 19 |
-| `shard-08.jsonl` SHA-256 | `55ad88341c0dcb4f2944d373fa5fac0e6457178de1d06520f918d3135c98da2b` |
+| `shard-08.jsonl` SHA-256 | `6edeadf02142dbd475f0317b86e31ec3494e3e116955620a347126a21db938a4` |
 | 清单 SHA-256（未改动） | `4ae89023449e3411ac8e88d24d15adde4435fb409b71b08a0d528044f10dbe60` |
 
 ## 6. 剩余边界（UNVERIFIED）
@@ -138,8 +154,9 @@ python scripts/e2e_issue26_batching.py --home <review worktree>/tmp/e2e-home2
 ## 7. 结论
 
 Developer 交付的 shard-08 主体结构、字段契约、覆盖统计与端到端链路均可复现且成立；
-本次独立复核发现并修复了 4 类共 20 条记录的实际缺陷（1 条 mode/参数种类错配、
-17 条章节指针不覆盖引文出处、1 条注释冒充实例、1 条中文错字）。修复后数据核验 0 问题、
-聚焦测试 78 passed、清单自洽全 PASS、真实 stdio 端到端 13 项全 PASS。
+本次独立复核发现并修复了 4 类共 38 条记录的实际缺陷（1 条 mode/参数种类错配、
+35 条章节指针不覆盖引文出处、1 条注释冒充实例、1 条中文错字）。其中章节指针缺陷分两批
+修复：首轮 17 条，经独立 subagent 复核指出首轮切段方法漏判后又补修 18 条。修复后数据核验
+0 问题、聚焦测试 78 passed、清单自洽全 PASS、真实 stdio 端到端 13 项全 PASS。
 
 判定：**review_passed**（在剩余 UNVERIFIED 边界如实披露的前提下）。
