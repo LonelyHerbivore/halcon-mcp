@@ -4,7 +4,7 @@
 - 复核对象：Issue [#27](https://github.com/LonelyHerbivore/halcon-mcp/issues/27)，父规格 #17，依赖 #18
 - 复核基线（Developer 完成提交）：`e03b2dd322b8a0efe00143fd433316792c993a27`
 - 复核 worktree：`D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue17-27-reviewer`（独立隔离）
-- 最终 HEAD：`8f2fa76c094ab90a2d25b140308ceff62861b8e8`（数据修复提交 `bddd6c1`，复审对象）
+- 最终 HEAD：`fe4b6dfbac673ce14e0aa834accab580e216ea1f`（数据修复提交 `bddd6c1`，复审对象）
 - 官方证据来源：本机 HALCON 24.11.1.0
   `F:/Halcon24/MVTec/HALCON-24.11-Progress-Steady/doc/html/reference/operators/*.html`
 - 冻结契约：#18 `docs/specs/halcon-operator-batching-knowledge.md` +
@@ -148,7 +148,8 @@ FINAL_HEAD: bddd6c14e5a3c180c92843f7ad1295251881d7bf
 ## 9. 最终判定
 
 - 复核结论：**review_passed**
-- 最终 HEAD：`bddd6c14e5a3c180c92843f7ad1295251881d7bf`
+- 数据修复提交（复审对象）：`bddd6c14e5a3c180c92843f7ad1295251881d7bf`
+- 分支最终 HEAD：`fe4b6dfbac673ce14e0aa834accab580e216ea1f`
 - 数据指纹：`shard-09.jsonl` = `7a9d44b7b1df2af9f59744b3131cbf8933a344b99f4cc77022fc5db5bcdb7025`（57195 字节）
 - 清单指纹（未改动）：`4ae89023449e3411ac8e88d24d15adde4435fb409b71b08a0d528044f10dbe60`
 - 未验证项（如实保留）：判定口径的人工复核、C 类 65 个算子的保守漏收风险、
