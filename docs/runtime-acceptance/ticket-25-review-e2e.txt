@@ -1,7 +1,7 @@
-[PASS] shard-07-records-load — records=80
+[PASS] shard-07-records-load — records=79
 [PASS] shard-07-representatives-present — representatives=['max_image', 'intersect_plane_object_model_3d', 'invert_image']
-[PASS] index-imports-batching — batching=84 records=84 unmatched=[] operators=2387
-[PASS] current-published — db=versions/knowledge-20261029T042410-b64b4ae4.db
+[PASS] index-imports-batching — batching=83 records=83 unmatched=[] operators=2387
+[PASS] current-published — db=versions/knowledge-20261029T082337-7e0726b2.db
 [PASS] index-idempotent — new_version=False
 [halcon-mcp] HALCON 24.11.1.0 索引已加载 (operators=2387, examples=1002, guides=1599)
 [PASS] stdio-seven-tools-preserved — tools=7
@@ -12,4 +12,4 @@
 [PASS] stdio-no-record-keeps-signature — histo_2dim(Regions, ImageCol, ImageRow : Histo2Dim : : )
 [PASS] stdio-batch-order-preserved — modes=['iconic_object_array', 'control_tuple_broadcast', 'iconic_object_array']
 
-[PASS] issue-25-e2e (31.1s)  home=D:\Halcon MCP\tmp\parallel-worktrees\Halcon MCP\halcon-issue17-25-review2\tmp\review25-e2e-home
+[PASS] issue-25-e2e (30.5s)  home=D:\Halcon MCP\tmp\parallel-worktrees\Halcon MCP\halcon-issue17-25-review2\tmp\review25-e2e-home

@@ -122,9 +122,77 @@
 
 **修复后判定：review_passed**（须经独立复 Agent 复核确认后生效，见 §7）。
 
-## 7. 独立复核
+## 7. 独立复核（第一轮盲审）
 
-按 #17 双角色门禁要求，修复由 Reviewer 自身完成后，另派独立子 Agent 在无本轮
-结论上下文的前提下重做审查。复核结论见下文。
+派独立子 Agent 在无本轮结论上下文下盲审，结论 **review_failed**，提出 D1–D6。
 
-<!-- REVIEW2-PLACEHOLDER -->
+### D1（严重）`integer_to_obj` 把官方原句写反 — **采纳，已修**
+
+官方 Description：「if you pass the value 0 in SurrogateTuple, the program will crash
+because 0 is no valid pointer」。原 `limits` 写成「代理值为 0 的元素不产生对象」，
+把崩溃级误用降级为安全跳过。已改为如实警示。**已核对官方页确认。**
+
+### D2（严重）两条记录输出不可按下标对应 — **部分采纳**
+
+- `intersection_region_contour_xld`：官方输出是被命中区域切出的轮廓段，`'lines'` 模式
+  还会把线段切成多段，与输入逐条无对应。**已移除**（与上一轮删除的三条同型）。
+- `local_max_contours_xld`：**保留**。它与已接受的 `select_shape`（shard-10）同型——
+  输出元素取自输入、不新增不合并，属「筛选式批量」。但原 `output_rule` 暗示了顺序对应，
+  官方并无此承诺，已改为如实说明「官方未承诺输出顺序与输入一致」。
+
+### D3（中等）5 条 `control_tuple` 记录不满足 B 类 — **不采纳，改为口径澄清**
+
+盲审的 B 类定义取自本报告旧版文字「`-array` **且** tuple 级并行」。但：
+1. 规格 Implementation Decisions 要求知识覆盖「输入类型、参数广播、数量约束」；
+2. `batching.py` 的 `MODES` 词表本身就含 `control_tuple`，user story 7 要求区分
+   「对象数组」与「控制元组」；
+3. 这 5 条（`get_y_value_funct_1d`、`image_points_to_world_plane`、
+   `interpolate_scattered_data`、`intersect_lines_of_sight`、`intersection_ll`）
+   的参数表都明确带 `-array` 标注，即官方声明可接收数组——这是可批量输入的直接证据。
+
+问题在于**报告自述**与数据脱节，而非数据本身。已把 §2 的 B 类定义改写为
+「类型标注证明可批量输入」并拆成 B1（另加 tuple 级并行佐证，59 条）与
+B2（仅有类型标注，18 条），同时在 §5 把 B2 记为 UNVERIFIED。
+
+### D4（中等）`map_image` 输出对应为推断 — **采纳，已修**
+
+官方页无「每个输入图像对应一个输出图像」原句，仅说明输出尺寸由 Map 宽高决定。
+`output_rule` 已改为如实说明「未说明多图输入时输出张数与输入的对应关系」。
+
+### D5（轻微）4 处 `limits` 查无实据 — **采纳，已修**
+
+| 算子 | 原写法 | 官方实际情况 | 改为 |
+| --- | --- | --- | --- |
+| `max_diameter_object_model_3d` | 模型点数多时凸包计算开销大 | 全页无 cost/time 字样 | 改抄凸包原句 |
+| `get_value_matrix` | Row/Column 长度必须相同；越界报错 | 只有 `Restriction: Row >= 0` | 改为官方限制 |
+| `interpolate_scattered_data` | Row 与 Column 长度必须一致 | 无此约束 | 改为官方可查内容 |
+| `intersect_lines_of_sight` | 四个坐标元组长度必须一致 | 无此约束 | 保留官方 Attention 超心镜头限制 |
+
+### D6（轻微）报告测试项数不一致 — **采纳，已修**
+
+§1 的「10 项」改为实测的 11 项。
+
+## 8. 第二轮修复后的复验
+
+| 项 | 结果 | 证据 |
+| --- | --- | --- |
+| 记录数 | 79（`iconic_object_array` 62、`control_tuple` 14、`mixed` 2、`broadcast` 1） | 本次核算 |
+| 有案例 / 无案例 | 21 / 58 | 本次核算 |
+| 无记录算子 | 120 | 本次核算 |
+| 章节指针 | 0 条虚假 | 逐条比对官方 HTML |
+| `example` 逐字 | 21 条全部命中 | 续行归一化比对 |
+| 聚焦测试 | 30 passed | `ticket-25-review-pytest-focused.txt` |
+| 真实 e2e | 13 项 PASS，`batching=83 records=83 unmatched=[]` | `ticket-25-review-e2e.txt` |
+| 清单校验 | 全 PASS，2387 == 2387 | `ticket-25-review-manifest.txt` |
+| 静态检查 | ruff 与 mypy 全通过 | `ticket-25-review-static.txt` |
+| `shard-07.jsonl` SHA-256 | `a4ec2057e1a261d8dbd6a1e8da01947c0b8eb9a7c72eab0fec8c9575e071cf78` | 本次核算 |
+
+## 9. 结论
+
+- 第一轮审查：**review_failed**（F1 严重、F2 中等、F3 轻微）→ 修复至 80 条。
+- 第二轮独立盲审：**review_failed**（D1 严重、D2 严重、D3/D4 中等、D5/D6 轻微）
+  → 采纳 D1、D2 的一半、D4、D5、D6，D3 以口径澄清取代，修复至 79 条。
+- 第二轮修复后：数据、报告、证据三者自洽，聚焦测试 / 真实 e2e / 清单校验 /
+  静态检查全部通过，改动面未越界。
+
+**当前判定：待第三轮独立盲审确认。** 若复核通过即为 `review_passed`。

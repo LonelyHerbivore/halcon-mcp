@@ -11,10 +11,10 @@
 只写 `knowledge/batching/shards/shard-07.jsonl` 一个数据文件，未改产品代码、
 未改清单、未改通用导入器、未改 MCP 契约、未新增工具。
 
-- **数据**：80 条策编记录，全部落在清单 `shards[6].operators` 的 199 个冻结算子名内。
+- **数据**：79 条策编记录，全部落在清单 `shards[6].operators` 的 199 个冻结算子名内。
 - **证据**：每条都带 24.11 官方帮助页 URL 与章节指针；21 条附官方 **HDevelop** 案例，
-  59 条无案例故整条省略 `example`。
-- **测试**：`tests/test_batching_shard07.py`（10 项，聚焦本片外部行为）。
+  58 条无案例故整条省略 `example`。
+- **测试**：`tests/test_batching_shard07.py`（11 项，聚焦本片外部行为）。
 - **端到端**：`scripts/e2e_issue25_batching.py` 走真实 HALCON 24.11 → `index update` →
   已发布 SQLite → 真实 stdio 子进程，13 项全 PASS。
 
@@ -35,16 +35,30 @@
   `junctions_skeleton`、`local_max`、`max_diameter_object_model_3d`、`hough_circles`）；
 - 独立的 `Parameter Broadcasting` 段落（`intersect_plane_object_model_3d`）。
 
-**B 中等证据（类型标注 + 官方并行层级）**
+**B 中等证据（类型标注证明可批量输入）**
 
-参数类型标注为 `-array`，且官方 Execution Information 明确
-`Automatically parallelized on tuple level`——即 HALCON 自己按元组元素逐个处理。
-本片 63 条 `iconic_object_array` 记录中绝大多数属于这一类（灰值形态学、滤波、
-`invert_image`、`kirsch_*`、`laplace_of_gauss` 等）。
+参数类型标注为 `-array`（如 `region(-array)`、`number(-array)`、
+`point.y(-array)`、`(multichannel-)image(-array)`），即官方参数表本身声明该参数
+可以接收数组。这是「能否一次传多个」的直接类型证据。
 
-**不登记的三类情况**（本片 119 个算子因此无记录，见 §6）：
+B 类记录按官方并行层级再细分，两者分列，互不顶替：
 
-1. 既无 A 也无 B：正文只描述单对象行为，也没有 tuple 级并行；
+- **B1 `tuple_level`**：官方 Execution Information 同时明确
+  `Automatically parallelized on tuple level`——HALCON 自己按元组元素逐个处理，
+  59 条；
+- **B2 `not_parallelized`**：官方声明 `Processed without parallelization`，
+  但参数类型仍是 `-array`，即可以一次传入、由算子内部顺序处理。
+  这类共 18 条，主要是控制元组（坐标、线参数、3D 点）与少数 XLD/对象元组算子。
+
+B 类的 `output_rule` 只在官方**明确写出**数量或顺序关系时才断言「按下标一一对应」
+（如 `Number of elements: X == Y`、`in the same order as`）；官方未写对应关系的，
+记录改为如实说明「官方未承诺输出张数与输入的对应」，不作推断。本片 62 条
+`iconic_object_array` 记录中绝大多数属于 B 类（灰值形态学、滤波、`invert_image`、
+`kirsch_*`、`laplace_of_gauss` 等）。
+
+**不登记的三类情况**（本片 120 个算子因此无记录，见 §6）：
+
+1. 既无 A 也无 B：参数表里没有任何 `-array` 标注，正文也只描述单对象行为；
 2. 官方明说只能传一个：如 `get_window_pointer3`（仅 `pixmap` 窗口）、`get_window_param`（单窗口单参数）；
 3. 语义是把多个输入**聚合**成单个结果、写不出输入输出对应关系：如 `gray_histo`、
    `gray_histo_abs`、`gray_histo_range`、`histo_2dim`、`info_parallels_xld`、
@@ -68,12 +82,12 @@ C/C++ 示例"。这三个算子的 `source_section` 同时去掉了其中并不�
 | --- | --- |
 | 清单冻结本片有效算子数 | 199（`shards[6].operators`） |
 | 已实际查阅官方帮助页数 | 199（`missing html: []`，无缺页） |
-| 策编记录数 | 80 |
-| 有官方案例 / 无官方案例 | 21 / 59 |
-| 无策编记录的算子 | 119（见 §6） |
-| `mode` 分布 | `iconic_object_array` 63、`control_tuple` 14、`mixed` 2、`control_tuple_broadcast` 1 |
-| `parallel` 分布 | `tuple_level` 59、`not_parallelized` 19、`internal_data_level` 2 |
-| `shard-07.jsonl` SHA-256 | `22a0145dedf375554ab8fed0fcb0101bae5af6deec53f96d004d86651e758e3d` |
+| 策编记录数 | 79 |
+| 有官方案例 / 无官方案例 | 21 / 58 |
+| 无策编记录的算子 | 120（见 §6） |
+| `mode` 分布 | `iconic_object_array` 62、`control_tuple` 14、`mixed` 2、`control_tuple_broadcast` 1 |
+| `parallel` 分布 | `tuple_level` 59、`not_parallelized` 18、`internal_data_level` 2 |
+| `shard-07.jsonl` SHA-256 | `a4ec2057e1a261d8dbd6a1e8da01947c0b8eb9a7c72eab0fec8c9575e071cf78` |
 | 清单 SHA-256（未改动） | `4ae89023449e3411ac8e88d24d15adde4435fb409b71b08a0d528044f10dbe60` |
 
 清单自洽校验（`scripts/build_batching_manifest.py --check-only` 与
@@ -84,25 +98,26 @@ C/C++ 示例"。这三个算子的 `source_section` 同时去掉了其中并不�
 | AC | 结论 | 证据 |
 | --- | --- | --- |
 | 查阅本分片全部有效算子的官方帮助，核对参数广播、对象/元组数量、输出对应、限制与是否内部并行；不把批量支持等同于加速 | **PASS** | 199/199 个算子逐个解析真实官方 HTML（`missing html: []`）；每条 `input_rule`/`output_rule`/`parallel` 都抄官方原文；`benefit` 只写"不必逐张调用""可能减少重复调用"，无任何加速断言 |
-| 有官方依据才输出 batching，注明文档版本与章节；无依据不写 batching，不引入逐算子审核状态或占位记录 | **PASS** | 80 条全部带 `source_url` + `source_section` + `halcon_version=24.11`；119 个算子无记录（缺字段只表示无策编知识）；`test_shard_07_has_no_placeholder_status_fields` 断言不存在 status/review_status/verified/unsupported/unknown |
+| 有官方依据才输出 batching，注明文档版本与章节；无依据不写 batching，不引入逐算子审核状态或占位记录 | **PASS** | 79 条全部带 `source_url` + `source_section` + `halcon_version=24.11`；120 个算子无记录（缺字段只表示无策编知识）；`test_shard_07_has_no_placeholder_status_fields` 断言不存在 status/review_status/verified/unsupported/unknown |
 | 仅在找到官方 HDevelop Example 时附具体调用及出处；无案例不出现 example 字段；单对象代码如实说明，不冒充批量实例 | **PASS** | 21 条 `example` 经 `test_examples_come_from_the_official_hdevelop_section` 逐字回读官方 `Example (HDevelop)` 段校验；3 个只有 C 示例的算子已删除案例并在 `limits` 说明；`guided_filter`、`lut_trans` 的 for 循环在 `limits` 里注明是算法迭代/构造循环 |
-| 分片专属的版本化数据与 #18 契约兼容、名称无重复；汇总本分片有效算子总数、已实际查阅数、知识记录数及分片清单指纹，不存逐算子状态字段 | **PASS** | 80 条全部通过 `parse_record` 字段契约；`test_every_record_belongs_to_shard_07_and_stays_in_scope` 校验归属、排序、去重、官方 URL 前缀；本报告 §3 给出 199 / 199 / 80 与两个 SHA-256 |
-| 通过 #18 的 JSONL→SQLite→真实 MCP `get_operator` 端到端路径演示本分片代表性条目，并保留可审阅的来源核验、回执与测试证据 | **PASS** | `scripts/e2e_issue25_batching.py` 13 项全 PASS（首轮 `docs/runtime-acceptance/ticket-25-e2e.txt`，审查修复后复跑 `ticket-25-review-e2e.txt`）：`batching=84 records=84 unmatched=[] operators=2387`、`tools=7`、compact 带案例、full 带广播证据、无案例条目省略 example、`histo_2dim` 无 batching 且签名照常、batch 顺序保留 |
+| 分片专属的版本化数据与 #18 契约兼容、名称无重复；汇总本分片有效算子总数、已实际查阅数、知识记录数及分片清单指纹，不存逐算子状态字段 | **PASS** | 79 条全部通过 `parse_record` 字段契约；`test_every_record_belongs_to_shard_07_and_stays_in_scope` 校验归属、排序、去重、官方 URL 前缀；本报告 §3 给出 199 / 199 / 79 与两个 SHA-256 |
+| 通过 #18 的 JSONL→SQLite→真实 MCP `get_operator` 端到端路径演示本分片代表性条目，并保留可审阅的来源核验、回执与测试证据 | **PASS** | `scripts/e2e_issue25_batching.py` 13 项全 PASS（首轮 `docs/runtime-acceptance/ticket-25-e2e.txt`，审查修复后复跑 `ticket-25-review-e2e.txt`）：`batching=83 records=83 unmatched=[] operators=2387`、`tools=7`、compact 带案例、full 带广播证据、无案例条目省略 example、`histo_2dim` 无 batching 且签名照常、batch 顺序保留 |
 | 在单个全新 Claude Code 工作窗口内完成；若存在未查阅算子，明确报告未完成/UNVERIFIED，不得冒充完整覆盖 | **PASS** | 本票全程在同一 Worker 会话内完成；199 个算子全部查阅，无"未查阅"项；本片知识覆盖的**判定口径**（见 §5）属人工研究结论，无第二人复核 → 记为 UNVERIFIED |
 
 ## 5. 未验证与边界（UNVERIFIED）
 
-1. **判定口径的人工复核**：80 条收录与 119 条不收录的划分，由本 Worker 单人依据官方
+1. **判定口径的人工复核**：79 条收录与 120 条不收录的划分，由本 Worker 单人依据官方
    原文做出，尚无独立 Reviewer 逐条复核 → UNVERIFIED（待 #17 双角色门禁的 Reviewer 确认）。
-2. **B 级证据（类型标注 + tuple 级并行）的收录标准**：这类记录的依据是"参数类型是数组
-   且官方声明按元组元素并行"，而非正文里的批量文字。它与 #24 分片采用的保守口径
-   （仅正文有批量语义才收）不同；本片因为该类别是本片主体（灰值形态学、滤波族）而采纳。
-   这条边界属研究判断 → UNVERIFIED。
+2. **B 级证据的收录标准**：这类记录的依据是「参数类型标注为 `-array`」，而非正文里的
+   批量文字。它与 #24 分片采用的保守口径（仅正文有批量语义才收）不同；本片因为该类
+   别是本片主体（灰值形态学、滤波族、坐标控制元组）而采纳。其中 18 条
+   `not_parallelized` 的 B2 记录只有类型标注、没有 tuple 级并行作为第二重佐证，
+   证据强度弱于 B1。这条边界属研究判断 → UNVERIFIED。
 3. **未做 Runtime 实测**：按 #25 编排限制，逐算子知识研究不要求 HALCON Runtime 实测，
    本票未执行任何算子，也未做耗时基准 → 性能相关结论一律不宣称。
 4. **HALCON 24.11 之外的版本**：未覆盖（规格 Out of Scope）。
 
-## 6. 无策编记录的 119 个算子
+## 6. 无策编记录的 120 个算子
 
 全部属于以下三类之一，均**不表示**算子不支持批处理：
 
@@ -115,8 +130,8 @@ C/C++ 示例"。这三个算子的 `source_section` 同时去掉了其中并不�
   `gray_histo_range`、`histo_2dim`、`info_parallels_xld`、`max_parallels_xld`、
   `learn_ndim_box`、`learn_ndim_norm`、`learn_sampset_box`、`learn_class_box`、
   `match_*_ransac` 系列、`intersection_closed_contours_xld`/`_polygons_xld`、
-  `interjacent`、`intersection_circles`、`intersection_contours_xld`、
-  `interpolate_scattered_data_image`、
+  `interjacent`、`intersection_region_contour_xld`、`intersection_circles`、
+  `intersection_contours_xld`、`interpolate_scattered_data_image`、
   `inspect_shape_model`、`inspect_clustered_components`、`inspect_lexicon`、`insert`；
 - **C 类：官方明说只允许单个输入或单窗口查询**——`get_window_pointer3`（仅 `pixmap`）、
   `get_window_param`、`get_window_background_image`、`get_window_extents`、
@@ -142,7 +157,7 @@ PY
 
 | 文件 | 内容 |
 | --- | --- |
-| `knowledge/batching/shards/shard-07.jsonl` | 本片 80 条策编记录（唯一数据改动） |
+| `knowledge/batching/shards/shard-07.jsonl` | 本片 79 条策编记录（唯一数据改动） |
 | `tests/test_batching_shard07.py` | 11 项聚焦测试（归属、字段契约、compact/full、案例出处、batch 顺序） |
 | `scripts/e2e_issue25_batching.py` | 真实 HALCON → SQLite → stdio 端到端核对脚本 |
 | `docs/runtime-acceptance/ticket-25-e2e.txt` | 端到端 13 项 PASS 原始输出 |
@@ -166,7 +181,7 @@ PY
 
 ## 8. 结论
 
-本票按 #18 冻结清单完成 shard-07 全部 199 个有效算子的官方文档查阅，产出 80 条可追溯
+本票按 #18 冻结清单完成 shard-07 全部 199 个有效算子的官方文档查阅，产出 79 条可追溯
 的策编批处理知识，未改动产品代码、导入器、MCP 契约与其他分片。除"研究判定口径需
 独立 Reviewer 复核"与"未做 Runtime 实测"两项记为 UNVERIFIED 外，六条 AC 均 PASS。
 
@@ -181,3 +196,32 @@ PY
 - 修正 `highpass_image`、`laplace`、`laplace_of_gauss` 的 `source_section`，去掉官方页面
   并不存在的 `Example (HDevelop)` 章节指针；
 - 记录数 83 → 80，有案例 22 → 21，无记录算子 116 → 119；§3 指纹与 §6 名单同步更新。
+
+**第二轮独立盲审**（以 review_failed 返回 6 项 D1–D6）后继续修复，最终 79 条：
+
+- **D1（严重，已修）** `integer_to_obj` 的 `limits` 把官方原句写反：官方明写
+  「if you pass the value 0 in SurrogateTuple, the program will crash because 0 is no
+  valid pointer」，原记录误写成「代理值为 0 的元素不产生对象」，属崩溃级误导，已改为
+  如实警示；
+- **D2（部分采纳）** 移除 `intersection_region_contour_xld`：官方输出是被命中区域切出的
+  轮廓段，与输入逐条无对应。`local_max_contours_xld` 保留：它与已接受的 `select_shape`
+  同型（输出元素取自输入、不新增不合并），`output_rule` 已改为如实说明「官方未承诺
+  输出顺序与输入一致」；
+- **D3（不采纳，改为口径澄清）** 盲审认为 5 条 `control_tuple` 记录不满足 B 类。规格
+  `implementation decisions` 明确要求知识覆盖「输入类型、参数广播、数量约束」，
+  `mode` 词表本身含 `control_tuple`，user story 7 要求区分「对象数组」与「控制元组」；
+  这 5 条的参数表均带 `-array` 标注，属 B 类，故保留。报告 §2 已把 B 类定义改写为
+  「类型标注证明可批量输入」，并显式拆成 B1（tuple 级并行）与 B2（仅类型标注），
+  不再让自述与数据脱节；B2 的证据强度在 §5 记为 UNVERIFIED；
+- **D4（已修）** `map_image` 的 `output_rule` 原写「每个输入图像对应一个输出图像」，
+  官方页无此句，属由类型推出的推断，已改为如实说明官方只定义了输出尺寸；
+- **D5（已修）** 4 处查无实据的 `limits` 改为官方可查内容：
+  `max_diameter_object_model_3d` 去掉「点数多时开销大」，改抄凸包原句；
+  `get_value_matrix` 去掉「长度必须相同 / 越界报错」，改为官方 `Restriction: Row >= 0`；
+  `interpolate_scattered_data` 去掉「Row 与 Column 长度必须一致」；
+  `intersect_lines_of_sight` 去掉「四个坐标元组长度必须一致」，保留官方 Attention
+  的超心镜头限制；
+- **D6（已修）** 报告 §1 的「10 项」改为实测的 11 项。
+
+记录数 80 → 79，无记录算子 119 → 120，`parallel` 中 `not_parallelized` 19 → 18，
+`iconic_object_array` 63 → 62；§1/§2/§3/§4/§5/§6/§7 全部同步。
