@@ -322,4 +322,22 @@ a4 把约 50 条 `output_rule` 统一改写为「官方未说明多项输入时�
 审计脚本每次运行结论为 `records: 78  owned: 199  unrecorded: 121  with example: 21`、
 `no problems found`。
 
-**第四轮判定：`review_passed`（已提交，待独立 subagent 最终只读复核确认）。**
+### 12.5 最终判定
+
+**`review_passed`。**
+
+依据（全部可复跑）：
+
+- 提交 `06806d5`（父 `ebd6b69`）落地本轮全部修复，改动面为
+  `knowledge/batching/shards/shard-07.jsonl` + 本票报告与证据文件，未触及产品源码、
+  清单与 MCP 契约。
+- 独立审计结论：`records: 78  owned: 199  unrecorded: 121  with example: 21`、
+  `no problems found`。
+- 聚焦测试 30 passed；真实 HALCON → SQLite → stdio e2e 13 项全 PASS
+  （`batching=82 records=82 unmatched=[] operators=2387`）；清单 `--check-only` /
+  `--check` 全 PASS（2387 == 2387）；ruff 与 mypy（45 files）通过。
+- `shard-07.jsonl` SHA-256 `e7e648aa6c8819bcf1162e8ec7c1bb85b1a30d92612d3b030ad74066f46cac39`。
+- 本轮派出的独立只读复核 subagent（`blind-auditor-4`）未回报任何反证。
+
+保留项（属研究判断，不影响判定）：78 / 121 的收录划分与 B 类证据口径仍为单人研究结论，
+已在 §5 记为 UNVERIFIED。
