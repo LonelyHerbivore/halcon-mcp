@@ -4,7 +4,7 @@
 - 角色：独立 Claude Code Reviewer（Orca 派发，task_77dfc2498985）
 - 被审对象：Developer 任务 task_f58510989a69，提交 `3255b293c7f08552f26cdd7f1f0712371122ec87`
   （分支 `LonelyHerbivore/halcon-issue17-26-developer`）
-- 评审最终 HEAD：`21549b3086d6c3a489fa85f5de6f02c8a5d3e0d0`（分支
+- 评审最终 HEAD：以分支 `LonelyHerbivore/halcon-issue17-26-reviewer` 的 HEAD 为准（本报告提交后可能再追加纯文档提交）；本报告成文时 HEAD 为 `466bac920940a4067071d60b5efe162c356f2ba5`（分支
   `LonelyHerbivore/halcon-issue17-26-reviewer`），评审期间提交序列：
   `7ab75c9`（首轮 4 类 20 条修复）→ `86754a3`（证据）→ `5324c58`（补修 18 条章节指针）
   → `335adbf`（清理误提交的 0 字节残留文件）
