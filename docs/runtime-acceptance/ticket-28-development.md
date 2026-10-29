@@ -13,8 +13,7 @@
 未改清单、未改通用导入器、未改 MCP 契约、未新增工具、未动其他分片。
 
 - **数据**：93 条策编记录，全部落在清单 `shards[9].operators` 的 199 个冻结算子名内。
-- **证据**：每条都带 24.11 官方帮助页 URL 与章节指针；21 条附官方 **HDevelop** 案例，
-  72 条无案例故整条省略 `example`。
+- **证据**：每条都带 24.11 官方帮助页 URL 与章节指针；23 条附官方 **HDevelop** 案例，\n  70 条无案例故整条省略 `example`（复核补齐 2 条漏采案例）。
 - **测试**：`tests/test_batching_shard10.py`（11 项，聚焦本片外部行为）。
 - **端到端**：`scripts/e2e_issue28_batching.py` 走真实 HALCON 24.11 → `index update` →
   已发布 SQLite → 真实 stdio 子进程，15 项全 PASS。
@@ -85,7 +84,7 @@
 | 无策编记录的算子 | 106（见 §6） |
 | `mode` 分布 | `control_tuple` 70、`iconic_object_array` 15、`control_tuple_broadcast` 8 |
 | `parallel` 分布 | `not_parallelized` 89、`tuple_level` 2、`internal_data_level` 2 |
-| `shard-10.jsonl` SHA-256 | `c550b55ddb1c4351437aa079f15a12ebca22b074f87e2536ecbb06827fba841f`（复核两轮修复后） |
+| `shard-10.jsonl` SHA-256 | `6b52b039d3d74f4c676329fdaee23744f6f7d91830a3897b6ec106c5ce9ea3ac`（复核三轮修复后） |
 | 清单 SHA-256（未改动） | `4ae89023449e3411ac8e88d24d15adde4435fb409b71b08a0d528044f10dbe60` |
 
 `parallel` 中另有 2 条 `tuple_level`（`select_shape`、`select_xld_point`），其余 91 条
@@ -101,7 +100,7 @@
 | --- | --- | --- |
 | 查阅本分片全部有效算子的官方帮助，核对参数广播、对象/元组数量、输出对应、限制与是否内部并行；不把批量支持等同于加速 | **PASS** | 199/199 个算子逐个解析真实官方 HTML（`missing html: []`）；每条 `input_rule`/`output_rule`/`parallel` 都抄官方原文；`benefit` 只写「不必 for 逐项调用」，无任何加速断言 |
 | 有官方依据才输出 batching，注明文档版本与章节；无依据不写 batching，不引入逐算子审核状态或占位记录 | **PASS** | 93 条全部带 `source_url` + `source_section` + `halcon_version=24.11`；106 个算子无记录（缺字段只表示无策编知识）；`test_shard_10_has_no_placeholder_status_fields` 断言不存在 status/review_status/verified/unsupported/unknown |
-| 仅在找到官方 HDevelop Example 时附具体调用及出处；无案例不出现 example 字段；单对象代码如实说明，不冒充批量实例 | **PASS** | 21 条 `example` 经 `test_examples_come_from_the_official_hdevelop_section` 逐字回读官方 `Example (HDevelop)` 段校验；初稿 2 条因官方原文跨行续行导致空白不一致，已按官方调用内容改写后重新校验通过；`set_calib_data`、`send_xld` 等单对象示例在记录里由 `input_rule`/`output_rule` 明确其范例形态 |
+| 仅在找到官方 HDevelop Example 时附具体调用及出处；无案例不出现 example 字段；单对象代码如实说明，不冒充批量实例 | **PASS** | 23 条 `example` 经 `test_examples_come_from_the_official_hdevelop_section` 逐字回读官方 `Example (HDevelop)` 段校验；初稿 2 条因官方原文跨行续行导致空白不一致，已按官方调用内容改写后重新校验通过；`set_calib_data`、`send_xld` 等单对象示例在记录里由 `input_rule`/`output_rule` 明确其范例形态 |
 | 分片专属的版本化数据与 #18 契约兼容、名称无重复；汇总本分片有效算子总数、已实际查阅数、知识记录数及分片清单指纹，不存逐算子状态字段 | **PASS** | 93 条全部通过 `parse_record` 字段契约；`test_every_record_belongs_to_shard_10_and_stays_in_scope` 校验归属、排序、去重、官方 URL 前缀；本报告 §3 给出 199 / 199 / 93 与两个 SHA-256 |
 | 通过 #18 的 JSONL→SQLite→真实 MCP `get_operator` 端到端路径演示本分片代表性条目，并保留可审阅的来源核验、回执与测试证据 | **PASS** | `scripts/e2e_issue28_batching.py` 15 项全 PASS（`docs/runtime-acceptance/ticket-28-e2e.txt`）：`batching=528 records=528 unmatched=[] operators=2387`、`tools=7`、compact 带案例、full 带广播证据、无案例条目省略 example、`set_current_dir` 无 batching 且签名照常、batch 顺序保留 |
 | 在单个全新 Claude Code 工作窗口内完成；若存在未查阅算子，明确报告未完成/UNVERIFIED，不得冒充完整覆盖 | **PASS** | 本票全程在同一 Worker 会话内完成；199 个算子全部查阅，无「未查阅」项；本片知识覆盖的**判定口径**（见 §5）属人工研究结论，无第二人复核 → 记为 UNVERIFIED |

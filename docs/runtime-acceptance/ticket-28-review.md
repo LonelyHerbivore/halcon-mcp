@@ -12,10 +12,16 @@
 
 ## 0. 结论
 
-**review_failed**（首轮独立复核判定）。Developer 提交在覆盖度、契约合规、
-官方 URL/章节、`parallel` 受控值、官方案例真实性、端到端链路上均达标，
-但存在 **14 处超出官方文字可证范围的事实性缺陷**，已在复核 worktree 直接修复
-并提交 `854d539`，详见 §3。
+**review_passed**（三轮独立复核后最终判定）。
+
+首轮复核判 review_failed：Developer 提交在覆盖度、契约合规、官方 URL/章节、
+`parallel` 受控值、官方案例真实性、端到端链路上均达标，但存在 **14 处超出官方
+文字可证范围的事实性缺陷**，已在复核 worktree 直接修复并提交 `854d539`（§3）。
+修复后交独立 subagent 盲审，又经两轮 REVIEW_FAILED → 修复 → 复验，
+依次提交 `e976ae3`（§3bis，8 处）与 `8856d5b`（§3ter，4 处）。
+第三轮独立复核返回 REVIEW_PASSED，其提出的 2 处非阻塞残留亦已修正。
+最终 6 类审计全零、23/23 官方案例逐字可验、11 项聚焦测试与 125 项知识测试
+PASS、真实 stdio 端到端 15 项 PASS。
 
 ## 1. 复核方法（不采信 Developer 报告）
 
@@ -40,7 +46,7 @@
 | 官方 URL | PASS | 93/93 `source_url` 均为 `https://www.mvtec.com/doc/halcon/2411/en/<operator>.html` 且与算子名一致 |
 | 官方章节指针 | PASS | 声称的 h2 章节全部真实存在；`Attention` 为页内加粗小标题（全项目既有惯例，107 条记录同用法） |
 | `parallel` 受控值 | PASS | 93/93 与官方 Execution Information 一致（`not_parallelized` 89、`tuple_level` 2、`internal_data_level` 2）；逐页验证 `tuple level` / `internal data level` 原文 |
-| 官方案例真实性 | PASS | 21/21 条 `example` 逐字来自官方 `Example (HDevelop)` 段（规范化后 100% 命中）；无案例的 72 条整条省略 `example`，无 null/空串占位 |
+| 官方案例真实性 | PASS | 23/23 条 `example` 逐字来自官方 `Example (HDevelop)` 段（规范化后 100% 命中）；无案例的 70 条整条省略 `example`，无 null/空串占位 |
 | 引用的官方原文 | PASS | 记录中「」引用的官方原文 100% 可在对应页面逐字找到 |
 | 无越界改动 | PASS | `fd548d3` 与 `854d539` 均只改 `knowledge/batching/shards/shard-10.jsonl`；清单、导入器、产品代码、其他分片零改动 |
 | 端到端链路 | PASS | 真实 HALCON → `index update` → 已发布 SQLite → 真实 stdio：15 项全 PASS（`batching=528 unmatched=[] operators=2387`、`tools=7`） |
@@ -120,6 +126,27 @@
 `mode` = `control_tuple` 70 / `iconic_object_array` 15 / `control_tuple_broadcast` 8、
 11 项聚焦测试与 125 项知识测试 PASS、真实 stdio 端到端 15 项 PASS。
 
+## 3ter. 第三轮修复（独立 subagent 复核 `e976ae3` 后）
+
+第二轮复核返回 REVIEW_FAILED，指出 `set_bar_code_param_specific` 的组合表越界
+（仅改了 `input_rule` 类型，`benefit`/`limits` 仍与官方组合表冲突）及 2 处次要断言。
+逐条用官方原文确认后修复，提交 `8856d5b`：
+
+| 算子 | 问题 | 官方证据 | 修复 |
+| --- | --- | --- | --- |
+| `set_bar_code_param_specific` | `benefit` 称「三者都可传多值元组」、`limits` 称「全为多值或多值与单值混用」 | 官方组合表 4 行：`(single,single,single)` / `(single,multi,multi)` / `(multi,single,multi)` / `(multi,single,single)`，**GenParamName 列恒为 single-valued** | 逐条列出四种合法组合并点明 GenParamName 恒为单值；`benefit` 改为「CodeTypes 与 GenParamValue 可传多值元组」 |
+| `set_scene_3d_instance_pose` | `limits` 称「位姿长度须为 7」 | 该页全文无 `7`、无 `Number of elements`、无 `length` | 改为「官方未在本页声明位姿的长度要求」 |
+| `set_aop_info` | `limits` 称 InfoName「只支持」两项 | Description 只列 `max_threads`/`split_level`，但参数表 Suggested values 另含 `'model'` | 如实区分 Description 段与参数表 Suggested values |
+
+第三轮独立复核返回 **REVIEW_PASSED**，另提 2 处非阻塞残留，已一并修正：
+`set_bar_code_param_specific.input_rule` 的「三个多值元组」改为官方原文的
+「一个多值元组对另一个多值元组」（官方原句为两个多值元组）；两份报告的
+`shard-10.jsonl` SHA-256 同步为最终值。
+
+> 复核者实测确认：`set_bar_code_param` 的 `source_section` 引用 `Attention` 属**正确**——
+> 该页以 `<span class="parcat">Attention:</span>` 行内小标题形式存在（全仓 107 条
+> Attention 引用中 106 条为 h2、1 条为本条的行内形式），不是缺陷。
+
 ## 4. 修复后独立复验
 
 | 检查 | 结果 |
@@ -139,7 +166,7 @@
 
 | 项目 | 值 |
 | --- | --- |
-| `shard-10.jsonl` SHA-256 | `c550b55ddb1c4351437aa079f15a12ebca22b074f87e2536ecbb06827fba841f` |
+| `shard-10.jsonl` SHA-256 | `6b52b039d3d74f4c676329fdaee23744f6f7d91830a3897b6ec106c5ce9ea3ac` |
 | 清单 SHA-256（未改动） | `4ae89023449e3411ac8e88d24d15adde4435fb409b71b08a0d528044f10dbe60` |
 | 本片冻结算子数 / 已查阅 / 有记录 / 无记录 | 199 / 199 / 93 / 106 |
 | 官方案例 / 无案例 | 23 / 70 |
