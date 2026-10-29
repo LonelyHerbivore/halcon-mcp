@@ -23,7 +23,7 @@
 | 策编记录数 | 162 |
 | 有官方 HDevelop 案例 / 无案例 | 5 / 157 |
 | 无策编记录的算子 | 37（见 §6） |
-| 分片文件 SHA-256 | `9407fd19429c6f92ca46ffdabe76eb14caaea63bfff63d74055146aa1098e230` |
+| 分片文件 SHA-256 | `663bee9706674afcff15e836983a834463c8611b482d1d4dfb14d779beb2b3f4` |
 | 清单 SHA-256（未改动） | `4ae89023449e3411ac8e88d24d15adde4435fb409b71b08a0d528044f10dbe60` |
 
 `mode` 分布：`control_tuple` 78、`iconic_object_array` 66、`control_tuple_broadcast` 13、
@@ -127,7 +127,7 @@ B 类只按官方并行层级分列 `parallel`，不据此宣称加速。
 | C 类（仅内部并行） | 4 |
 | 有官方案例 / 无官方案例 | 5 / 157 |
 | 无策编记录的算子 | 37（见 §6） |
-| `shard-11.jsonl` SHA-256 | `9407fd19429c6f92ca46ffdabe76eb14caaea63bfff63d74055146aa1098e230` |
+| `shard-11.jsonl` SHA-256 | `663bee9706674afcff15e836983a834463c8611b482d1d4dfb14d779beb2b3f4` |
 | 清单 SHA-256（未改动） | `4ae89023449e3411ac8e88d24d15adde4435fb409b71b08a0d528044f10dbe60` |
 
 清单自洽校验（`scripts/build_batching_manifest.py --check-only` 7 项与
@@ -239,5 +239,20 @@ worktree**（HEAD `fd548d3`）上以同样命令复现同一批失败
 **162/162 全部一致**；B 类 `-array` 断言与官方参数表零偏差；5 条 `example` 全部逐字
 来自官方 `Example (HDevelop)` 段；清单指纹未变（`4ae89023…`），199/199 无缺页。
 
-修订后分片文件 SHA-256 为 `9407fd19429c6f92ca46ffdabe76eb14caaea63bfff63d74055146aa1098e230`。
+### 9.1 第二轮独立复核（终审）追加修订
+
+第二轮独立 subagent 对 83abbb7→2c6d57c→44c7e45 链做终审，判定 16 条类型断言仍
+与官方参数表不符，并发现 25 条章节指针指向不存在的 Attention 段。已全部修正：
+
+| 类别 | 条数 | 问题 | 修正 |
+| --- | --- | --- | --- |
+| F 输出类型断言 | 3 | `tuple_equal_elem` / `greater_elem` / `greater_equal_elem` 的 output_rule 写 `tuple(-array)`，官方为 `integer(-array)` | 按官方更正 |
+| G `_elem` 族输出类型 | 6 | `tuple_is_int/real/string/handle/serializable_elem` 写 `integer(-array)`，官方为 `number(-array)`；`tuple_is_nan_elem` 官方参数表仅标 `number`（无 -array） | 按官方更正并注明 Description 与参数表口径 |
+| H 其他类型断言 | 7 | `tuple_bnot` 输入输出官方为 `integer(-array)`；`tuple_cos` 输入官方为 `angle.rad(-array)`；`tuple_asin/acos/atan` 输出官方为 `angle.rad(-array)`；`train_variation_model.Images` 官方为 `singlechannelimage(-array)` | 逐条更正 |
+| I 章节指针失真 | 25 | `source_section` 声明包含 `Attention`，但对应官方页无该 H2 段 | 改为该页实际存在的 `Description / Parameters / Execution Information`；全片 162 条章节名现已逐条与官方 h2 列表核对，0 处不符 |
+| J 措辞与冲突披露 | 2 | `train_model_components` 把 Description 内容误记为 Attention 且未提 obsolete；`tuple_deviation` 未披露参数表 `number(-array)` 与 Description「单个浮点」的口径冲突 | 更正章节归属、补 obsolete 说明、如实标注口径冲突 |
+
+修订后分片文件 SHA-256 为 `663bee9706674afcff15e836983a834463c8611b482d1d4dfb14d779beb2b3f4`。
+
+修订后分片文件 SHA-256 为 `663bee9706674afcff15e836983a834463c8611b482d1d4dfb14d779beb2b3f4`。
 新增 2 条回归测试固化「标量输出不得承诺省循环」与「生成器须声明无输入 -array」两类约束。
