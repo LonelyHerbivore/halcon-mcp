@@ -129,6 +129,20 @@ python scripts/e2e_issue18_batching.py
 
 真实环境：HALCON 24.11.1.0，operators=2387 / examples=1002 / guides=1599。
 
+### 5.1 负例样本修订（Issue #23，2026-10-28）
+
+上面的回执是**原始运行记录**，保留不动。其中的 `stdio-no-curated-entry-omits-batching`
+当时用 `gen_rectangle2` 当「没有策编条目」的负例样本。该样本随后失效：
+
+- `gen_rectangle2` 按 #18 冻结清单属于 **shard-05**（`shards[4].operators`），
+  分片研究票 #23 依官方页面为其登记了 `control_tuple_broadcast`；
+- 官方 24.11 页面确实写着 *Parameter Broadcasting*，登记有据可查。
+
+因此 e2e 脚本的负例已改为 **`gen_random_region`**（同属 shard-05，官方页面既无
+Parameter Broadcasting，也没有任何 `(-array)` 参数，属于真正无批量依据的算子）。
+脚本改动只替换这一个样本名并加注释，其余 12 项断言不变。修订后的回执见
+`ticket-23-development.md` §4。
+
 ## 6. 未验证（UNVERIFIED）与已知边界
 
 - **全新 Claude Code 隔离硬币实测未执行**：属于 #17 后续阶段与 #32 最终验收，

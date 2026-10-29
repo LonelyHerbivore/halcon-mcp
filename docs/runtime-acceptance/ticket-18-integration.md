@@ -149,6 +149,11 @@ $ python scripts/e2e_issue18_batching.py --halcon-root F:/Halcon24/MVTec/HALCON-
 证据：`ticket-18-integration-e2e.txt`。该 e2e 使用的是隔离的
 `tmp/issue18-e2e-home`（不入库），**未触碰本机 HALCON 安装，也未执行 Setup**。
 
+**负例样本修订（Issue #23）**：上面回执里的 `stdio-no-curated-entry-omits-batching`
+用的是 `gen_rectangle2`，它属于 shard-05 且官方明确支持参数广播，已被 #23 正式登记
+batching。脚本负例已改为 `gen_random_region`（官方无任何批量依据），本节回执保留为
+原始记录，修订后的运行结果见 `ticket-23-development.md` §4。
+
 ### 4.6 七工具与 Runtime 边界
 
 ```text
