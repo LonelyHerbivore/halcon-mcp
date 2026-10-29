@@ -152,7 +152,7 @@ B 类只按官方并行层级分列 `parallel`，不据此宣称加速。
 ## 5. 未验证与边界（UNVERIFIED）
 
 1. **判定口径的人工复核**：161 条收录与 38 条不收录的划分，由本 Worker 单人依据官方
-   原文做出。Reviewer 已用 6 轮独立 subagent 对照官方 HTML 逐条复核并修正 20 余类缺陷
+   原文做出。Reviewer 已用 11 轮修复（每轮修复后另派独立 subagent 对照官方 HTML 复核）累计修正 30 余类缺陷
    （§9），但**收录/不收录的划分本身是否合理**仍属研究判断，无第二人独立裁定 →
    UNVERIFIED（待 #17 双角色门禁终审确认）。
 2. **B 级证据的收录标准——已裁定，不计入 UNVERIFIED**
@@ -271,8 +271,8 @@ worktree**（HEAD `fd548d3`）上以同样命令复现同一批失败
 UNVERIFIED；另剔除 1 条只有单值查询语义的 `tuple_constant`。除"收录/不收录划分需
 终审裁定"与"未做 Runtime 实测"两项记为 UNVERIFIED 外，六条 AC 均 PASS。
 
-独立复核共进行 6 轮（每轮由不同 subagent 对照官方 HTML 复核，修复后再复核），累计修正
-20 余类缺陷，详见 §9–§9.3。
+独立复核共进行 11 轮（每轮修复后由不同 subagent 对照官方 HTML 复核，再修复再复核），
+累计修正 30 余类缺陷，详见 §9–§9.9。
 
 ## 9. 独立复核修订记录（Reviewer，2026-10-29）
 
@@ -280,9 +280,11 @@ UNVERIFIED；另剔除 1 条只有单值查询语义的 `tuple_constant`。除"�
 （修复提交见 `git log` 中 `fix(#29): 复核修正 shard-11 的…` 系列）。
 
 Reviewer 在独立 worktree `halcon-issue17-29-reviewer`、分支
-`LonelyHerbivore/halcon-issue17-29-reviewer` 上执行，依次以 `83abbb7` → `2c6d57c` →
-`44c7e45` → `cb52c28` → `39a7ebb` → `cdd40c4` 为评审对象，每轮修复后另派独立
-subagent 对照官方 HTML 复核，直至无阻断项。
+`LonelyHerbivore/halcon-issue17-29-reviewer` 上执行。修复提交链：
+`83abbb7` → `2c6d57c` → `44c7e45` → `cb52c28` → `39a7ebb` → `cdd40c4` →
+`68557a4` → `4fc26d3` → `14ab59e` → `10bf295` → `6c9c293` → `b94dbef`。
+每轮修复后另派独立 subagent 依据官方 HTML 复核，发现实质问题才继续修，
+共 11 轮（§9–§9.9）。
 
 | 类别 | 条数 | 问题 | 修正 |
 | --- | --- | --- | --- |
