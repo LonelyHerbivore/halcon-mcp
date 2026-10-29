@@ -1,0 +1,7 @@
+=== ruff check src tests scripts packaging ===
+All checks passed!
+EXIT=0
+
+=== mypy (config: files=src) ===
+Success: no issues found in 45 source files
+EXIT=0

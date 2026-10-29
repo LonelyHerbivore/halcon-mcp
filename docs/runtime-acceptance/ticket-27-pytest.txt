@@ -1,0 +1,29 @@
+........................................................................ [  6%]
+........................................................................ [ 12%]
+..............ss........................................................ [ 19%]
+........................................................................ [ 25%]
+........................................................................ [ 32%]
+........................................................................ [ 38%]
+........................................................................ [ 44%]
+........................................................................ [ 51%]
+.........s.............................................................. [ 57%]
+........................................................................ [ 64%]
+........................................................................ [ 70%]
+.........................................................ss............. [ 76%]
+........................................................................ [ 83%]
+........................................................................ [ 89%]
+............................s........................................... [ 96%]
+...........................................                              [100%]
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_runtime_experiment_halcon.py:44: could not import 'halcon': No module named 'halcon'
+SKIPPED [1] tests\test_runtime_halcon.py:40: could not import 'halcon': No module named 'halcon'
+SKIPPED [1] tests\test_runtime_procedure_sweep_halcon.py:35: could not import 'halcon': No module named 'halcon'
+SKIPPED [1] tests\test_runtime_viewport_halcon.py:31: could not import 'halcon': No module named 'halcon'
+SKIPPED [1] tests\test_e2e_ticket09_preflight.py:292: 1122Z 真实证据不在本机
+SKIPPED [1] tests\test_e2e_ticket09_preflight.py:323: 1122Z 真实证据不在本机
+SKIPPED [1] tests\test_runtime_evidence_halcon.py:35: 缺少硬币夹具（halcon test/ 未复制到工作树）
+SKIPPED [1] tests\test_runtime_probes.py:297: could not import 'halcon': No module named 'halcon'
+SKIPPED [1] tests\test_runtime_probes.py:306: could not import 'halcon': No module named 'halcon'
+SKIPPED [1] tests\test_runtime_worker.py:137: could not import 'halcon': No module named 'halcon'
+1117 passed, 10 skipped in 273.19s (0:04:33)
+EXIT=0
