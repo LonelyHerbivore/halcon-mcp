@@ -379,6 +379,18 @@ def test_benefit_does_not_promise_loop_replacement_for_scalar_outputs() -> None:
         )
 
 
+def _assert_image_prefix(op: str, field: str, name: str, claimed: str, real: str | None) -> None:
+    """比较记录声称的图像类型与官方参数表；``foo-array`` ≡ ``foo(-array)``。"""
+
+    def normalize(value: str) -> str:
+        return value.replace("(-array)", "-array").replace("(multichannel-)", "multichannel-")
+
+    # 官方只写 `image`（无 -array）时，记录额外带 -array 同样算不符。
+    assert real is None or normalize(claimed) == normalize(real), (
+        f"{op}.{name} [{field}]: 记录写 {claimed}，官方为 {real}"
+    )
+
+
 def test_multichannel_prefix_matches_official_for_image_params() -> None:
     """图像参数若官方标注 (multichannel-)image(-array)，记录必须保留该前缀。
 
@@ -404,14 +416,17 @@ def test_multichannel_prefix_matches_official_for_image_params() -> None:
                 official[name.group(1)] = re.sub(r"<[^>]+>", "", typed.group(2)).strip()
         for field in ("benefit", "input_rule", "output_rule", "limits"):
             text = raw.get(field) or ""
-            for match in re.finditer(r"([A-Za-z][A-Za-z0-9_]*)\s*(?:均)?标注为\s*(\(multichannel-\)image\(-array\)|image\(-array\))", text):
-                name, claimed = match.group(1), match.group(2)
-                real = official.get(name)
-                # HALCON 里 `foo-array` 与 `foo(-array)` 是同义写法，比较前先归一化。
-                normalize = lambda value: value.replace("(-array)", "-array").replace("(multichannel-)", "multichannel-")
-                assert real is None or normalize(claimed) == normalize(real), (
-                    f"{op}.{name} [{field}]: 记录写 {claimed}，官方为 {real}"
-                )
+            # 支持「A 标注为 T」「A 与 B 均为 T」「A、B、C 均标注为 T」三种写法。
+            for match in re.finditer(
+                r"([A-Za-z][A-Za-z0-9_]*(?:\s*[、与和]\s*[A-Za-z][A-Za-z0-9_]*)*)\s*"
+                r"(?:均)?(?:标注为|均为|为)\s*"
+                r"(\(multichannel-\)image\(-array\)|image\(-array\)|image)",
+                text,
+            ):
+                for name in re.split(r"\s*[、与和]\s*", match.group(1)):
+                    if name not in official:
+                        continue
+                    _assert_image_prefix(op, field, name, match.group(2), official[name])
 
 
 def test_generator_records_declare_scalar_inputs() -> None:
