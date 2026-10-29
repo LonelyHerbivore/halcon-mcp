@@ -1,19 +1,19 @@
 ........................................................................ [  6%]
-.......FFFFF............................................................ [ 12%]
-..............ss........................................................ [ 19%]
-................................F....................................... [ 25%]
-...................................................................FFF.. [ 32%]
-F....................................................................... [ 38%]
+...........FFFFF........................................................ [ 12%]
+..................ss.................................................... [ 19%]
+....................................F................................... [ 25%]
+.......................................................................F [ 31%]
+FF..F................................................................... [ 38%]
 ........................................................................ [ 44%]
 ........................................................................ [ 51%]
-.........s.............................................................. [ 57%]
-........................................................................ [ 64%]
+.............s.......................................................... [ 57%]
+........................................................................ [ 63%]
 ........................................................................ [ 70%]
-.........................................................ss............. [ 76%]
+.............................................................ss......... [ 76%]
 ........................................................................ [ 83%]
 ........................................................................ [ 89%]
-............................s........................................... [ 96%]
-...........................................                              [100%]
+................................s....................................... [ 95%]
+...............................................                          [100%]
 ================================== FAILURES ===================================
 ________________ test_dependency_gate_passes_when_uv_available ________________
 
@@ -21,8 +21,8 @@ ________________ test_dependency_gate_passes_when_uv_available ________________
         proc = _run([_bash(), str(CHECK_DEPS_SH)], dict(os.environ))
         combined = proc.stdout + proc.stderr
 >       assert proc.returncode == 0, combined
-E       AssertionError: [env] PROJECT_ROOT=/d/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue17-29-developer
-E         [env] TEMP=D:\Halcon MCP\tmp\parallel-worktrees\Halcon MCP\halcon-issue17-29-developer\tmp
+E       AssertionError: [env] PROJECT_ROOT=/d/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue17-29-reviewer
+E         [env] TEMP=D:\Halcon MCP\tmp\parallel-worktrees\Halcon MCP\halcon-issue17-29-reviewer\tmp
 E         [env] PYTHON=python
 E         [info] uv=/c/Users/asus/.local/bin/uv  uv 0.11.3 (45da18ac3 2026-04-01 x86_64-pc-windows-msvc)
 E         
@@ -34,10 +34,10 @@ E         [FAIL] uv sync --locked --extra dev --check --offline
 E         
 E         DEPENDENCY GATE FAILED
 E         Using CPython 3.13.12
-E         Resolved 51 packages in 2ms
+E         Resolved 51 packages in 1ms
 E         Using CPython 3.13.12
 E         Would create project environment at: .venv
-E         Resolved 51 packages in 2ms
+E         Resolved 51 packages in 1ms
 E         Would download 43 packages
 E         Would install 43 packages
 E          + annotated-types==0.8.0
@@ -48,7 +48,7 @@ E          + click==8.5.0
 E          + colorama==0.4.6
 E          + cryptography==50.0.2
 E          + h11==0.16.0
-E          + halcon-mcp @ file:///D:/Halcon%20MCP/tmp/parallel-worktrees/Halcon%20MCP/halcon-issue17-29-developer
+E          + halcon-mcp @ file:///D:/Halcon%20MCP/tmp/parallel-worktrees/Halcon%20MCP/halcon-issue17-29-reviewer
 E          + httpcore2==2.16.0
 E          + httpx2==2.16.0
 E          + idna==3.20
@@ -102,8 +102,8 @@ _____________ test_installed_but_missing_from_path_is_discovered ______________
         combined = proc.stdout + proc.stderr
 >       assert proc.returncode == 0, f"应通过 HALCON_MCP_UV 发现 uv:\n{combined}"
 E       AssertionError: 应通过 HALCON_MCP_UV 发现 uv:
-E         [env] PROJECT_ROOT=/d/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue17-29-developer
-E         [env] TEMP=D:\Halcon MCP\tmp\parallel-worktrees\Halcon MCP\halcon-issue17-29-developer\tmp
+E         [env] PROJECT_ROOT=/d/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue17-29-reviewer
+E         [env] TEMP=D:\Halcon MCP\tmp\parallel-worktrees\Halcon MCP\halcon-issue17-29-reviewer\tmp
 E         [env] PYTHON=python
 E         [info] uv=/c/Users/asus/.local/bin/uv  uv 0.11.3 (45da18ac3 2026-04-01 x86_64-pc-windows-msvc)
 E         
@@ -118,7 +118,7 @@ E         Using CPython 3.13.12
 E         Resolved 51 packages in 1ms
 E         Using CPython 3.13.12
 E         Would create project environment at: .venv
-E         Resolved 51 packages in 2ms
+E         Resolved 51 packages in 1ms
 E         Would download 43 packages
 E         Would install 43 packages
 E          + annotated-types==0.8.0
@@ -129,7 +129,7 @@ E          + click==8.5.0
 E          + colorama==0.4.6
 E          + cryptography==50.0.2
 E          + h11==0.16.0
-E          + halcon-mcp @ file:///D:/Halcon%20MCP/tmp/parallel-worktrees/Halcon%20MCP/halcon-issue17-29-developer
+E          + halcon-mcp @ file:///D:/Halcon%20MCP/tmp/parallel-worktrees/Halcon%20MCP/halcon-issue17-29-reviewer
 E          + httpcore2==2.16.0
 E          + httpx2==2.16.0
 E          + idna==3.20
@@ -183,21 +183,21 @@ tests\test_check_gate.py:147:
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
 tests\test_check_gate.py:85: in _run
     return subprocess.run(
-C:\Users\asus\AppData\Roaming\uv\python\cpython-3.13-windows-x86_64-none\Lib\subprocess.py:554: in run
+C:\Users\asus\AppData\Local\Programs\Python\Python312\Lib\subprocess.py:548: in run
     with Popen(*popenargs, **kwargs) as process:
          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
-C:\Users\asus\AppData\Roaming\uv\python\cpython-3.13-windows-x86_64-none\Lib\subprocess.py:1039: in __init__
+C:\Users\asus\AppData\Local\Programs\Python\Python312\Lib\subprocess.py:1026: in __init__
     self._execute_child(args, executable, preexec_fn, close_fds,
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
 
 self = <Popen: returncode: None args: ['D:\\Halcon MCP\\tmp\\parallel-worktrees\\Ha...>
-args = '"D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\halcon-issue17-29-developer\\.venv\\Scripts\\python.exe" -m pytest tests/test_lock_sync.py -q -p no:cacheprovider'
+args = '"D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\halcon-issue17-29-reviewer\\.venv\\Scripts\\python.exe" -m pytest tests/test_lock_sync.py -q -p no:cacheprovider'
 executable = None, preexec_fn = None, close_fds = False, pass_fds = ()
-cwd = 'D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\halcon-issue17-29-developer'
-env = {'ACSETUPSVCPORT': '23210', 'ACSVCPORT': '17532', 'AI_AGENT': 'claude-code_2-1-280_harness', 'ALLUSERSPROFILE': 'C:\\ProgramData', ...}
-startupinfo = <subprocess.STARTUPINFO object at 0x000002C2C175A9E0>
-creationflags = 0, shell = False, p2cread = Handle(940), p2cwrite = -1
-c2pread = 11, c2pwrite = Handle(836), errread = 12, errwrite = Handle(840)
+cwd = 'D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\halcon-issue17-29-reviewer'
+env = {'ACSETUPSVCPORT': '23210', 'ACSVCPORT': '17532', 'AI_AGENT': 'claude-code_2-1-280_agent', 'ALLUSERSPROFILE': 'C:\\ProgramData', ...}
+startupinfo = <subprocess.STARTUPINFO object at 0x0000020F94826B70>
+creationflags = 0, shell = False, p2cread = Handle(1648), p2cwrite = -1
+c2pread = 11, c2pwrite = Handle(1532), errread = 12, errwrite = Handle(1604)
 unused_restore_signals = True, unused_gid = None, unused_gids = None
 unused_uid = None, unused_umask = -1, unused_start_new_session = False
 unused_process_group = -1
@@ -314,7 +314,7 @@ unused_process_group = -1
                                      startupinfo)
 E                                    FileNotFoundError: [WinError 2] 系统找不到指定的文件。
 
-C:\Users\asus\AppData\Roaming\uv\python\cpython-3.13-windows-x86_64-none\Lib\subprocess.py:1554: FileNotFoundError
+C:\Users\asus\AppData\Local\Programs\Python\Python312\Lib\subprocess.py:1538: FileNotFoundError
 ___ test_check_sh_end_to_end_fails_without_uv_and_still_runs_static_checks ____
 
     def test_check_sh_end_to_end_fails_without_uv_and_still_runs_static_checks() -> None:
@@ -327,7 +327,7 @@ ___ test_check_sh_end_to_end_fails_without_uv_and_still_runs_static_checks ____
         assert "[FAIL] pytest" in output
         # ruff/mypy 仍应各自通过：失败必须可归因到 uv，而不是误伤静态检查。
 >       assert "[PASS] ruff" in output
-E       AssertionError: assert '[PASS] ruff' in '[env] PROJECT_ROOT=/d/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue17-29-developer\n[env] TEMP=D:\\Halcon...CP/tmp/parallel-worktrees/Halcon MCP/halcon-issue17-29-developer/.venv/Scripts/python.exe: No such file or directory\n'
+E       AssertionError: assert '[PASS] ruff' in '[env] PROJECT_ROOT=/d/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue17-29-reviewer\n[env] TEMP=D:\\Halcon ...MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue17-29-reviewer/.venv/Scripts/python.exe: No such file or directory\n'
 
 tests\test_check_gate.py:171: AssertionError
 ___________ test_critical_suites_run_without_skip_when_uv_available ___________
@@ -354,21 +354,21 @@ tests\test_check_gate.py:180:
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
 tests\test_check_gate.py:85: in _run
     return subprocess.run(
-C:\Users\asus\AppData\Roaming\uv\python\cpython-3.13-windows-x86_64-none\Lib\subprocess.py:554: in run
+C:\Users\asus\AppData\Local\Programs\Python\Python312\Lib\subprocess.py:548: in run
     with Popen(*popenargs, **kwargs) as process:
          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
-C:\Users\asus\AppData\Roaming\uv\python\cpython-3.13-windows-x86_64-none\Lib\subprocess.py:1039: in __init__
+C:\Users\asus\AppData\Local\Programs\Python\Python312\Lib\subprocess.py:1026: in __init__
     self._execute_child(args, executable, preexec_fn, close_fds,
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
 
 self = <Popen: returncode: None args: ['D:\\Halcon MCP\\tmp\\parallel-worktrees\\Ha...>
-args = '"D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\halcon-issue17-29-developer\\.venv\\Scripts\\python.exe" -m pytest tests/test_lock_sync.py tests/test_env_isolation.py -q -rs'
+args = '"D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\halcon-issue17-29-reviewer\\.venv\\Scripts\\python.exe" -m pytest tests/test_lock_sync.py tests/test_env_isolation.py -q -rs'
 executable = None, preexec_fn = None, close_fds = False, pass_fds = ()
-cwd = 'D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\halcon-issue17-29-developer'
-env = {'ACSETUPSVCPORT': '23210', 'ACSVCPORT': '17532', 'AI_AGENT': 'claude-code_2-1-280_harness', 'ALLUSERSPROFILE': 'C:\\ProgramData', ...}
-startupinfo = <subprocess.STARTUPINFO object at 0x000002C2C31A4F30>
-creationflags = 0, shell = False, p2cread = Handle(956), p2cwrite = -1
-c2pread = 11, c2pwrite = Handle(948), errread = 12, errwrite = Handle(852)
+cwd = 'D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\halcon-issue17-29-reviewer'
+env = {'ACSETUPSVCPORT': '23210', 'ACSVCPORT': '17532', 'AI_AGENT': 'claude-code_2-1-280_agent', 'ALLUSERSPROFILE': 'C:\\ProgramData', ...}
+startupinfo = <subprocess.STARTUPINFO object at 0x0000020F94824260>
+creationflags = 0, shell = False, p2cread = Handle(1532), p2cwrite = -1
+c2pread = 11, c2pwrite = Handle(1592), errread = 12, errwrite = Handle(1732)
 unused_restore_signals = True, unused_gid = None, unused_gids = None
 unused_uid = None, unused_umask = -1, unused_start_new_session = False
 unused_process_group = -1
@@ -485,7 +485,7 @@ unused_process_group = -1
                                      startupinfo)
 E                                    FileNotFoundError: [WinError 2] 系统找不到指定的文件。
 
-C:\Users\asus\AppData\Roaming\uv\python\cpython-3.13-windows-x86_64-none\Lib\subprocess.py:1554: FileNotFoundError
+C:\Users\asus\AppData\Local\Programs\Python\Python312\Lib\subprocess.py:1538: FileNotFoundError
 ____________ test_venv_is_synchronized_with_lockfile_and_dev_extra ____________
 
     def test_venv_is_synchronized_with_lockfile_and_dev_extra() -> None:
@@ -509,7 +509,7 @@ E          + click==8.5.0
 E          + colorama==0.4.6
 E          + cryptography==50.0.2
 E          + h11==0.16.0
-E          + halcon-mcp @ file:///D:/Halcon%20MCP/tmp/parallel-worktrees/Halcon%20MCP/halcon-issue17-29-developer
+E          + halcon-mcp @ file:///D:/Halcon%20MCP/tmp/parallel-worktrees/Halcon%20MCP/halcon-issue17-29-reviewer
 E          + httpcore2==2.16.0
 E          + httpx2==2.16.0
 E          + idna==3.20
@@ -572,21 +572,21 @@ ______________ test_session_roots_are_unique_and_inside_project _______________
 
 tests\test_pytest_isolation.py:74: 
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
-C:\Users\asus\AppData\Roaming\uv\python\cpython-3.13-windows-x86_64-none\Lib\subprocess.py:554: in run
+C:\Users\asus\AppData\Local\Programs\Python\Python312\Lib\subprocess.py:548: in run
     with Popen(*popenargs, **kwargs) as process:
          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
-C:\Users\asus\AppData\Roaming\uv\python\cpython-3.13-windows-x86_64-none\Lib\subprocess.py:1039: in __init__
+C:\Users\asus\AppData\Local\Programs\Python\Python312\Lib\subprocess.py:1026: in __init__
     self._execute_child(args, executable, preexec_fn, close_fds,
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
 
 self = <Popen: returncode: None args: ['D:\\Halcon MCP\\tmp\\parallel-worktrees\\Ha...>
-args = '"D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\halcon-issue17-29-developer\\.venv\\Scripts\\python.exe" -m pytest --collect-only -q tests/test_env_isolation.py'
+args = '"D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\halcon-issue17-29-reviewer\\.venv\\Scripts\\python.exe" -m pytest --collect-only -q tests/test_env_isolation.py'
 executable = None, preexec_fn = None, close_fds = False, pass_fds = ()
-cwd = 'D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\halcon-issue17-29-developer'
-env = {'ACSETUPSVCPORT': '23210', 'ACSVCPORT': '17532', 'AI_AGENT': 'claude-code_2-1-280_harness', 'ALLUSERSPROFILE': 'C:\\ProgramData', ...}
-startupinfo = <subprocess.STARTUPINFO object at 0x000002C2C15A4650>
-creationflags = 0, shell = False, p2cread = Handle(984), p2cwrite = -1
-c2pread = 11, c2pwrite = Handle(960), errread = 12, errwrite = Handle(720)
+cwd = 'D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\halcon-issue17-29-reviewer'
+env = {'ACSETUPSVCPORT': '23210', 'ACSVCPORT': '17532', 'AI_AGENT': 'claude-code_2-1-280_agent', 'ALLUSERSPROFILE': 'C:\\ProgramData', ...}
+startupinfo = <subprocess.STARTUPINFO object at 0x0000020F94FC93D0>
+creationflags = 0, shell = False, p2cread = Handle(3800), p2cwrite = -1
+c2pread = 11, c2pwrite = Handle(3848), errread = 12, errwrite = Handle(3860)
 unused_restore_signals = True, unused_gid = None, unused_gids = None
 unused_uid = None, unused_umask = -1, unused_start_new_session = False
 unused_process_group = -1
@@ -703,10 +703,10 @@ unused_process_group = -1
                                      startupinfo)
 E                                    FileNotFoundError: [WinError 2] 系统找不到指定的文件。
 
-C:\Users\asus\AppData\Roaming\uv\python\cpython-3.13-windows-x86_64-none\Lib\subprocess.py:1554: FileNotFoundError
+C:\Users\asus\AppData\Local\Programs\Python\Python312\Lib\subprocess.py:1538: FileNotFoundError
 ________________ test_fixed_basetemp_is_wiped_at_session_start ________________
 
-tmp_path = WindowsPath('D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue17-29-developer/.cache/pytest-basetemp/run-9752-906b2c79/test_fixed_basetemp_is_wiped_a0')
+tmp_path = WindowsPath('D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue17-29-reviewer/.cache/pytest-basetemp/run-6648-365edcc8/test_fixed_basetemp_is_wiped_a0')
 
     def test_fixed_basetemp_is_wiped_at_session_start(tmp_path: Path) -> None:
         """机制负例：给定 basetemp 时 pytest 在会话开始时清空该目录。
@@ -742,21 +742,21 @@ tmp_path = WindowsPath('D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-i
 
 tests\test_pytest_isolation.py:114: 
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
-C:\Users\asus\AppData\Roaming\uv\python\cpython-3.13-windows-x86_64-none\Lib\subprocess.py:554: in run
+C:\Users\asus\AppData\Local\Programs\Python\Python312\Lib\subprocess.py:548: in run
     with Popen(*popenargs, **kwargs) as process:
          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
-C:\Users\asus\AppData\Roaming\uv\python\cpython-3.13-windows-x86_64-none\Lib\subprocess.py:1039: in __init__
+C:\Users\asus\AppData\Local\Programs\Python\Python312\Lib\subprocess.py:1026: in __init__
     self._execute_child(args, executable, preexec_fn, close_fds,
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
 
 self = <Popen: returncode: None args: ['D:\\Halcon MCP\\tmp\\parallel-worktrees\\Ha...>
-args = '"D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\halcon-issue17-29-developer\\.venv\\Scripts\\python.exe" -m pyt...\.cache\\pytest-basetemp\\run-9752-906b2c79\\test_fixed_basetemp_is_wiped_a0\\sandbox\\fixed-basetemp" test_trivial.py'
+args = '"D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\halcon-issue17-29-reviewer\\.venv\\Scripts\\python.exe" -m pyte...\.cache\\pytest-basetemp\\run-6648-365edcc8\\test_fixed_basetemp_is_wiped_a0\\sandbox\\fixed-basetemp" test_trivial.py'
 executable = None, preexec_fn = None, close_fds = False, pass_fds = ()
-cwd = 'D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\halcon-issue17-29-developer\\.cache\\pytest-basetemp\\run-9752-906b2c79\\test_fixed_basetemp_is_wiped_a0\\sandbox'
-env = {'ACSETUPSVCPORT': '23210', 'ACSVCPORT': '17532', 'AI_AGENT': 'claude-code_2-1-280_harness', 'ALLUSERSPROFILE': 'C:\\ProgramData', ...}
-startupinfo = <subprocess.STARTUPINFO object at 0x000002C2C2FD8250>
-creationflags = 0, shell = False, p2cread = Handle(760), p2cwrite = -1
-c2pread = 11, c2pwrite = Handle(892), errread = 12, errwrite = Handle(720)
+cwd = 'D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\halcon-issue17-29-reviewer\\.cache\\pytest-basetemp\\run-6648-365edcc8\\test_fixed_basetemp_is_wiped_a0\\sandbox'
+env = {'ACSETUPSVCPORT': '23210', 'ACSVCPORT': '17532', 'AI_AGENT': 'claude-code_2-1-280_agent', 'ALLUSERSPROFILE': 'C:\\ProgramData', ...}
+startupinfo = <subprocess.STARTUPINFO object at 0x0000020F94FAB2C0>
+creationflags = 0, shell = False, p2cread = Handle(3728), p2cwrite = -1
+c2pread = 11, c2pwrite = Handle(3800), errread = 12, errwrite = Handle(3864)
 unused_restore_signals = True, unused_gid = None, unused_gids = None
 unused_uid = None, unused_umask = -1, unused_start_new_session = False
 unused_process_group = -1
@@ -873,10 +873,10 @@ unused_process_group = -1
                                      startupinfo)
 E                                    FileNotFoundError: [WinError 2] 系统找不到指定的文件。
 
-C:\Users\asus\AppData\Roaming\uv\python\cpython-3.13-windows-x86_64-none\Lib\subprocess.py:1554: FileNotFoundError
+C:\Users\asus\AppData\Local\Programs\Python\Python312\Lib\subprocess.py:1538: FileNotFoundError
 ______________ test_concurrent_sessions_do_not_delete_each_other ______________
 
-tmp_path = WindowsPath('D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue17-29-developer/.cache/pytest-basetemp/run-9752-906b2c79/test_concurrent_sessions_do_no0')
+tmp_path = WindowsPath('D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue17-29-reviewer/.cache/pytest-basetemp/run-6648-365edcc8/test_concurrent_sessions_do_no0')
 
     def test_concurrent_sessions_do_not_delete_each_other(tmp_path: Path) -> None:
         """真实并发正例：两个独立 pytest 进程同时跑同一批正/负例，都通过。
@@ -904,18 +904,18 @@ tmp_path = WindowsPath('D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-i
 
 tests\test_pytest_isolation.py:140: 
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
-C:\Users\asus\AppData\Roaming\uv\python\cpython-3.13-windows-x86_64-none\Lib\subprocess.py:1039: in __init__
+C:\Users\asus\AppData\Local\Programs\Python\Python312\Lib\subprocess.py:1026: in __init__
     self._execute_child(args, executable, preexec_fn, close_fds,
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
 
 self = <Popen: returncode: None args: ['D:\\Halcon MCP\\tmp\\parallel-worktrees\\Ha...>
-args = '"D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\halcon-issue17-29-developer\\.venv\\Scripts\\python.exe" -m pytest tests/test_lock_sync.py tests/test_security_paths.py tests/test_sqlite_fts5.py -q'
+args = '"D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\halcon-issue17-29-reviewer\\.venv\\Scripts\\python.exe" -m pytest tests/test_lock_sync.py tests/test_security_paths.py tests/test_sqlite_fts5.py -q'
 executable = None, preexec_fn = None, close_fds = False, pass_fds = ()
-cwd = 'D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\halcon-issue17-29-developer'
-env = {'ACSETUPSVCPORT': '23210', 'ACSVCPORT': '17532', 'AI_AGENT': 'claude-code_2-1-280_harness', 'ALLUSERSPROFILE': 'C:\\ProgramData', ...}
-startupinfo = <subprocess.STARTUPINFO object at 0x000002C2C15D8450>
-creationflags = 0, shell = False, p2cread = Handle(1004), p2cwrite = -1
-c2pread = 11, c2pwrite = Handle(888), errread = -1, errwrite = Handle(832)
+cwd = 'D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\halcon-issue17-29-reviewer'
+env = {'ACSETUPSVCPORT': '23210', 'ACSVCPORT': '17532', 'AI_AGENT': 'claude-code_2-1-280_agent', 'ALLUSERSPROFILE': 'C:\\ProgramData', ...}
+startupinfo = <subprocess.STARTUPINFO object at 0x0000020F94F99640>
+creationflags = 0, shell = False, p2cread = Handle(3764), p2cwrite = -1
+c2pread = 11, c2pwrite = Handle(3800), errread = -1, errwrite = Handle(3864)
 unused_restore_signals = True, unused_gid = None, unused_gids = None
 unused_uid = None, unused_umask = -1, unused_start_new_session = False
 unused_process_group = -1
@@ -1032,10 +1032,10 @@ unused_process_group = -1
                                      startupinfo)
 E                                    FileNotFoundError: [WinError 2] 系统找不到指定的文件。
 
-C:\Users\asus\AppData\Roaming\uv\python\cpython-3.13-windows-x86_64-none\Lib\subprocess.py:1554: FileNotFoundError
+C:\Users\asus\AppData\Local\Programs\Python\Python312\Lib\subprocess.py:1538: FileNotFoundError
 _____________ test_running_from_other_cwd_keeps_roots_in_project ______________
 
-tmp_path = WindowsPath('D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue17-29-developer/.cache/pytest-basetemp/run-9752-906b2c79/test_running_from_other_cwd_ke0')
+tmp_path = WindowsPath('D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue17-29-reviewer/.cache/pytest-basetemp/run-6648-365edcc8/test_running_from_other_cwd_ke0')
 
     def test_running_from_other_cwd_keeps_roots_in_project(tmp_path: Path) -> None:
         """从别的工作目录调用也无法把临时根带出项目（rootdir 固定为项目根）。"""
@@ -1060,21 +1060,21 @@ tmp_path = WindowsPath('D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-i
 
 tests\test_pytest_isolation.py:242: 
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
-C:\Users\asus\AppData\Roaming\uv\python\cpython-3.13-windows-x86_64-none\Lib\subprocess.py:554: in run
+C:\Users\asus\AppData\Local\Programs\Python\Python312\Lib\subprocess.py:548: in run
     with Popen(*popenargs, **kwargs) as process:
          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
-C:\Users\asus\AppData\Roaming\uv\python\cpython-3.13-windows-x86_64-none\Lib\subprocess.py:1039: in __init__
+C:\Users\asus\AppData\Local\Programs\Python\Python312\Lib\subprocess.py:1026: in __init__
     self._execute_child(args, executable, preexec_fn, close_fds,
 _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
 
 self = <Popen: returncode: None args: ['D:\\Halcon MCP\\tmp\\parallel-worktrees\\Ha...>
-args = '"D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\halcon-issue17-29-developer\\.venv\\Scripts\\python.exe" -m pyt...MCP\\tmp\\parallel-worktrees\\Halcon MCP\\halcon-issue17-29-developer\\tests\\test_env_isolation.py" --collect-only -q'
+args = '"D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\halcon-issue17-29-reviewer\\.venv\\Scripts\\python.exe" -m pyte... MCP\\tmp\\parallel-worktrees\\Halcon MCP\\halcon-issue17-29-reviewer\\tests\\test_env_isolation.py" --collect-only -q'
 executable = None, preexec_fn = None, close_fds = False, pass_fds = ()
-cwd = 'D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\halcon-issue17-29-developer\\.cache\\pytest-basetemp\\run-9752-906b2c79\\test_running_from_other_cwd_ke0'
-env = {'ACSETUPSVCPORT': '23210', 'ACSVCPORT': '17532', 'AI_AGENT': 'claude-code_2-1-280_harness', 'ALLUSERSPROFILE': 'C:\\ProgramData', ...}
-startupinfo = <subprocess.STARTUPINFO object at 0x000002C2C15A5ED0>
-creationflags = 0, shell = False, p2cread = Handle(740), p2cwrite = -1
-c2pread = 11, c2pwrite = Handle(892), errread = 12, errwrite = Handle(960)
+cwd = 'D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\halcon-issue17-29-reviewer\\.cache\\pytest-basetemp\\run-6648-365edcc8\\test_running_from_other_cwd_ke0'
+env = {'ACSETUPSVCPORT': '23210', 'ACSVCPORT': '17532', 'AI_AGENT': 'claude-code_2-1-280_agent', 'ALLUSERSPROFILE': 'C:\\ProgramData', ...}
+startupinfo = <subprocess.STARTUPINFO object at 0x0000020F94F99910>
+creationflags = 0, shell = False, p2cread = Handle(3896), p2cwrite = -1
+c2pread = 11, c2pwrite = Handle(3916), errread = 12, errwrite = Handle(3928)
 unused_restore_signals = True, unused_gid = None, unused_gids = None
 unused_uid = None, unused_umask = -1, unused_start_new_session = False
 unused_process_group = -1
@@ -1191,7 +1191,7 @@ unused_process_group = -1
                                      startupinfo)
 E                                    FileNotFoundError: [WinError 2] 系统找不到指定的文件。
 
-C:\Users\asus\AppData\Roaming\uv\python\cpython-3.13-windows-x86_64-none\Lib\subprocess.py:1554: FileNotFoundError
+C:\Users\asus\AppData\Local\Programs\Python\Python312\Lib\subprocess.py:1538: FileNotFoundError
 =========================== short test summary info ===========================
 SKIPPED [1] tests\test_runtime_experiment_halcon.py:44: could not import 'halcon': No module named 'halcon'
 SKIPPED [1] tests\test_runtime_halcon.py:40: could not import 'halcon': No module named 'halcon'
@@ -1213,4 +1213,4 @@ FAILED tests/test_pytest_isolation.py::test_session_roots_are_unique_and_inside_
 FAILED tests/test_pytest_isolation.py::test_fixed_basetemp_is_wiped_at_session_start
 FAILED tests/test_pytest_isolation.py::test_concurrent_sessions_do_not_delete_each_other
 FAILED tests/test_pytest_isolation.py::test_running_from_other_cwd_keeps_roots_in_project
-10 failed, 1107 passed, 10 skipped in 127.69s (0:02:07)
+10 failed, 1111 passed, 10 skipped in 109.06s (0:01:49)

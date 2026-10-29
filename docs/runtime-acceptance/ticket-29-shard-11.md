@@ -200,6 +200,10 @@ B 类只按官方并行层级分列 `parallel`，不据此宣称加速。
 4. **未做 Runtime 实测**：按 #17 编排限制，逐算子知识研究不要求 HALCON Runtime 实测，
    本票未执行任何算子，也未做耗时基准。
 5. **HALCON 24.11 之外的版本**：未覆盖（规格 Out of Scope）。
+6. **依赖本机官方帮助页的测试**：`test_examples_come_from_the_official_hdevelop_section`、
+   `test_multichannel_prefix_matches_official_for_image_params`、
+   `test_multi_tier_parallelism_is_disclosed` 在 `F:/Halcon24/.../operators` 不存在时会
+   `pytest.skip`。在无 HALCON 安装的 CI 上这三项校验会静默跳过，需在有官方安装的机器上跑。
 
 ## 6. 无策编记录的 38 个算子
 
@@ -249,9 +253,9 @@ PY
 | `docs/runtime-acceptance/ticket-29-e2e.txt` | 端到端 13 个检查步骤 PASS 原始输出（脚本末尾另有一行汇总 `[PASS] issue-29-e2e`） |
 | `docs/runtime-acceptance/ticket-29-pytest-focused.txt` | 本片 15 项 + #18 知识测试，34 passed |
 | `docs/runtime-acceptance/ticket-29-pytest-batching.txt` | `pytest -k batching` 全量：89 passed / 4 skipped |
-| `docs/runtime-acceptance/ticket-29-pytest.txt` | 全量 pytest 原始输出（1107 passed，10 failed 为基线既有失败） |
+| `docs/runtime-acceptance/ticket-29-pytest.txt` | 全量 pytest 原始输出（1111 passed / 10 failed / 10 skipped，于本复核 HEAD 实跑） |
 | `docs/runtime-acceptance/ticket-29-baseline-failures.txt` | 未改动 worktree 上的同一批 10 项失败复现（证明非本票引入） |
-| `docs/runtime-acceptance/ticket-29-manifest-check.txt` | 清单 `--check-only` 与 `--check` 全 PASS |
+| `docs/runtime-acceptance/ticket-29-manifest-check.txt` | 清单 `--check-only` 7 项与 `--check` 的 `manifest-matches-install`（2387 == 2387）全 PASS |
 | `docs/runtime-acceptance/ticket-29-ruff.txt` | `ruff check src tests scripts packaging` 全通过 |
 | `docs/runtime-acceptance/ticket-29-mypy.txt` | `mypy` 45 source files 无问题 |
 
