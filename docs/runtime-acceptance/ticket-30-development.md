@@ -44,8 +44,10 @@
   `vector_field_length` / `vector_field_to_real` / `unwarp_image_vector_field`**：正文只描述单对象处理，
   批量可传性只有参数表 `-array` 标注，不足以为据；
 - **`write_string` / `write_serial` / `write_tuple` / `write_contour_xld_*` / `write_polygon_xld_*` /
-  `write_image_metadata` / `write_aop_knowledge` / `write_message` / `write_dict` / `write_object_model_3d`**：
-  正文未声明多对象或一次传多个参数名，`-array` 标注不足以支撑批量结论；
+  `write_aop_knowledge` / `write_message` / `write_dict` / `write_object_model_3d`**：
+  正文未声明多对象或一次传多个参数名，`-array` 标注不足以支撑批量结论
+  （`write_image_metadata` 不属此类：官方正文写明 TagName/TagValue「can be single values or
+  tuples of values」，故已收录）；
 - **`update_kalman`、`watersheds_threshold`、`volume_object_model_3d_relative_to_plane` 等**：同上。
 
 批量输入与算子内部并行分列 `mode` / `parallel` 两个字段，互不顶替，也不据此宣称加速。`benefit` 字段统一只写「不必逐项调用」「省掉外层循环」，不出现任何具体加速承诺（有测试断言）。
@@ -98,6 +100,12 @@
 3. **未做 Runtime 实测**：按 #30 编排限制，逐算子知识研究不要求 HALCON Runtime 实测，本票未执行任何算子，
    也未做耗时基准 → 性能相关结论一律不宣称。
 4. **HALCON 24.11 之外的版本**：未覆盖（规格 Out of Scope）。
+5. **`-array` 标注在 input_rule 中的措辞冗余（表述可改进，非事实错误）**：22 条一元数学/转换类记录
+   （`tuple_log`、`tuple_sgn`、`tuple_strlen`、`tuple_number` 等）的 `input_rule` 写成
+   「官方正文把该参数整体称为输入元组……参数表标注为 -array」。这些算子的批量依据实际来自官方正文
+   「computes … of the input tuple」「every string within the input tuple」「into a tuple of …」等整体处理措辞，
+   参数表标注只是冗余佐证。该措辞容易被误读为「凭 `-array` 推断可批量」，与 #30 AC 第一条的口径表述不符；
+   记录本身的事实结论不受影响，故按表述问题记录，不据此改数据。
 
 ## 6. 无策编记录的 102 个算子
 
@@ -123,18 +131,18 @@ PY
   `vector_to_fundamental_matrix_distortion`、`vector_to_hom_mat2d`、`vector_to_hom_mat3d`、
   `vector_to_proj_hom_mat2d`、`vector_to_proj_hom_mat2d_distortion`、`vector_to_rel_pose`、
   `vector_to_rigid`、`vector_to_similarity`；
-- **B 类：正文只描述单对象/单次行为，批量可传性仅有参数表 `-array` 标注（约 16 个）**——
+- **B 类：正文只描述单对象/单次行为，批量可传性仅有参数表 `-array` 标注（15 个）**——
   `zoom_image_factor`、`zoom_image_size`、`zoom_region`、`var_threshold`、`zero_crossing`、
   `vector_field_length`、`vector_field_to_real`、`unwarp_image_vector_field`、`watersheds_threshold`、
   `update_kalman`、`volume_object_model_3d_relative_to_plane`、`tuple_rand`、`write_string`、
-  `write_serial`、`write_tuple`、`write_image_metadata`；
-- **C 类：`write_*` 家族中正文未声明可写多个对象或一次传多个参数名（约 60 个）**——
+  `write_serial`、`write_tuple`；
+- **C 类：`write_*` 家族中正文未声明可写多个对象或一次传多个参数名（57 个）**——
   全部 `write_*_model`、`write_class_*`、`write_samples_*`、`write_ocr_class_*`、`write_calib_data`、
   `write_cam_par`、`write_camera_setup_model`、`write_pose`、`write_matrix`、`write_measure`、
   `write_region`（已收录）之外的 `write_contour_xld_arc_info`/`write_contour_xld_dxf`/
   `write_polygon_xld_arc_info`/`write_polygon_xld_dxf`、`write_aop_knowledge`、`write_message`、
   `write_dict`、`write_object_model_3d`、`write_lut`、`write_funct_1d` 等；
-- **D 类：非批量语义算子（约 15 个）**——`unlock_mutex`、`wait_barrier`、`wait_condition`、`wait_event`、
+- **D 类：非批量语义算子（19 个）**——`unlock_mutex`、`wait_barrier`、`wait_condition`、`wait_event`、
   `wait_seconds`、`until`、`while`、`unproject_coordinates`、`update_bg_esti`、`update_window_pose`、
   `vector_angle_to_rigid`、`vector_field_to_hom_mat2d`、`xyz_to_object_model_3d`、`x_range_funct_1d`、
   `y_range_funct_1d`、`zero_crossings_funct_1d`、`zero_crossing_sub_pix`、`wiener_filter`、`wiener_filter_ni`。

@@ -278,7 +278,13 @@ def test_records_without_official_example_omit_the_field() -> None:
 
 
 def test_batch_evidence_comes_from_prose_not_array_annotation() -> None:
-    """Issue #30 明确不凭 (-array) 标注猜批量：每条正文都必须有批量或逐元素措辞。"""
+    """Issue #30 明确不凭 (-array) 标注猜批量：每条正文都必须有批量或逐元素措辞。
+
+    该正则只用于**已收录记录**的逐条把关（正文里必须真的出现批量措辞）。它不作为
+    收录与否的判别器：同样的措辞也会出现在少数未收录算子的正文里（例如
+    ``vector_to_*`` 族写了 "for each"，但输出是整组点共同估计的单个矩阵，属聚合口径
+    因而不收录），所以本测试不能、也不应断言「命中该正则的算子都该被收录」。
+    """
     if not OPS_DIR.is_dir():
         pytest.skip(f"本机没有 HALCON 24.11 官方帮助页（{HALCON_ROOT}）")
     pattern = re.compile(
