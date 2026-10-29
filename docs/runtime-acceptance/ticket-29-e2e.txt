@@ -13,4 +13,4 @@
 [PASS] stdio-no-record-keeps-signature — solve_matrix( : : MatrixLHSID, MatrixLHSType, Epsilon, MatrixRHSID : MatrixResultID)
 [PASS] stdio-batch-order-preserved — modes=['iconic_object_array', 'control_tuple_broadcast', 'iconic_object_array']
 
-[PASS] issue-29-e2e (12.7s)  home=D:\Halcon MCP\tmp\parallel-worktrees\Halcon MCP\halcon-issue17-29-reviewer\tmp\issue29-e2e-home
+[PASS] issue-29-e2e (12.8s)  home=D:\Halcon MCP\tmp\parallel-worktrees\Halcon MCP\halcon-issue17-29-reviewer\tmp\issue29-e2e-home

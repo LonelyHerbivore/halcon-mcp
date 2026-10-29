@@ -446,9 +446,16 @@ def test_multi_tier_parallelism_is_disclosed() -> None:
         end = html.find("<h2", start + 10)
         segment = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html[start:end]))
         declared = [t for t in tiers if f"Automatically parallelized on {t}" in segment]
-        if len(declared) > 1 and "层并行" not in (rec.limits or ""):
-            missing.append((rec.operator, declared))
-    assert not missing, f"官方多层并行但 limits 未披露：{missing}"
+        limits = rec.limits or ""
+        if len(declared) > 1:
+            # 层数必须与官方一致，且每个官方层名都要出现在披露里。
+            if f"共 {len(declared)} 层并行" not in limits:
+                missing.append((rec.operator, "层数缺失", declared, limits))
+            elif not all(tier in limits for tier in declared):
+                missing.append((rec.operator, "层名缺失", declared, limits))
+        elif "层并行" in limits:
+            missing.append((rec.operator, "官方只声明一层却写了多层披露", declared, limits))
+    assert not missing, f"多层级并行披露与官方不符：{missing}"
 
 
 def test_generator_records_declare_scalar_inputs() -> None:

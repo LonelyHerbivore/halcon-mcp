@@ -146,7 +146,7 @@ B 类只按官方并行层级分列 `parallel`，不据此宣称加速。
 | 有官方依据才输出 batching，注明文档版本与章节；无依据不写 batching，不引入逐算子审核状态或占位记录 | **PASS** | 161 条全部带 `source_url` + `source_section` + `halcon_version=24.11`；38 个算子无记录（缺字段只表示无策编知识）；`test_shard_11_has_no_placeholder_status_fields` 断言不存在 status/review_status/verified/unsupported/unknown |
 | 仅在找到官方 HDevelop Example 时附具体调用及出处；无案例不出现 example 字段；单对象代码如实说明，不冒充批量实例 | **PASS** | 5 条 `example` 经 `test_examples_come_from_the_official_hdevelop_section` 逐字回读官方 `Example (HDevelop)` 段校验；`smallest_rectangle1` 该页无任何示例段，已删除案例并在 `limits` 说明 |
 | 分片专属的版本化数据与 #18 契约兼容、名称无重复；汇总本分片有效算子总数、已实际查阅数、知识记录数及分片清单指纹，不存逐算子状态字段 | **PASS** | 161 条全部通过 `parse_record` 字段契约；`test_every_record_belongs_to_shard_11_and_stays_in_scope` 校验归属、排序、去重、官方 URL 前缀；本报告 §3 给出 199 / 199 / 161 与两个 SHA-256 |
-| 通过 #18 的 JSONL→SQLite→真实 MCP `get_operator` 端到端路径演示本分片代表性条目，并保留可审阅的来源核验、回执与测试证据 | **PASS** | `scripts/e2e_issue29_batching.py` 13 项全 PASS（`docs/runtime-acceptance/ticket-29-e2e.txt`）：`batching=597 records=597 unmatched=[] operators=2387`、`tools=7`、compact 带案例、full 带广播证据、无案例条目省略 example、`solve_matrix` 无 batching 且签名照常、batch 顺序保留 |
+| 通过 #18 的 JSONL→SQLite→真实 MCP `get_operator` 端到端路径演示本分片代表性条目，并保留可审阅的来源核验、回执与测试证据 | **PASS** | `scripts/e2e_issue29_batching.py` 13 个检查步骤全 PASS（`docs/runtime-acceptance/ticket-29-e2e.txt`）：`batching=597 records=597 unmatched=[] operators=2387`、`tools=7`、compact 带案例、full 带广播证据、无案例条目省略 example、`solve_matrix` 无 batching 且签名照常、batch 顺序保留 |
 | 在单个全新 Claude Code 工作窗口内完成；若存在未查阅算子，明确报告未完成/UNVERIFIED，不得冒充完整覆盖 | **PASS** | 本票全程在同一 Worker 会话内完成；199 个算子全部查阅，无"未查阅"项；本片知识覆盖的**判定口径**（见 §5）属人工研究结论，无第二人复核 → 记为 UNVERIFIED |
 
 ## 5. 未验证与边界（UNVERIFIED）
@@ -244,11 +244,11 @@ PY
 | 文件 | 内容 |
 | --- | --- |
 | `knowledge/batching/shards/shard-11.jsonl` | 本片 161 条策编记录（唯一数据改动） |
-| `tests/test_batching_shard11.py` | 14 项聚焦测试（归属、字段契约、compact/full、案例出处、batch 顺序、标量聚合 benefit、生成器输入、`(multichannel-)` 前缀） |
+| `tests/test_batching_shard11.py` | 15 项聚焦测试（归属、字段契约、compact/full、案例出处、batch 顺序、标量聚合 benefit、生成器输入、`(multichannel-)` 前缀、多层级并行披露） |
 | `scripts/e2e_issue29_batching.py` | 真实 HALCON → SQLite → stdio 端到端核对脚本 |
-| `docs/runtime-acceptance/ticket-29-e2e.txt` | 端到端 13 项 PASS 原始输出 |
-| `docs/runtime-acceptance/ticket-29-pytest-focused.txt` | 本片 14 项 + #18 知识测试，33 passed |
-| `docs/runtime-acceptance/ticket-29-pytest-batching.txt` | `pytest -k batching` 全量：88 passed / 4 skipped |
+| `docs/runtime-acceptance/ticket-29-e2e.txt` | 端到端 13 个检查步骤 PASS 原始输出（脚本末尾另有一行汇总 `[PASS] issue-29-e2e`） |
+| `docs/runtime-acceptance/ticket-29-pytest-focused.txt` | 本片 15 项 + #18 知识测试，34 passed |
+| `docs/runtime-acceptance/ticket-29-pytest-batching.txt` | `pytest -k batching` 全量：89 passed / 4 skipped |
 | `docs/runtime-acceptance/ticket-29-pytest.txt` | 全量 pytest 原始输出（1107 passed，10 failed 为基线既有失败） |
 | `docs/runtime-acceptance/ticket-29-baseline-failures.txt` | 未改动 worktree 上的同一批 10 项失败复现（证明非本票引入） |
 | `docs/runtime-acceptance/ticket-29-manifest-check.txt` | 清单 `--check-only` 与 `--check` 全 PASS |
@@ -427,4 +427,4 @@ Reviewer 在独立 worktree `halcon-issue17-29-reviewer`、分支
 
 修订后分片文件 SHA-256 为 `eb1c7123791c2b7015030ce5890ff2af48ee4a1c81ba506bd0e689de87bd6240`。
 门禁：聚焦 15 passed（本片）+ #18 知识测试共 34 passed；`-k batching` 89 passed / 4 skipped；
-e2e 14 项全 PASS（`batching=597 records=597`）；清单 `--check-only` 7 项全 PASS。
+e2e 13 个检查步骤全 PASS（`batching=597 records=597`）；清单 `--check-only` 7 项全 PASS。
