@@ -4,7 +4,7 @@
 - 复核对象：Issue [#27](https://github.com/LonelyHerbivore/halcon-mcp/issues/27)，父规格 #17，依赖 #18
 - 复核基线（Developer 完成提交）：`e03b2dd322b8a0efe00143fd433316792c993a27`
 - 复核 worktree：`D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue17-27-reviewer`（独立隔离）
-- 复核后 HEAD：`9be0551655fada6fd4b24b41967f4d1119d9b0ef`
+- 最终 HEAD：`8f2fa76c094ab90a2d25b140308ceff62861b8e8`（数据修复提交 `bddd6c1`，复审对象）
 - 官方证据来源：本机 HALCON 24.11.1.0
   `F:/Halcon24/MVTec/HALCON-24.11-Progress-Steady/doc/html/reference/operators/*.html`
 - 冻结契约：#18 `docs/specs/halcon-operator-batching-knowledge.md` +
@@ -112,9 +112,7 @@ knowledge/batching/shards/shard-09.jsonl
    在工程经验上很可能支持批量，属研究判断，无官方文字证据。
 2. **未做 Runtime 逐算子实测**：按 #27 编排限制，知识研究不要求 Runtime 实测，
    性能结论一律未宣称。
-3. **修复后独立 subagent 复审**：按任务书要求应在修复后由独立 subagent 复审修复
-   diff。协调者在整个复核期间未答复 ask（msg_51e19d59f747 连续三次超时），
-   未授予 subagent 名额；该环节未执行 → 复审状态见 worker_done 报文。
+3. **修复后独立 subagent 复审**：已执行两轮，结论见 §8/§9（第二轮 VERDICT: PASS）。
 
 ## 8. 独立 subagent 复审（强制环节）
 
