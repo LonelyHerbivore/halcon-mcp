@@ -40,7 +40,9 @@ C 类 4 条（`internal_data_level` 4）。三组加起来 162 条，`parallel` 
 ## 2. 研究口径
 
 逐条读本机 HALCON 24.11.1.0 官方 Operator Reference HTML，只登记官方
-**Description / Parameters / Attention / Result / Execution Information** 能证明的批量语义。
+**Description / Parameters / Execution Information** 能证明的批量语义。
+（若某页确有 `Attention` / `Warning` / `Result` 段，才额外引用；是否引用以该页
+实际 h2 列表为准，记录不声称不存在的章节——见 §9 I 类修订。）
 本片统一采用三级证据：
 
 **A 强证据（正文明确批量表述）——42 条**
@@ -140,7 +142,7 @@ B 类只按官方并行层级分列 `parallel`，不据此宣称加速。
 
 | AC | 结论 | 证据 |
 | --- | --- | --- |
-| 查阅本分片全部有效算子的官方帮助，核对参数广播、对象/元组数量、输出对应、限制与是否内部并行；不把批量支持等同于加速 | **PASS** | 199/199 个算子逐个解析真实官方 HTML（`missing html: []`）；每条 `input_rule`/`output_rule`/`parallel` 都抄官方原文或参数表标注；`benefit` 只写"不必逐张调用""不必 for 逐个"（聚合类算子已按 §9 A/F/G 类修订改为"结果为单个值"），无任何加速断言（`traind_ocv_proj` 的"更快"为官方原文直接引用） |
+| 查阅本分片全部有效算子的官方帮助，核对参数广播、对象/元组数量、输出对应、限制与是否内部并行；不把批量支持等同于加速 | **PASS** | 199/199 个算子逐个解析真实官方 HTML（`missing html: []`）；每条 `input_rule`/`output_rule`/`parallel` 都抄官方原文或参数表标注；`benefit` 只写"不必逐张调用""不必 for 逐个"（标量聚合类算子已按 §9 A/F/G 类修订改为"结果为单个值"并指向 `_elem` 版本），无任何加速断言（`traind_ocv_proj` 的"更快"为官方原文直接引用） |
 | 有官方依据才输出 batching，注明文档版本与章节；无依据不写 batching，不引入逐算子审核状态或占位记录 | **PASS** | 162 条全部带 `source_url` + `source_section` + `halcon_version=24.11`；37 个算子无记录（缺字段只表示无策编知识）；`test_shard_11_has_no_placeholder_status_fields` 断言不存在 status/review_status/verified/unsupported/unknown |
 | 仅在找到官方 HDevelop Example 时附具体调用及出处；无案例不出现 example 字段；单对象代码如实说明，不冒充批量实例 | **PASS** | 5 条 `example` 经 `test_examples_come_from_the_official_hdevelop_section` 逐字回读官方 `Example (HDevelop)` 段校验；`smallest_rectangle1` 该页无任何示例段，已删除案例并在 `limits` 说明 |
 | 分片专属的版本化数据与 #18 契约兼容、名称无重复；汇总本分片有效算子总数、已实际查阅数、知识记录数及分片清单指纹，不存逐算子状态字段 | **PASS** | 162 条全部通过 `parse_record` 字段契约；`test_every_record_belongs_to_shard_11_and_stays_in_scope` 校验归属、排序、去重、官方 URL 前缀；本报告 §3 给出 199 / 199 / 162 与两个 SHA-256 |
@@ -150,12 +152,25 @@ B 类只按官方并行层级分列 `parallel`，不据此宣称加速。
 ## 5. 未验证与边界（UNVERIFIED）
 
 1. **判定口径的人工复核**：162 条收录与 37 条不收录的划分，由本 Worker 单人依据官方
-   原文做出，尚无独立 Reviewer 逐条复核 → UNVERIFIED（待 #17 双角色门禁的 Reviewer 确认）。
+   原文做出。Reviewer 已用 6 轮独立 subagent 对照官方 HTML 逐条复核并修正 20 余类缺陷
+   （§9），但**收录/不收录的划分本身是否合理**仍属研究判断，无第二人独立裁定 →
+   UNVERIFIED（待 #17 双角色门禁终审确认）。
 2. **B 级证据的收录标准**：116 条记录的依据是「参数表标注为 `-array`」，而非正文里的
    批量文字。它与 #19 分片采用的保守口径（仅正文有批量语义才收）不同；本片因为
    `tuple_*` 数学函数族、图像滤波族与 3D 句柄元组都只有类型标注而采纳。
-   其中 73 条 `not_parallelized` 的 B 类记录只有类型标注、没有 tuple 级并行作为
-   第二重佐证，证据强度弱于带 `tuple_level` 的 33 条 B 类。这条边界属研究判断 → UNVERIFIED。
+
+   **针对 #29 AC「不根据 (-array) 等文字直接猜测可批量」的说明**：本片 B 类不把
+   `-array` 当作「性能可加速」的依据，`parallel` 一律只抄官方 Execution
+   Information；`benefit` 不含任何加速断言。但 B 类的**收录本身**确实以参数表
+   `-array` 标注为唯一门槛，故按 #29 AC 的严格读法，B 类中存在「仅凭类型标注」
+   的收录。其中 73 条 `not_parallelized` 的 B 类记录只有类型标注、没有 tuple 级
+   并行作为第二重佐证，证据强度弱于带 `tuple_level` 的 33 条 B 类。
+
+   Reviewer 已对 B 类逐条补查真实的多对象/元组语义与输出对应：有正文批量表述的
+   归入 A 类；`output_rule` 仅在官方明确写出数量或顺序关系时才断言下标对应；
+   `output_rule` 无官方依据的一律改为「官方未逐条声明输出与输入的对应关系」。
+   即便如此，**B 类收录口径与 #29 AC 的严格读法是否相容**需由 #17 终审裁定 →
+   UNVERIFIED。
 3. **C 类的表述边界**：`intra_operator_parallel` 只记录官方 Execution Information 声明的
    内部并行，不代表任何批量调用形式，也不代表性能收益 → 未做任何性能主张。
 4. **未做 Runtime 实测**：按 #17 编排限制，逐算子知识研究不要求 HALCON Runtime 实测，
@@ -201,7 +216,7 @@ PY
 | 文件 | 内容 |
 | --- | --- |
 | `knowledge/batching/shards/shard-11.jsonl` | 本片 162 条策编记录（唯一数据改动） |
-| `tests/test_batching_shard11.py` | 11 项聚焦测试（归属、字段契约、compact/full、案例出处、batch 顺序） |
+| `tests/test_batching_shard11.py` | 14 项聚焦测试（归属、字段契约、compact/full、案例出处、batch 顺序、标量聚合 benefit、生成器输入、`(multichannel-)` 前缀） |
 | `scripts/e2e_issue29_batching.py` | 真实 HALCON → SQLite → stdio 端到端核对脚本 |
 | `docs/runtime-acceptance/ticket-29-e2e.txt` | 端到端 13 项 PASS 原始输出 |
 | `docs/runtime-acceptance/ticket-29-pytest-focused.txt` | 本片 + #18 知识测试 85 passed |
@@ -222,8 +237,12 @@ worktree**（HEAD `fd548d3`）上以同样命令复现同一批失败
 ## 8. 结论
 
 本票按 #18 冻结清单完成 shard-11 全部 199 个有效算子的官方文档查阅，产出 162 条可追溯
-的策编批处理知识，未改动产品代码、导入器、MCP 契约与其他分片。除"研究判定口径需
-独立 Reviewer 复核"与"未做 Runtime 实测"两项记为 UNVERIFIED 外，六条 AC 均 PASS。
+的策编批处理知识，未改动产品代码、导入器、MCP 契约与其他分片。除"B 类收录口径与
+#29 AC 严格读法是否相容"「收录/不收录划分需终审裁定」与"未做 Runtime 实测"三项记为
+UNVERIFIED 外，六条 AC 均 PASS。
+
+独立复核共进行 6 轮（每轮由不同 subagent 对照官方 HTML 复核，修复后再复核），累计修正
+20 余类缺陷，详见 §9–§9.3。
 
 ## 9. 独立复核修订记录（Reviewer，2026-10-29）
 
