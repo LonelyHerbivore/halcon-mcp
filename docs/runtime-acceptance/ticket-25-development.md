@@ -60,14 +60,22 @@ B 类记录按官方并行层级再细分，两者分列，互不顶替：
 B 类的 `output_rule` 只在官方**明确写出**数量或顺序关系时才断言「按下标一一对应」
 （如 `Number of elements: X == Y`、`in the same order as`）；官方未写对应关系的，
 记录改为如实说明「官方只声明该参数可传数组，未说明多项输入时输出与输入的对应关系」，
-不作推断。该句已按第三轮盲审 D1 对全片缺少官方对应原句的记录统一核验并落地：
-50 条改为上述如实表述，仅保留 13 条有官方原句支撑的对应断言
-（`hamming_distance`、`hamming_distance_norm`、`inner_circle`、`intersect_plane_object_model_3d`、
-`invert_image`、`json_to_dict`、`junctions_skeleton`、`line_orientation`、`line_position`、
-`local_max`、`local_min`、`max_diameter_object_model_3d`、`max_image`），
-逐条回读官方页确认每条的对应原句确实存在。本片 61 条 `iconic_object_array`
-记录中绝大多数属于 B 类（灰值形态学、滤波、`invert_image`、`kirsch_*`、
-`laplace_of_gauss` 等）。
+不作推断。第三轮逐条回读官方页后的实测分布（合计 78 条）：
+
+| `output_rule` 写法 | 条数 | 说明 |
+| --- | --- | --- |
+| 统一如实表述（BLANKET 句） | 47 | 官方页无任何数量或顺序原句 |
+| 直接断言「按下标对应」 | 8 | 官方有数量或顺序原句，逐条可查 |
+| 只照抄 `Number of elements: X == Y` | 5 | `hough_circle_trans`、`hough_circles`、`intersection`、`local_max`、`local_min` |
+| 其余（照抄官方原句 / 说明语义 / 明确声明无固定关系） | 18 | 含 `line_position`、`lowlands`、`label_to_region`、`map_image` 等 |
+
+8 条直接断言「按下标对应」的记录为 `hamming_distance`、`hamming_distance_norm`、
+`inner_circle`、`invert_image`、`json_to_dict`、`junctions_skeleton`、`line_orientation`、
+`max_diameter_object_model_3d`。`line_position` 的官方页只有「the output parameters, of
+course, are also tuples」，未逐字声明顺序，记录照抄该句并注明「官方只说明输出为元组、
+未逐字声明对应顺序」。
+本片 61 条 `iconic_object_array` 记录中绝大多数属于 B 类（灰值形态学、滤波、
+`invert_image`、`kirsch_*`、`laplace_of_gauss` 等）。
 
 **不登记的三类情况**（本片 121 个算子因此无记录，见 §6）：
 
@@ -100,7 +108,7 @@ C/C++ 示例"。这三个算子的 `source_section` 同时去掉了其中并不�
 | 无策编记录的算子 | 121（见 §6） |
 | `mode` 分布 | `iconic_object_array` 61、`control_tuple` 14、`mixed` 2、`control_tuple_broadcast` 1 |
 | `parallel` 分布 | `tuple_level` 59、`not_parallelized` 17、`internal_data_level` 2 |
-| `shard-07.jsonl` SHA-256 | `5aa7d82f485c9b6c87fbcfbbca2be3c4073ac8cabe4e93bc62bd1d722b66c7ed` |
+| `shard-07.jsonl` SHA-256 | `e7e648aa6c8819bcf1162e8ec7c1bb85b1a30d92612d3b030ad74066f46cac39` |
 | 清单 SHA-256（未改动） | `4ae89023449e3411ac8e88d24d15adde4435fb409b71b08a0d528044f10dbe60` |
 
 清单自洽校验（`scripts/build_batching_manifest.py --check-only` 与
@@ -123,8 +131,8 @@ C/C++ 示例"。这三个算子的 `source_section` 同时去掉了其中并不�
    原文做出，尚无独立 Reviewer 逐条复核 → UNVERIFIED（待 #17 双角色门禁的 Reviewer 确认）。
 2. **B 级证据的收录标准**：这类记录的依据是「参数类型标注为 `-array`」，而非正文里的
    批量文字。它与 #24 分片采用的保守口径（仅正文有批量语义才收）不同；本片因为该类
-   别是本片主体（灰值形态学、滤波族、坐标控制元组）而采纳。其中 17 条
-   `not_parallelized` 的 B2 记录只有类型标注、没有 tuple 级并行作为第二重佐证，
+   别是本片主体（灰值形态学、滤波族、坐标控制元组）而采纳。其中 B 类 12 条
+   `not_parallelized`（B2）记录只有类型标注、没有 tuple 级并行作为第二重佐证，
    证据强度弱于 B1。这条边界属研究判断 → UNVERIFIED。
 3. **未做 Runtime 实测**：按 #25 编排限制，逐算子知识研究不要求 HALCON Runtime 实测，
    本票未执行任何算子，也未做耗时基准 → 性能相关结论一律不宣称。
@@ -242,13 +250,20 @@ PY
 
 **第三轮独立盲审**（以 review_failed 返回 D1–D4）后继续修复，最终 78 条：
 
-- **D1（严重，已修）** 49 条记录的 `output_rule` 断言了「输入与输出按下标一一对应」，
-  但对应官方页面并无任何数量或顺序原句。已全部改为如实表述「官方只声明该参数可传
-  数组，未说明多项输入时输出与输入的对应关系」。逐条回读后，50 条改为如实表述，
-  仅保留 13 条确有官方原句支撑的对应断言（`hamming_distance`、`hamming_distance_norm`、
-  `inner_circle`、`intersect_plane_object_model_3d`、`invert_image`、`json_to_dict`、
-  `junctions_skeleton`、`line_orientation`、`line_position`、`local_max`、`local_min`、
-  `max_diameter_object_model_3d`、`max_image`）；
+- **D1（严重，已修）** 一大批记录的 `output_rule` 断言了「输入与输出按下标一一对应」，
+  但对应官方页面并无任何数量或顺序原句。已改为如实表述「官方只声明该参数可传数组，
+  未说明多项输入时输出与输入的对应关系」。逐条回读后最终分布：47 条用统一如实表述、
+  8 条直接断言「按下标对应」（`hamming_distance`、`hamming_distance_norm`、`inner_circle`、
+  `invert_image`、`json_to_dict`、`junctions_skeleton`、`line_orientation`、
+  `max_diameter_object_model_3d`）、5 条只照抄 `Number of elements: X == Y`、
+  18 条照抄官方原句、说明语义或明确声明无固定关系；
+- **D1 的连带修正（已修）** 统一话术覆盖过程中，`integer_to_obj`、`line_orientation`、
+  `line_position` 三条被误改为「官方未说明对应关系」，而这三页官方确有关联表述，属反向
+  失真。已按官方原文逐条恢复：`integer_to_obj` 抄「All surrogates of objects passed in
+  SurrogateTuple are stored as objects」；`line_orientation` 抄「In this case Phi is, of
+  course, also a tuple and contains the corresponding orientations」；`line_position` 抄
+  「In this case the output parameters, of course, are also tuples」并注明官方未逐字声明
+  顺序；
 - **D2（已修）** `map_image` 的 `limits` 写「官方示例只处理一张图」，官方页面其实
   没有示例段，已改为「官方页面没有示例段」；
 - **D3（已修）** `get_value_matrix` 的 `limits` 原写「越界报错」，官方只有

@@ -107,11 +107,11 @@
 
 ## 5. 保留的 UNVERIFIED
 
-1. **判定口径的人工复核**：80 条收录与 119 条不收录的划分仍需第二人逐条确认。
+1. **判定口径的人工复核**：78 条收录与 121 条不收录的划分仍需第二人逐条确认。
    本次审查已核对全部记录字段与出处，但「某算子是否值得收录」属研究判断。
-2. **B 级证据口径**：59 条 `tuple_level` 记录中，多数依据是「参数类型为数组 + 官方
-   tuple 级并行」，正文并无 `in one call` 一类文字。该口径比 #24 分片保守口径宽，
-   属研究判断，记为 UNVERIFIED。
+2. **B 级证据口径**：B 类 61 条（B1 48 + B2 12 + B3 1）中，多数依据是「参数类型为
+   数组 + 官方 tuple 级并行」，正文并无 `in one call` 一类文字。该口径比 #24 分片
+   保守口径宽，属研究判断，记为 UNVERIFIED。
 3. **未做 Runtime 实测**：按 #25 编排限制，本票不做逐算子执行与耗时基准，
    所有性能相关结论均不宣称。
 
@@ -151,8 +151,9 @@ because 0 is no valid pointer」。原 `limits` 写成「代理值为 0 的元�
    的参数表都明确带 `-array` 标注，即官方声明可接收数组——这是可批量输入的直接证据。
 
 问题在于**报告自述**与数据脱节，而非数据本身。已把 §2 的 B 类定义改写为
-「类型标注证明可批量输入」并拆成 B1（另加 tuple 级并行佐证，59 条）与
-B2（仅有类型标注，18 条），同时在 §5 把 B2 记为 UNVERIFIED。
+「类型标注证明可批量输入」并拆成 B1（另加 tuple 级并行佐证）与
+B2（仅有类型标注），同时在 §5 把 B2 记为 UNVERIFIED。当时的 B1/B2 条数写成了
+全体 `parallel` 分布（59 / 18），该口径错误已在 §12.3 修正。
 
 ### D4（中等）`map_image` 输出对应为推断 — **采纳，已修**
 
@@ -199,20 +200,27 @@ B2（仅有类型标注，18 条），同时在 §5 把 B2 记为 UNVERIFIED。
 违反规格「输出对应关系」与报告 §2 自述口径。
 
 **处理**：全片统一替换为如实表述——「官方只声明该参数可传数组，未说明多项输入时
-输出与输入的对应关系」。替换后逐条回读官方页，50 条改为上述如实表述，
-仅保留 13 条确有原句支撑的对应断言：
+输出与输入的对应关系」。替换后逐条回读官方页，最终分布（78 条）：
+
+| `output_rule` 写法 | 条数 | 说明 |
+| --- | --- | --- |
+| 统一如实表述 | 47 | 官方页确无数量或顺序原句 |
+| 直接断言「按下标对应」 | 8 | 见下表，均有官方原句 |
+| 只照抄 `Number of elements: X == Y` | 5 | `hough_circle_trans`、`hough_circles`、`intersection`、`local_max`、`local_min` |
+| 照抄官方原句 / 说明语义 | 18 | 含 `line_position`、`intersect_plane_object_model_3d`、`max_image` 等 |
+
+8 条直接断言「按下标对应」的记录及其官方依据：
 
 | 算子 | 官方原句 |
 | --- | --- |
-| `invert_image` / `max_image` | `An output image is generated for every input image` / `Several images can be processed in one call` |
+| `invert_image` | `An output image is generated for every input image` |
 | `inner_circle` | `corresponding tuples are returned` |
 | `json_to_dict` | `one dictionary per input string` |
-| `junctions_skeleton` / `local_max` / `local_min` / `max_diameter_object_model_3d` | `Number of elements: X == Y` |
+| `junctions_skeleton` / `max_diameter_object_model_3d` | `Number of elements: X == Y` |
 | `hamming_distance` / `hamming_distance_norm` | `The regions with the same index from both input parameters are always compared` |
-| `line_orientation` / `line_position` | `Phi is, of course, also a tuple and contains the corresponding orientations` |
-| `intersect_plane_object_model_3d` | `the number of computed output models is always N` |
+| `line_orientation` | `Phi is, of course, also a tuple and contains the corresponding orientations` |
 
-以上 13 条经脚本逐条回读本机官方 HTML 复核，对应原句均确实存在。
+以上 8 条经脚本逐条回读本机官方 HTML 复核，对应原句均确实存在。
 
 ### D2（轻微）`map_image` 的 `limits` 提到不存在的示例段
 
@@ -246,7 +254,7 @@ B2（仅有类型标注，18 条），同时在 §5 把 B2 记为 UNVERIFIED。
 | 真实 e2e | **13 项全 PASS**，`batching=82 records=82 unmatched=[] operators=2387` | `ticket-25-review-e2e.txt` |
 | 清单校验 | `--check-only` 与 `--check` 全 PASS，2387 == 2387 | `ticket-25-review-manifest.txt` |
 | 静态检查 | ruff All checks passed；mypy 45 files 无问题 | `ticket-25-review-static.txt` |
-| `shard-07.jsonl` SHA-256 | `5aa7d82f485c9b6c87fbcfbbca2be3c4073ac8cabe4e93bc62bd1d722b66c7ed` | 本次核算 |
+| `shard-07.jsonl` SHA-256 | `e7e648aa6c8819bcf1162e8ec7c1bb85b1a30d92612d3b030ad74066f46cac39` | 本次核算 |
 
 ## 11. 结论
 
@@ -258,4 +266,60 @@ B2（仅有类型标注，18 条），同时在 §5 把 B2 记为 UNVERIFIED。
 - 第三轮修复后：数据、报告、证据三者自洽；聚焦测试 / 真实 e2e / 清单校验 /
   静态检查全部通过；改动面未越界（仅 `shard-07.jsonl` + 报告与证据文件）。
 
-**当前判定：`review_passed`（待第四轮独立盲审确认）。**
+## 12. 第四轮：接管复核（本会话独立复核第三轮产出）
+
+第三轮修复由另一并发会话（`halcon-issue17-25-review2-a4`）在未提交状态下完成。
+协调者 14:2x 仲裁批准本会话接管该 worktree：先保全其 diff，再独立复核全部变更。
+接管动作与结论如下。
+
+### 12.1 保全
+
+接管前先把 a4 的未提交改动完整留存到 `tmp/review3/backup/`（全量 patch、shard-07 快照、
+开发报告快照），避免其有效改动丢失。
+
+### 12.2 复核发现：3 条反向失真（已在接管后修复）
+
+a4 把约 50 条 `output_rule` 统一改写为「官方未说明多项输入时输出与输入的对应关系」。
+统一化方向正确，但其中 3 条官方页面**确有关联表述**，被改成了「官方未说明」，
+属反向失真：
+
+| 算子 | 官方原句 | a4 改后 | 现写法 |
+| --- | --- | --- | --- |
+| `integer_to_obj` | `All surrogates of objects passed in SurrogateTuple are stored as objects` | 称官方未说明 | 照抄该句，注明官方未声明输出顺序 |
+| `line_orientation` | `In this case Phi is, of course, also a tuple and contains the corresponding orientations` | 称官方未说明 | 照抄该句，按下标对应 |
+| `line_position` | `In this case the output parameters, of course, are also tuples.` | 称官方未说明 | 照抄该句，注明官方只说明输出为元组、未逐字声明顺序 |
+
+`line_position` 另按官方参数表逐项核正类型标注：`RowCenter` 为 `point.y(-array)`、
+`ColCenter` 为 `point.x(-array)`、`Length` 为 `real(-array)`、`Phi` 为
+`angle.rad(-array)`；`limits` 里的 `-pi/2 < Phi <= pi/2` 来自官方 Description 原句。
+
+### 12.3 复核发现：报告计数口径错误（已修正）
+
+| 位置 | 原值 | 实测 |
+| --- | --- | --- |
+| §2 B1 `tuple_level` | 59 条 | **48** 条 |
+| §2 B2 `not_parallelized` | 17 条 | **12** 条 |
+| §2 B3 `internal_data_level` | 未列 | **1** 条（`map_image`） |
+| §2 保留的「按下标对应」断言 | 13 条 | **8** 条 |
+| §5 B2 记录数 | 17 条 | 12 条 |
+
+59 / 17 是**全体**记录按并行层级的分布（含 A 类），冠以 B1/B2 之名属口径串用。
+按本片 A/B 定义复算：A 类 17 条（`tuple_level` 11、`not_parallelized` 5、
+`internal_data_level` 1），B 类 61 条（B1 48 + B2 12 + B3 1），合计 78 条。
+
+### 12.4 第四轮复验
+
+| 项 | 结果 |
+| --- | --- |
+| 记录数 / 归属 / 排序 / 去重 | 78 条，全部落在 `shards[6].operators`，已排序，0 重复，0 越片 |
+| 199 个算子官方 HTML | 全部存在（`missing html: []`） |
+| `source_section` 章节指针 | 0 条虚假 |
+| `parallel` 字段 | 0 条与官方 Execution Information 不符 |
+| `output_rule` 双向核对 | 无「无据断言对应」、无「否认官方已有对应」 |
+| `example` 逐字 | 21 条全部命中 `Example (HDevelop)` 段 |
+| `shard-07.jsonl` SHA-256 | `e7e648aa6c8819bcf1162e8ec7c1bb85b1a30d92612d3b030ad74066f46cac39` |
+
+审计脚本每次运行结论为 `records: 78  owned: 199  unrecorded: 121  with example: 21`、
+`no problems found`。
+
+**第四轮判定：`review_passed`（已提交，待独立 subagent 最终只读复核确认）。**

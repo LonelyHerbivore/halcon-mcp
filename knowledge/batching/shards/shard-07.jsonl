@@ -12,7 +12,8 @@
 #     并行层级再细分，两者分列、互不顶替：B1 tuple_level（Execution Information 同时
 #     明确 Automatically parallelized on tuple level）；B2 not_parallelized（官方声明
 #     Processed without parallelization，但参数类型仍是 -array，可一次传入、由算子
-#     内部顺序处理）。
+#     内部顺序处理）；B3 internal_data_level（官方声明 Automatically parallelized on
+#     internal data level，参数类型仍是 -array）。
 #   output_rule 只在官方明确写出数量或顺序关系（Number of elements: X == Y /
 #     in the same order as / output image is generated for every input 等）时才断言
 #     输入输出按下标一一对应；官方未写的，改为如实说明「官方只声明该参数可传数组，
