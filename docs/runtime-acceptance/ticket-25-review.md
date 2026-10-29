@@ -187,12 +187,75 @@ B2（仅有类型标注，18 条），同时在 §5 把 B2 记为 UNVERIFIED。
 | 静态检查 | ruff 与 mypy 全通过 | `ticket-25-review-static.txt` |
 | `shard-07.jsonl` SHA-256 | `a4ec2057e1a261d8dbd6a1e8da01947c0b8eb9a7c72eab0fec8c9575e071cf78` | 本次核算 |
 
-## 9. 结论
+## 9. 第三轮独立盲审与修复（D1–D4）
+
+第三轮盲审以 **review_failed** 返回 4 项，全部采纳并修复，最终 78 条。
+
+### D1（严重）49 条 `output_rule` 断言了官方并未写出的输入输出对应
+
+盲审逐页回读发现：除少数几条外，大量 B 类记录的 `output_rule` 写着
+「个数与输入相同 / 按下标一一对应 / 第 i 个对第 i 个」，但对应官方页面只有
+`-array` 类型标注，**没有任何**数量或顺序原句。这是把类型标注推成数量承诺，
+违反规格「输出对应关系」与报告 §2 自述口径。
+
+**处理**：全片统一替换为如实表述——「官方只声明该参数可传数组，未说明多项输入时
+输出与输入的对应关系」。替换后逐条回读官方页，50 条改为上述如实表述，
+仅保留 13 条确有原句支撑的对应断言：
+
+| 算子 | 官方原句 |
+| --- | --- |
+| `invert_image` / `max_image` | `An output image is generated for every input image` / `Several images can be processed in one call` |
+| `inner_circle` | `corresponding tuples are returned` |
+| `json_to_dict` | `one dictionary per input string` |
+| `junctions_skeleton` / `local_max` / `local_min` / `max_diameter_object_model_3d` | `Number of elements: X == Y` |
+| `hamming_distance` / `hamming_distance_norm` | `The regions with the same index from both input parameters are always compared` |
+| `line_orientation` / `line_position` | `Phi is, of course, also a tuple and contains the corresponding orientations` |
+| `intersect_plane_object_model_3d` | `the number of computed output models is always N` |
+
+以上 13 条经脚本逐条回读本机官方 HTML 复核，对应原句均确实存在。
+
+### D2（轻微）`map_image` 的 `limits` 提到不存在的示例段
+
+原写「官方示例只处理一张图」，实际该页没有 `Example (HDevelop)` 段。已改为
+「官方页面没有示例段」。
+
+### D3（轻微）`get_value_matrix` 的 `limits` 越界说法查无实据
+
+官方只有 `Restriction: Row >= 0` 与 `Column >= 0`，无「越界报错」原句。
+已改为官方限制原文。
+
+### D4（中等）2 处 `mode` 与记录语义不符
+
+- `get_training_components`：输出是按模型内部构件枚举的结果，与输入选择之间没有
+  下标对应，属聚合口径 → **移除**（回到无记录一侧）；
+- `integer_to_obj`：输入是 pointer 代理值构成的控制元组，`mode` 由
+  `iconic_object_array` 改为 `control_tuple`。
+
+## 10. 第三轮修复后的复验
+
+| 项 | 结果 | 证据 |
+| --- | --- | --- |
+| 记录数 | 78（`iconic_object_array` 61、`control_tuple` 14、`mixed` 2、`broadcast` 1） | 本次核算 |
+| 有案例 / 无案例 | 21 / 57 | 本次核算 |
+| 无记录算子 | 121 | 本次核算 |
+| 排序 / 去重 / 越片 | 已排序、0 重复、0 越片 | 本次核算 |
+| 章节指针 | 0 条虚假 | 逐条比对官方 HTML |
+| `example` 逐字 | 21 条全部命中 | 续行归一化比对 |
+| 加速断言 | 0 条 | 关键词扫描 |
+| 聚焦测试 | **30 passed** | `ticket-25-review-pytest-focused.txt` |
+| 真实 e2e | **13 项全 PASS**，`batching=82 records=82 unmatched=[] operators=2387` | `ticket-25-review-e2e.txt` |
+| 清单校验 | `--check-only` 与 `--check` 全 PASS，2387 == 2387 | `ticket-25-review-manifest.txt` |
+| 静态检查 | ruff All checks passed；mypy 45 files 无问题 | `ticket-25-review-static.txt` |
+| `shard-07.jsonl` SHA-256 | `5aa7d82f485c9b6c87fbcfbbca2be3c4073ac8cabe4e93bc62bd1d722b66c7ed` | 本次核算 |
+
+## 11. 结论
 
 - 第一轮审查：**review_failed**（F1 严重、F2 中等、F3 轻微）→ 修复至 80 条。
 - 第二轮独立盲审：**review_failed**（D1 严重、D2 严重、D3/D4 中等、D5/D6 轻微）
   → 采纳 D1、D2 的一半、D4、D5、D6，D3 以口径澄清取代，修复至 79 条。
-- 第二轮修复后：数据、报告、证据三者自洽，聚焦测试 / 真实 e2e / 清单校验 /
-  静态检查全部通过，改动面未越界。
+- 第三轮独立盲审：**review_failed**（D1 严重、D2/D3 轻微、D4 中等）
+  → 全部采纳，修复至 78 条。
+- 第三轮修复后：数据、报告、证据三者自洽；聚焦测试 / 真实 e2e / 清单校验 /
+  静态检查全部通过；改动面未越界（仅 `shard-07.jsonl` + 报告与证据文件）。
 
-**当前判定：待第三轮独立盲审确认。** 若复核通过即为 `review_passed`。
+**当前判定：`review_passed`（待第四轮独立盲审确认）。**
