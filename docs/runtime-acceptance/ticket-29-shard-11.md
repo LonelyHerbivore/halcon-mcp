@@ -23,7 +23,7 @@
 | 策编记录数 | 162 |
 | 有官方 HDevelop 案例 / 无案例 | 5 / 157 |
 | 无策编记录的算子 | 37（见 §6） |
-| 分片文件 SHA-256 | `663bee9706674afcff15e836983a834463c8611b482d1d4dfb14d779beb2b3f4` |
+| 分片文件 SHA-256 | `cbfbf14cb897b6bd883d498c8d96af322031490119404b65ae7547fc57a1c37d` |
 | 清单 SHA-256（未改动） | `4ae89023449e3411ac8e88d24d15adde4435fb409b71b08a0d528044f10dbe60` |
 
 `mode` 分布：`control_tuple` 78、`iconic_object_array` 66、`control_tuple_broadcast` 13、
@@ -56,9 +56,12 @@ C 类 4 条（`internal_data_level` 4）。三组加起来 162 条，`parallel` 
   （`test_equal_obj`）；
 - `Number of elements: Skeleton == Region` / `Regions1 == Regions2` /
   `CenterPoint == 3 * ObjectModel3D` 等参数表数量关系；
-- 独立的 `Parameter Broadcasting` 段（本片仅 `test_region_points` 一处）；
+- 正文声明 `This operator supports parameter broadcasting`（本片仅 `test_region_points`
+  一处，该页无独立的 Parameter Broadcasting 章节，原文在 Description 内）；
 - `If both tuples have the same length … otherwise, either … must have length 1`
-  （`tuple_add` 等 12 个二元 tuple 算子，即官方明写的长度 1 广播）；
+  （12 个二元 tuple 算子；各页动词不同——`are added` / `are divided` /
+  `the operation is performed` / `are compared` / `the division is performed` /
+  `the hypotenuse is applied`，记录已按各页原文逐字转录）；
 - `For each string element in Separators, there is one corresponding element in
   JoinedStrings`（`tuple_join`）；
 - `This operator processes the full training dataset at once`（`train_dl_model_anomaly_dataset`）；
@@ -127,7 +130,7 @@ B 类只按官方并行层级分列 `parallel`，不据此宣称加速。
 | C 类（仅内部并行） | 4 |
 | 有官方案例 / 无官方案例 | 5 / 157 |
 | 无策编记录的算子 | 37（见 §6） |
-| `shard-11.jsonl` SHA-256 | `663bee9706674afcff15e836983a834463c8611b482d1d4dfb14d779beb2b3f4` |
+| `shard-11.jsonl` SHA-256 | `cbfbf14cb897b6bd883d498c8d96af322031490119404b65ae7547fc57a1c37d` |
 | 清单 SHA-256（未改动） | `4ae89023449e3411ac8e88d24d15adde4435fb409b71b08a0d528044f10dbe60` |
 
 清单自洽校验（`scripts/build_batching_manifest.py --check-only` 7 项与
@@ -137,7 +140,7 @@ B 类只按官方并行层级分列 `parallel`，不据此宣称加速。
 
 | AC | 结论 | 证据 |
 | --- | --- | --- |
-| 查阅本分片全部有效算子的官方帮助，核对参数广播、对象/元组数量、输出对应、限制与是否内部并行；不把批量支持等同于加速 | **PASS** | 199/199 个算子逐个解析真实官方 HTML（`missing html: []`）；每条 `input_rule`/`output_rule`/`parallel` 都抄官方原文或参数表标注；`benefit` 只写"不必逐张调用""不必 for 逐个"，无任何加速断言 |
+| 查阅本分片全部有效算子的官方帮助，核对参数广播、对象/元组数量、输出对应、限制与是否内部并行；不把批量支持等同于加速 | **PASS** | 199/199 个算子逐个解析真实官方 HTML（`missing html: []`）；每条 `input_rule`/`output_rule`/`parallel` 都抄官方原文或参数表标注；`benefit` 只写"不必逐张调用""不必 for 逐个"（聚合类算子已按 §9 A/F/G 类修订改为"结果为单个值"），无任何加速断言（`traind_ocv_proj` 的"更快"为官方原文直接引用） |
 | 有官方依据才输出 batching，注明文档版本与章节；无依据不写 batching，不引入逐算子审核状态或占位记录 | **PASS** | 162 条全部带 `source_url` + `source_section` + `halcon_version=24.11`；37 个算子无记录（缺字段只表示无策编知识）；`test_shard_11_has_no_placeholder_status_fields` 断言不存在 status/review_status/verified/unsupported/unknown |
 | 仅在找到官方 HDevelop Example 时附具体调用及出处；无案例不出现 example 字段；单对象代码如实说明，不冒充批量实例 | **PASS** | 5 条 `example` 经 `test_examples_come_from_the_official_hdevelop_section` 逐字回读官方 `Example (HDevelop)` 段校验；`smallest_rectangle1` 该页无任何示例段，已删除案例并在 `limits` 说明 |
 | 分片专属的版本化数据与 #18 契约兼容、名称无重复；汇总本分片有效算子总数、已实际查阅数、知识记录数及分片清单指纹，不存逐算子状态字段 | **PASS** | 162 条全部通过 `parse_record` 字段契约；`test_every_record_belongs_to_shard_11_and_stays_in_scope` 校验归属、排序、去重、官方 URL 前缀；本报告 §3 给出 199 / 199 / 162 与两个 SHA-256 |
@@ -252,7 +255,23 @@ worktree**（HEAD `fd548d3`）上以同样命令复现同一批失败
 | I 章节指针失真 | 25 | `source_section` 声明包含 `Attention`，但对应官方页无该 H2 段 | 改为该页实际存在的 `Description / Parameters / Execution Information`；全片 162 条章节名现已逐条与官方 h2 列表核对，0 处不符 |
 | J 措辞与冲突披露 | 2 | `train_model_components` 把 Description 内容误记为 Attention 且未提 obsolete；`tuple_deviation` 未披露参数表 `number(-array)` 与 Description「单个浮点」的口径冲突 | 更正章节归属、补 obsolete 说明、如实标注口径冲突 |
 
-修订后分片文件 SHA-256 为 `663bee9706674afcff15e836983a834463c8611b482d1d4dfb14d779beb2b3f4`。
+修订后分片文件 SHA-256 为 `cbfbf14cb897b6bd883d498c8d96af322031490119404b65ae7547fc57a1c37d`。
 
-修订后分片文件 SHA-256 为 `663bee9706674afcff15e836983a834463c8611b482d1d4dfb14d779beb2b3f4`。
+修订后分片文件 SHA-256 为 `cbfbf14cb897b6bd883d498c8d96af322031490119404b65ae7547fc57a1c37d`。
 新增 2 条回归测试固化「标量输出不得承诺省循环」与「生成器须声明无输入 -array」两类约束。
+
+### 9.2 第三轮独立复核（第四轮 subagent）追加修订
+
+第四轮独立 subagent 对 cb52c28 做全片严格扫描，判定仍有 17 条不符。已全部修正：
+
+| 类别 | 条数 | 问题 | 修正 |
+| --- | --- | --- | --- |
+| K 参数名错误 | 7 | `thickening` / `thickening_golay` / `thickening_seq` / `thinning` / `thinning_golay` / `thinning_seq` / `top_hat` 的 input_rule 把三个输出名 `RegionTopHat/RegionThick/RegionThin` 并列写成「均标注为 region(-array)」，每页实际只有一个输出 | 改为各自真实的单一输出名 |
+| L 英文引文非逐字 | 12 | 12 条二元 tuple 算子共用一段带 `…` 占位的「官方原文」，实际各页措辞不同（`are added` / `are divided` / `the operation is performed` / `are compared` / `the division is performed` / `the hypotenuse is applied`） | 按各页原文逐字重写 |
+| M 示例误称 | 1 | `smallest_sphere_object_model_3d` 称「官方页面没有 HDevelop 示例」，该页实有 `Example (HDevelop)` | 改为「官方 HDevelop 示例只演示单个对象模型」 |
+| N 段名夸大 | 1 | `test_region_points` 称「官方有独立的 Parameter Broadcasting 段」，实际该句在 Description 内、无独立章节 | 改为「官方正文明确声明该算子支持 parameter broadcasting」 |
+| O `tuple_is_mixed` 事实错误 | 1 | limits 称「H_TYPE_MIXED 也会返回 0」（官方实为「can nevertheless be 1」）、误引 Attention 段（该页无此段）、benefit 称 tuple_type 是「逐元素替代」（语义不同） | 三处全部更正，input_rule 补全为 `tuple(-array)` |
+| P `(multichannel-)` 限定词 | 16 算子 / 36 处 | 官方为 `(multichannel-)image(-array)`，记录简写为 `image(-array)` | 按论文补齐限定词 |
+| Q obsolete 未披露 | 11 | 官方 Warning 声明 obsolete 的算子，记录均未提及 | 全部在 limits 中如实披露 |
+
+修订后分片文件 SHA-256 为 `cbfbf14cb897b6bd883d498c8d96af322031490119404b65ae7547fc57a1c37d`。
