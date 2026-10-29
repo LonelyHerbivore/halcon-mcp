@@ -100,13 +100,34 @@
 修复后 `mode` 分布：`control_tuple` 70、`iconic_object_array` 15、
 `control_tuple_broadcast` 8、`mixed` 0。
 
+## 3bis. 第二轮修复（独立 subagent 复核 `854d539` 后）
+
+第一轮修复提交 `854d539` 交由独立 subagent 用官方 HTML 盲审，返回 REVIEW_FAILED，
+指出 3 类同构漏修与 3 处次要失真。逐条用官方原文独立确认后修复，提交 `e976ae3`：
+
+| 算子 | 问题 | 官方证据 | 修复 |
+| --- | --- | --- | --- |
+| `set_regularization_params_class_mlp` | 仍写「可一次给出多项正则参数的初始值」，与已修 9 条同构越界 | 参数表 `GenParamName (input_control) string`（标量）；原文 "The regularization parameter to be set is specified with GenParamName"；"Alternatively, four values can be specified" 指**同一**参数的取值元组 | 改为「单个参数名的取值可给成元组」，`input_rule` 标注 `GenParamName` 为标量 |
+| `set_regularization_params_ocr_class_mlp` | 同上 | 参数表 `GenParamName (input_control) string`（标量） | 同上 |
+| `set_dl_pruning_param` | 可设参数清单来源写成 `get_dl_pruning_param` | 本页原文 "…is given in **get_dl_model_param**"；`get_dl_pruning_param` 页不含 "settable parameters" | 两处改为 `get_dl_model_param` |
+| `set_dl_model_layer_weights` | 页面有 `Example (HDevelop)` 但记录漏采 | 官方示例含 `set_dl_model_layer_weights (WeightsArray, DLModelHandle, 'conv', 'weights')` | 补入 example + example_source，source_section 追加 Example (HDevelop) |
+| `set_lut` | 同上 | 官方示例循环体 `set_lut(WindowHandle,LUTs[i])` | 同上 |
+| `set_calib_data` | 「修改 CalibDataID 状态」归到 Attention | 该页**无** Attention 章节；原文在 Execution Information（"modifies the state of the following input parameter…"） | 改为 Execution Information |
+| `set_data_code_2d_param` | 「重置训练状态」泛化到所有参数修改 | 原文作用域限定 `'default_parameters'`："In addition to the parameter values, the training state of the model is reset." | 收窄到 `GenParamName='default_parameters'` |
+| `set_bar_code_param_specific` | `GenParamName` 类型写成 `string(-array)/attribute.name(-array)` 二选一 | 官方单一类型 `attribute.name(-array)` | 改为单一类型 |
+
+第二轮修复后：6 类独立审计全零、官方案例 23/23 逐字可验、
+`mode` = `control_tuple` 70 / `iconic_object_array` 15 / `control_tuple_broadcast` 8、
+11 项聚焦测试与 125 项知识测试 PASS、真实 stdio 端到端 15 项 PASS。
+
 ## 4. 修复后独立复验
 
 | 检查 | 结果 |
 | --- | --- |
 | mode 与官方类型标注自洽（iconic/control/mixed） | 0 问题 |
 | 「」引用官方原文逐字存在 | 0 问题 |
-| `example` 逐字来自官方 `Example (HDevelop)` | 21/21，0 问题 |
+| `example` 逐字来自官方 `Example (HDevelop)` | 23/23，0 问题 |
+| 官方有 HDevelop 案例但记录未采集 | 0 条 |
 | `source_section` 章节真实存在 | 0 问题 |
 | 记录中的算子名在本页出现 | 0 问题 |
 | 记录中的参数名真实存在且类型一致 | 0 问题 |
@@ -118,10 +139,10 @@
 
 | 项目 | 值 |
 | --- | --- |
-| `shard-10.jsonl` SHA-256 | `6c8b9a18dcd5c43cb2cab05a348f5e15d79695787965098c7f29f251fe8c2442` |
+| `shard-10.jsonl` SHA-256 | `c550b55ddb1c4351437aa079f15a12ebca22b074f87e2536ecbb06827fba841f` |
 | 清单 SHA-256（未改动） | `4ae89023449e3411ac8e88d24d15adde4435fb409b71b08a0d528044f10dbe60` |
 | 本片冻结算子数 / 已查阅 / 有记录 / 无记录 | 199 / 199 / 93 / 106 |
-| 官方案例 / 无案例 | 21 / 72 |
+| 官方案例 / 无案例 | 23 / 70 |
 
 ## 6. 未验证与边界（UNVERIFIED）
 
