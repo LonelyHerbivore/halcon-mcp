@@ -402,7 +402,7 @@ def test_multichannel_prefix_matches_official_for_image_params() -> None:
             typed = re.search(r"\(((?:input|output)_[a-z]+)\)\s*</span>\s*<span>\s*(.+?)\s*<code>", block, re.S)
             if name and typed:
                 official[name.group(1)] = re.sub(r"<[^>]+>", "", typed.group(2)).strip()
-        for field in ("input_rule", "output_rule"):
+        for field in ("benefit", "input_rule", "output_rule", "limits"):
             text = raw.get(field) or ""
             for match in re.finditer(r"([A-Za-z][A-Za-z0-9_]*)\s*(?:均)?标注为\s*(\(multichannel-\)image\(-array\)|image\(-array\))", text):
                 name, claimed = match.group(1), match.group(2)
