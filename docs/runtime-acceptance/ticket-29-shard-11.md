@@ -1,0 +1,222 @@
+# Issue #29 开发报告：批处理知识分片 11/12
+
+- 日期：2026-10-29（+08:00）
+- Issue：[#29 HALCON 批处理知识研究 11/12：固定算子分片](https://github.com/LonelyHerbivore/halcon-mcp/issues/29)，父规格 #17，依赖 #18
+- 分支：`LonelyHerbivore/halcon-issue17-29-developer`；独立 worktree
+  `D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue17-29-developer`
+- base：`069f622`（`LonelyHerbivore/halcon-batch-first-issue17` 的 tip，即已接受的 #18 集成基线；
+  本票未改动其数据契约、索引构建器与 MCP 契约）
+- 依据：ADR-0007、`docs/specs/halcon-operator-batching-knowledge.md`、`AGENTS.md` 固定算子分片规则
+- 官方资料来源：本机 `F:/Halcon24/MVTec/HALCON-24.11-Progress-Steady`，版本 `24.11.1.0`，
+  `doc/html/reference/operators/*.html`
+
+> 本票只改 `knowledge/batching/shards/shard-11.jsonl` 一个数据文件，并新增本票专属的
+> 测试、e2e 脚本与证据文件。未改共享完整 JSONL、通用导入器、清单、其他分片、`src/`、
+> 未安装 Setup、未触碰 #32、未关闭工单。
+
+## 1. 交付概要
+
+| 项 | 值 |
+| --- | --- |
+| 清单冻结本片有效算子数 | 199（`shards[10].operators`） |
+| 已实际查阅官方帮助页数 | 199 / 199（`missing html: []`，无缺页） |
+| 策编记录数 | 162 |
+| 有官方 HDevelop 案例 / 无案例 | 5 / 157 |
+| 无策编记录的算子 | 37（见 §6） |
+| 分片文件 SHA-256 | `a4de4413b07c206a2a203d5de25f291be4692761362c25fac4b32edcfae81464` |
+| 清单 SHA-256（未改动） | `4ae89023449e3411ac8e88d24d15adde4435fb409b71b08a0d528044f10dbe60` |
+
+`mode` 分布：`control_tuple` 78、`iconic_object_array` 66、`control_tuple_broadcast` 13、
+`intra_operator_parallel` 4、`mixed` 1。
+
+`parallel` 分布：`not_parallelized` 99、`tuple_level` 46、`internal_data_level` 17。
+
+按证据分级再拆（A/B 是正文与参数表两种证据，C 是只声明内部并行）：
+A 类 42 条（`not_parallelized` 26 / `tuple_level` 13 / `internal_data_level` 3）、
+B 类 116 条（`not_parallelized` 73 / `tuple_level` 33 / `internal_data_level` 10）、
+C 类 4 条（`internal_data_level` 4）。三组加起来 162 条，`parallel` 分项与上面的
+总分布一致。
+
+## 2. 研究口径
+
+逐条读本机 HALCON 24.11.1.0 官方 Operator Reference HTML，只登记官方
+**Description / Parameters / Attention / Result / Execution Information** 能证明的批量语义。
+本片统一采用三级证据：
+
+**A 强证据（正文明确批量表述）——42 条**
+
+- `Several images can be processed in one call` / `processed in pairs`（如 `sub_image`）；
+- `If several regions are passed … corresponding tuples are returned`（`smallest_circle`、
+  `smallest_circle_xld`）；
+- `If more than one region is passed … the index of a value in the tuple corresponding to
+  the index of a region in the input`（`smallest_rectangle1`、`smallest_rectangle2`）；
+- `stored in tuples in the same order as the respective contours`（`smallest_rectangle1_xld`、
+  `smallest_rectangle2_xld`）；
+- `The n-th object in Objects1 is compared to the n-th object in Objects2 (for all n)`
+  （`test_equal_obj`）；
+- `Number of elements: Skeleton == Region` / `Regions1 == Regions2` /
+  `CenterPoint == 3 * ObjectModel3D` 等参数表数量关系；
+- 独立的 `Parameter Broadcasting` 段（本片仅 `test_region_points` 一处）；
+- `If both tuples have the same length … otherwise, either … must have length 1`
+  （`tuple_add` 等 12 个二元 tuple 算子，即官方明写的长度 1 广播）；
+- `For each string element in Separators, there is one corresponding element in
+  JoinedStrings`（`tuple_join`）；
+- `This operator processes the full training dataset at once`（`train_dl_model_anomaly_dataset`）；
+- `Any number of files can be indicated`（`trainf_ocr_class_box`）。
+
+**B 中等证据（参数表类型标注证明可批量输入）——116 条**
+
+参数类型标注为 `-array`（如 `region(-array)`、`number(-array)`、`tuple(-array)`、
+`object_model_3d(-array)`、`singlechannelimage(-array)`、`filename.read(-array)`），
+即官方参数表本身声明该参数可以接收数组。这是「能否一次传多个」的直接类型证据。
+B 类只按官方并行层级分列 `parallel`，不据此宣称加速。
+
+**C 内部并行（无批量输入形式）——4 条**
+
+`sim_caltab`、`train_class_gmm`、`train_class_mlp`、`train_texture_inspection_model`
+的官方 Execution Information 声明算子内部并行，但参数表没有任何输入 `-array` 标注、
+只提供单次调用形式。这 4 条 `mode` 一律写 `intra_operator_parallel`，不写
+`control_tuple` / `iconic_object_array`，避免让 Agent 以为可以一次传 N 个。
+
+**`output_rule` 的写法约束**：只在官方明确写出数量或顺序关系时才断言「输入输出按下标
+一一对应」。官方未写的，一律改为如实表述「官方未逐条声明输出与输入的对应关系」，
+不作推断。典型反例：
+
+- `symm_difference_closed_contours_xld` / `_polygons_xld`：输出是对称差区域的边界，
+  条数与输入条数无固定对应；
+- `spatial_relation`：`Regions1` 为空时按置换检查 `Regions2` 内全部区域对，输出条数
+  由关系数量决定；
+- `split_skeleton_region` / `split_skeleton_lines`：一个骨架可拆出多条线；
+- `train_model_components`：输出按构件逐个给出，与输入训练图像没有下标对应。
+
+**不登记的两类情况**（本片 37 个算子因此无记录，见 §6）：
+
+1. 既无 A 也无 B：参数表没有任何 `-array` 标注，正文也只描述单次/单对象行为
+   （`set_window_param`、`set_window_type`、`signal_condition`、`signal_event`、
+   `slide_image`、`socket_accept_connect`、`stop`、`switch`、`throw`、`try`、
+   `system_call`、`try_lock_mutex`、`try_wait_event`、`timed_wait_condition`、
+   `smooth_funct_1d_gauss`、`smooth_funct_1d_mean`、`transform_funct_1d`、
+   `translate_measure`、`train_class_knn`、`train_class_svm`、`train_sample_identifier`、
+   `trans_pose_shape_model_3d`、`suggest_lexicon`、`test_sampset_box`、
+   `threshold_sub_pix`）；
+2. 语义是把多个输入聚合成单个结果、写不出输入输出对应关系（`shape_histo_all`、
+   `shape_histo_point`、`sp_distribution`、`solve_matrix`、`sqrt_matrix`、
+   `sqrt_matrix_mod`、`sub_matrix`、`sub_matrix_mod`、`sum_matrix`、`svd_matrix`、
+   `transpose_matrix`、`transpose_matrix_mod`）；
+**另有 4 个算子按 C 类登记**：`sim_caltab`、`train_class_gmm`、`train_class_mlp`、
+`train_texture_inspection_model` 官方只提供单次调用形式、参数表没有任何数组输入，
+但 Execution Information 声明了内部并行。它们不写 `control_tuple` /
+`iconic_object_array`，只写 `intra_operator_parallel`，因此**不算**无记录算子。
+
+**案例口径**：只有页面 `Example (HDevelop)` 段里出现、且与记录原文逐字匹配的调用才写
+`example`。本片初稿曾把 `smallest_rectangle1` 的调用写进 `example`，回读官方页发现
+该页只有 C/C++ 示例、没有 HDevelop 段，已删除该字段并在 `limits` 如实注明。
+`test_examples_come_from_the_official_hdevelop_section` 现在对全部 5 条案例回读真实
+帮助页做逐字校验。
+
+## 3. 分片统计与指纹
+
+| 项目 | 值 |
+| --- | --- |
+| 清单冻结本片有效算子数 | 199 |
+| 已实际查阅官方帮助页数 | 199（`missing html: []`） |
+| 策编记录数 | 162 |
+| A 类（正文强证据） | 42 |
+| B 类（参数表 `-array` 证据） | 116 |
+| C 类（仅内部并行） | 4 |
+| 有官方案例 / 无官方案例 | 5 / 157 |
+| 无策编记录的算子 | 37（见 §6） |
+| `shard-11.jsonl` SHA-256 | `a4de4413b07c206a2a203d5de25f291be4692761362c25fac4b32edcfae81464` |
+| 清单 SHA-256（未改动） | `4ae89023449e3411ac8e88d24d15adde4435fb409b71b08a0d528044f10dbe60` |
+
+清单自洽校验（`scripts/build_batching_manifest.py --check-only` 7 项与
+`--halcon-root … --check` 的 `manifest-matches-install`）全 PASS，2387 == 2387。
+
+## 4. 逐条 AC 对照
+
+| AC | 结论 | 证据 |
+| --- | --- | --- |
+| 查阅本分片全部有效算子的官方帮助，核对参数广播、对象/元组数量、输出对应、限制与是否内部并行；不把批量支持等同于加速 | **PASS** | 199/199 个算子逐个解析真实官方 HTML（`missing html: []`）；每条 `input_rule`/`output_rule`/`parallel` 都抄官方原文或参数表标注；`benefit` 只写"不必逐张调用""不必 for 逐个"，无任何加速断言 |
+| 有官方依据才输出 batching，注明文档版本与章节；无依据不写 batching，不引入逐算子审核状态或占位记录 | **PASS** | 162 条全部带 `source_url` + `source_section` + `halcon_version=24.11`；37 个算子无记录（缺字段只表示无策编知识）；`test_shard_11_has_no_placeholder_status_fields` 断言不存在 status/review_status/verified/unsupported/unknown |
+| 仅在找到官方 HDevelop Example 时附具体调用及出处；无案例不出现 example 字段；单对象代码如实说明，不冒充批量实例 | **PASS** | 5 条 `example` 经 `test_examples_come_from_the_official_hdevelop_section` 逐字回读官方 `Example (HDevelop)` 段校验；`smallest_rectangle1` 只有 C/C++ 示例，已删除案例并在 `limits` 说明 |
+| 分片专属的版本化数据与 #18 契约兼容、名称无重复；汇总本分片有效算子总数、已实际查阅数、知识记录数及分片清单指纹，不存逐算子状态字段 | **PASS** | 162 条全部通过 `parse_record` 字段契约；`test_every_record_belongs_to_shard_11_and_stays_in_scope` 校验归属、排序、去重、官方 URL 前缀；本报告 §3 给出 199 / 199 / 162 与两个 SHA-256 |
+| 通过 #18 的 JSONL→SQLite→真实 MCP `get_operator` 端到端路径演示本分片代表性条目，并保留可审阅的来源核验、回执与测试证据 | **PASS** | `scripts/e2e_issue29_batching.py` 13 项全 PASS（`docs/runtime-acceptance/ticket-29-e2e.txt`）：`batching=598 records=598 unmatched=[] operators=2387`、`tools=7`、compact 带案例、full 带广播证据、无案例条目省略 example、`solve_matrix` 无 batching 且签名照常、batch 顺序保留 |
+| 在单个全新 Claude Code 工作窗口内完成；若存在未查阅算子，明确报告未完成/UNVERIFIED，不得冒充完整覆盖 | **PASS** | 本票全程在同一 Worker 会话内完成；199 个算子全部查阅，无"未查阅"项；本片知识覆盖的**判定口径**（见 §5）属人工研究结论，无第二人复核 → 记为 UNVERIFIED |
+
+## 5. 未验证与边界（UNVERIFIED）
+
+1. **判定口径的人工复核**：162 条收录与 37 条不收录的划分，由本 Worker 单人依据官方
+   原文做出，尚无独立 Reviewer 逐条复核 → UNVERIFIED（待 #17 双角色门禁的 Reviewer 确认）。
+2. **B 级证据的收录标准**：116 条记录的依据是「参数表标注为 `-array`」，而非正文里的
+   批量文字。它与 #19 分片采用的保守口径（仅正文有批量语义才收）不同；本片因为
+   `tuple_*` 数学函数族、图像滤波族与 3D 句柄元组都只有类型标注而采纳。
+   其中 73 条 `not_parallelized` 的 B 类记录只有类型标注、没有 tuple 级并行作为
+   第二重佐证，证据强度弱于带 `tuple_level` 的 33 条 B 类。这条边界属研究判断 → UNVERIFIED。
+3. **C 类的表述边界**：`intra_operator_parallel` 只记录官方 Execution Information 声明的
+   内部并行，不代表任何批量调用形式，也不代表性能收益 → 未做任何性能主张。
+4. **未做 Runtime 实测**：按 #17 编排限制，逐算子知识研究不要求 HALCON Runtime 实测，
+   本票未执行任何算子，也未做耗时基准。
+5. **HALCON 24.11 之外的版本**：未覆盖（规格 Out of Scope）。
+
+## 6. 无策编记录的 37 个算子
+
+全部属于以下两类之一，均**不表示**算子不支持批处理：
+
+- **甲类（25 个）：正文与参数表都没有批量依据**——`set_window_param`、`set_window_type`、
+  `signal_condition`、`signal_event`、`slide_image`、`socket_accept_connect`、`stop`、
+  `switch`、`throw`、`try`、`system_call`、`try_lock_mutex`、`try_wait_event`、
+  `timed_wait_condition`、`smooth_funct_1d_gauss`、`smooth_funct_1d_mean`、
+  `transform_funct_1d`、`translate_measure`、`train_class_knn`、`train_class_svm`、
+  `train_sample_identifier`、`trans_pose_shape_model_3d`、`suggest_lexicon`、
+  `test_sampset_box`、`threshold_sub_pix`；
+- **乙类（12 个）：输出是聚合结果、无法按下标对应**——`shape_histo_all`、
+  `shape_histo_point`、`sp_distribution`、`solve_matrix`、`sqrt_matrix`、
+  `sqrt_matrix_mod`、`sub_matrix`、`sub_matrix_mod`、`sum_matrix`、`svd_matrix`、
+  `transpose_matrix`、`transpose_matrix_mod`。
+
+注意：`sim_caltab`、`train_class_gmm`、`train_class_mlp`、`train_texture_inspection_model`
+**已登记**为 `intra_operator_parallel`（见 §2 C 类），因此不在上面 37 个无记录名单里。
+
+完整名单可按需由清单与分片文件差集复现：
+
+```sh
+python - <<'PY'
+import json
+from pathlib import Path
+m = json.loads(Path('knowledge/batching/halcon-24.11.manifest.json').read_text(encoding='utf-8'))
+owned = [s for s in m['shards'] if s['id'] == 'shard-11'][0]['operators']
+done = {json.loads(l)['operator'] for l in
+        Path('knowledge/batching/shards/shard-11.jsonl').read_text(encoding='utf-8').splitlines()
+        if l.strip().startswith('{')}
+print(len([o for o in owned if o not in done]))
+PY
+```
+
+## 7. 证据清单
+
+| 文件 | 内容 |
+| --- | --- |
+| `knowledge/batching/shards/shard-11.jsonl` | 本片 162 条策编记录（唯一数据改动） |
+| `tests/test_batching_shard11.py` | 11 项聚焦测试（归属、字段契约、compact/full、案例出处、batch 顺序） |
+| `scripts/e2e_issue29_batching.py` | 真实 HALCON → SQLite → stdio 端到端核对脚本 |
+| `docs/runtime-acceptance/ticket-29-e2e.txt` | 端到端 13 项 PASS 原始输出 |
+| `docs/runtime-acceptance/ticket-29-pytest-focused.txt` | 本片 + #18 知识测试 85 passed |
+| `docs/runtime-acceptance/ticket-29-pytest.txt` | 全量 pytest 原始输出（1107 passed，10 failed 为基线既有失败） |
+| `docs/runtime-acceptance/ticket-29-baseline-failures.txt` | 未改动 worktree 上的同一批 10 项失败复现（证明非本票引入） |
+| `docs/runtime-acceptance/ticket-29-manifest-check.txt` | 清单 `--check-only` 与 `--check` 全 PASS |
+| `docs/runtime-acceptance/ticket-29-ruff.txt` | `ruff check src tests scripts packaging` 全通过 |
+| `docs/runtime-acceptance/ticket-29-mypy.txt` | `mypy` 45 source files 无问题 |
+
+### 全量 pytest 的 10 项失败说明
+
+`tests/test_check_gate.py`（5）、`tests/test_lock_sync.py`（1）、
+`tests/test_pytest_isolation.py`（4）在**未做任何改动的 `halcon-issue17-28-developer`
+worktree**（HEAD `fd548d3`）上以同样命令复现同一批失败
+（`ticket-29-baseline-failures.txt`），原因是本机缺少可离线同步的 `uv` 依赖缓存与
+`.venv` 状态，与本票数据改动无关。
+
+## 8. 结论
+
+本票按 #18 冻结清单完成 shard-11 全部 199 个有效算子的官方文档查阅，产出 162 条可追溯
+的策编批处理知识，未改动产品代码、导入器、MCP 契约与其他分片。除"研究判定口径需
+独立 Reviewer 复核"与"未做 Runtime 实测"两项记为 UNVERIFIED 外，六条 AC 均 PASS。

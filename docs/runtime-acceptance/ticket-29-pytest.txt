@@ -1,0 +1,1216 @@
+........................................................................ [  6%]
+.......FFFFF............................................................ [ 12%]
+..............ss........................................................ [ 19%]
+................................F....................................... [ 25%]
+...................................................................FFF.. [ 32%]
+F....................................................................... [ 38%]
+........................................................................ [ 44%]
+........................................................................ [ 51%]
+.........s.............................................................. [ 57%]
+........................................................................ [ 64%]
+........................................................................ [ 70%]
+.........................................................ss............. [ 76%]
+........................................................................ [ 83%]
+........................................................................ [ 89%]
+............................s........................................... [ 96%]
+...........................................                              [100%]
+================================== FAILURES ===================================
+________________ test_dependency_gate_passes_when_uv_available ________________
+
+    def test_dependency_gate_passes_when_uv_available() -> None:
+        proc = _run([_bash(), str(CHECK_DEPS_SH)], dict(os.environ))
+        combined = proc.stdout + proc.stderr
+>       assert proc.returncode == 0, combined
+E       AssertionError: [env] PROJECT_ROOT=/d/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue17-29-developer
+E         [env] TEMP=D:\Halcon MCP\tmp\parallel-worktrees\Halcon MCP\halcon-issue17-29-developer\tmp
+E         [env] PYTHON=python
+E         [info] uv=/c/Users/asus/.local/bin/uv  uv 0.11.3 (45da18ac3 2026-04-01 x86_64-pc-windows-msvc)
+E         
+E         --- uv lock --check --offline ---
+E         [PASS] uv lock --check --offline
+E         
+E         --- uv sync --locked --extra dev --check --offline ---
+E         [FAIL] uv sync --locked --extra dev --check --offline
+E         
+E         DEPENDENCY GATE FAILED
+E         Using CPython 3.13.12
+E         Resolved 51 packages in 2ms
+E         Using CPython 3.13.12
+E         Would create project environment at: .venv
+E         Resolved 51 packages in 2ms
+E         Would download 43 packages
+E         Would install 43 packages
+E          + annotated-types==0.8.0
+E          + anyio==4.15.1
+E          + attrs==26.1.0
+E          + cffi==2.1.1
+E          + click==8.5.0
+E          + colorama==0.4.6
+E          + cryptography==50.0.2
+E          + h11==0.16.0
+E          + halcon-mcp @ file:///D:/Halcon%20MCP/tmp/parallel-worktrees/Halcon%20MCP/halcon-issue17-29-developer
+E          + httpcore2==2.16.0
+E          + httpx2==2.16.0
+E          + idna==3.20
+E          + iniconfig==2.3.1
+E          + jsonschema==4.26.0
+E          + jsonschema-specifications==2025.9.1
+E          + librt==0.16.0
+E          + mcp==2.3.0
+E          + mcp-types==2.3.0
+E          + mypy==1.19.0
+E          + mypy-extensions==1.1.0
+E          + opentelemetry-api==1.45.1
+E          + packaging==26.3
+E          + pathspec==1.1.1
+E          + pluggy==1.7.0
+E          + pycparser==3.11
+E          + pydantic==2.14.1
+E          + pydantic-core==2.50.1
+E          + pygments==2.21.0
+E          + pyjwt==2.15.1
+E          + pypdf==6.21.2
+E          + pytest==8.4.2
+E          + pytest-timeout==2.4.0
+E          + python-multipart==0.0.32
+E          + pywin32==312
+E          + referencing==0.37.0
+E          + rpds-py==2026.9.1
+E          + ruff==0.14.5
+E          + sse-starlette==3.5.0
+E          + starlette==1.9.0
+E          + truststore==0.10.5
+E          + typing-extensions==4.16.0
+E          + typing-inspection==0.4.4
+E          + uvicorn==0.54.0
+E         The environment is outdated; run `uv sync` to update the environment
+E         
+E       assert 1 == 0
+E        +  where 1 = CompletedProcess(args=['F:\\Git\\usr\\bin\\bash.EXE', 'D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\halcon-iss... typing-inspection==0.4.4\n + uvicorn==0.54.0\nThe environment is outdated; run `uv sync` to update the environment\n').returncode
+
+tests\test_check_gate.py:126: AssertionError
+_____________ test_installed_but_missing_from_path_is_discovered ______________
+
+    def test_installed_but_missing_from_path_is_discovered() -> None:
+        """uv 已安装但不在 PATH（不同 Agent 运行器 PATH 不一致）时不得误判为缺失。"""
+        uv = _find_uv()
+        assert uv is not None, "需要本机已安装 uv"
+        # HALCON_MCP_UV 允许写成 Windows 路径（不同运行器传参习惯不同），env.sh 会转换。
+        env = _env_without_uv(HALCON_MCP_UV=uv)
+        env["HALCON_MCP_UV_DISCOVERY"] = "on"
+        proc = _run([_bash(), str(CHECK_DEPS_SH)], env)
+        combined = proc.stdout + proc.stderr
+>       assert proc.returncode == 0, f"应通过 HALCON_MCP_UV 发现 uv:\n{combined}"
+E       AssertionError: 应通过 HALCON_MCP_UV 发现 uv:
+E         [env] PROJECT_ROOT=/d/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue17-29-developer
+E         [env] TEMP=D:\Halcon MCP\tmp\parallel-worktrees\Halcon MCP\halcon-issue17-29-developer\tmp
+E         [env] PYTHON=python
+E         [info] uv=/c/Users/asus/.local/bin/uv  uv 0.11.3 (45da18ac3 2026-04-01 x86_64-pc-windows-msvc)
+E         
+E         --- uv lock --check --offline ---
+E         [PASS] uv lock --check --offline
+E         
+E         --- uv sync --locked --extra dev --check --offline ---
+E         [FAIL] uv sync --locked --extra dev --check --offline
+E         
+E         DEPENDENCY GATE FAILED
+E         Using CPython 3.13.12
+E         Resolved 51 packages in 1ms
+E         Using CPython 3.13.12
+E         Would create project environment at: .venv
+E         Resolved 51 packages in 2ms
+E         Would download 43 packages
+E         Would install 43 packages
+E          + annotated-types==0.8.0
+E          + anyio==4.15.1
+E          + attrs==26.1.0
+E          + cffi==2.1.1
+E          + click==8.5.0
+E          + colorama==0.4.6
+E          + cryptography==50.0.2
+E          + h11==0.16.0
+E          + halcon-mcp @ file:///D:/Halcon%20MCP/tmp/parallel-worktrees/Halcon%20MCP/halcon-issue17-29-developer
+E          + httpcore2==2.16.0
+E          + httpx2==2.16.0
+E          + idna==3.20
+E          + iniconfig==2.3.1
+E          + jsonschema==4.26.0
+E          + jsonschema-specifications==2025.9.1
+E          + librt==0.16.0
+E          + mcp==2.3.0
+E          + mcp-types==2.3.0
+E          + mypy==1.19.0
+E          + mypy-extensions==1.1.0
+E          + opentelemetry-api==1.45.1
+E          + packaging==26.3
+E          + pathspec==1.1.1
+E          + pluggy==1.7.0
+E          + pycparser==3.11
+E          + pydantic==2.14.1
+E          + pydantic-core==2.50.1
+E          + pygments==2.21.0
+E          + pyjwt==2.15.1
+E          + pypdf==6.21.2
+E          + pytest==8.4.2
+E          + pytest-timeout==2.4.0
+E          + python-multipart==0.0.32
+E          + pywin32==312
+E          + referencing==0.37.0
+E          + rpds-py==2026.9.1
+E          + ruff==0.14.5
+E          + sse-starlette==3.5.0
+E          + starlette==1.9.0
+E          + truststore==0.10.5
+E          + typing-extensions==4.16.0
+E          + typing-inspection==0.4.4
+E          + uvicorn==0.54.0
+E         The environment is outdated; run `uv sync` to update the environment
+E         
+E       assert 1 == 0
+E        +  where 1 = CompletedProcess(args=['F:\\Git\\usr\\bin\\bash.EXE', 'D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\halcon-iss... typing-inspection==0.4.4\n + uvicorn==0.54.0\nThe environment is outdated; run `uv sync` to update the environment\n').returncode
+
+tests\test_check_gate.py:141: AssertionError
+_____________ test_strict_mode_turns_critical_skips_into_failure ______________
+
+    def test_strict_mode_turns_critical_skips_into_failure() -> None:
+        """同一批用例：默认模式 skip→rc0（旧漏洞），严格模式 skip→rc≠0。"""
+>       loose = _run(
+            [str(PYTHON), "-m", "pytest", "tests/test_lock_sync.py", "-q", "-p", "no:cacheprovider"],
+            _env_without_uv(),
+        )
+
+tests\test_check_gate.py:147: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_check_gate.py:85: in _run
+    return subprocess.run(
+C:\Users\asus\AppData\Roaming\uv\python\cpython-3.13-windows-x86_64-none\Lib\subprocess.py:554: in run
+    with Popen(*popenargs, **kwargs) as process:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\asus\AppData\Roaming\uv\python\cpython-3.13-windows-x86_64-none\Lib\subprocess.py:1039: in __init__
+    self._execute_child(args, executable, preexec_fn, close_fds,
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <Popen: returncode: None args: ['D:\\Halcon MCP\\tmp\\parallel-worktrees\\Ha...>
+args = '"D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\halcon-issue17-29-developer\\.venv\\Scripts\\python.exe" -m pytest tests/test_lock_sync.py -q -p no:cacheprovider'
+executable = None, preexec_fn = None, close_fds = False, pass_fds = ()
+cwd = 'D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\halcon-issue17-29-developer'
+env = {'ACSETUPSVCPORT': '23210', 'ACSVCPORT': '17532', 'AI_AGENT': 'claude-code_2-1-280_harness', 'ALLUSERSPROFILE': 'C:\\ProgramData', ...}
+startupinfo = <subprocess.STARTUPINFO object at 0x000002C2C175A9E0>
+creationflags = 0, shell = False, p2cread = Handle(940), p2cwrite = -1
+c2pread = 11, c2pwrite = Handle(836), errread = 12, errwrite = Handle(840)
+unused_restore_signals = True, unused_gid = None, unused_gids = None
+unused_uid = None, unused_umask = -1, unused_start_new_session = False
+unused_process_group = -1
+
+    def _execute_child(self, args, executable, preexec_fn, close_fds,
+                       pass_fds, cwd, env,
+                       startupinfo, creationflags, shell,
+                       p2cread, p2cwrite,
+                       c2pread, c2pwrite,
+                       errread, errwrite,
+                       unused_restore_signals,
+                       unused_gid, unused_gids, unused_uid,
+                       unused_umask,
+                       unused_start_new_session, unused_process_group):
+        """Execute program (MS Windows version)"""
+    
+        assert not pass_fds, "pass_fds not supported on Windows."
+    
+        if isinstance(args, str):
+            pass
+        elif isinstance(args, bytes):
+            if shell:
+                raise TypeError('bytes args is not allowed on Windows')
+            args = list2cmdline([args])
+        elif isinstance(args, os.PathLike):
+            if shell:
+                raise TypeError('path-like args is not allowed when '
+                                'shell is true')
+            args = list2cmdline([args])
+        else:
+            args = list2cmdline(args)
+    
+        if executable is not None:
+            executable = os.fsdecode(executable)
+    
+        # Process startup details
+        if startupinfo is None:
+            startupinfo = STARTUPINFO()
+        else:
+            # bpo-34044: Copy STARTUPINFO since it is modified above,
+            # so the caller can reuse it multiple times.
+            startupinfo = startupinfo.copy()
+    
+        use_std_handles = -1 not in (p2cread, c2pwrite, errwrite)
+        if use_std_handles:
+            startupinfo.dwFlags |= _winapi.STARTF_USESTDHANDLES
+            startupinfo.hStdInput = p2cread
+            startupinfo.hStdOutput = c2pwrite
+            startupinfo.hStdError = errwrite
+    
+        attribute_list = startupinfo.lpAttributeList
+        have_handle_list = bool(attribute_list and
+                                "handle_list" in attribute_list and
+                                attribute_list["handle_list"])
+    
+        # If we were given an handle_list or need to create one
+        if have_handle_list or (use_std_handles and close_fds):
+            if attribute_list is None:
+                attribute_list = startupinfo.lpAttributeList = {}
+            handle_list = attribute_list["handle_list"] = \
+                list(attribute_list.get("handle_list", []))
+    
+            if use_std_handles:
+                handle_list += [int(p2cread), int(c2pwrite), int(errwrite)]
+    
+            handle_list[:] = self._filter_handle_list(handle_list)
+    
+            if handle_list:
+                if not close_fds:
+                    warnings.warn("startupinfo.lpAttributeList['handle_list'] "
+                                  "overriding close_fds", RuntimeWarning)
+    
+                # When using the handle_list we always request to inherit
+                # handles but the only handles that will be inherited are
+                # the ones in the handle_list
+                close_fds = False
+    
+        if shell:
+            startupinfo.dwFlags |= _winapi.STARTF_USESHOWWINDOW
+            startupinfo.wShowWindow = _winapi.SW_HIDE
+            if not executable:
+                # gh-101283: without a fully-qualified path, before Windows
+                # checks the system directories, it first looks in the
+                # application directory, and also the current directory if
+                # NeedCurrentDirectoryForExePathW(ExeName) is true, so try
+                # to avoid executing unqualified "cmd.exe".
+                comspec = os.environ.get('ComSpec')
+                if not comspec:
+                    system_root = os.environ.get('SystemRoot', '')
+                    comspec = os.path.join(system_root, 'System32', 'cmd.exe')
+                    if not os.path.isabs(comspec):
+                        raise FileNotFoundError('shell not found: neither %ComSpec% nor %SystemRoot% is set')
+                if os.path.isabs(comspec):
+                    executable = comspec
+            else:
+                comspec = executable
+    
+            args = '{} /c "{}"'.format (comspec, args)
+    
+        if cwd is not None:
+            cwd = os.fsdecode(cwd)
+    
+        sys.audit("subprocess.Popen", executable, args, cwd, env)
+    
+        # Start the process
+        try:
+>           hp, ht, pid, tid = _winapi.CreateProcess(executable, args,
+                                     # no special security
+                                     None, None,
+                                     int(not close_fds),
+                                     creationflags,
+                                     env,
+                                     cwd,
+                                     startupinfo)
+E                                    FileNotFoundError: [WinError 2] 系统找不到指定的文件。
+
+C:\Users\asus\AppData\Roaming\uv\python\cpython-3.13-windows-x86_64-none\Lib\subprocess.py:1554: FileNotFoundError
+___ test_check_sh_end_to_end_fails_without_uv_and_still_runs_static_checks ____
+
+    def test_check_sh_end_to_end_fails_without_uv_and_still_runs_static_checks() -> None:
+        proc = _run([_bash(), str(CHECK_SH)], _env_without_uv())
+        output = proc.stdout + proc.stderr
+        assert proc.returncode != 0, f"缺 uv 时 check.sh 不得返回 0:\n{output}"
+        assert "CHECKS FAILED" in output
+        assert "ALL CHECKS PASSED" not in output
+        assert "[FAIL] deps" in output
+        assert "[FAIL] pytest" in output
+        # ruff/mypy 仍应各自通过：失败必须可归因到 uv，而不是误伤静态检查。
+>       assert "[PASS] ruff" in output
+E       AssertionError: assert '[PASS] ruff' in '[env] PROJECT_ROOT=/d/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue17-29-developer\n[env] TEMP=D:\\Halcon...CP/tmp/parallel-worktrees/Halcon MCP/halcon-issue17-29-developer/.venv/Scripts/python.exe: No such file or directory\n'
+
+tests\test_check_gate.py:171: AssertionError
+___________ test_critical_suites_run_without_skip_when_uv_available ___________
+
+    def test_critical_suites_run_without_skip_when_uv_available() -> None:
+        """uv 可用时，两条关键证据链必须真实执行：0 skipped、0 failed。"""
+        env = dict(os.environ)
+        env[NESTED_ENV] = "1"
+        env["HALCON_MCP_STRICT_SKIPS"] = "1"
+>       proc = _run(
+            [
+                str(PYTHON),
+                "-m",
+                "pytest",
+                "tests/test_lock_sync.py",
+                "tests/test_env_isolation.py",
+                "-q",
+                "-rs",
+            ],
+            env,
+        )
+
+tests\test_check_gate.py:180: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_check_gate.py:85: in _run
+    return subprocess.run(
+C:\Users\asus\AppData\Roaming\uv\python\cpython-3.13-windows-x86_64-none\Lib\subprocess.py:554: in run
+    with Popen(*popenargs, **kwargs) as process:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\asus\AppData\Roaming\uv\python\cpython-3.13-windows-x86_64-none\Lib\subprocess.py:1039: in __init__
+    self._execute_child(args, executable, preexec_fn, close_fds,
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <Popen: returncode: None args: ['D:\\Halcon MCP\\tmp\\parallel-worktrees\\Ha...>
+args = '"D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\halcon-issue17-29-developer\\.venv\\Scripts\\python.exe" -m pytest tests/test_lock_sync.py tests/test_env_isolation.py -q -rs'
+executable = None, preexec_fn = None, close_fds = False, pass_fds = ()
+cwd = 'D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\halcon-issue17-29-developer'
+env = {'ACSETUPSVCPORT': '23210', 'ACSVCPORT': '17532', 'AI_AGENT': 'claude-code_2-1-280_harness', 'ALLUSERSPROFILE': 'C:\\ProgramData', ...}
+startupinfo = <subprocess.STARTUPINFO object at 0x000002C2C31A4F30>
+creationflags = 0, shell = False, p2cread = Handle(956), p2cwrite = -1
+c2pread = 11, c2pwrite = Handle(948), errread = 12, errwrite = Handle(852)
+unused_restore_signals = True, unused_gid = None, unused_gids = None
+unused_uid = None, unused_umask = -1, unused_start_new_session = False
+unused_process_group = -1
+
+    def _execute_child(self, args, executable, preexec_fn, close_fds,
+                       pass_fds, cwd, env,
+                       startupinfo, creationflags, shell,
+                       p2cread, p2cwrite,
+                       c2pread, c2pwrite,
+                       errread, errwrite,
+                       unused_restore_signals,
+                       unused_gid, unused_gids, unused_uid,
+                       unused_umask,
+                       unused_start_new_session, unused_process_group):
+        """Execute program (MS Windows version)"""
+    
+        assert not pass_fds, "pass_fds not supported on Windows."
+    
+        if isinstance(args, str):
+            pass
+        elif isinstance(args, bytes):
+            if shell:
+                raise TypeError('bytes args is not allowed on Windows')
+            args = list2cmdline([args])
+        elif isinstance(args, os.PathLike):
+            if shell:
+                raise TypeError('path-like args is not allowed when '
+                                'shell is true')
+            args = list2cmdline([args])
+        else:
+            args = list2cmdline(args)
+    
+        if executable is not None:
+            executable = os.fsdecode(executable)
+    
+        # Process startup details
+        if startupinfo is None:
+            startupinfo = STARTUPINFO()
+        else:
+            # bpo-34044: Copy STARTUPINFO since it is modified above,
+            # so the caller can reuse it multiple times.
+            startupinfo = startupinfo.copy()
+    
+        use_std_handles = -1 not in (p2cread, c2pwrite, errwrite)
+        if use_std_handles:
+            startupinfo.dwFlags |= _winapi.STARTF_USESTDHANDLES
+            startupinfo.hStdInput = p2cread
+            startupinfo.hStdOutput = c2pwrite
+            startupinfo.hStdError = errwrite
+    
+        attribute_list = startupinfo.lpAttributeList
+        have_handle_list = bool(attribute_list and
+                                "handle_list" in attribute_list and
+                                attribute_list["handle_list"])
+    
+        # If we were given an handle_list or need to create one
+        if have_handle_list or (use_std_handles and close_fds):
+            if attribute_list is None:
+                attribute_list = startupinfo.lpAttributeList = {}
+            handle_list = attribute_list["handle_list"] = \
+                list(attribute_list.get("handle_list", []))
+    
+            if use_std_handles:
+                handle_list += [int(p2cread), int(c2pwrite), int(errwrite)]
+    
+            handle_list[:] = self._filter_handle_list(handle_list)
+    
+            if handle_list:
+                if not close_fds:
+                    warnings.warn("startupinfo.lpAttributeList['handle_list'] "
+                                  "overriding close_fds", RuntimeWarning)
+    
+                # When using the handle_list we always request to inherit
+                # handles but the only handles that will be inherited are
+                # the ones in the handle_list
+                close_fds = False
+    
+        if shell:
+            startupinfo.dwFlags |= _winapi.STARTF_USESHOWWINDOW
+            startupinfo.wShowWindow = _winapi.SW_HIDE
+            if not executable:
+                # gh-101283: without a fully-qualified path, before Windows
+                # checks the system directories, it first looks in the
+                # application directory, and also the current directory if
+                # NeedCurrentDirectoryForExePathW(ExeName) is true, so try
+                # to avoid executing unqualified "cmd.exe".
+                comspec = os.environ.get('ComSpec')
+                if not comspec:
+                    system_root = os.environ.get('SystemRoot', '')
+                    comspec = os.path.join(system_root, 'System32', 'cmd.exe')
+                    if not os.path.isabs(comspec):
+                        raise FileNotFoundError('shell not found: neither %ComSpec% nor %SystemRoot% is set')
+                if os.path.isabs(comspec):
+                    executable = comspec
+            else:
+                comspec = executable
+    
+            args = '{} /c "{}"'.format (comspec, args)
+    
+        if cwd is not None:
+            cwd = os.fsdecode(cwd)
+    
+        sys.audit("subprocess.Popen", executable, args, cwd, env)
+    
+        # Start the process
+        try:
+>           hp, ht, pid, tid = _winapi.CreateProcess(executable, args,
+                                     # no special security
+                                     None, None,
+                                     int(not close_fds),
+                                     creationflags,
+                                     env,
+                                     cwd,
+                                     startupinfo)
+E                                    FileNotFoundError: [WinError 2] 系统找不到指定的文件。
+
+C:\Users\asus\AppData\Roaming\uv\python\cpython-3.13-windows-x86_64-none\Lib\subprocess.py:1554: FileNotFoundError
+____________ test_venv_is_synchronized_with_lockfile_and_dev_extra ____________
+
+    def test_venv_is_synchronized_with_lockfile_and_dev_extra() -> None:
+        proc = _run_uv(
+            ["sync", "--locked", "--extra", "dev", "--check", "--offline"],
+            PROJECT_ROOT,
+        )
+>       assert proc.returncode == 0, f".venv 与锁定依赖不同步:\n{proc.stdout}\n{proc.stderr}"
+E       AssertionError: .venv 与锁定依赖不同步:
+E         
+E         Using CPython 3.13.12
+E         Would create project environment at: .venv
+E         Resolved 51 packages in 1ms
+E         Would download 43 packages
+E         Would install 43 packages
+E          + annotated-types==0.8.0
+E          + anyio==4.15.1
+E          + attrs==26.1.0
+E          + cffi==2.1.1
+E          + click==8.5.0
+E          + colorama==0.4.6
+E          + cryptography==50.0.2
+E          + h11==0.16.0
+E          + halcon-mcp @ file:///D:/Halcon%20MCP/tmp/parallel-worktrees/Halcon%20MCP/halcon-issue17-29-developer
+E          + httpcore2==2.16.0
+E          + httpx2==2.16.0
+E          + idna==3.20
+E          + iniconfig==2.3.1
+E          + jsonschema==4.26.0
+E          + jsonschema-specifications==2025.9.1
+E          + librt==0.16.0
+E          + mcp==2.3.0
+E          + mcp-types==2.3.0
+E          + mypy==1.19.0
+E          + mypy-extensions==1.1.0
+E          + opentelemetry-api==1.45.1
+E          + packaging==26.3
+E          + pathspec==1.1.1
+E          + pluggy==1.7.0
+E          + pycparser==3.11
+E          + pydantic==2.14.1
+E          + pydantic-core==2.50.1
+E          + pygments==2.21.0
+E          + pyjwt==2.15.1
+E          + pypdf==6.21.2
+E          + pytest==8.4.2
+E          + pytest-timeout==2.4.0
+E          + python-multipart==0.0.32
+E          + pywin32==312
+E          + referencing==0.37.0
+E          + rpds-py==2026.9.1
+E          + ruff==0.14.5
+E          + sse-starlette==3.5.0
+E          + starlette==1.9.0
+E          + truststore==0.10.5
+E          + typing-extensions==4.16.0
+E          + typing-inspection==0.4.4
+E          + uvicorn==0.54.0
+E         The environment is outdated; run `uv sync` to update the environment
+E         
+E       assert 1 == 0
+E        +  where 1 = CompletedProcess(args=['uv', 'sync', '--locked', '--extra', 'dev', '--check', '--offline'], returncode=1, stdout='', s... typing-inspection==0.4.4\n + uvicorn==0.54.0\nThe environment is outdated; run `uv sync` to update the environment\n').returncode
+
+tests\test_lock_sync.py:71: AssertionError
+______________ test_session_roots_are_unique_and_inside_project _______________
+
+    def test_session_roots_are_unique_and_inside_project() -> None:
+        """会话根必须带 PID+uuid，且落在项目内（不允许 C 盘）。"""
+        source = CONFTEST.read_text(encoding="utf-8")
+        assert "_SESSION_TAG" in source and "os.getpid()" in source
+        assert "uuid.uuid4()" in source
+    
+>       proc = subprocess.run(
+            [str(PYTHON), "-m", "pytest", "--collect-only", "-q", "tests/test_env_isolation.py"],
+            cwd=str(PROJECT_ROOT),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            env=_env(),
+            timeout=CONCURRENT_TIMEOUT,
+        )
+
+tests\test_pytest_isolation.py:74: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+C:\Users\asus\AppData\Roaming\uv\python\cpython-3.13-windows-x86_64-none\Lib\subprocess.py:554: in run
+    with Popen(*popenargs, **kwargs) as process:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\asus\AppData\Roaming\uv\python\cpython-3.13-windows-x86_64-none\Lib\subprocess.py:1039: in __init__
+    self._execute_child(args, executable, preexec_fn, close_fds,
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <Popen: returncode: None args: ['D:\\Halcon MCP\\tmp\\parallel-worktrees\\Ha...>
+args = '"D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\halcon-issue17-29-developer\\.venv\\Scripts\\python.exe" -m pytest --collect-only -q tests/test_env_isolation.py'
+executable = None, preexec_fn = None, close_fds = False, pass_fds = ()
+cwd = 'D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\halcon-issue17-29-developer'
+env = {'ACSETUPSVCPORT': '23210', 'ACSVCPORT': '17532', 'AI_AGENT': 'claude-code_2-1-280_harness', 'ALLUSERSPROFILE': 'C:\\ProgramData', ...}
+startupinfo = <subprocess.STARTUPINFO object at 0x000002C2C15A4650>
+creationflags = 0, shell = False, p2cread = Handle(984), p2cwrite = -1
+c2pread = 11, c2pwrite = Handle(960), errread = 12, errwrite = Handle(720)
+unused_restore_signals = True, unused_gid = None, unused_gids = None
+unused_uid = None, unused_umask = -1, unused_start_new_session = False
+unused_process_group = -1
+
+    def _execute_child(self, args, executable, preexec_fn, close_fds,
+                       pass_fds, cwd, env,
+                       startupinfo, creationflags, shell,
+                       p2cread, p2cwrite,
+                       c2pread, c2pwrite,
+                       errread, errwrite,
+                       unused_restore_signals,
+                       unused_gid, unused_gids, unused_uid,
+                       unused_umask,
+                       unused_start_new_session, unused_process_group):
+        """Execute program (MS Windows version)"""
+    
+        assert not pass_fds, "pass_fds not supported on Windows."
+    
+        if isinstance(args, str):
+            pass
+        elif isinstance(args, bytes):
+            if shell:
+                raise TypeError('bytes args is not allowed on Windows')
+            args = list2cmdline([args])
+        elif isinstance(args, os.PathLike):
+            if shell:
+                raise TypeError('path-like args is not allowed when '
+                                'shell is true')
+            args = list2cmdline([args])
+        else:
+            args = list2cmdline(args)
+    
+        if executable is not None:
+            executable = os.fsdecode(executable)
+    
+        # Process startup details
+        if startupinfo is None:
+            startupinfo = STARTUPINFO()
+        else:
+            # bpo-34044: Copy STARTUPINFO since it is modified above,
+            # so the caller can reuse it multiple times.
+            startupinfo = startupinfo.copy()
+    
+        use_std_handles = -1 not in (p2cread, c2pwrite, errwrite)
+        if use_std_handles:
+            startupinfo.dwFlags |= _winapi.STARTF_USESTDHANDLES
+            startupinfo.hStdInput = p2cread
+            startupinfo.hStdOutput = c2pwrite
+            startupinfo.hStdError = errwrite
+    
+        attribute_list = startupinfo.lpAttributeList
+        have_handle_list = bool(attribute_list and
+                                "handle_list" in attribute_list and
+                                attribute_list["handle_list"])
+    
+        # If we were given an handle_list or need to create one
+        if have_handle_list or (use_std_handles and close_fds):
+            if attribute_list is None:
+                attribute_list = startupinfo.lpAttributeList = {}
+            handle_list = attribute_list["handle_list"] = \
+                list(attribute_list.get("handle_list", []))
+    
+            if use_std_handles:
+                handle_list += [int(p2cread), int(c2pwrite), int(errwrite)]
+    
+            handle_list[:] = self._filter_handle_list(handle_list)
+    
+            if handle_list:
+                if not close_fds:
+                    warnings.warn("startupinfo.lpAttributeList['handle_list'] "
+                                  "overriding close_fds", RuntimeWarning)
+    
+                # When using the handle_list we always request to inherit
+                # handles but the only handles that will be inherited are
+                # the ones in the handle_list
+                close_fds = False
+    
+        if shell:
+            startupinfo.dwFlags |= _winapi.STARTF_USESHOWWINDOW
+            startupinfo.wShowWindow = _winapi.SW_HIDE
+            if not executable:
+                # gh-101283: without a fully-qualified path, before Windows
+                # checks the system directories, it first looks in the
+                # application directory, and also the current directory if
+                # NeedCurrentDirectoryForExePathW(ExeName) is true, so try
+                # to avoid executing unqualified "cmd.exe".
+                comspec = os.environ.get('ComSpec')
+                if not comspec:
+                    system_root = os.environ.get('SystemRoot', '')
+                    comspec = os.path.join(system_root, 'System32', 'cmd.exe')
+                    if not os.path.isabs(comspec):
+                        raise FileNotFoundError('shell not found: neither %ComSpec% nor %SystemRoot% is set')
+                if os.path.isabs(comspec):
+                    executable = comspec
+            else:
+                comspec = executable
+    
+            args = '{} /c "{}"'.format (comspec, args)
+    
+        if cwd is not None:
+            cwd = os.fsdecode(cwd)
+    
+        sys.audit("subprocess.Popen", executable, args, cwd, env)
+    
+        # Start the process
+        try:
+>           hp, ht, pid, tid = _winapi.CreateProcess(executable, args,
+                                     # no special security
+                                     None, None,
+                                     int(not close_fds),
+                                     creationflags,
+                                     env,
+                                     cwd,
+                                     startupinfo)
+E                                    FileNotFoundError: [WinError 2] 系统找不到指定的文件。
+
+C:\Users\asus\AppData\Roaming\uv\python\cpython-3.13-windows-x86_64-none\Lib\subprocess.py:1554: FileNotFoundError
+________________ test_fixed_basetemp_is_wiped_at_session_start ________________
+
+tmp_path = WindowsPath('D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue17-29-developer/.cache/pytest-basetemp/run-9752-906b2c79/test_fixed_basetemp_is_wiped_a0')
+
+    def test_fixed_basetemp_is_wiped_at_session_start(tmp_path: Path) -> None:
+        """机制负例：给定 basetemp 时 pytest 在会话开始时清空该目录。
+    
+        这就是「两个并发会话用同一 basetemp 必然互删」的确定性证据。
+        本次故意在项目的 `tests/` 之外（tmp_path）建一个最小测试与最小 conftest，
+        避免使用项目 conftest 的会话唯一化逻辑。
+        """
+        sandbox = tmp_path / "sandbox"
+        sandbox.mkdir()
+        (sandbox / "conftest.py").write_text("", encoding="utf-8")
+        # 必须真的用到 tmp_path：pytest 是懒创建 basetemp 的，不用就永远不会
+        # 触发 `rm_rf(basetemp)`，负例反而会「通过」而失去说服力。
+        (sandbox / "test_trivial.py").write_text(
+            "def test_ok(tmp_path):\n    assert tmp_path.is_dir()\n", encoding="utf-8"
+        )
+        basetemp = sandbox / "fixed-basetemp"
+        basetemp.mkdir()
+        victim = basetemp / "left-by-previous-session.txt"
+        victim.write_text("would be deleted by a concurrent session", encoding="utf-8")
+    
+>       proc = subprocess.run(
+            [str(PYTHON), "-m", "pytest", "-q", "--basetemp", str(basetemp), "test_trivial.py"],
+            cwd=str(sandbox),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            env=_env(),
+            timeout=CONCURRENT_TIMEOUT,
+        )
+
+tests\test_pytest_isolation.py:114: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+C:\Users\asus\AppData\Roaming\uv\python\cpython-3.13-windows-x86_64-none\Lib\subprocess.py:554: in run
+    with Popen(*popenargs, **kwargs) as process:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\asus\AppData\Roaming\uv\python\cpython-3.13-windows-x86_64-none\Lib\subprocess.py:1039: in __init__
+    self._execute_child(args, executable, preexec_fn, close_fds,
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <Popen: returncode: None args: ['D:\\Halcon MCP\\tmp\\parallel-worktrees\\Ha...>
+args = '"D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\halcon-issue17-29-developer\\.venv\\Scripts\\python.exe" -m pyt...\.cache\\pytest-basetemp\\run-9752-906b2c79\\test_fixed_basetemp_is_wiped_a0\\sandbox\\fixed-basetemp" test_trivial.py'
+executable = None, preexec_fn = None, close_fds = False, pass_fds = ()
+cwd = 'D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\halcon-issue17-29-developer\\.cache\\pytest-basetemp\\run-9752-906b2c79\\test_fixed_basetemp_is_wiped_a0\\sandbox'
+env = {'ACSETUPSVCPORT': '23210', 'ACSVCPORT': '17532', 'AI_AGENT': 'claude-code_2-1-280_harness', 'ALLUSERSPROFILE': 'C:\\ProgramData', ...}
+startupinfo = <subprocess.STARTUPINFO object at 0x000002C2C2FD8250>
+creationflags = 0, shell = False, p2cread = Handle(760), p2cwrite = -1
+c2pread = 11, c2pwrite = Handle(892), errread = 12, errwrite = Handle(720)
+unused_restore_signals = True, unused_gid = None, unused_gids = None
+unused_uid = None, unused_umask = -1, unused_start_new_session = False
+unused_process_group = -1
+
+    def _execute_child(self, args, executable, preexec_fn, close_fds,
+                       pass_fds, cwd, env,
+                       startupinfo, creationflags, shell,
+                       p2cread, p2cwrite,
+                       c2pread, c2pwrite,
+                       errread, errwrite,
+                       unused_restore_signals,
+                       unused_gid, unused_gids, unused_uid,
+                       unused_umask,
+                       unused_start_new_session, unused_process_group):
+        """Execute program (MS Windows version)"""
+    
+        assert not pass_fds, "pass_fds not supported on Windows."
+    
+        if isinstance(args, str):
+            pass
+        elif isinstance(args, bytes):
+            if shell:
+                raise TypeError('bytes args is not allowed on Windows')
+            args = list2cmdline([args])
+        elif isinstance(args, os.PathLike):
+            if shell:
+                raise TypeError('path-like args is not allowed when '
+                                'shell is true')
+            args = list2cmdline([args])
+        else:
+            args = list2cmdline(args)
+    
+        if executable is not None:
+            executable = os.fsdecode(executable)
+    
+        # Process startup details
+        if startupinfo is None:
+            startupinfo = STARTUPINFO()
+        else:
+            # bpo-34044: Copy STARTUPINFO since it is modified above,
+            # so the caller can reuse it multiple times.
+            startupinfo = startupinfo.copy()
+    
+        use_std_handles = -1 not in (p2cread, c2pwrite, errwrite)
+        if use_std_handles:
+            startupinfo.dwFlags |= _winapi.STARTF_USESTDHANDLES
+            startupinfo.hStdInput = p2cread
+            startupinfo.hStdOutput = c2pwrite
+            startupinfo.hStdError = errwrite
+    
+        attribute_list = startupinfo.lpAttributeList
+        have_handle_list = bool(attribute_list and
+                                "handle_list" in attribute_list and
+                                attribute_list["handle_list"])
+    
+        # If we were given an handle_list or need to create one
+        if have_handle_list or (use_std_handles and close_fds):
+            if attribute_list is None:
+                attribute_list = startupinfo.lpAttributeList = {}
+            handle_list = attribute_list["handle_list"] = \
+                list(attribute_list.get("handle_list", []))
+    
+            if use_std_handles:
+                handle_list += [int(p2cread), int(c2pwrite), int(errwrite)]
+    
+            handle_list[:] = self._filter_handle_list(handle_list)
+    
+            if handle_list:
+                if not close_fds:
+                    warnings.warn("startupinfo.lpAttributeList['handle_list'] "
+                                  "overriding close_fds", RuntimeWarning)
+    
+                # When using the handle_list we always request to inherit
+                # handles but the only handles that will be inherited are
+                # the ones in the handle_list
+                close_fds = False
+    
+        if shell:
+            startupinfo.dwFlags |= _winapi.STARTF_USESHOWWINDOW
+            startupinfo.wShowWindow = _winapi.SW_HIDE
+            if not executable:
+                # gh-101283: without a fully-qualified path, before Windows
+                # checks the system directories, it first looks in the
+                # application directory, and also the current directory if
+                # NeedCurrentDirectoryForExePathW(ExeName) is true, so try
+                # to avoid executing unqualified "cmd.exe".
+                comspec = os.environ.get('ComSpec')
+                if not comspec:
+                    system_root = os.environ.get('SystemRoot', '')
+                    comspec = os.path.join(system_root, 'System32', 'cmd.exe')
+                    if not os.path.isabs(comspec):
+                        raise FileNotFoundError('shell not found: neither %ComSpec% nor %SystemRoot% is set')
+                if os.path.isabs(comspec):
+                    executable = comspec
+            else:
+                comspec = executable
+    
+            args = '{} /c "{}"'.format (comspec, args)
+    
+        if cwd is not None:
+            cwd = os.fsdecode(cwd)
+    
+        sys.audit("subprocess.Popen", executable, args, cwd, env)
+    
+        # Start the process
+        try:
+>           hp, ht, pid, tid = _winapi.CreateProcess(executable, args,
+                                     # no special security
+                                     None, None,
+                                     int(not close_fds),
+                                     creationflags,
+                                     env,
+                                     cwd,
+                                     startupinfo)
+E                                    FileNotFoundError: [WinError 2] 系统找不到指定的文件。
+
+C:\Users\asus\AppData\Roaming\uv\python\cpython-3.13-windows-x86_64-none\Lib\subprocess.py:1554: FileNotFoundError
+______________ test_concurrent_sessions_do_not_delete_each_other ______________
+
+tmp_path = WindowsPath('D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue17-29-developer/.cache/pytest-basetemp/run-9752-906b2c79/test_concurrent_sessions_do_no0')
+
+    def test_concurrent_sessions_do_not_delete_each_other(tmp_path: Path) -> None:
+        """真实并发正例：两个独立 pytest 进程同时跑同一批正/负例，都通过。
+    
+        第三轮复验的复现方式即「同时启动两个 pytest 跑 test_lock_sync.py」；
+        固定 basetemp 时会出现 1 failed + 1 error，改为会话唯一后必须两边全过，
+        且两个进程报告的 basetemp 互不相同。
+    
+        这里同时跑锁同步（正/负例）、路径安全（含 junction 检测）与 SQLite
+        （文件句柄）三组，覆盖两类真实的并发冲突。
+        """
+        procs = [
+>           subprocess.Popen(
+                [str(PYTHON), "-m", "pytest", *CONCURRENT_TARGETS, "-q"],
+                cwd=str(PROJECT_ROOT),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                env=_env(),
+            )
+            for _ in range(2)
+        ]
+
+tests\test_pytest_isolation.py:140: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+C:\Users\asus\AppData\Roaming\uv\python\cpython-3.13-windows-x86_64-none\Lib\subprocess.py:1039: in __init__
+    self._execute_child(args, executable, preexec_fn, close_fds,
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <Popen: returncode: None args: ['D:\\Halcon MCP\\tmp\\parallel-worktrees\\Ha...>
+args = '"D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\halcon-issue17-29-developer\\.venv\\Scripts\\python.exe" -m pytest tests/test_lock_sync.py tests/test_security_paths.py tests/test_sqlite_fts5.py -q'
+executable = None, preexec_fn = None, close_fds = False, pass_fds = ()
+cwd = 'D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\halcon-issue17-29-developer'
+env = {'ACSETUPSVCPORT': '23210', 'ACSVCPORT': '17532', 'AI_AGENT': 'claude-code_2-1-280_harness', 'ALLUSERSPROFILE': 'C:\\ProgramData', ...}
+startupinfo = <subprocess.STARTUPINFO object at 0x000002C2C15D8450>
+creationflags = 0, shell = False, p2cread = Handle(1004), p2cwrite = -1
+c2pread = 11, c2pwrite = Handle(888), errread = -1, errwrite = Handle(832)
+unused_restore_signals = True, unused_gid = None, unused_gids = None
+unused_uid = None, unused_umask = -1, unused_start_new_session = False
+unused_process_group = -1
+
+    def _execute_child(self, args, executable, preexec_fn, close_fds,
+                       pass_fds, cwd, env,
+                       startupinfo, creationflags, shell,
+                       p2cread, p2cwrite,
+                       c2pread, c2pwrite,
+                       errread, errwrite,
+                       unused_restore_signals,
+                       unused_gid, unused_gids, unused_uid,
+                       unused_umask,
+                       unused_start_new_session, unused_process_group):
+        """Execute program (MS Windows version)"""
+    
+        assert not pass_fds, "pass_fds not supported on Windows."
+    
+        if isinstance(args, str):
+            pass
+        elif isinstance(args, bytes):
+            if shell:
+                raise TypeError('bytes args is not allowed on Windows')
+            args = list2cmdline([args])
+        elif isinstance(args, os.PathLike):
+            if shell:
+                raise TypeError('path-like args is not allowed when '
+                                'shell is true')
+            args = list2cmdline([args])
+        else:
+            args = list2cmdline(args)
+    
+        if executable is not None:
+            executable = os.fsdecode(executable)
+    
+        # Process startup details
+        if startupinfo is None:
+            startupinfo = STARTUPINFO()
+        else:
+            # bpo-34044: Copy STARTUPINFO since it is modified above,
+            # so the caller can reuse it multiple times.
+            startupinfo = startupinfo.copy()
+    
+        use_std_handles = -1 not in (p2cread, c2pwrite, errwrite)
+        if use_std_handles:
+            startupinfo.dwFlags |= _winapi.STARTF_USESTDHANDLES
+            startupinfo.hStdInput = p2cread
+            startupinfo.hStdOutput = c2pwrite
+            startupinfo.hStdError = errwrite
+    
+        attribute_list = startupinfo.lpAttributeList
+        have_handle_list = bool(attribute_list and
+                                "handle_list" in attribute_list and
+                                attribute_list["handle_list"])
+    
+        # If we were given an handle_list or need to create one
+        if have_handle_list or (use_std_handles and close_fds):
+            if attribute_list is None:
+                attribute_list = startupinfo.lpAttributeList = {}
+            handle_list = attribute_list["handle_list"] = \
+                list(attribute_list.get("handle_list", []))
+    
+            if use_std_handles:
+                handle_list += [int(p2cread), int(c2pwrite), int(errwrite)]
+    
+            handle_list[:] = self._filter_handle_list(handle_list)
+    
+            if handle_list:
+                if not close_fds:
+                    warnings.warn("startupinfo.lpAttributeList['handle_list'] "
+                                  "overriding close_fds", RuntimeWarning)
+    
+                # When using the handle_list we always request to inherit
+                # handles but the only handles that will be inherited are
+                # the ones in the handle_list
+                close_fds = False
+    
+        if shell:
+            startupinfo.dwFlags |= _winapi.STARTF_USESHOWWINDOW
+            startupinfo.wShowWindow = _winapi.SW_HIDE
+            if not executable:
+                # gh-101283: without a fully-qualified path, before Windows
+                # checks the system directories, it first looks in the
+                # application directory, and also the current directory if
+                # NeedCurrentDirectoryForExePathW(ExeName) is true, so try
+                # to avoid executing unqualified "cmd.exe".
+                comspec = os.environ.get('ComSpec')
+                if not comspec:
+                    system_root = os.environ.get('SystemRoot', '')
+                    comspec = os.path.join(system_root, 'System32', 'cmd.exe')
+                    if not os.path.isabs(comspec):
+                        raise FileNotFoundError('shell not found: neither %ComSpec% nor %SystemRoot% is set')
+                if os.path.isabs(comspec):
+                    executable = comspec
+            else:
+                comspec = executable
+    
+            args = '{} /c "{}"'.format (comspec, args)
+    
+        if cwd is not None:
+            cwd = os.fsdecode(cwd)
+    
+        sys.audit("subprocess.Popen", executable, args, cwd, env)
+    
+        # Start the process
+        try:
+>           hp, ht, pid, tid = _winapi.CreateProcess(executable, args,
+                                     # no special security
+                                     None, None,
+                                     int(not close_fds),
+                                     creationflags,
+                                     env,
+                                     cwd,
+                                     startupinfo)
+E                                    FileNotFoundError: [WinError 2] 系统找不到指定的文件。
+
+C:\Users\asus\AppData\Roaming\uv\python\cpython-3.13-windows-x86_64-none\Lib\subprocess.py:1554: FileNotFoundError
+_____________ test_running_from_other_cwd_keeps_roots_in_project ______________
+
+tmp_path = WindowsPath('D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue17-29-developer/.cache/pytest-basetemp/run-9752-906b2c79/test_running_from_other_cwd_ke0')
+
+    def test_running_from_other_cwd_keeps_roots_in_project(tmp_path: Path) -> None:
+        """从别的工作目录调用也无法把临时根带出项目（rootdir 固定为项目根）。"""
+>       proc = subprocess.run(
+            [
+                str(PYTHON),
+                "-m",
+                "pytest",
+                str(PROJECT_ROOT / "tests" / "test_env_isolation.py"),
+                "--collect-only",
+                "-q",
+            ],
+            cwd=str(tmp_path),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            env=_env(),
+            timeout=CONCURRENT_TIMEOUT,
+        )
+
+tests\test_pytest_isolation.py:242: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+C:\Users\asus\AppData\Roaming\uv\python\cpython-3.13-windows-x86_64-none\Lib\subprocess.py:554: in run
+    with Popen(*popenargs, **kwargs) as process:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\asus\AppData\Roaming\uv\python\cpython-3.13-windows-x86_64-none\Lib\subprocess.py:1039: in __init__
+    self._execute_child(args, executable, preexec_fn, close_fds,
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <Popen: returncode: None args: ['D:\\Halcon MCP\\tmp\\parallel-worktrees\\Ha...>
+args = '"D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\halcon-issue17-29-developer\\.venv\\Scripts\\python.exe" -m pyt...MCP\\tmp\\parallel-worktrees\\Halcon MCP\\halcon-issue17-29-developer\\tests\\test_env_isolation.py" --collect-only -q'
+executable = None, preexec_fn = None, close_fds = False, pass_fds = ()
+cwd = 'D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\halcon-issue17-29-developer\\.cache\\pytest-basetemp\\run-9752-906b2c79\\test_running_from_other_cwd_ke0'
+env = {'ACSETUPSVCPORT': '23210', 'ACSVCPORT': '17532', 'AI_AGENT': 'claude-code_2-1-280_harness', 'ALLUSERSPROFILE': 'C:\\ProgramData', ...}
+startupinfo = <subprocess.STARTUPINFO object at 0x000002C2C15A5ED0>
+creationflags = 0, shell = False, p2cread = Handle(740), p2cwrite = -1
+c2pread = 11, c2pwrite = Handle(892), errread = 12, errwrite = Handle(960)
+unused_restore_signals = True, unused_gid = None, unused_gids = None
+unused_uid = None, unused_umask = -1, unused_start_new_session = False
+unused_process_group = -1
+
+    def _execute_child(self, args, executable, preexec_fn, close_fds,
+                       pass_fds, cwd, env,
+                       startupinfo, creationflags, shell,
+                       p2cread, p2cwrite,
+                       c2pread, c2pwrite,
+                       errread, errwrite,
+                       unused_restore_signals,
+                       unused_gid, unused_gids, unused_uid,
+                       unused_umask,
+                       unused_start_new_session, unused_process_group):
+        """Execute program (MS Windows version)"""
+    
+        assert not pass_fds, "pass_fds not supported on Windows."
+    
+        if isinstance(args, str):
+            pass
+        elif isinstance(args, bytes):
+            if shell:
+                raise TypeError('bytes args is not allowed on Windows')
+            args = list2cmdline([args])
+        elif isinstance(args, os.PathLike):
+            if shell:
+                raise TypeError('path-like args is not allowed when '
+                                'shell is true')
+            args = list2cmdline([args])
+        else:
+            args = list2cmdline(args)
+    
+        if executable is not None:
+            executable = os.fsdecode(executable)
+    
+        # Process startup details
+        if startupinfo is None:
+            startupinfo = STARTUPINFO()
+        else:
+            # bpo-34044: Copy STARTUPINFO since it is modified above,
+            # so the caller can reuse it multiple times.
+            startupinfo = startupinfo.copy()
+    
+        use_std_handles = -1 not in (p2cread, c2pwrite, errwrite)
+        if use_std_handles:
+            startupinfo.dwFlags |= _winapi.STARTF_USESTDHANDLES
+            startupinfo.hStdInput = p2cread
+            startupinfo.hStdOutput = c2pwrite
+            startupinfo.hStdError = errwrite
+    
+        attribute_list = startupinfo.lpAttributeList
+        have_handle_list = bool(attribute_list and
+                                "handle_list" in attribute_list and
+                                attribute_list["handle_list"])
+    
+        # If we were given an handle_list or need to create one
+        if have_handle_list or (use_std_handles and close_fds):
+            if attribute_list is None:
+                attribute_list = startupinfo.lpAttributeList = {}
+            handle_list = attribute_list["handle_list"] = \
+                list(attribute_list.get("handle_list", []))
+    
+            if use_std_handles:
+                handle_list += [int(p2cread), int(c2pwrite), int(errwrite)]
+    
+            handle_list[:] = self._filter_handle_list(handle_list)
+    
+            if handle_list:
+                if not close_fds:
+                    warnings.warn("startupinfo.lpAttributeList['handle_list'] "
+                                  "overriding close_fds", RuntimeWarning)
+    
+                # When using the handle_list we always request to inherit
+                # handles but the only handles that will be inherited are
+                # the ones in the handle_list
+                close_fds = False
+    
+        if shell:
+            startupinfo.dwFlags |= _winapi.STARTF_USESHOWWINDOW
+            startupinfo.wShowWindow = _winapi.SW_HIDE
+            if not executable:
+                # gh-101283: without a fully-qualified path, before Windows
+                # checks the system directories, it first looks in the
+                # application directory, and also the current directory if
+                # NeedCurrentDirectoryForExePathW(ExeName) is true, so try
+                # to avoid executing unqualified "cmd.exe".
+                comspec = os.environ.get('ComSpec')
+                if not comspec:
+                    system_root = os.environ.get('SystemRoot', '')
+                    comspec = os.path.join(system_root, 'System32', 'cmd.exe')
+                    if not os.path.isabs(comspec):
+                        raise FileNotFoundError('shell not found: neither %ComSpec% nor %SystemRoot% is set')
+                if os.path.isabs(comspec):
+                    executable = comspec
+            else:
+                comspec = executable
+    
+            args = '{} /c "{}"'.format (comspec, args)
+    
+        if cwd is not None:
+            cwd = os.fsdecode(cwd)
+    
+        sys.audit("subprocess.Popen", executable, args, cwd, env)
+    
+        # Start the process
+        try:
+>           hp, ht, pid, tid = _winapi.CreateProcess(executable, args,
+                                     # no special security
+                                     None, None,
+                                     int(not close_fds),
+                                     creationflags,
+                                     env,
+                                     cwd,
+                                     startupinfo)
+E                                    FileNotFoundError: [WinError 2] 系统找不到指定的文件。
+
+C:\Users\asus\AppData\Roaming\uv\python\cpython-3.13-windows-x86_64-none\Lib\subprocess.py:1554: FileNotFoundError
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_runtime_experiment_halcon.py:44: could not import 'halcon': No module named 'halcon'
+SKIPPED [1] tests\test_runtime_halcon.py:40: could not import 'halcon': No module named 'halcon'
+SKIPPED [1] tests\test_runtime_procedure_sweep_halcon.py:35: could not import 'halcon': No module named 'halcon'
+SKIPPED [1] tests\test_runtime_viewport_halcon.py:31: could not import 'halcon': No module named 'halcon'
+SKIPPED [1] tests\test_e2e_ticket09_preflight.py:292: 1122Z 真实证据不在本机
+SKIPPED [1] tests\test_e2e_ticket09_preflight.py:323: 1122Z 真实证据不在本机
+SKIPPED [1] tests\test_runtime_evidence_halcon.py:35: 缺少硬币夹具（halcon test/ 未复制到工作树）
+SKIPPED [1] tests\test_runtime_probes.py:297: could not import 'halcon': No module named 'halcon'
+SKIPPED [1] tests\test_runtime_probes.py:306: could not import 'halcon': No module named 'halcon'
+SKIPPED [1] tests\test_runtime_worker.py:137: could not import 'halcon': No module named 'halcon'
+FAILED tests/test_check_gate.py::test_dependency_gate_passes_when_uv_available
+FAILED tests/test_check_gate.py::test_installed_but_missing_from_path_is_discovered
+FAILED tests/test_check_gate.py::test_strict_mode_turns_critical_skips_into_failure
+FAILED tests/test_check_gate.py::test_check_sh_end_to_end_fails_without_uv_and_still_runs_static_checks
+FAILED tests/test_check_gate.py::test_critical_suites_run_without_skip_when_uv_available
+FAILED tests/test_lock_sync.py::test_venv_is_synchronized_with_lockfile_and_dev_extra
+FAILED tests/test_pytest_isolation.py::test_session_roots_are_unique_and_inside_project
+FAILED tests/test_pytest_isolation.py::test_fixed_basetemp_is_wiped_at_session_start
+FAILED tests/test_pytest_isolation.py::test_concurrent_sessions_do_not_delete_each_other
+FAILED tests/test_pytest_isolation.py::test_running_from_other_cwd_keeps_roots_in_project
+10 failed, 1107 passed, 10 skipped in 127.69s (0:02:07)

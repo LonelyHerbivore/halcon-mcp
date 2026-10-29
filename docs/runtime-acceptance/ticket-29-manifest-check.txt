@@ -1,0 +1,16 @@
+[PASS] manifest-self-consistent — D:\Halcon MCP\tmp\parallel-worktrees\Halcon MCP\halcon-issue17-29-developer\knowledge\batching\halcon-24.11.manifest.json
+[PASS] shard-count-12
+[PASS] no-duplicates — total=2387
+[PASS] sorted
+[PASS] balanced — sizes=198..199
+[PASS] shard-files-exist
+[PASS] operator-count-matches — declared=2387 actual=2387
+[PASS] manifest-self-consistent — D:\Halcon MCP\tmp\parallel-worktrees\Halcon MCP\halcon-issue17-29-developer\knowledge\batching\halcon-24.11.manifest.json
+[PASS] shard-count-12
+[PASS] no-duplicates — total=2387
+[PASS] sorted
+[PASS] balanced — sizes=198..199
+[PASS] shard-files-exist
+[PASS] operator-count-matches — declared=2387 actual=2387
+[info] operators=2387 skipped=325
+[PASS] manifest-matches-install — manifest=2387 install=2387
