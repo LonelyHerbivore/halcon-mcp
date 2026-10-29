@@ -219,7 +219,8 @@ PY
 | `tests/test_batching_shard11.py` | 14 项聚焦测试（归属、字段契约、compact/full、案例出处、batch 顺序、标量聚合 benefit、生成器输入、`(multichannel-)` 前缀） |
 | `scripts/e2e_issue29_batching.py` | 真实 HALCON → SQLite → stdio 端到端核对脚本 |
 | `docs/runtime-acceptance/ticket-29-e2e.txt` | 端到端 13 项 PASS 原始输出 |
-| `docs/runtime-acceptance/ticket-29-pytest-focused.txt` | 本片 + #18 知识测试 85 passed |
+| `docs/runtime-acceptance/ticket-29-pytest-focused.txt` | 本片 14 项 + #18 知识测试，33 passed |
+| `docs/runtime-acceptance/ticket-29-pytest-batching.txt` | `pytest -k batching` 全量：88 passed / 4 skipped |
 | `docs/runtime-acceptance/ticket-29-pytest.txt` | 全量 pytest 原始输出（1107 passed，10 failed 为基线既有失败） |
 | `docs/runtime-acceptance/ticket-29-baseline-failures.txt` | 未改动 worktree 上的同一批 10 项失败复现（证明非本票引入） |
 | `docs/runtime-acceptance/ticket-29-manifest-check.txt` | 清单 `--check-only` 与 `--check` 全 PASS |
