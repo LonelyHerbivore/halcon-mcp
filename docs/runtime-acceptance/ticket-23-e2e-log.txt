@@ -1,6 +1,6 @@
-[PASS] curated-source-loads — records=91
-[PASS] index-update-imports-batching — batching=91 unmatched=0 operators=2387
-[PASS] current-json-published — db_file=versions/knowledge-20261029T002329-bdcc88a8.db sha256=bdcc88a87a2b
+[PASS] curated-source-loads — records=102
+[PASS] index-update-imports-batching — batching=102 unmatched=0 operators=2387
+[PASS] current-json-published — db_file=versions/knowledge-20261029T081713-dbb45f13.db sha256=dbb45f132251
 [PASS] index-update-idempotent — new_version=False
 [PASS] batching-change-publishes-new-version — new_version=True
 [PASS] index-restored-to-repo-source
@@ -12,4 +12,4 @@
 [PASS] stdio-no-curated-entry-omits-batching — name=gen_random_region
 [PASS] stdio-workflow-guide-batch-first-sentence
 
-[PASS] issue-18-e2e (46.8s)  home=D:\Halcon MCP\tmp\parallel-worktrees\Halcon MCP\halcon-issue17-23\tmp\issue23-e2e-home
+[PASS] issue-18-e2e (42.5s)  home=D:\Halcon MCP\tmp\parallel-worktrees\Halcon MCP\halcon-issue17-23-review2\tmp\review-e2e-r3

@@ -47,6 +47,37 @@ SHARD_ID = "shard-05"
 STATUS_FIELDS = {"review_status", "verified", "status", "supported"}
 _EXAMPLE_HEADING_RE = re.compile(r'<h2 id="(sec_example[a-z_]*)">([^<]*)</h2>')
 
+# 描述段里明确「结果个数由参数决定 / 返回全部其余对象」的措辞。用于第四类判定：
+# 输入全是标量、输出是数组、又没有 `Number of elements` 行的算子。
+_COUNT_FROM_DESC_RE = re.compile(
+    r"(determines how many\s+\w+\s+are created"
+    r"|returns the relations between the reference component and all other components"
+    r"|an arbitrary number of)",
+    re.I,
+)
+
+# 参数表里带 `(-array)` 类型标注、但官方描述段没有任何「一次传入/返回多个」语义的
+# 算子：数组只是**单个**对象的几何/索引描述，不构成批量依据，按规格不登记。
+# 这份名单必须逐条给出理由，防止把「没查到」当成「没有」。
+NON_BATCHING_BY_DESIGN: dict[str, str] = {
+    "gen_plane_object_model_3d": "XExtent/YExtent 标为 point.x(-array)，但输出是**单个** object_model_3d，描述段只说生成一个平面",
+    "gen_cylinder_object_model_3d": "Pose/Radius 标为 (-array)，但输出是单个 object_model_3d；描述段只说生成一个圆柱，无 N 组参数语义（对照 gen_box_object_model_3d 有 Parameter Broadcasting 章节）",
+    "get_aop_info": "IndexName/IndexValue 为 string-array 且 InfoValue 为 string(-array)，但官方只说明按 3 级层级索引查询，无「多个结果」语义；tuple 字样出现在 split_tuple 枚举值中",
+    "gen_region_polygon_filled": "polygon.y/x-array 描述**单个**多边形的顶点，输出是单个 region",
+    "gen_nurbs_interp": "Rows/Cols/Tangents 是**同一条** NURBS 曲线的插值点与切向量，CtrlRows/CtrlCols/Knots 是这条曲线的控制数据；官方原文 of a NURBS curve that interpolates。cardinality 行 (Rows == Cols) 只是 x/y 坐标等长",
+    "filter_kalman": "Model/Measurement/PredictionIn 与 PredictionOut/Estimate 是**同一个**滤波器的状态向量分量；官方原文 estimate of the current state of a linear system，无 N 个独立滤波任务语义",
+    "gen_contour_nurbs_xld": "Rows/Cols/Weights 是**同一条**曲线的控制多边形与权值，输出是单个 xld_cont；官方原文 approximates a NURBS curve",
+}
+
+
+def _force_utf8_stdio() -> None:
+    """Windows 默认控制台代码页（如 cp950）无法编码中文，直接 print 会抛
+    UnicodeEncodeError 并让核验「检查器自己先崩掉」。统一改写到 UTF-8。"""
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(encoding="utf-8", errors="replace")
+
 
 def _report(step: str, ok: bool, detail: str = "") -> bool:
     print(f"[{'PASS' if ok else 'FAIL'}] {step}" + (f" — {detail}" if detail else ""), flush=True)
@@ -74,11 +105,26 @@ def _hdevelop_example_sections(html: str) -> bool:
     return bool(headings) and any("HDevelop" in title for title in headings)
 
 
+def _has_array_param(params: str, kind: str) -> bool:
+    """官方参数表里，指定类别（input_object / output_control 等）是否存在数组类型。
+
+    类型串形态多样：`region(-array)`、`xld_cont-array`、
+    `(multichannel-)image-array`、`object_model_3d(-array)`，因此只看
+    `(kind)` 之后、`→` 之前那一小段，避免把后一个参数的类型也算进来
+    （窗口放宽曾导致 gen_region_line / get_calib_data 漏检）。
+    """
+    return any(
+        "array" in m.group(1).lower()
+        for m in re.finditer(rf"\({kind}\)([^→]{{0,40}})(?:→|$)", params, re.I)
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Issue #23 分片 05 来源核验")
     parser.add_argument("--halcon-root", type=Path, default=None)
     parser.add_argument("--json", type=Path, default=None, help="把结构化结果另存为 JSON")
     args = parser.parse_args(argv)
+    _force_utf8_stdio()
 
     halcon_root = args.halcon_root or Path(
         os.environ.get("HALCONROOT", "F:/Halcon24/MVTec/HALCON-24.11-Progress-Steady")
@@ -160,17 +206,77 @@ def main(argv: list[str] | None = None) -> int:
         f"not_hdevelop={example_not_hdevelop}" if example_not_hdevelop else "",
     )
 
-    # 漏项检查：本片范围内未登记、但官方明写 Parameter Broadcasting 的算子
+    # 漏项检查：本片范围内未登记、但官方给出**任一**批处理依据的算子。
+    #
+    # 只查 Parameter Broadcasting 是不够的（Issue #23 复审发现）：shard-05 里存在
+    # 既有 region(-array) 输出、又有 (-array) 控制参数、且官方明确 1:N 数量关系的
+    # 算子（如 gen_region_line / gen_region_hline / get_circle_pose），以及只声明
+    # 内部并行的算子，都会被旧检查漏掉。这里把三类依据一并覆盖。
     covered = set(names)
     missed: list[str] = []
     for name in owned:
         if name in covered:
             continue
         html = (operators_dir / f"{name}.html").read_text(encoding="utf-8", errors="replace")
-        if "Parameter Broadcasting" in normalize_space(parse_operator_html(html).description):
-            missed.append(name)
+        doc = parse_operator_html(html)
+        reasons: list[str] = []
+        if "Parameter Broadcasting" in normalize_space(doc.description):
+            reasons.append("broadcast")
+        params = normalize_space(parse_html(html).text())
+        # 批量依据分三种，覆盖 shard-05 里实际出现的登记形态：
+        # (a) 对象数组输入：region(-array) / image(-array) / xld(-array) 等；
+        # (b) 控制参数 -array 且输出为 (array)：N 组控制参数对应 N 个对象
+        #     （如 gen_region_line / gen_region_hline）；
+        # (c) 官方给出 1:N 或 1-or-N 数量关系："Number of elements: A == B"
+        #     或 "Number of elements: X == N || X == 1"。
+        #
+        # 只有**输出**是数组、输入是单个对象且控制参数不是数组的算子
+        # （如 connection、gen_contours_skeleton_xld），参数里没有任何"N 组输入"，
+        # 按项目既有先例归 intra_operator_parallel，由 parallel 分支覆盖。
+        # 注意类型串里可能出现带括号的复合写法 `(multichannel-)image(-array)`，
+        # 用 `[^)]` 截断会在第一个右括号处断开，因此这里按「段落 + array」判定，
+        # 不再依赖右括号。
+        #
+        # 判断是否构成「批量」还需要**输出侧可枚举多个结果**：输出是
+        # `region(-array)` / `image(-array)` / `object(-array)` / `xx(-array)`
+        # 才算 N 组参数 → N 个结果。若输出是单个对象或单个数值
+        # （gen_region_polygon_filled 出单个 region；gen_plane_object_model_3d
+        # 出单个 object_model_3d；get_aop_info 只回标量 InfoValue），
+        # 元组只是"一个东西"的几何/索引描述，不构成批量语义。
+        # 判断是否构成「批量」：对象数组**输入**本身就是批量依据，与输出是否为
+        # 数组无关（gen_cube_map_mosaic 吃一批图像、输出固定张数的 cube map 面）。
+        # 控制参数数组 + 输出侧（对象或控制值）数组 = N 组参数 → N 个结果。
+        # output_control 必须覆盖，否则 get_bar_code_param 这类
+        # 「参数名元组 → 值元组」的算子会被漏掉。
+        if _has_array_param(params, "input_object"):
+            reasons.append("object-array-input")
+        elif _has_array_param(params, "input_control") and (
+            _has_array_param(params, "output_object") or _has_array_param(params, "output_control")
+        ):
+            reasons.append("ctl-array-to-array-output")
+        if re.search(r"Number of elements:[^。]{0,90}(?:==|>=|>)\s*[A-Za-z\d]", params) and (
+            _has_array_param(params, "output_object") or _has_array_param(params, "output_control")
+        ):
+            reasons.append("cardinality")
+        # 第四类：输入全是标量，但官方描述明确「结果个数由参数决定 / 返回全部其余对象」
+        # （gen_random_regions 的 NumRegions、get_component_relations 的 all other
+        # components）。这类没有数组输入也没有 cardinality 行，只能靠描述文字判定。
+        # 关键词必须落在描述段，不能落在参数表，以免把「一个对象的多分量向量」误判。
+        if (
+            _has_array_param(params, "output_object") or _has_array_param(params, "output_control")
+        ) and _COUNT_FROM_DESC_RE.search(normalize_space(doc.description)):
+            reasons.append("count-from-description")
+        official_parallel = _parallel_of(doc.extras.get("execution", ""))
+        if official_parallel in ("internal_data_level", "tuple_level"):
+            reasons.append(f"parallel:{official_parallel}")
+        # 已人工判定「数组标注但不构成批量语义」的算子，理由写在
+        # NON_BATCHING_BY_DESIGN；被标记前必须先有明确理由，防止静默放行。
+        if name in NON_BATCHING_BY_DESIGN:
+            reasons = [r for r in reasons if r not in ("cardinality", "ctl-array-to-array-output")]
+        if reasons:
+            missed.append(f"{name}({'+'.join(reasons)})")
     ok &= _report(
-        "no-missed-broadcast-operator",
+        "no-missed-batching-evidence-operator",
         not missed,
         f"missed={missed}" if missed else f"uncovered={len(owned) - len(covered)}",
     )

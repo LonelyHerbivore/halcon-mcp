@@ -135,6 +135,9 @@ def test_shard05_does_not_duplicate_operators_from_other_shards() -> None:
         ("fill_up", "iconic_object_array"),
         ("fit_line_contour_xld", "iconic_object_array"),
         ("find_shape_model", "intra_operator_parallel"),
+        # 复审补充：控制元组给出单个区域的几何数据、输出是单个 region 时，
+        # 不能登记成对象数组（否则 Agent 会以为能一次建 N 个区域）。
+        ("gen_region_points", "intra_operator_parallel"),
     ],
 )
 def test_shard05_representative_entries_use_the_expected_mode(
@@ -144,3 +147,41 @@ def test_shard05_representative_entries_use_the_expected_mode(
     rows = {str(row["operator"]): row for row in _shard_rows()}
     assert operator in rows, f"{operator} 未登记"
     assert rows[operator]["mode"] == mode
+
+
+def test_shard05_does_not_claim_hdevelop_example_when_page_has_none() -> None:
+    """复审回归：limits 里说「没有 HDevelop 示例」时，页面可能其实有示例。
+
+    这是 Issue #23 复审实测发现过的缺陷（8 条记录误述）。这里只做数据侧
+    自洽校验：声称无示例就不该同时登记 example；有 example 就必须有出处。
+    页面级比对在 scripts/verify_issue23_shard05.py 里对上 HALCON 安装完成。
+    """
+    for row in _shard_rows():
+        name = row["operator"]
+        limits = str(row.get("limits", ""))
+        claims_absent = "没有 HDevelop 示例" in limits or "无 HDevelop 示例" in limits
+        if claims_absent:
+            assert "example" not in row, f"{name}: 声称无示例却登记了 example"
+
+
+def test_shard05_does_not_register_single_object_vector_as_batch() -> None:
+    """复审回归（第二轮）：把「单个对象的分量向量」登记成批量会误导 Agent。
+
+    例：filter_kalman 的 Model/Measurement 是**一个**滤波器的状态向量分量，
+    gen_nurbs_interp 的 Rows/Cols 是**同一条**曲线的插值点。两者都没有
+    「一次处理 N 个独立对象」的语义，不得出现在分片里。
+    """
+    names = {str(row["operator"]) for row in _shard_rows()}
+    forbidden = {"filter_kalman", "gen_nurbs_interp", "gen_contour_nurbs_xld"}
+    assert not (names & forbidden), f"单对象向量被误登记为批量: {sorted(names & forbidden)}"
+
+
+def test_shard05_benefit_does_not_contradict_parallel_field() -> None:
+    """复审回归：benefit 写「算子内部已按数据并行」时，parallel 不能是
+    not_parallelized —— 两者相矛盾会让 Agent 得到相反结论。"""
+    for row in _shard_rows():
+        benefit = str(row["benefit"])
+        if "按数据并行" in benefit or "内部并行" in benefit:
+            assert row.get("parallel") != "not_parallelized", (
+                f"{row['operator']}: benefit 声称内部并行，parallel 却是 not_parallelized"
+            )

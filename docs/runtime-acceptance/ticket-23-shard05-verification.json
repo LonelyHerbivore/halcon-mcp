@@ -5,16 +5,16 @@
   "halcon_root": "F:\\Halcon24\\MVTec\\HALCON-24.11-Progress-Steady",
   "operators_in_shard": 199,
   "operators_reviewed": 199,
-  "records": 88,
-  "coverage": 0.4422,
+  "records": 99,
+  "coverage": 0.4975,
   "mode_distribution": {
-    "iconic_object_array": 40,
+    "iconic_object_array": 44,
     "intra_operator_parallel": 20,
-    "control_tuple": 18,
+    "control_tuple": 25,
     "control_tuple_broadcast": 13
   },
-  "records_with_example": 20,
-  "shard_sha256": "aa1ae4f014f28688fda9fd21b143c74f539df407358d563deef27eca1d88839d",
+  "records_with_example": 30,
+  "shard_sha256": "4732781d357b4ca227f7eab7ca4ff477a2165f37f1fca744ddf3b9d68a62deee",
   "manifest_sha256": "4ae89023449e3411ac8e88d24d15adde4435fb409b71b08a0d528044f10dbe60",
   "all_pass": true
 }

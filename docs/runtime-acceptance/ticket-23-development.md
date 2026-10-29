@@ -15,8 +15,12 @@
 `knowledge/batching/shards/shard-05.jsonl`，其余不写。
 
 - **研究范围**：`manifest.shards[4].operators`，199 个算子，与相邻分片非重叠。
-- **登记结果**：**88 条**记录（覆盖率 44.2%）。其余 111 个算子官方页面既无
-  `Parameter Broadcasting`、也没有 `(-array)` 形式的图标输入，按规格不登记。
+- **登记结果**：**99 条**记录（覆盖率 49.7%）。其余 100 个算子官方页面既无
+  `Parameter Broadcasting`、也没有对象数组输入、控制元组→数组输出或
+  内部并行声明，按规格不登记。
+  > 首轮交付为 88 条 / 44.2%；复审第一轮修正到 96 条 / 48.2%，
+  > 独立复核判定 review_failed 后再修正到 102 条 / 51.3%，第二轮独立复核再次 review_failed 后收敛到 99 条 / 49.7%。
+  > 原回执保留在 §4，两轮修订见 §8 与 `ticket-23-review.md` §9–§12。
 - **未改动**：解析/校验器（`knowledge/batching.py`）、索引构建（`build.py`）、
   查询层（`query.py`）、七个工具、Runtime MCP、manifest 清单，全部原样。
 - **跨票必要修正**：#18 的 e2e 脚本把 `gen_rectangle2` 当作「无策编条目」的负例
@@ -27,9 +31,9 @@
 
 | AC | 结论 | 证据 |
 | --- | --- | --- |
-| 查阅本分片全部有效算子的官方帮助，核对参数广播、对象/元组数量、输出对应、限制与是否内部并行；不把批量支持等同于加速 | **PASS** | 199/199 逐个解析官方页面；`scripts/verify_issue23_shard05.py` 的 `parallel-matches-official-execution-info`（checked=88，逐条与 Execution Information 原文比对）与 `no-missed-broadcast-operator`（未登记但官方写明广播的算子 = 空）；全部 `benefit` 无加速承诺（`test_shard05_benefit_never_claims_a_speedup`） |
-| 有官方依据才输出 batching，注明版本与章节；无依据不写，不引入逐算子审核状态或占位记录 | **PASS** | 88 条记录全部 `halcon_version=24.11` 且带 `source_url`/`source_section`；`no-per-operator-status-field`；`test_shard05_has_no_per_operator_status_fields`；111 个无依据算子零记录 |
-| 仅在找到官方 HDevelop Example 时附调用及出处；无案例不出现 example；单对象代码如实说明 | **PASS** | 20 条 `example` 全部真实出现在官方页面（`examples-exist-on-official-pages`），且所在示例章节为 HDevelop（`examples-come-from-hdevelop-sections`）；`fill_up_shape` 只有 C 语言示例，已明确不登记 example；`gen_circle` 等单对象示例在 `limits` 里注明「不是批量示例」 |
+| 查阅本分片全部有效算子的官方帮助，核对参数广播、对象/元组数量、输出对应、限制与是否内部并行；不把批量支持等同于加速 | **PASS** | 199/199 逐个解析官方页面；`scripts/verify_issue23_shard05.py` 的 `parallel-matches-official-execution-info`（checked=99，逐条与 Execution Information 原文比对）与 `no-missed-batching-evidence-operator`（未登记但官方给出广播/对象数组/1:N/内部并行任依据的算子 = 空）；全部 `benefit` 无加速承诺（`test_shard05_benefit_never_claims_a_speedup`） |
+| 有官方依据才输出 batching，注明版本与章节；无依据不写，不引入逐算子审核状态或占位记录 | **PASS** | 99 条记录全部 `halcon_version=24.11` 且带 `source_url`/`source_section`；`no-per-operator-status-field`；`test_shard05_has_no_per_operator_status_fields`；100 个无依据算子零记录 |
+| 仅在找到官方 HDevelop Example 时附调用及出处；无案例不出现 example；单对象代码如实说明 | **PASS** | 30 条 `example` 全部真实出现在官方页面（`examples-exist-on-official-pages`），且所在示例章节为 HDevelop（`examples-come-from-hdevelop-sections`）；`fill_up_shape` 只有 C 语言示例，已明确不登记 example；`gen_circle` 等单对象示例在 `limits` 里注明「不是批量示例」；`test_shard05_does_not_claim_hdevelop_example_when_page_has_none` 防止「声称无示例」与 `example` 自相矛盾 |
 | 分片数据与 #18 契约兼容、名称无重复；汇总有效算子总数、已查阅数、记录数及清单指纹，不存逐算子状态字段 | **PASS** | `records-pass-shared-contract`（走同一个 `parse_record`）；`no-duplicate-operator`；`no-out-of-shard-registration`；见 §4 的统计与指纹 |
 | 通过 #18 的 JSONL→SQLite→真实 MCP get_operator 端到端路径演示代表性条目，保留来源核验、回执与测试证据 | **PASS** | `scripts/e2e_issue18_batching.py` 13 项全 PASS（含真实 stdio 七工具、compact/full、batch 顺序）；原始日志 `ticket-23-e2e-log.txt` |
 | 单个全新 Claude Code 工作窗口内完成；存在未查阅算子时明确报告 UNVERIFIED | **PASS** | 本票在单一 Worker 窗口内完成；199 个算子全部查阅，无未查阅项；仍属 UNVERIFIED 的项见 §6 |
@@ -49,11 +53,12 @@
    同时当作 `Regions` 与 `Image` 传入，且 `read_image` 结果写进了 `Image`，
    `Trans` 从未定义。仍登记该片段（它确实在官方页面上），但在 `limits` 里写明
    「只说明调用形状，不是可运行的批量演示」，不冒充批量实例。
-5. **三种批量语义严格分开**：
+5. **三种批量语义严格分开**（下列为 shard-05 本片 99 条的分布；§8 回执里的
+   102 条是全仓口径，含其它分片已有的 3 条示范记录）：
    - `control_tuple_broadcast`（13 条）：官方明写 *Parameter Broadcasting*，长度 1 或 N；
-   - `control_tuple`（18 条）：控制元组整体表达批量（多模型搜索、参数名元组、点/线段坐标元组）；
-   - `iconic_object_array`（40 条）：签名本身就是 `region(-array)` / `image(-array)` / `xld_cont(-array)`；
-   - `intra_operator_parallel`（20 条）：输入不批量，仅算子内部自动并行。
+   - `control_tuple`（25 条）：控制元组整体表达批量（多模型搜索、参数名元组、点/线段坐标元组）；
+   - `iconic_object_array`（42 条）：签名本身就是 `region(-array)` / `image(-array)` / `xld_cont(-array)`，或控制参数 `-array` 对应输出 `region(-array)`；
+   - `intra_operator_parallel`（19 条）：输入不批量，仅算子内部自动并行（含单个对象进、多个对象出的情形，与既有分片对 `connection` 的判定一致）。
 6. **单模型多实例也算批量**：`find_shape_model` 等单模型算子用 `NumMatches` 一次
    返回多个实例，官方描述明确，归为 `intra_operator_parallel` 并在 `limits` 里提示
    「需要多个不同模型时改用 `*_models`」。
@@ -165,8 +170,54 @@ python scripts/e2e_issue18_batching.py --home tmp/issue23-e2e-home
 | 七工具数量 | 否 | 端到端实测 `tools=7` |
 | compact 字段集（mode/benefit/可选 example） | 否 | 沿用 #18 投影 |
 | full 字段集（+input_rule/output_rule/parallel/limits/来源） | 否 | 沿用 #18 投影 |
-| 无案例省略 `example` | 是（数据层） | 88 条中 20 条有案例，其余整条省略 |
+| 无案例省略 `example` | 是（数据层） | 99 条中 30 条有案例，其余整条省略 |
 | 无逐算子状态字段 | 是（数据层） | 核验脚本与单测双向把关 |
 | 内容指纹涵盖 JSONL | 是（自然生效） | 端到端实测：内容变化触发新版本、重复构建幂等 |
-| 版本匹配 24.11 | 是（数据层） | 88 条全部 `24.11` |
+| 版本匹配 24.11 | 是（数据层） | 99 条全部 `24.11` |
 | Runtime 分离 / stdio 纯净 | 否 | 未触碰 runtime 与 server |
+
+## 8. 复审修订（Reviewer，2026-10-29）
+
+独立复审发现首轮交付存在四类缺陷，已由 Reviewer 在审查工作树修正。完整问题清单、
+证据与复验结果见 `docs/runtime-acceptance/ticket-23-review.md`。
+
+| 缺陷 | 数量 | 处置 |
+| --- | --- | --- |
+| `limits` 声称「官方页面没有 HDevelop 示例」，实际页面有 HDevelop 示例 | 8 条 | 补登官方 `example` + `example_source`，改写 `limits` |
+| 官方 `Execution Information` 声明 internal data level 并行却未登记 | 3 个算子 | 补登记为 `intra_operator_parallel` |
+| 控制参数 `-array` 且官方写明 1:N 输出、或输入为 `xld(-array)` 却未登记 | 5 个算子 | 补登记为 `iconic_object_array` |
+| `benefit` 声称「算子内部已按数据并行」，而 `parallel` 为 `not_parallelized` | 3 条 | 改写 `benefit`，与官方并行声明保持一致 |
+
+核验脚本同时修正两处：
+
+- **漏项检查过窄**：原 `no-missed-broadcast-operator` 只查 `Parameter Broadcasting`，
+  漏掉了对象数组、控制元组→对象数组、内部并行三类依据。改为
+  `no-missed-batching-evidence-operator`，并用「移除已登记条目应报 FAIL」的反向
+  验证确认三条判定路径真实生效。
+- **Windows 编码崩溃**：直接在 cp950 控制台运行会因中文 `print` 抛
+  `UnicodeEncodeError`，检查器自己先崩。加 `_force_utf8_stdio()`。
+
+**第一轮独立复核判定 `review_failed`**（详见 `ticket-23-review.md` §9）：修复者在
+补登记 `gen_binocular_proj_rectification` 时重犯了自己诊断出的「声称无示例却实际有」
+缺陷；核验脚本仍有 `(multichannel-)image(-array)` 与 `(output_control)` 两条盲区；
+`mode`/`parallel` 残留冲突。第二轮修复后，最终回执为：
+
+```text
+[PASS] records-pass-shared-contract — records=99
+[PASS] no-duplicate-operator — unique=99
+[PASS] no-out-of-shard-registration
+[PASS] no-per-operator-status-field
+[PASS] controlled-vocabularies — bad=[]
+[PASS] parallel-matches-official-execution-info — checked=99
+[PASS] examples-exist-on-official-pages — examples=30
+[PASS] examples-come-from-hdevelop-sections
+[PASS] no-missed-batching-evidence-operator — uncovered=100
+
+[INFO] 本片有效算子 199 个；已逐个查阅 199 个；登记知识记录 99 条；覆盖率 49.7%
+[INFO] 全仓策编记录 102 条；mode 分布 = {'iconic_object_array': 44, 'intra_operator_parallel': 20, 'control_tuple': 25, 'control_tuple_broadcast': 13}
+[INFO] shard-05.jsonl sha256 = 4732781d357b4ca227f7eab7ca4ff477a2165f37f1fca744ddf3b9d68a62deee
+[INFO] manifest sha256       = 4ae89023449e3411ac8e88d24d15adde4435fb409b71b08a0d528044f10dbe60
+```
+
+修订后测试与端到端：`150 passed`（比首轮多 4 项 shard-05 回归测试）、
+`issue-18-e2e` 13 项全 PASS（`records=102`、`unmatched=0`）。

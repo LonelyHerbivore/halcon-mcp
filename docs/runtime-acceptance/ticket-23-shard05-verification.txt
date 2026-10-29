@@ -1,17 +1,17 @@
 [INFO] HALCON 版本 = 24.11.1.0；官方算子页目录 = F:\Halcon24\MVTec\HALCON-24.11-Progress-Steady\doc\html\reference\operators
-[PASS] records-pass-shared-contract — records=88
-[PASS] no-duplicate-operator — unique=88
+[PASS] records-pass-shared-contract — records=99
+[PASS] no-duplicate-operator — unique=99
 [PASS] no-out-of-shard-registration
 [PASS] no-per-operator-status-field
 [PASS] controlled-vocabularies — bad=[]
-[PASS] parallel-matches-official-execution-info — checked=88
-[PASS] examples-exist-on-official-pages — examples=20
+[PASS] parallel-matches-official-execution-info — checked=99
+[PASS] examples-exist-on-official-pages — examples=30
 [PASS] examples-come-from-hdevelop-sections
-[PASS] no-missed-broadcast-operator — uncovered=111
+[PASS] no-missed-batching-evidence-operator — uncovered=100
 
-[INFO] 本片有效算子 199 个；已逐个查阅 199 个；登记知识记录 88 条；覆盖率 44.2%
-[INFO] 全仓策编记录 91 条；mode 分布 = {'iconic_object_array': 40, 'intra_operator_parallel': 20, 'control_tuple': 18, 'control_tuple_broadcast': 13}
-[INFO] shard-05.jsonl sha256 = aa1ae4f014f28688fda9fd21b143c74f539df407358d563deef27eca1d88839d
+[INFO] 本片有效算子 199 个；已逐个查阅 199 个；登记知识记录 99 条；覆盖率 49.7%
+[INFO] 全仓策编记录 102 条；mode 分布 = {'iconic_object_array': 44, 'intra_operator_parallel': 20, 'control_tuple': 25, 'control_tuple_broadcast': 13}
+[INFO] shard-05.jsonl sha256 = 4732781d357b4ca227f7eab7ca4ff477a2165f37f1fca744ddf3b9d68a62deee
 [INFO] manifest sha256       = 4ae89023449e3411ac8e88d24d15adde4435fb409b71b08a0d528044f10dbe60
 
 [PASS] issue-23-shard05-verification
