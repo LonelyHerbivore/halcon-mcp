@@ -12,6 +12,13 @@
 - 独立票可并行；全量检查、真实 HALCON 与完整 stdio 验证共享单一重负载槽，
   由协调者授权和交还。Worker 自主完成授权范围内的实现、测试、审查与修复。
 
+## Claude Code 的 Bash 执行方式（用户 2026-10-29 更新）
+
+- 所有新启动及正在执行的 Claude Code Developer、Reviewer、独立审查 subagent，在需要执行 Bash 命令时**优先使用已接入的 fastctx MCP `run` 工具**，避免原生 Bash 工具反复触发 auto mode 不可用弹窗。
+- fastctx `run` 使用 **Git Bash / Posix Bash**，显式指定非空 `cwd`，指向当前票在 `D:/Halcon MCP` 下的独立 Worktree；不得把命令落到其他票工作树或 C 盘项目目录。
+- 若 fastctx 未接入、不可用或不能支持当前命令，先说明实际限制，再决定是否有必要使用替代执行途径；不得无说明地大量回退到会触发 auto mode 提示的原生 Bash。
+- Orca 任务状态、worker_done、消息/ACK 仍以官方 orchestration lifecycle 为准；可用 fastctx Git Bash 执行 Orca CLI，不改变权限、独立审查或证据门禁。
+
 ## 低频监督
 
 - 每个 Run 保持一个活动的正式消费等待。默认使用
