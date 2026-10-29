@@ -23,7 +23,7 @@
 | 策编记录数 | 162 |
 | 有官方 HDevelop 案例 / 无案例 | 5 / 157 |
 | 无策编记录的算子 | 37（见 §6） |
-| 分片文件 SHA-256 | `2806c49687b1b263e933ab281eb09c8228bdcb191f97b4ea7629f0b16341c77b` |
+| 分片文件 SHA-256 | `9407fd19429c6f92ca46ffdabe76eb14caaea63bfff63d74055146aa1098e230` |
 | 清单 SHA-256（未改动） | `4ae89023449e3411ac8e88d24d15adde4435fb409b71b08a0d528044f10dbe60` |
 
 `mode` 分布：`control_tuple` 78、`iconic_object_array` 66、`control_tuple_broadcast` 13、
@@ -127,7 +127,7 @@ B 类只按官方并行层级分列 `parallel`，不据此宣称加速。
 | C 类（仅内部并行） | 4 |
 | 有官方案例 / 无官方案例 | 5 / 157 |
 | 无策编记录的算子 | 37（见 §6） |
-| `shard-11.jsonl` SHA-256 | `2806c49687b1b263e933ab281eb09c8228bdcb191f97b4ea7629f0b16341c77b` |
+| `shard-11.jsonl` SHA-256 | `9407fd19429c6f92ca46ffdabe76eb14caaea63bfff63d74055146aa1098e230` |
 | 清单 SHA-256（未改动） | `4ae89023449e3411ac8e88d24d15adde4435fb409b71b08a0d528044f10dbe60` |
 
 清单自洽校验（`scripts/build_batching_manifest.py --check-only` 7 项与
@@ -239,5 +239,5 @@ worktree**（HEAD `fd548d3`）上以同样命令复现同一批失败
 **162/162 全部一致**；B 类 `-array` 断言与官方参数表零偏差；5 条 `example` 全部逐字
 来自官方 `Example (HDevelop)` 段；清单指纹未变（`4ae89023…`），199/199 无缺页。
 
-修订后分片文件 SHA-256 为 `2806c49687b1b263e933ab281eb09c8228bdcb191f97b4ea7629f0b16341c77b`。
+修订后分片文件 SHA-256 为 `9407fd19429c6f92ca46ffdabe76eb14caaea63bfff63d74055146aa1098e230`。
 新增 2 条回归测试固化「标量输出不得承诺省循环」与「生成器须声明无输入 -array」两类约束。
