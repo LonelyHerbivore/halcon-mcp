@@ -25,4 +25,5 @@ SKIPPED [1] tests\test_runtime_evidence_halcon.py:35: 缺少硬币夹具（halco
 SKIPPED [1] tests\test_runtime_probes.py:297: could not import 'halcon': No module named 'halcon'
 SKIPPED [1] tests\test_runtime_probes.py:306: could not import 'halcon': No module named 'halcon'
 SKIPPED [1] tests\test_runtime_worker.py:137: could not import 'halcon': No module named 'halcon'
-1117 passed, 10 skipped in 254.30s (0:04:14)
+1117 passed, 10 skipped in 298.19s (0:04:58)
+EXIT=0
