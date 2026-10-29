@@ -60,11 +60,11 @@ HALCON Agent 编写 HDevelop 时容易对多个 Region/Image/XLD 对象或控制
 38. 作为验收者，我希望逐处核对 for 是否有合理语义原因，以免把循环数量误当正确率。
 39. 作为验收者，我希望统计知识查询次数、响应体积、调试轮次和可替代循环，以量化体验变化。
 40. 作为验收者，我希望只在实验结束后阅读旧会话对比资料，以保持新 Agent 的独立性。
-41. 作为 Codex 主编排 Agent，我希望把研究、索引集成、MCP 契约与验收切分为职责明确的工作，以便控制并发和集成风险。
-42. 作为 Codex 主编排 Agent，我希望 Claude Code 同时运行数量不超过三，以满足用户的资源上限。
-43. 作为 Codex 主编排 Agent，我希望 Worker 与其子 Agent 均计入并发预算，以免审查阶段意外超额。
-44. 作为 Codex 主编排 Agent，我希望不同 Worker 使用明确的任务边界和源码基线，以避免互相覆盖文件。
-45. 作为 Codex 主编排 Agent，我希望按 Worker 生命周期消费完成消息、验收和 ACK，再推进后续任务，以避免流程停滞或误报完成。
+41. 作为 ChatGPT 主编排 Agent，我希望把研究、索引集成、MCP 契约与验收切分为职责明确的工作，以便控制并发和集成风险。
+42. 作为 ChatGPT 主编排 Agent，我希望同时推进的 Ticket 总数不超过六，以符合用户最新的并发规则。
+43. 作为 ChatGPT 主编排 Agent，我希望 Developer、Reviewer 与 subagent 均归属原 Ticket，不单独增加 Ticket 并发数量。
+44. 作为 ChatGPT 主编排 Agent，我希望不同 Worker 使用明确的任务边界和源码基线，以避免互相覆盖文件。
+45. 作为 ChatGPT 主编排 Agent，我希望按 Worker 生命周期消费完成消息、验收和 ACK，再推进后续任务，以避免流程停滞或误报完成。
 46. 作为用户，我希望最终交付结构化中文验收报告，区分已证明、失败和未验证的事项，以便决定是否放行。
 
 ## Implementation Decisions
@@ -101,11 +101,11 @@ HALCON Agent 编写 HDevelop 时容易对多个 Region/Image/XLD 对象或控制
 
 ### 开发编排与并发
 
-- 用户将自行在 Orca 开启一个 Codex 作为唯一主编排 Agent。该 Codex 负责规划任务、派发 Claude Code、证据核对、集成、审查和阶段放行；本规格发布不自动启动 Codex 或 Claude Code。
-- Claude Code 的同时运行数量**上限为 3**；主编排 Codex 单独计数，Claude Code 子 Agent、复查 Agent 和测试 Agent 均占用同一个三槽预算。为避免冲突，资源不足时等待已有 Worker 结束再启动。
+- 当前由用户明确指定的 ChatGPT 担任唯一 Orca 主编排，负责规划任务、派发 Claude Code、证据核对、集成、审查和阶段放行；Codex 不参与协调。
+- 同时推进的 Ticket **总并发上限为 6**；以 Ticket 为计数单位，同票 Developer、Reviewer、独立 subagent 和测试 Agent 均归属原票、不额外计票。**不设置 Claude Code 总进程数上限**；达到 6 张活动 Ticket 时暂停启动新票，直至已有 Ticket 完成或明确退出活动态。
 - 并行仅用于互不覆盖的独立工作：官方知识策编可分批研究，不同模块实施可在清晰接口约定后分支进行；SQLite 集成、最终完整 stdio 校验和真实 HALCON 执行等共享资源环节按现有单一重负载槽串行。
 - 每项实现任务由新 Claude Code Worker 承担，固定项目基线、明确输入/输出、可修改范围与验收证据；不得让多个 Worker 同时改同一个文件或把尚未完成的接口当作已完成。
-- 主编排启动前需读取 Orca 当前 orchestration Skill 和项目编排规则；真实执行遵循 worker-start → 等待/消息消费 → 证据校验 → worker_done → ACK → 下阶段派单的闭环。遵守已有独立代码审查规范，同时将审查子 Agent 计入并发预算。
+- 主编排启动前需读取 Orca 当前 orchestration Skill 和项目编排规则；真实执行遵循 worker-start → 等待/消息消费 → 证据校验 → worker_done → ACK → 下阶段派单的闭环。遵守已有独立代码审查规范，审查子 Agent 属于原 Ticket，不另计 Ticket 名额。
 - 编排进度与证据应留在现有项目与工单机制中；不新增代理编排框架，不以“Worker 说完成”替代正式验证。
 - 先完成数据/接口/发布的实现与验证，再启动隔离 Claude Code 用户任务，避免将未实现的功能误测成“优化后”。
 
@@ -182,5 +182,5 @@ HALCON Agent 编写 HDevelop 时容易对多个 Region/Image/XLD 对象或控制
 - 现有知识库发布使用内容指纹进行幂等版本切换，因此 JSONL 源的变化必须参与指纹计算。
 - 既有项目支持独立 Runtime MCP 与 HDevelop XML 生成；不能把纯文本重命名为 .hdev，独立验收必须使用合法原生程序并保存实际运行证据。
 - 项目历史硬币任务、M13 效率任务与会话采集任务属于相关背景；独立 Claude Code 验收必须防止它们进入新 Agent 上下文。
-- 协调者使用项目当前 Orca 编排规范，用户限定同时不超过 3 个 Claude Code。由于多人同时运行会影响全量索引和 HALCON 运行资源，整合与最终重负载验证需串行。
-- 本次仅发布规格并标注 ready-for-agent，不意味着立即运行；用户会自行启动 Orca 内的 Codex。下一步 to-tickets 应在用户另行指示时执行。
+- 协调者使用项目当前 Orca 编排规范，最多同时推进 6 张 Ticket，不限定 Claude Code 总进程数；每票内 Developer、Reviewer 与 subagent 不分别占额。整合与 HALCON 重负载验证依然串行。
+- 原始 ready-for-agent 状态不代表实际实施或验收成功；当前 ChatGPT 在已有 Orca Run 中依据真实回执推进工作。

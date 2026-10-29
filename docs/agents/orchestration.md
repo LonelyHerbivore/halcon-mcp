@@ -45,7 +45,8 @@
 以下规则只适用于 Issue #17 的固定算子分片票 #19–#30，不改变普通工单和其他
 里程碑的通用流程：
 
-- #18 数据契约与 12 片清单完成并集成后，最多同时推进 6 个固定算子分片票。
+- #18 数据契约与 12 片清单完成并集成后，**同时推进的固定算子分片 Ticket 总数最多 6 张**；以 Ticket 为计数单位，同票内 Developer、Reviewer、独立 subagent 和测试 Agent 均归属原 Ticket，不单独计数。**不设置 Claude Code 进程总并发上限**。
+- 一个 Ticket 从派发 Developer 到 Reviewer 复核、集成结算期间持续占用一个 Ticket 名额；新派单前核对当前活动 Ticket 数。
 - 每个分片票必须配置两个独立 Claude Code 会话：一个 Worker 实施，一个 Reviewer
   审查；Reviewer 不得复用 Worker 会话，也不得跨票修改代码。
 - Worker 完成后发送 `worker_done`，协调者核验提交、测试、官方证据和报告，再启动

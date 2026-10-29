@@ -120,4 +120,11 @@ MVTec HALCON 24.11 在线 Operator Reference（当前页面标记 24.11.3.0）�
 
 ## 决策收敛与实施状态
 
-Grill Q1–Q4 均已完成确认，规格见 docs/specs/halcon-operator-batching-knowledge.md。按用户决定，Codex 为 Orca 主编排 Agent，同时运行的 Claude Code（含子 Agent）最多 3 个；待用户启动编排并进一步执行 to-tickets。本文为已接受的架构决策；尚未修改 MCP 产品代码、索引数据或执行最终 Claude Code 验收。
+Grill Q1–Q4 均已完成确认，规格见 docs/specs/halcon-operator-batching-knowledge.md。原定 Codex 主编排及 Claude Code 三并发限制已由用户 2026-10-29 的更新决策取代，见下文。本文是架构决策记录，最终实施与验收以 Orca 真实回执为准。
+
+## 2026-10-29 编排并发决策更新（取代旧限制）
+
+- ChatGPT 是现有 Orca Run 的唯一主编排，Codex 不参与协调。
+- 同时推进的 Ticket **总并发上限为 6**，不设置 Claude Code 总进程数上限。Developer、Reviewer、独立复查 subagent 与测试 Agent 归属其原 Ticket，不分别占用新的 Ticket 名额。
+- 活动 Ticket 从启动 Developer 起计数，直到该票完成并正式结算，或协调者确认暂停退出活动态；启动新票前必须核对活动 Ticket 数。
+- 保留每票独立 Worktree、worker_done/ACK、Reviewer 独立复核、修复后独立 subagent review_passed 门禁；全量索引发布与真实 HALCON 等共享重负载执行继续串行。
