@@ -51,8 +51,15 @@
 - `region_to_mean`：去掉 `parallel`，`limits` 逐字写入官方 channel-level 原句，
   并说明受控词表未覆盖该档（F3）；
 - 3 处引句改逐字（F4/F5/F6）；
-- `remove_object_model_3d_attrib*` 改用逐字引文（F7）；
+- `remove_object_model_3d_attrib*` 改用逐字引文（F7，见下）；
 - 报告 §1/§2/§3/§4/§5/§6/§7/§9 全部按 51 条重算，新增 §10 修复记录（F8）。
+
+**F7 补修（独立复审发现首轮修复未落地）**：首轮修复脚本未实际执行，
+两条 `remove_object_model_3d_attrib*` 记录仍以「参数表声明可接收数组」为唯一依据。
+补修时还发现两页引句不可混用——`removes within this copy …` 只在
+`remove_object_model_3d_attrib.html`，`removes … of a 3D object model ObjectModel3D`
+只在 `remove_object_model_3d_attrib_mod.html`，故按各自页面分别引用。
+补修后 `shard-09.jsonl` SHA-256 变为 `7a9d44b…`，§3 与全部证据已同步重跑。
 
 ## 4. 修复后验证（复核者亲跑，全部证据入库）
 
@@ -78,8 +85,8 @@
 | 无记录算子 | 148（A 82 / B 1 / C 65，与 §6 名单逐一对得上） |
 | `mode` | `iconic_object_array` 20、`control_tuple` 20、`control_tuple_broadcast` 8、`mixed` 3 |
 | `parallel` | `not_parallelized` 31、`tuple_level` 11、`internal_data_level` 8、缺省 1 |
-| `shard-09.jsonl` SHA-256 | `85aaac10c83e2cab1432aa07fc250737ec2493d9ef1fe8f9cce9b89eb9c2f063` |
-| `shard-09.jsonl` 字节数 | 56902 |
+| `shard-09.jsonl` SHA-256 | `7a9d44b7b1df2af9f59744b3131cbf8933a344b99f4cc77022fc5db5bcdb7025` |
+| `shard-09.jsonl` 字节数 | 57195 |
 | 清单 SHA-256（未改动） | `4ae89023449e3411ac8e88d24d15adde4435fb409b71b08a0d528044f10dbe60` |
 
 ## 6. 数据改动边界

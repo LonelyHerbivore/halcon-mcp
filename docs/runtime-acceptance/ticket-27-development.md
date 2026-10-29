@@ -81,8 +81,8 @@ ObjectModel3D`）。
 | `mode` 分布 | `iconic_object_array` 20、`control_tuple` 20、`control_tuple_broadcast` 8、`mixed` 3 |
 | `parallel` 分布 | `not_parallelized` 31、`tuple_level` 11、`internal_data_level` 8、缺省 1（`region_to_mean`，见 §2） |
 | 字段完整度 | `input_rule` / `output_rule` / `limits` 51/51；`parallel` 50/51 |
-| `shard-09.jsonl` SHA-256 | `85aaac10c83e2cab1432aa07fc250737ec2493d9ef1fe8f9cce9b89eb9c2f063` |
-| `shard-09.jsonl` 字节数 | 56902 |
+| `shard-09.jsonl` SHA-256 | `7a9d44b7b1df2af9f59744b3131cbf8933a344b99f4cc77022fc5db5bcdb7025` |
+| `shard-09.jsonl` 字节数 | 57195 |
 | 清单 SHA-256（未改动） | `4ae89023449e3411ac8e88d24d15adde4435fb409b71b08a0d528044f10dbe60` |
 
 清单自洽校验（`scripts/build_batching_manifest.py --check-only`）全 PASS：

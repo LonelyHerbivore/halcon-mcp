@@ -1,7 +1,7 @@
 [PASS] shard-09-records-load — records=51
 [PASS] shard-09-representatives-present — representatives=['select_object_model_3d', 'rigid_trans_object_model_3d', 'rgb1_to_gray']
 [PASS] index-imports-batching — batching=487 records=487 unmatched=[] operators=2387
-[PASS] current-published — db=versions/knowledge-20261029T201740-13807d2c.db
+[PASS] current-published — db=versions/knowledge-20261029T215151-55f1ed7a.db
 [PASS] index-idempotent — new_version=False
 [halcon-mcp] HALCON 24.11.1.0 索引已加载 (operators=2387, examples=1002, guides=1599)
 [PASS] stdio-seven-tools-preserved — tools=7
@@ -12,4 +12,4 @@
 [PASS] stdio-no-record-keeps-signature — runlength_distribution(Region : : : Foreground, Background)
 [PASS] stdio-batch-order-preserved — modes=['iconic_object_array', 'control_tuple_broadcast', 'iconic_object_array']
 
-[PASS] issue-27-e2e (15.0s)  home=D:\Halcon MCP\tmp\parallel-worktrees\Halcon MCP\halcon-issue17-27-reviewer\tmp\issue27-e2e-home
+[PASS] issue-27-e2e (16.0s)  home=D:\Halcon MCP\tmp\parallel-worktrees\Halcon MCP\halcon-issue17-27-reviewer\tmp\issue27-e2e-home
