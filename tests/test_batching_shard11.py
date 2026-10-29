@@ -429,6 +429,28 @@ def test_multichannel_prefix_matches_official_for_image_params() -> None:
                     _assert_image_prefix(op, field, name, match.group(2), official[name])
 
 
+def test_multi_tier_parallelism_is_disclosed() -> None:
+    """官方同时声明多层并行时，记录必须在 limits 里如实披露其余层级。
+
+    ``parallel`` 受控词表只有三档，channel/domain level 无法入字段；
+    官方声明了多层却只写一层、且不作说明，会让 Agent 误以为只有一层并行。
+    """
+    ops_dir = Path("F:/Halcon24/MVTec/HALCON-24.11-Progress-Steady/doc/html/reference/operators")
+    if not ops_dir.is_dir():
+        pytest.skip("本机没有 HALCON 24.11 官方帮助页")
+    tiers = ("tuple level", "internal data level", "channel level", "domain level", "object level")
+    missing = []
+    for rec in _shard11_records():
+        html = (ops_dir / f"{rec.operator}.html").read_text(encoding="utf-8", errors="replace")
+        start = html.find("Execution Information")
+        end = html.find("<h2", start + 10)
+        segment = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html[start:end]))
+        declared = [t for t in tiers if f"Automatically parallelized on {t}" in segment]
+        if len(declared) > 1 and "层并行" not in (rec.limits or ""):
+            missing.append((rec.operator, declared))
+    assert not missing, f"官方多层并行但 limits 未披露：{missing}"
+
+
 def test_generator_records_declare_scalar_inputs() -> None:
     """生成器类算子的官方参数表没有输入 -array，记录必须如实说明批量在输出侧。
 

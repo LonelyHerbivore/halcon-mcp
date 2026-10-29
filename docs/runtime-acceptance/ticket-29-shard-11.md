@@ -21,15 +21,15 @@
 | 清单冻结本片有效算子数 | 199（`shards[10].operators`） |
 | 已实际查阅官方帮助页数 | 199 / 199（`missing html: []`，无缺页） |
 | 策编记录数 | 161 |
-| 有官方 HDevelop 案例 / 无案例 | 5 / 157 |
+| 有官方 HDevelop 案例 / 无案例 | 5 / 156 |
 | 无策编记录的算子 | 38（见 §6） |
-| 分片文件 SHA-256 | `d25e936aa8b97060937f4da7117686263378202a885dbd13e2f62d7b5bd3aafe` |
+| 分片文件 SHA-256 | `eb1c7123791c2b7015030ce5890ff2af48ee4a1c81ba506bd0e689de87bd6240` |
 | 清单 SHA-256（未改动） | `4ae89023449e3411ac8e88d24d15adde4435fb409b71b08a0d528044f10dbe60` |
 
-`mode` 分布：`control_tuple` 78、`iconic_object_array` 66、`control_tuple_broadcast` 13、
+`mode` 分布：`control_tuple` 77、`iconic_object_array` 66、`control_tuple_broadcast` 13、
 `intra_operator_parallel` 4、`mixed` 1。
 
-`parallel` 分布：`not_parallelized` 99、`tuple_level` 46、`internal_data_level` 17。
+`parallel` 分布：`not_parallelized` 98、`tuple_level` 46、`internal_data_level` 17。
 
 按证据分级再拆（A/B 是正文与参数表两种证据，C 是只声明内部并行）：
 A 类 115 条（`not_parallelized` 81 / `tuple_level` 26 / `internal_data_level` 8）、
@@ -132,7 +132,7 @@ B 类只按官方并行层级分列 `parallel`，不据此宣称加速。
 | C 类（仅内部并行） | 4 |
 | 有官方案例 / 无官方案例 | 5 / 156 |
 | 无策编记录的算子 | 38（见 §6） |
-| `shard-11.jsonl` SHA-256 | `d25e936aa8b97060937f4da7117686263378202a885dbd13e2f62d7b5bd3aafe` |
+| `shard-11.jsonl` SHA-256 | `eb1c7123791c2b7015030ce5890ff2af48ee4a1c81ba506bd0e689de87bd6240` |
 | 清单 SHA-256（未改动） | `4ae89023449e3411ac8e88d24d15adde4435fb409b71b08a0d528044f10dbe60` |
 
 清单自洽校验（`scripts/build_batching_manifest.py --check-only` 7 项与
@@ -146,7 +146,7 @@ B 类只按官方并行层级分列 `parallel`，不据此宣称加速。
 | 有官方依据才输出 batching，注明文档版本与章节；无依据不写 batching，不引入逐算子审核状态或占位记录 | **PASS** | 161 条全部带 `source_url` + `source_section` + `halcon_version=24.11`；38 个算子无记录（缺字段只表示无策编知识）；`test_shard_11_has_no_placeholder_status_fields` 断言不存在 status/review_status/verified/unsupported/unknown |
 | 仅在找到官方 HDevelop Example 时附具体调用及出处；无案例不出现 example 字段；单对象代码如实说明，不冒充批量实例 | **PASS** | 5 条 `example` 经 `test_examples_come_from_the_official_hdevelop_section` 逐字回读官方 `Example (HDevelop)` 段校验；`smallest_rectangle1` 该页无任何示例段，已删除案例并在 `limits` 说明 |
 | 分片专属的版本化数据与 #18 契约兼容、名称无重复；汇总本分片有效算子总数、已实际查阅数、知识记录数及分片清单指纹，不存逐算子状态字段 | **PASS** | 161 条全部通过 `parse_record` 字段契约；`test_every_record_belongs_to_shard_11_and_stays_in_scope` 校验归属、排序、去重、官方 URL 前缀；本报告 §3 给出 199 / 199 / 161 与两个 SHA-256 |
-| 通过 #18 的 JSONL→SQLite→真实 MCP `get_operator` 端到端路径演示本分片代表性条目，并保留可审阅的来源核验、回执与测试证据 | **PASS** | `scripts/e2e_issue29_batching.py` 13 项全 PASS（`docs/runtime-acceptance/ticket-29-e2e.txt`）：`batching=598 records=598 unmatched=[] operators=2387`、`tools=7`、compact 带案例、full 带广播证据、无案例条目省略 example、`solve_matrix` 无 batching 且签名照常、batch 顺序保留 |
+| 通过 #18 的 JSONL→SQLite→真实 MCP `get_operator` 端到端路径演示本分片代表性条目，并保留可审阅的来源核验、回执与测试证据 | **PASS** | `scripts/e2e_issue29_batching.py` 13 项全 PASS（`docs/runtime-acceptance/ticket-29-e2e.txt`）：`batching=597 records=597 unmatched=[] operators=2387`、`tools=7`、compact 带案例、full 带广播证据、无案例条目省略 example、`solve_matrix` 无 batching 且签名照常、batch 顺序保留 |
 | 在单个全新 Claude Code 工作窗口内完成；若存在未查阅算子，明确报告未完成/UNVERIFIED，不得冒充完整覆盖 | **PASS** | 本票全程在同一 Worker 会话内完成；199 个算子全部查阅，无"未查阅"项；本片知识覆盖的**判定口径**（见 §5）属人工研究结论，无第二人复核 → 记为 UNVERIFIED |
 
 ## 5. 未验证与边界（UNVERIFIED）
@@ -309,7 +309,7 @@ subagent 对照官方 HTML 复核，直至无阻断项。
 | I 章节指针失真 | 25 | `source_section` 声明包含 `Attention`，但对应官方页无该 H2 段 | 改为该页实际存在的 `Description / Parameters / Execution Information`；全片章节名现已逐条与官方 h2 列表核对，0 处不符 |
 | J 措辞与冲突披露 | 2 | `train_model_components` 把 Description 内容误记为 Attention 且未提 obsolete；`tuple_deviation` 未披露参数表 `number(-array)` 与 Description「单个浮点」的口径冲突 | 更正章节归属、补 obsolete 说明、如实标注口径冲突 |
 
-修订后分片文件 SHA-256 为 `d25e936aa8b97060937f4da7117686263378202a885dbd13e2f62d7b5bd3aafe`。
+修订后分片文件 SHA-256 为 `eb1c7123791c2b7015030ce5890ff2af48ee4a1c81ba506bd0e689de87bd6240`。
 
 新增 2 条回归测试固化「标量输出不得承诺省循环」与「生成器须声明无输入 -array」两类约束。
 
@@ -327,7 +327,7 @@ subagent 对照官方 HTML 复核，直至无阻断项。
 | P `(multichannel-)` 限定词 | 16 算子 / 36 处 | 官方为 `(multichannel-)image(-array)`，记录简写为 `image(-array)` | 按论文补齐限定词 |
 | Q obsolete 未披露 | 11 | 官方 Warning 声明 obsolete 的算子，记录均未提及 | 全部在 limits 中如实披露 |
 
-修订后分片文件 SHA-256 为 `d25e936aa8b97060937f4da7117686263378202a885dbd13e2f62d7b5bd3aafe`。
+修订后分片文件 SHA-256 为 `eb1c7123791c2b7015030ce5890ff2af48ee4a1c81ba506bd0e689de87bd6240`。
 
 ### 9.3 第四轮独立复核（第五轮 subagent）追加修订
 
@@ -342,7 +342,7 @@ subagent 对照官方 HTML 复核，直至无阻断项。
 | V 输出类型漂移 | 3 | `tile_channels` 的 `TiledImage` 官方为 `singlechannelimage(-array)` 却写作 `image(-array)`；`split_contours_xld` 与两处 `symm_difference` 的 `xld_poly` / `xld_cont` 已按官方更正 | 逐条更正 |
 | W 省略号未说明 | 1 | `train_dl_model_anomaly_dataset` 引文含 `…` 却未说明省略位置 | 补注省略说明 |
 
-修订后分片文件 SHA-256 为 `d25e936aa8b97060937f4da7117686263378202a885dbd13e2f62d7b5bd3aafe`。
+修订后分片文件 SHA-256 为 `eb1c7123791c2b7015030ce5890ff2af48ee4a1c81ba506bd0e689de87bd6240`。
 新增回归测试 `test_multichannel_prefix_matches_official_for_image_params`，
 逐条解析官方参数表比对 `(multichannel-)` 前缀（归一化 `foo-array` ≡ `foo(-array)`）。
 
@@ -354,7 +354,7 @@ subagent 对照官方 HTML 复核，直至无阻断项。
 | --- | --- | --- | --- |
 | X 多层级并行未披露 | 2 | `smooth_image` 官方同时声明 tuple level / channel level / internal data level；`threshold` 官方同时声明 tuple level / internal data level。记录 `parallel` 各只取 `tuple_level`，未说明其余层级 | 在 `limits` 如实披露官方声明的全部层级及本字段取值口径 |
 
-修订后分片文件 SHA-256 为 `d25e936aa8b97060937f4da7117686263378202a885dbd13e2f62d7b5bd3aafe`。
+修订后分片文件 SHA-256 为 `eb1c7123791c2b7015030ce5890ff2af48ee4a1c81ba506bd0e689de87bd6240`。
 
 ### 9.5 第七轮修订（Reviewer 自查）
 
@@ -365,7 +365,7 @@ subagent 对照官方 HTML 复核，直至无阻断项。
 | Y benefit 前缀缺失 | 5 | `shock_filter` / `sigma_image` / `simulate_defocus` / `simulate_motion` 的 `benefit` 写 `Image 标注 image(-array)`、`tile_images` 写 `Images 标注为 image(-array)`，与同记录 `input_rule` 已补的 `(multichannel-)` 前缀不一致 | 按官方参数表统一 |
 | Z 平行写法歧义 | 2 | `simplify_object_model_3d` 的 `GenParamName/GenParamValue 标注为 attribute.name-array / attribute.value-array`、`test_region_point` 的 `Row/Column 标注为 point.y(-array)/point.x(-array)`，把两个参数与两个类型斜杠并列，易被读成一参数多类型 | 拆为「A 标注为 X、B 标注为 Y」 |
 
-修订后分片文件 SHA-256 为 `d25e936aa8b97060937f4da7117686263378202a885dbd13e2f62d7b5bd3aafe`。
+修订后分片文件 SHA-256 为 `eb1c7123791c2b7015030ce5890ff2af48ee4a1c81ba506bd0e689de87bd6240`。
 全片单参数类型断言重新扫描：161 条 × 4 字段，0 处不符。
 
 ### 9.6 第八轮修订（Reviewer 自查：benefit 「均为」写法）
@@ -376,7 +376,7 @@ subagent 对照官方 HTML 复核，直至无阻断项。
 | --- | --- | --- | --- |
 | AA benefit 并列写法前缀缺失 | 9 | `sin_image` / `smooth_image` / `sobel_amp` / `sqrt_image` / `symmetry` / `tan_image` / `texture_laws` / `topographic_sketch` / `trimmed_mean` 的 benefit 写「A 与 B 均为 image(-array)」，官方两参数均为 `(multichannel-)image(-array)` | 按官方补齐前缀 |
 
-修订后分片文件 SHA-256 为 `d25e936aa8b97060937f4da7117686263378202a885dbd13e2f62d7b5bd3aafe`。
+修订后分片文件 SHA-256 为 `eb1c7123791c2b7015030ce5890ff2af48ee4a1c81ba506bd0e689de87bd6240`。
 回归测试 `test_multichannel_prefix_matches_official_for_image_params` 现覆盖
 「标注为 / 均为 / 为」三种写法与「A 与 B」「A、B、C」两种并列形式，
 并已用「临时把 sobel_amp 改回旧写法必失败」的方式反向验证有效。
@@ -390,7 +390,7 @@ subagent 对照官方 HTML 复核，直至无阻断项。
 | --- | --- | --- | --- |
 | AB output_rule 越界断言 | 21 | `tuple_abs` / `acos` / `acosh` / `asin` / `asinh` / `atan` / `atanh` / `bnot` / `cbrt` / `ceil` / `cos` / `cosh` / `deg` / `erf` / `erfc` / `exp` / `exp10` / `exp2` / `fabs` / `floor` / `int` 的 output_rule 写「与输入元组逐元素对应、长度相同」，官方 Description 并无此句（只写「空输入返回空元组」） | 改为「官方 Exception 段称空输入元组返回空元组，可见输入输出条数同步；官方未逐字写出逐元素下标对应」 |
 
-修订后分片文件 SHA-256 为 `d25e936aa8b97060937f4da7117686263378202a885dbd13e2f62d7b5bd3aafe`。
+修订后分片文件 SHA-256 为 `eb1c7123791c2b7015030ce5890ff2af48ee4a1c81ba506bd0e689de87bd6240`。
 复扫全片 `output_rule`：断言下标/逐元素对应但官方正文无 `corresponding` / `for all n` /
 `same order` / `number of elements` 依据的，0 处。
 
@@ -406,4 +406,23 @@ subagent 对照官方 HTML 复核，直至无阻断项。
 | 删除不达标条目 | `tuple_constant`：官方只有单值查询形式，输出 `Value` 无 `-array`，记录自身也称「属单值查询而非批量输入」 → 删除 |
 | 统计同步 | 记录数 162 → 161；无记录算子 37 → 38；A 类 42 → 115、B 类 116 → 42（分层口径改为「正文依据优先」） |
 
-修订后分片文件 SHA-256 为 `d25e936aa8b97060937f4da7117686263378202a885dbd13e2f62d7b5bd3aafe`。
+修订后分片文件 SHA-256 为 `eb1c7123791c2b7015030ce5890ff2af48ee4a1c81ba506bd0e689de87bd6240`。
+
+### 9.9 第十一轮修订（第六轮+最终轮独立 subagent 复核后）
+
+两轮复核共报出 7 项一般级问题（无阻断），已全部修正：
+
+| 类别 | 条数 | 问题 | 修正 |
+| --- | --- | --- | --- |
+| AC `shape_trans` 输出名混入 input_rule | 1 | input_rule 写「Region 与 RegionTrans 均标注为 region(-array)，可一次传入多个区域」，把 output_object 当输入 | 改为「Region 标注为 region(-array)，可一次传入多个区域；Type 为标量字符串」 |
+| AD `sobel_dir` 输出名混入 input_rule | 1 | input_rule 把两个 output_object `EdgeAmplitude`/`EdgeDirection` 列为输入 | 改为只列 `Image`，并说明 `Size` 为 integer(-array)、`FilterType` 为标量 |
+| AE `sim_caltab` 参数归属错误 | 1 | limits 称 `Number of elements: 7` 属于 `GrayBackground`，官方实际挂在 `CalPlatePose`（pose 类型）下 | 更正归属参数名 |
+| AF benefit 缺 `(multichannel-)` 前缀 | 1 | `sobel_dir` 的 benefit 写 `image(-array)` | 补齐前缀 |
+| AG 多层级并行披露不彻底 | 18 | §9.4 只披露 `smooth_image`/`threshold` 两条；实际共 18 个算子官方声明多层并行 | 全部在 limits 统一披露官方声明层数与 `parallel` 取值口径；新增回归测试 `test_multi_tier_parallelism_is_disclosed` |
+| AH `symm_difference` 章节指针不完整 | 1 | `source_section` 漏 `Parameters`，但 input_rule/output_rule 依据的正是参数表 | 补 `Parameters` |
+| AI limits 引用 Attention 但未列该章节 | 8 | `smallest_circle`/`test_self_intersection_xld`/`transform_metrology_object`/`tuple_histo_range`/`tuple_is_handle`/`tuple_is_int`/`tuple_is_real`/`tuple_is_string` | `source_section` 补 `Attention` |
+| AJ 报告统计滞后 | 3 | §1 `control_tuple 78`、`not_parallelized 99`、`5 / 157`、§4 `batching=598 records=598` 均为删除 `tuple_constant` 前的旧值 | 全部按实测更正为 77 / 98 / 5/156 / 597/597 |
+
+修订后分片文件 SHA-256 为 `eb1c7123791c2b7015030ce5890ff2af48ee4a1c81ba506bd0e689de87bd6240`。
+门禁：聚焦 15 passed（本片）+ #18 知识测试共 34 passed；`-k batching` 89 passed / 4 skipped；
+e2e 14 项全 PASS（`batching=597 records=597`）；清单 `--check-only` 7 项全 PASS。
