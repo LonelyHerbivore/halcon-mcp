@@ -381,7 +381,7 @@ def test_benefit_does_not_promise_loop_replacement_for_scalar_outputs() -> None:
 
 def test_generator_records_declare_scalar_inputs() -> None:
     """生成器类算子的官方参数表没有输入 -array，记录必须如实说明批量在输出侧。"""
-    generators = ("tuple_gen_const", "tuple_gen_sequence")
+    generators = ("tuple_constant", "tuple_gen_const", "tuple_gen_sequence")
     by_name = {rec.operator: rec for rec in _shard11_records()}
     for name in generators:
         rec = by_name[name]

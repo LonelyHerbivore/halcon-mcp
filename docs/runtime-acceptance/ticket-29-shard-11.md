@@ -23,7 +23,7 @@
 | 策编记录数 | 162 |
 | 有官方 HDevelop 案例 / 无案例 | 5 / 157 |
 | 无策编记录的算子 | 37（见 §6） |
-| 分片文件 SHA-256 | `a4de4413b07c206a2a203d5de25f291be4692761362c25fac4b32edcfae81464` |
+| 分片文件 SHA-256 | `2806c49687b1b263e933ab281eb09c8228bdcb191f97b4ea7629f0b16341c77b` |
 | 清单 SHA-256（未改动） | `4ae89023449e3411ac8e88d24d15adde4435fb409b71b08a0d528044f10dbe60` |
 
 `mode` 分布：`control_tuple` 78、`iconic_object_array` 66、`control_tuple_broadcast` 13、
@@ -110,7 +110,8 @@ B 类只按官方并行层级分列 `parallel`，不据此宣称加速。
 
 **案例口径**：只有页面 `Example (HDevelop)` 段里出现、且与记录原文逐字匹配的调用才写
 `example`。本片初稿曾把 `smallest_rectangle1` 的调用写进 `example`，回读官方页发现
-该页只有 C/C++ 示例、没有 HDevelop 段，已删除该字段并在 `limits` 如实注明。
+该页实际没有任何示例段（既无 HDevelop 也无 C/C++ 示例），已删除该字段并在 `limits`
+如实注明（见 §9 E 类修订）。
 `test_examples_come_from_the_official_hdevelop_section` 现在对全部 5 条案例回读真实
 帮助页做逐字校验。
 
@@ -126,7 +127,7 @@ B 类只按官方并行层级分列 `parallel`，不据此宣称加速。
 | C 类（仅内部并行） | 4 |
 | 有官方案例 / 无官方案例 | 5 / 157 |
 | 无策编记录的算子 | 37（见 §6） |
-| `shard-11.jsonl` SHA-256 | `a4de4413b07c206a2a203d5de25f291be4692761362c25fac4b32edcfae81464` |
+| `shard-11.jsonl` SHA-256 | `2806c49687b1b263e933ab281eb09c8228bdcb191f97b4ea7629f0b16341c77b` |
 | 清单 SHA-256（未改动） | `4ae89023449e3411ac8e88d24d15adde4435fb409b71b08a0d528044f10dbe60` |
 
 清单自洽校验（`scripts/build_batching_manifest.py --check-only` 7 项与
@@ -138,7 +139,7 @@ B 类只按官方并行层级分列 `parallel`，不据此宣称加速。
 | --- | --- | --- |
 | 查阅本分片全部有效算子的官方帮助，核对参数广播、对象/元组数量、输出对应、限制与是否内部并行；不把批量支持等同于加速 | **PASS** | 199/199 个算子逐个解析真实官方 HTML（`missing html: []`）；每条 `input_rule`/`output_rule`/`parallel` 都抄官方原文或参数表标注；`benefit` 只写"不必逐张调用""不必 for 逐个"，无任何加速断言 |
 | 有官方依据才输出 batching，注明文档版本与章节；无依据不写 batching，不引入逐算子审核状态或占位记录 | **PASS** | 162 条全部带 `source_url` + `source_section` + `halcon_version=24.11`；37 个算子无记录（缺字段只表示无策编知识）；`test_shard_11_has_no_placeholder_status_fields` 断言不存在 status/review_status/verified/unsupported/unknown |
-| 仅在找到官方 HDevelop Example 时附具体调用及出处；无案例不出现 example 字段；单对象代码如实说明，不冒充批量实例 | **PASS** | 5 条 `example` 经 `test_examples_come_from_the_official_hdevelop_section` 逐字回读官方 `Example (HDevelop)` 段校验；`smallest_rectangle1` 只有 C/C++ 示例，已删除案例并在 `limits` 说明 |
+| 仅在找到官方 HDevelop Example 时附具体调用及出处；无案例不出现 example 字段；单对象代码如实说明，不冒充批量实例 | **PASS** | 5 条 `example` 经 `test_examples_come_from_the_official_hdevelop_section` 逐字回读官方 `Example (HDevelop)` 段校验；`smallest_rectangle1` 该页无任何示例段，已删除案例并在 `limits` 说明 |
 | 分片专属的版本化数据与 #18 契约兼容、名称无重复；汇总本分片有效算子总数、已实际查阅数、知识记录数及分片清单指纹，不存逐算子状态字段 | **PASS** | 162 条全部通过 `parse_record` 字段契约；`test_every_record_belongs_to_shard_11_and_stays_in_scope` 校验归属、排序、去重、官方 URL 前缀；本报告 §3 给出 199 / 199 / 162 与两个 SHA-256 |
 | 通过 #18 的 JSONL→SQLite→真实 MCP `get_operator` 端到端路径演示本分片代表性条目，并保留可审阅的来源核验、回执与测试证据 | **PASS** | `scripts/e2e_issue29_batching.py` 13 项全 PASS（`docs/runtime-acceptance/ticket-29-e2e.txt`）：`batching=598 records=598 unmatched=[] operators=2387`、`tools=7`、compact 带案例、full 带广播证据、无案例条目省略 example、`solve_matrix` 无 batching 且签名照常、batch 顺序保留 |
 | 在单个全新 Claude Code 工作窗口内完成；若存在未查阅算子，明确报告未完成/UNVERIFIED，不得冒充完整覆盖 | **PASS** | 本票全程在同一 Worker 会话内完成；199 个算子全部查阅，无"未查阅"项；本片知识覆盖的**判定口径**（见 §5）属人工研究结论，无第二人复核 → 记为 UNVERIFIED |
@@ -220,3 +221,23 @@ worktree**（HEAD `fd548d3`）上以同样命令复现同一批失败
 本票按 #18 冻结清单完成 shard-11 全部 199 个有效算子的官方文档查阅，产出 162 条可追溯
 的策编批处理知识，未改动产品代码、导入器、MCP 契约与其他分片。除"研究判定口径需
 独立 Reviewer 复核"与"未做 Runtime 实测"两项记为 UNVERIFIED 外，六条 AC 均 PASS。
+
+## 9. 独立复核修订记录（Reviewer，2026-10-29）
+
+独立 Reviewer 用官方 24.11.1.0 帮助页逐条复核本片 162 条记录，发现并修正以下问题
+（修复提交见 `git log` 中 `fix(#29): 复核修正 shard-11 的…` 系列）：
+
+| 类别 | 条数 | 问题 | 修正 |
+| --- | --- | --- | --- |
+| A 聚合类 benefit 越界 | 12 | `tuple_equal` / `greater` / `greater_equal` / `less` / `find_first` / `find_last` / `is_int` / `is_real` / `is_string` / `is_handle` / `is_mixed` / `is_serializable` 官方输出是单个标量，benefit 却写「不必 for 逐个判断」，与本文 §2「聚合结果不收录」自定规则冲突；compact 只输出 mode+benefit，会误导 Agent 以为可替代逐元素循环 | 改为「结果为单个值」并指向对应 `_elem` 算子；`tuple_is_mixed` 官方无 `_elem` 版本，改指 `tuple_type` |
+| B 类型断言错误 | 2 | `traind_ocv_proj.Pattern` 写成 `region(-array)`，官方为 `singlechannelimage(-array)`；`test_xld_point.IsInside` 写成 `number(-array)`，官方为 `integer(-array)` | 按官方参数表更正 |
+| C 生成器语义 | 3 | `tuple_constant` / `tuple_gen_const` / `tuple_gen_sequence` 官方参数表无任何输入 `-array` | benefit 与 input_rule 补充「输入全是标量，批量体现在输出长度」 |
+| D 样板类型不精确 | 8 | 12 条二元 tuple 算子共用「均标注为 tuple(-array)」样板，其中 `tuple_and` / `band` / `bor` / `bxor` 官方为 `integer(-array)`，`tuple_div` / `fmod` / `hypot` / `ldexp` 官方为 `number(-array)` | 按官方参数表精确化 |
+| E 其他事实错误 | 3 | `smallest_rectangle1` 的 limits 误称「只有 C/C++ 示例」（实际无任何示例段）；`shape_trans_xld` 的 input_rule 混入输出参数；`sobel_amp` 把 `Size` 写成 `number(-array)`（官方 `integer(-array)`） | 逐一更正 |
+
+复核同时确认以下项无误：162 条记录的 `parallel` 与官方 Execution Information
+**162/162 全部一致**；B 类 `-array` 断言与官方参数表零偏差；5 条 `example` 全部逐字
+来自官方 `Example (HDevelop)` 段；清单指纹未变（`4ae89023…`），199/199 无缺页。
+
+修订后分片文件 SHA-256 为 `2806c49687b1b263e933ab281eb09c8228bdcb191f97b4ea7629f0b16341c77b`。
+新增 2 条回归测试固化「标量输出不得承诺省循环」与「生成器须声明无输入 -array」两类约束。
