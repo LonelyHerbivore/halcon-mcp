@@ -248,7 +248,12 @@ UNVERIFIED 外，六条 AC 均 PASS。
 ## 9. 独立复核修订记录（Reviewer，2026-10-29）
 
 独立 Reviewer 用官方 24.11.1.0 帮助页逐条复核本片 162 条记录，发现并修正以下问题
-（修复提交见 `git log` 中 `fix(#29): 复核修正 shard-11 的…` 系列）：
+（修复提交见 `git log` 中 `fix(#29): 复核修正 shard-11 的…` 系列）。
+
+Reviewer 在独立 worktree `halcon-issue17-29-reviewer`、分支
+`LonelyHerbivore/halcon-issue17-29-reviewer` 上执行，依次以 `83abbb7` → `2c6d57c` →
+`44c7e45` → `cb52c28` → `39a7ebb` → `cdd40c4` 为评审对象，每轮修复后另派独立
+subagent 对照官方 HTML 复核，直至无阻断项。
 
 | 类别 | 条数 | 问题 | 修正 |
 | --- | --- | --- | --- |
