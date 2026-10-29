@@ -23,7 +23,7 @@
 | 策编记录数 | 162 |
 | 有官方 HDevelop 案例 / 无案例 | 5 / 157 |
 | 无策编记录的算子 | 37（见 §6） |
-| 分片文件 SHA-256 | `0b6a48305a4c0de4dde0570e2a35cdb9beac82d5f535416b31fd3e118afffecb` |
+| 分片文件 SHA-256 | `1dadeb7ae09198a631cbdafe2291dcaacbb11bd81183fc43771b682888f1c6a0` |
 | 清单 SHA-256（未改动） | `4ae89023449e3411ac8e88d24d15adde4435fb409b71b08a0d528044f10dbe60` |
 
 `mode` 分布：`control_tuple` 78、`iconic_object_array` 66、`control_tuple_broadcast` 13、
@@ -132,7 +132,7 @@ B 类只按官方并行层级分列 `parallel`，不据此宣称加速。
 | C 类（仅内部并行） | 4 |
 | 有官方案例 / 无官方案例 | 5 / 157 |
 | 无策编记录的算子 | 37（见 §6） |
-| `shard-11.jsonl` SHA-256 | `0b6a48305a4c0de4dde0570e2a35cdb9beac82d5f535416b31fd3e118afffecb` |
+| `shard-11.jsonl` SHA-256 | `1dadeb7ae09198a631cbdafe2291dcaacbb11bd81183fc43771b682888f1c6a0` |
 | 清单 SHA-256（未改动） | `4ae89023449e3411ac8e88d24d15adde4435fb409b71b08a0d528044f10dbe60` |
 
 清单自洽校验（`scripts/build_batching_manifest.py --check-only` 7 项与
@@ -280,7 +280,7 @@ subagent 对照官方 HTML 复核，直至无阻断项。
 | I 章节指针失真 | 25 | `source_section` 声明包含 `Attention`，但对应官方页无该 H2 段 | 改为该页实际存在的 `Description / Parameters / Execution Information`；全片 162 条章节名现已逐条与官方 h2 列表核对，0 处不符 |
 | J 措辞与冲突披露 | 2 | `train_model_components` 把 Description 内容误记为 Attention 且未提 obsolete；`tuple_deviation` 未披露参数表 `number(-array)` 与 Description「单个浮点」的口径冲突 | 更正章节归属、补 obsolete 说明、如实标注口径冲突 |
 
-修订后分片文件 SHA-256 为 `0b6a48305a4c0de4dde0570e2a35cdb9beac82d5f535416b31fd3e118afffecb`。
+修订后分片文件 SHA-256 为 `1dadeb7ae09198a631cbdafe2291dcaacbb11bd81183fc43771b682888f1c6a0`。
 
 新增 2 条回归测试固化「标量输出不得承诺省循环」与「生成器须声明无输入 -array」两类约束。
 
@@ -298,7 +298,7 @@ subagent 对照官方 HTML 复核，直至无阻断项。
 | P `(multichannel-)` 限定词 | 16 算子 / 36 处 | 官方为 `(multichannel-)image(-array)`，记录简写为 `image(-array)` | 按论文补齐限定词 |
 | Q obsolete 未披露 | 11 | 官方 Warning 声明 obsolete 的算子，记录均未提及 | 全部在 limits 中如实披露 |
 
-修订后分片文件 SHA-256 为 `0b6a48305a4c0de4dde0570e2a35cdb9beac82d5f535416b31fd3e118afffecb`。
+修订后分片文件 SHA-256 为 `1dadeb7ae09198a631cbdafe2291dcaacbb11bd81183fc43771b682888f1c6a0`。
 
 ### 9.3 第四轮独立复核（第五轮 subagent）追加修订
 
@@ -313,6 +313,16 @@ subagent 对照官方 HTML 复核，直至无阻断项。
 | V 输出类型漂移 | 3 | `tile_channels` 的 `TiledImage` 官方为 `singlechannelimage(-array)` 却写作 `image(-array)`；`split_contours_xld` 与两处 `symm_difference` 的 `xld_poly` / `xld_cont` 已按官方更正 | 逐条更正 |
 | W 省略号未说明 | 1 | `train_dl_model_anomaly_dataset` 引文含 `…` 却未说明省略位置 | 补注省略说明 |
 
-修订后分片文件 SHA-256 为 `0b6a48305a4c0de4dde0570e2a35cdb9beac82d5f535416b31fd3e118afffecb`。
+修订后分片文件 SHA-256 为 `1dadeb7ae09198a631cbdafe2291dcaacbb11bd81183fc43771b682888f1c6a0`。
 新增回归测试 `test_multichannel_prefix_matches_official_for_image_params`，
 逐条解析官方参数表比对 `(multichannel-)` 前缀（归一化 `foo-array` ≡ `foo(-array)`）。
+
+### 9.4 第五轮独立复核（第六轮 subagent 前）追加修订
+
+本轮额外发现官方页声明**多条**并行层级时记录只取其中一层且未披露：
+
+| 类别 | 条数 | 问题 | 修正 |
+| --- | --- | --- | --- |
+| X 多层级并行未披露 | 2 | `smooth_image` 官方同时声明 tuple level / channel level / internal data level；`threshold` 官方同时声明 tuple level / internal data level。记录 `parallel` 各只取 `tuple_level`，未说明其余层级 | 在 `limits` 如实披露官方声明的全部层级及本字段取值口径 |
+
+修订后分片文件 SHA-256 为 `1dadeb7ae09198a631cbdafe2291dcaacbb11bd81183fc43771b682888f1c6a0`。

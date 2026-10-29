@@ -5,4 +5,4 @@ SKIPPED [1] tests\test_runtime_experiment_halcon.py:44: could not import 'halcon
 SKIPPED [1] tests\test_runtime_halcon.py:40: could not import 'halcon': No module named 'halcon'
 SKIPPED [1] tests\test_runtime_procedure_sweep_halcon.py:35: could not import 'halcon': No module named 'halcon'
 SKIPPED [1] tests\test_runtime_viewport_halcon.py:31: could not import 'halcon': No module named 'halcon'
-88 passed, 4 skipped, 1038 deselected in 12.89s
+88 passed, 4 skipped, 1038 deselected in 12.75s
