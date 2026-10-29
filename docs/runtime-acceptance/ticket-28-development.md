@@ -83,9 +83,9 @@
 | 策编记录数 | 93 |
 | 有官方案例 / 无官方案例 | 21 / 72 |
 | 无策编记录的算子 | 106（见 §6） |
-| `mode` 分布 | `control_tuple` 67、`iconic_object_array` 15、`control_tuple_broadcast` 8、`mixed` 3 |
+| `mode` 分布 | `control_tuple` 70、`iconic_object_array` 15、`control_tuple_broadcast` 8 |
 | `parallel` 分布 | `not_parallelized` 89、`tuple_level` 2、`internal_data_level` 2 |
-| `shard-10.jsonl` SHA-256 | `1fc78c1eb6d54f92dfd00d5cbe252ee5a10bddd9d66786e357cd8197e468b358` |
+| `shard-10.jsonl` SHA-256 | `6c8b9a18dcd5c43cb2cab05a348f5e15d79695787965098c7f29f251fe8c2442`（复核修复后） |
 | 清单 SHA-256（未改动） | `4ae89023449e3411ac8e88d24d15adde4435fb409b71b08a0d528044f10dbe60` |
 
 `parallel` 中另有 2 条 `tuple_level`（`select_shape`、`select_xld_point`），其余 91 条
