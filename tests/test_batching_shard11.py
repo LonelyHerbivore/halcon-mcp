@@ -430,9 +430,16 @@ def test_multichannel_prefix_matches_official_for_image_params() -> None:
 
 
 def test_generator_records_declare_scalar_inputs() -> None:
-    """生成器类算子的官方参数表没有输入 -array，记录必须如实说明批量在输出侧。"""
-    generators = ("tuple_constant", "tuple_gen_const", "tuple_gen_sequence")
+    """生成器类算子的官方参数表没有输入 -array，记录必须如实说明批量在输出侧。
+
+    ``tuple_constant`` 不在此列：官方只提供「取一个语言常量」的单值形式，
+    输出 ``Value`` 无 ``-array``，不满足 #29 的收录条件，已删除其记录。
+    """
+    generators = ("tuple_gen_const", "tuple_gen_sequence")
     by_name = {rec.operator: rec for rec in _shard11_records()}
+    assert "tuple_constant" not in by_name, (
+        "tuple_constant 只有单值查询语义、输出无 -array，不得登记 batching 记录"
+    )
     for name in generators:
         rec = by_name[name]
         assert "无输入 -array" in (rec.input_rule or ""), (

@@ -1,7 +1,7 @@
-[PASS] shard-11-records-load — records=162
+[PASS] shard-11-records-load — records=161
 [PASS] shard-11-representatives-present — representatives=['smallest_circle', 'test_region_points', 'sub_image']
-[PASS] index-imports-batching — batching=598 records=598 unmatched=[] operators=2387
-[PASS] current-published — db=versions/knowledge-20261030T022639-4c94bf8a.db
+[PASS] index-imports-batching — batching=597 records=597 unmatched=[] operators=2387
+[PASS] current-published — db=versions/knowledge-20261030T025539-717b7ed9.db
 [PASS] index-idempotent — new_version=False
 [halcon-mcp] HALCON 24.11.1.0 索引已加载 (operators=2387, examples=1002, guides=1599)
 [PASS] stdio-seven-tools-preserved — tools=7
@@ -13,4 +13,4 @@
 [PASS] stdio-no-record-keeps-signature — solve_matrix( : : MatrixLHSID, MatrixLHSType, Epsilon, MatrixRHSID : MatrixResultID)
 [PASS] stdio-batch-order-preserved — modes=['iconic_object_array', 'control_tuple_broadcast', 'iconic_object_array']
 
-[PASS] issue-29-e2e (12.9s)  home=D:\Halcon MCP\tmp\parallel-worktrees\Halcon MCP\halcon-issue17-29-reviewer\tmp\issue29-e2e-home
+[PASS] issue-29-e2e (13.0s)  home=D:\Halcon MCP\tmp\parallel-worktrees\Halcon MCP\halcon-issue17-29-reviewer\tmp\issue29-e2e-home
