@@ -1,0 +1,5 @@
+$ ruff check src tests scripts packaging
+All checks passed!
+
+$ mypy
+Success: no issues found in 45 source files
