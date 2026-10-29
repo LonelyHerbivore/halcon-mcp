@@ -115,3 +115,43 @@ knowledge/batching/shards/shard-09.jsonl
 3. **修复后独立 subagent 复审**：按任务书要求应在修复后由独立 subagent 复审修复
    diff。协调者在整个复核期间未答复 ask（msg_51e19d59f747 连续三次超时），
    未授予 subagent 名额；该环节未执行 → 复审状态见 worker_done 报文。
+
+## 8. 独立 subagent 复审（强制环节）
+
+按任务书与协调者授权，修复后由独立 subagent 复审，共两轮：
+
+**第一轮**（对象 `9be0551` + `ba0152b`）：复审者独立回读官方页、独立跑测试，
+确认删除 2 条无依据记录与 `region_to_mean` 的 `parallel` 修正成立、逐字核验 0 problems、
+指纹与计数一致、测试全过。**同时发现一处首轮修复未落地**：
+`remove_object_model_3d_attrib` 与 `remove_object_model_3d_attrib_mod` 两条记录
+仍以「参数表声明可接收数组」为唯一依据（首轮修复脚本未实际执行）。
+
+**补修**（提交 `bddd6c1`）：两条记录改用各自页面真实存在的逐字原句。
+补修时确认两页引句不可混用——`removes within this copy …` 只在 `_attrib` 页，
+`removes … of a 3D object model ObjectModel3D` 只在 `_mod` 页，故分别引用。
+`shard-09.jsonl` SHA-256 变为 `7a9d44b7b1df2af9f59744b3131cbf8933a344b99f4cc77022fc5db5bcdb7025`
+（57195 字节），报告与全部证据同步重跑。
+
+**第二轮**（对象 `bddd6c1`）：第二位独立复审者结论
+
+```
+VERDICT: PASS
+FINAL_HEAD: bddd6c14e5a3c180c92843f7ad1295251881d7bf
+```
+
+要点：diff 仅动本片数据与 7 个本票证据文件；两条补修记录引句各自本页逐字、无串页；
+51 条 `source_section` 51/51 为真实 h2、`example` 15/15 逐字在 `Example (HDevelop)` 段、
+83/83 引句逐字、反向检查 0 例；`parallel` 50 条全部与官方措辞一致且在受控词表内、
+`region_to_mean` 正确留空；指纹/字节/计数与 §3 逐项一致，§6 三类名单 A82/B1/C65
+合计 148 与实测差集完全相等；30 passed、ruff/mypy/manifest/e2e 全过；
+`git diff ba0152b bddd6c1` 仅 4 行变更且只落在两条记录，其余 49 条未被破坏；
+无阻断缺陷。
+
+## 9. 最终判定
+
+- 复核结论：**review_passed**
+- 最终 HEAD：`bddd6c14e5a3c180c92843f7ad1295251881d7bf`
+- 数据指纹：`shard-09.jsonl` = `7a9d44b7b1df2af9f59744b3131cbf8933a344b99f4cc77022fc5db5bcdb7025`（57195 字节）
+- 清单指纹（未改动）：`4ae89023449e3411ac8e88d24d15adde4435fb409b71b08a0d528044f10dbe60`
+- 未验证项（如实保留）：判定口径的人工复核、C 类 65 个算子的保守漏收风险、
+  未做 Runtime 逐算子实测。均为研究判断边界，不是数据错误。
