@@ -23,7 +23,7 @@
 | 策编记录数 | 162 |
 | 有官方 HDevelop 案例 / 无案例 | 5 / 157 |
 | 无策编记录的算子 | 37（见 §6） |
-| 分片文件 SHA-256 | `cbfbf14cb897b6bd883d498c8d96af322031490119404b65ae7547fc57a1c37d` |
+| 分片文件 SHA-256 | `0b6a48305a4c0de4dde0570e2a35cdb9beac82d5f535416b31fd3e118afffecb` |
 | 清单 SHA-256（未改动） | `4ae89023449e3411ac8e88d24d15adde4435fb409b71b08a0d528044f10dbe60` |
 
 `mode` 分布：`control_tuple` 78、`iconic_object_array` 66、`control_tuple_broadcast` 13、
@@ -130,7 +130,7 @@ B 类只按官方并行层级分列 `parallel`，不据此宣称加速。
 | C 类（仅内部并行） | 4 |
 | 有官方案例 / 无官方案例 | 5 / 157 |
 | 无策编记录的算子 | 37（见 §6） |
-| `shard-11.jsonl` SHA-256 | `cbfbf14cb897b6bd883d498c8d96af322031490119404b65ae7547fc57a1c37d` |
+| `shard-11.jsonl` SHA-256 | `0b6a48305a4c0de4dde0570e2a35cdb9beac82d5f535416b31fd3e118afffecb` |
 | 清单 SHA-256（未改动） | `4ae89023449e3411ac8e88d24d15adde4435fb409b71b08a0d528044f10dbe60` |
 
 清单自洽校验（`scripts/build_batching_manifest.py --check-only` 7 项与
@@ -255,9 +255,8 @@ worktree**（HEAD `fd548d3`）上以同样命令复现同一批失败
 | I 章节指针失真 | 25 | `source_section` 声明包含 `Attention`，但对应官方页无该 H2 段 | 改为该页实际存在的 `Description / Parameters / Execution Information`；全片 162 条章节名现已逐条与官方 h2 列表核对，0 处不符 |
 | J 措辞与冲突披露 | 2 | `train_model_components` 把 Description 内容误记为 Attention 且未提 obsolete；`tuple_deviation` 未披露参数表 `number(-array)` 与 Description「单个浮点」的口径冲突 | 更正章节归属、补 obsolete 说明、如实标注口径冲突 |
 
-修订后分片文件 SHA-256 为 `cbfbf14cb897b6bd883d498c8d96af322031490119404b65ae7547fc57a1c37d`。
+修订后分片文件 SHA-256 为 `0b6a48305a4c0de4dde0570e2a35cdb9beac82d5f535416b31fd3e118afffecb`。
 
-修订后分片文件 SHA-256 为 `cbfbf14cb897b6bd883d498c8d96af322031490119404b65ae7547fc57a1c37d`。
 新增 2 条回归测试固化「标量输出不得承诺省循环」与「生成器须声明无输入 -array」两类约束。
 
 ### 9.2 第三轮独立复核（第四轮 subagent）追加修订
@@ -274,4 +273,21 @@ worktree**（HEAD `fd548d3`）上以同样命令复现同一批失败
 | P `(multichannel-)` 限定词 | 16 算子 / 36 处 | 官方为 `(multichannel-)image(-array)`，记录简写为 `image(-array)` | 按论文补齐限定词 |
 | Q obsolete 未披露 | 11 | 官方 Warning 声明 obsolete 的算子，记录均未提及 | 全部在 limits 中如实披露 |
 
-修订后分片文件 SHA-256 为 `cbfbf14cb897b6bd883d498c8d96af322031490119404b65ae7547fc57a1c37d`。
+修订后分片文件 SHA-256 为 `0b6a48305a4c0de4dde0570e2a35cdb9beac82d5f535416b31fd3e118afffecb`。
+
+### 9.3 第四轮独立复核（第五轮 subagent）追加修订
+
+第五轮独立 subagent 对 39a7ebb 做逐条比对，判定仍有 5 类不符。已全部修正：
+
+| 类别 | 条数 | 问题 | 修正 |
+| --- | --- | --- | --- |
+| R 英文引文非逐字 | 1 | `tuple_ldexp` 引文写 `on`，官方 Description 原文为 `for` | 改为逐字 `for` |
+| S 结构元素类型断言 | 4 | `thickening_golay` / `thickening_seq` / `thinning_golay` / `thinning_seq` 的 input_rule 声称「结构元素参数只标注为 region」，实际 `GolayElement` 为 `string`、`Rotation`/`Iterations` 为 `integer` | 改为「`GolayElement` 为 string、`Rotation`/`Iterations` 为 integer，均不参与批量」 |
+| T `(multichannel-)` 过度补全 | 2 | `shock_filter.SharpenedImage` 与 `simulate_defocus.DefocusedImage` 官方实为 `image(-array)`，被误加 `(multichannel-)` 前缀 | 回退为 `image(-array)` |
+| U `(multichannel-)` 漏补 | 3 | `sobel_dir` 输入、`tile_images` / `tile_images_offset` 的 `TiledImage` 官方为 `(multichannel-)image` 或 `(multichannel-)image(-array)`，记录缺失前缀 | 按官方补齐 |
+| V 输出类型漂移 | 3 | `tile_channels` 的 `TiledImage` 官方为 `singlechannelimage(-array)` 却写作 `image(-array)`；`split_contours_xld` 与两处 `symm_difference` 的 `xld_poly` / `xld_cont` 已按官方更正 | 逐条更正 |
+| W 省略号未说明 | 1 | `train_dl_model_anomaly_dataset` 引文含 `…` 却未说明省略位置 | 补注省略说明 |
+
+修订后分片文件 SHA-256 为 `0b6a48305a4c0de4dde0570e2a35cdb9beac82d5f535416b31fd3e118afffecb`。
+新增回归测试 `test_multichannel_prefix_matches_official_for_image_params`，
+逐条解析官方参数表比对 `(multichannel-)` 前缀（归一化 `foo-array` ≡ `foo(-array)`）。

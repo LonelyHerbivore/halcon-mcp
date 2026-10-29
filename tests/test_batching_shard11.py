@@ -379,6 +379,41 @@ def test_benefit_does_not_promise_loop_replacement_for_scalar_outputs() -> None:
         )
 
 
+def test_multichannel_prefix_matches_official_for_image_params() -> None:
+    """图像参数若官方标注 (multichannel-)image(-array)，记录必须保留该前缀。
+
+    复核中发现两类漂移：简写成 ``image(-array)`` 丢掉「可为多通道」限定，
+    以及反向给官方 ``image(-array)`` 的参数误加前缀。这里用官方页参数表逐条比对。
+    """
+    text_path = Path(__file__).resolve().parent.parent / "knowledge/batching/shards/shard-11.jsonl"
+    ops_dir = Path("F:/Halcon24/MVTec/HALCON-24.11-Progress-Steady/doc/html/reference/operators")
+    if not ops_dir.is_dir():
+        pytest.skip("本机没有 HALCON 24.11 官方帮助页")
+    for line in text_path.read_text(encoding="utf-8").splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        raw = json.loads(stripped)
+        op = raw["operator"]
+        html = (ops_dir / f"{op}.html").read_text(encoding="utf-8", errors="replace")
+        official: dict[str, str] = {}
+        for block in html.split('<div class="parhead">')[1:]:
+            name = re.search(r'<span id="([^"]+)" class="parname">', block)
+            typed = re.search(r"\(((?:input|output)_[a-z]+)\)\s*</span>\s*<span>\s*(.+?)\s*<code>", block, re.S)
+            if name and typed:
+                official[name.group(1)] = re.sub(r"<[^>]+>", "", typed.group(2)).strip()
+        for field in ("input_rule", "output_rule"):
+            text = raw.get(field) or ""
+            for match in re.finditer(r"([A-Za-z][A-Za-z0-9_]*)\s*(?:均)?标注为\s*(\(multichannel-\)image\(-array\)|image\(-array\))", text):
+                name, claimed = match.group(1), match.group(2)
+                real = official.get(name)
+                # HALCON 里 `foo-array` 与 `foo(-array)` 是同义写法，比较前先归一化。
+                normalize = lambda value: value.replace("(-array)", "-array").replace("(multichannel-)", "multichannel-")
+                assert real is None or normalize(claimed) == normalize(real), (
+                    f"{op}.{name} [{field}]: 记录写 {claimed}，官方为 {real}"
+                )
+
+
 def test_generator_records_declare_scalar_inputs() -> None:
     """生成器类算子的官方参数表没有输入 -array，记录必须如实说明批量在输出侧。"""
     generators = ("tuple_constant", "tuple_gen_const", "tuple_gen_sequence")
