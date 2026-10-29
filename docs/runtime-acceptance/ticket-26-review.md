@@ -4,6 +4,10 @@
 - 角色：独立 Claude Code Reviewer（Orca 派发，task_77dfc2498985）
 - 被审对象：Developer 任务 task_f58510989a69，提交 `3255b293c7f08552f26cdd7f1f0712371122ec87`
   （分支 `LonelyHerbivore/halcon-issue17-26-developer`）
+- 评审最终 HEAD：`335adbf1072e132539a8ff8fd6009d574b7925d2`（分支
+  `LonelyHerbivore/halcon-issue17-26-reviewer`），评审期间提交序列：
+  `7ab75c9`（首轮 4 类 20 条修复）→ `86754a3`（证据）→ `5324c58`（补修 18 条章节指针）
+  → `335adbf`（清理误提交的 0 字节残留文件）
 - 评审 worktree：`D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue17-26-reviewer`
 - 契约基线：`docs/specs/halcon-operator-batching-knowledge.md`（#18 冻结）、ADR-0007
 - 官方依据：本机 `F:/Halcon24/MVTec/HALCON-24.11-Progress-Steady/doc/html/reference/operators/*.html`
@@ -150,6 +154,19 @@ python scripts/e2e_issue26_batching.py --home <review worktree>/tmp/e2e-home2
    第二重佐证，证据强度弱于 A 类。
 3. **未做 Runtime 实测**：#26 不要求逐算子运行，本次未执行任何算子，不宣称任何性能结论。
 4. **HALCON 24.11 之外的版本**：未覆盖（规格 Out of Scope）。
+
+## 6.1 独立复核结论与卫生清理
+
+两轮真正独立的 subagent 复核（各自只读、自建脚本回读官方 HTML，不采信本报告）：
+
+- 第 1 轮：判定 **review_failed**，指出首轮修复只覆盖 17 条，另有 18 条同类章节指针缺口
+  （原因：首轮脚本按正文文本标记切段，漏判「Description 后无 Attention 段」的页面）。
+- 第 2 轮：在补修后判定 **review_passed**，6 项检查期望值全部达成（章节缺口 0、引文 miss 0、
+  parallel mismatch 0、mode 违规 0、指纹一致、聚焦 78 passed），并额外做了反向核对
+  （35 条声明 Description 的记录均至少有一条引文确实落在 Description 段，0 条过度声明）。
+  同时指出一处非阻塞卫生问题：提交 `5324c58` 误纳入 0 字节残留文件「边界切段」。
+
+该卫生问题已在 `335adbf` 清除（仅删除空文件，未改任何数据或文档内容）。
 
 ## 7. 结论
 
