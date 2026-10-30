@@ -310,7 +310,7 @@ grep -n "unrecognized_model" raw-0*.jsonl run-0*/*.jsonl
 | 业务层失败识别 | 通过 | `ok=false` + `error.code` 生效，`runtime_disabled` 2 次正确识别为失败 |
 | 初始提示词中性 | 通过 | 正文 629 字符，11 个线索词零命中；SHA-256 与 evidence 一致 |
 | 起始材料隔离 | 通过 | `git ls-files` 无 `.hdev`；`halcon test/` 仅图片；Golden 仅有假 SHA 契约探针 |
-| 起始材料可读风险披露 | 通过 | 报告 §6 已如实指出 `M12-e2e-log.txt` 明写「16 枚 / DynOffset=7」，需 #14 前裁决 |
+| 起始材料可读风险披露 | 通过 | 报告 §6 已如实指出验收侧 M12 文档在仓库内可被主动读取，需 #14 启动前裁决 |
 | Orca 关联 | 通过 | Run/Task/Dispatch/终端/incarnation 与 `dispatch-show` 实测一致 |
 | 无算法内容 | 通过 | 全材料无硬币算法、无 Golden 真值；`scripts/check.sh` 未引用 ticket13（无回归面） |
 | 静态检查 | 通过 | `ruff check` 与 `ruff format --check` 均通过 |
