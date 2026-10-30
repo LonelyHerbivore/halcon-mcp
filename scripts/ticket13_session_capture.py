@@ -104,28 +104,45 @@ def redact(text: str) -> tuple[str, int]:
 # ---------------------------------------------------------------- 事件解析
 
 
-def load_events(path: Path, label: str = "") -> list[dict[str, Any]]:
-    """读入行式 JSON 事件；坏行跳过但计数，便于如实披露。
+def load_events(path: Path, label: str = "") -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """读入行式 JSON 事件；坏行跳过并如实计数。
 
     每个事件补一个 ``_source`` = ``<文件名>#<该文件内行号>``。多次演练合并后
     全局行号无法定位回原始文件，证据里的「来源」必须能直接打开对应日志。
+
+    返回 ``(events, stats)``。``stats`` 里同时给出物理行数、解析成功数与丢弃数，
+    丢弃的行保留前若干条样本（客户端诊断行如 ``[claude-code:unrecognized_model]``
+    不是 JSON，但正是模型来源的关键线索，必须让审阅者看得到，不能静默吞掉）。
     """
     events: list[dict[str, Any]] = []
     name = label or path.name
+    physical_lines = 0
+    dropped: list[str] = []
     for line_no, line in enumerate(
         path.read_text(encoding="utf-8", errors="replace").splitlines(), start=1
     ):
         line = line.strip()
         if not line:
             continue
+        physical_lines += 1
         try:
             obj = json.loads(line)
         except json.JSONDecodeError:
+            dropped.append(f"{name}#{line_no}: {line[:200]}")
             continue
         if isinstance(obj, dict):
             obj["_source"] = f"{name}#{line_no}"
             events.append(obj)
-    return events
+        else:
+            dropped.append(f"{name}#{line_no}: 非对象 JSON ({type(obj).__name__})")
+    stats = {
+        "file": name,
+        "physical_lines": physical_lines,
+        "parsed_events": len(events),
+        "dropped_lines": len(dropped),
+        "dropped_samples": dropped,
+    }
+    return events, stats
 
 
 def event_kind(event: dict[str, Any]) -> str:
@@ -235,21 +252,36 @@ def categorize(tool_name: str) -> str:
     return "other"
 
 
+def _session_of(source: str) -> str:
+    """从 ``_source`` 取会话归属（去掉 ``#行号`` 后缀）。
+
+    5 份演练日志是 5 个**互不相干**的 Claude Code 会话，重试判定必须在会话内
+    成立。跨会话累积会把「另一个会话里的失败」当成「本会话的重试」，实测曾把
+    真实的 4 次重试算成 7 次。
+    """
+    return str(source or "?").split("#")[0]
+
+
 def call_statistics(uses: list[dict], results: list[dict]) -> dict[str, Any]:
-    """调用次数、分类、失败与失败后重试。"""
+    """调用次数、分类、失败与失败后重试（重试严格按会话分组统计）。"""
     by_category: Counter[str] = Counter(categorize(str(use["name"])) for use in uses)
     by_tool: Counter[str] = Counter(str(use["name"]) for use in uses)
     error_ids = {result["tool_use_id"] for result in results if result["is_error"]}
 
-    # 「失败后重试」：同一次会话中，某个工具在出现过失败回执之后又被调用。
+    # 「失败后重试」：**同一次会话内**，某个工具在出现过失败回执之后又被调用。
+    # 合并多份日志时若不分会话，跨会话的失败会污染后续会话的首次调用。
     retries: list[str] = []
-    failed_so_far: set[str] = set()
+    retries_by_session: dict[str, list[str]] = {}
+    failed_so_far: dict[str, set[str]] = {}
     for use in uses:
+        session = _session_of(str(use.get("source") or "?"))
         name = str(use["name"])
-        if name in failed_so_far:
+        seen = failed_so_far.setdefault(session, set())
+        if name in seen:
             retries.append(name)
+            retries_by_session.setdefault(session, []).append(name)
         if use["id"] in error_ids:
-            failed_so_far.add(name)
+            seen.add(name)
 
     error_codes = Counter(str(result["error_code"]) for result in results if result["is_error"])
     return {
@@ -259,6 +291,7 @@ def call_statistics(uses: list[dict], results: list[dict]) -> dict[str, Any]:
         "failed_results": len(error_ids),
         "error_codes": dict(sorted(error_codes.items())),
         "retry_calls_after_failure": retries,
+        "retries_by_session": {k: sorted(v) for k, v in sorted(retries_by_session.items())},
     }
 
 
@@ -280,8 +313,15 @@ def pairing_check(uses: list[dict], results: list[dict]) -> tuple[bool, str]:
 # ---------------------------------------------------------------- 来源与用量
 
 
-def extract_provenance(events: list[dict[str, Any]]) -> dict[str, Any]:
-    """客户端版本、启动配置模型、实际返回模型——三个字段分开，各带来源行。"""
+def extract_provenance(
+    events: list[dict[str, Any]], dropped_samples: list[str] | None = None
+) -> dict[str, Any]:
+    """客户端版本、启动配置模型、实际返回模型——三个字段分开，各带来源行。
+
+    另外收集客户端「未识别模型」诊断行里的模型标识。这些行不是 JSON，会被
+    ``load_events`` 跳过，但它们记录了 auto 权限模式下的另一个模型标识，是
+    模型口径结论的必要证据，因此从 ``dropped_samples`` 里再捞一次。
+    """
     provenance: dict[str, Any] = {
         "client_version": None,
         "client_version_source": None,
@@ -296,6 +336,7 @@ def extract_provenance(events: list[dict[str, Any]]) -> dict[str, Any]:
         "session_id": None,
         "mcp_servers": [],
         "tool_count": None,
+        "unrecognized_models": [],
     }
     for event in events:
         source = event.get("_source") or "?"
@@ -321,6 +362,30 @@ def extract_provenance(events: list[dict[str, Any]]) -> dict[str, Any]:
                 key = next(iter(usage))
                 provenance["canonical_model"] = key
                 provenance["canonical_model_source"] = f"{source} result.modelUsage key"
+
+    # 客户端「未识别模型」诊断行：格式
+    #   [claude-code:unrecognized_model] {"model":"X","query_source":"Y"}
+    # 不是 JSON 事件，但 X 可能是只在 auto 模式下出现的另一个标识，必须披露。
+    seen_models: dict[tuple[str, str], dict[str, Any]] = {}
+    for sample in dropped_samples or []:
+        match = re.search(
+            r"unrecognized_model\]\s*\{\"model\":\"([^\"]+)\",\"query_source\":\"([^\"]+)\"",
+            sample,
+        )
+        if not match:
+            continue
+        model, query_source = match.group(1), match.group(2)
+        key = (model, query_source)
+        if key in seen_models:
+            seen_models[key]["count"] += 1
+            continue
+        seen_models[key] = {
+            "model": model,
+            "query_source": query_source,
+            "count": 1,
+            "source": sample.split(":")[0],
+        }
+    provenance["unrecognized_models"] = list(seen_models.values())
     return provenance
 
 
@@ -552,6 +617,54 @@ def run_orca(args: list[str]) -> dict[str, Any]:
         return {"ok": False, "error": f"json: {exc}"}
 
 
+def _git_head(worktree: Path | None) -> str | None:
+    """取工作树 HEAD SHA；取不到返回 None，不伪造。"""
+    if worktree is None:
+        return None
+    try:
+        completed = subprocess.run(
+            ["git", "-C", str(worktree), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if completed.returncode != 0:
+        return None
+    return (completed.stdout or "").strip() or None
+
+
+def _latest_claude_session(worktree: Path | None) -> dict[str, Any] | None:
+    """找该工作树对应的 Claude Code 会话记录（``~/.claude/projects/<转义 cwd>``）。
+
+    Claude Code 把 cwd 里的非字母数字字符换成 ``-`` 作为目录名。取最新一份
+    ``.jsonl`` 的 session id 与事件行数，作为「终端 ↔ 会话标识」的可核验关联。
+    """
+    if worktree is None:
+        return None
+    escaped = re.sub(r"[^A-Za-z0-9]", "-", str(worktree.resolve()))
+    session_dir = Path.home() / ".claude" / "projects" / escaped
+    if not session_dir.is_dir():
+        return None
+    candidates = sorted(session_dir.glob("*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)
+    if not candidates:
+        return None
+    newest = candidates[0]
+    lines = 0
+    for line in newest.read_text(encoding="utf-8", errors="replace").splitlines():
+        if line.strip():
+            lines += 1
+    return {
+        "claude_session_id": newest.stem,
+        "session_file": str(newest).replace("\\", "/"),
+        "last_raw_event_line": lines,
+    }
+
+
 def build_orca_linkage(dispatch_id: str) -> dict[str, Any]:
     """采集 Run/Task/Dispatch/终端/会话关联与重启检查点所需字段。"""
     linkage: dict[str, Any] = {
@@ -580,6 +693,9 @@ def build_orca_linkage(dispatch_id: str) -> dict[str, Any]:
                 "用同一 terminal_handle 重读原始事件行号，不重新派发新 Dispatch。"
             ),
         },
+        # 检查点必须是「已采集的值」，只列字段名等于没采集。取不到的显式写 null
+        # 并在 report 里注明来源缺口，避免「有名无值」被误读成已采集。
+        "checkpoint_values": {},
     }
     worker = linkage["worker"]
     if worker.get("ok"):
@@ -628,18 +744,36 @@ def cmd_collect(args: argparse.Namespace) -> int:
 
     combined: list[dict[str, Any]] = []
     per_file: list[dict[str, Any]] = []
+    dropped_samples: list[str] = []
+    total_physical = 0
+    total_dropped = 0
     for raw in raw_files:
         label = str(raw.relative_to(rehearsal_dir)).replace("\\", "/")
-        events = load_events(raw, label)
+        events, file_stats = load_events(raw, label)
+        total_physical += file_stats["physical_lines"]
+        total_dropped += file_stats["dropped_lines"]
+        dropped_samples.extend(file_stats["dropped_samples"])
         per_file.append(
             {
                 "file": label,
                 "events": len(events),
+                "physical_lines": file_stats["physical_lines"],
+                "dropped_lines": file_stats["dropped_lines"],
                 "bytes": raw.stat().st_size,
                 "sha256": sha256_file(raw),
             }
         )
         combined.extend(events)
+
+    # 事件连续性：物理行必须等于「解析成功 + 如实丢弃」，且丢弃行要列样本。
+    # 不把诊断行硬塞进事件流，但绝不允许静默消失。
+    continuity_ok = total_physical == len(combined) + total_dropped
+    record(
+        "原始事件完整性（物理行 = 解析 + 丢弃）",
+        "PASS" if continuity_ok else "FAIL",
+        f"physical={total_physical} parsed={len(combined)} dropped={total_dropped}"
+        + ("" if continuity_ok else " ← 行数不守恒"),
+    )
 
     kinds = Counter(event_kind(event) for event in combined)
     record(
@@ -657,7 +791,8 @@ def cmd_collect(args: argparse.Namespace) -> int:
         "调用分类",
         "PASS" if stats["total_calls"] else "FAIL",
         f"total={stats['total_calls']} categories={stats['by_category']} "
-        f"failed={stats['failed_results']} retries={len(stats['retry_calls_after_failure'])}",
+        f"failed={stats['failed_results']} retries={len(stats['retry_calls_after_failure'])} "
+        f"retries_by_session={ {k: len(v) for k, v in stats['retries_by_session'].items()} }",
     )
     record(
         "失败与重试留存",
@@ -670,13 +805,14 @@ def cmd_collect(args: argparse.Namespace) -> int:
         ),
     )
 
-    provenance = extract_provenance(combined)
+    provenance = extract_provenance(combined, dropped_samples)
     version_ok = bool(provenance["client_version"] and provenance["configured_model"])
     record(
         "客户端与模型来源",
         "PASS" if version_ok else "UNVERIFIED",
         f"client={provenance['client_version']} configured={provenance['configured_model']} "
-        f"response={provenance['response_model']} canonical={provenance['canonical_model']}",
+        f"response={provenance['response_model']} canonical={provenance['canonical_model']} "
+        f"unrecognized={[m['model'] + '/' + m['query_source'] for m in provenance['unrecognized_models']]}",
     )
 
     usage = extract_usage(combined)
@@ -694,7 +830,9 @@ def cmd_collect(args: argparse.Namespace) -> int:
         timing["status"],
         f"total={timing['total_duration_ms']}ms active={timing['active_development_ms']}ms "
         f"env_wait={timing['env_or_approval_wait_ms']}ms "
-        f"timed_pairs={timing['timed_failure_pairs']} untimed={timing['untimed_failures']}",
+        f"timed_pairs={timing['timed_failure_pairs']} "
+        f"terminal_pairs={timing['terminal_failure_pairs']} "
+        f"untimed={timing['untimed_failures']}",
     )
 
     neutrality: dict[str, Any] = {"checked": False}
@@ -724,6 +862,13 @@ def cmd_collect(args: argparse.Namespace) -> int:
         "milestone": "M14",
         "purpose": "session capture & export readiness rehearsal (no coin algorithm)",
         "raw_files": per_file,
+        "event_integrity": {
+            "physical_lines": total_physical,
+            "parsed_events": len(combined),
+            "dropped_lines": total_dropped,
+            "conserved": continuity_ok,
+            "dropped_samples": dropped_samples,
+        },
         "event_kinds": dict(kinds.most_common()),
         "calls": stats,
         "provenance": provenance,
@@ -734,6 +879,11 @@ def cmd_collect(args: argparse.Namespace) -> int:
             "patterns": len(_REDACTION_PATTERNS),
             "replacements_in_transcript": transcript_hits,
             "residual_secret_like": bool(re.search(r"sk-[A-Za-z0-9_\-]{8,}", redacted_transcript)),
+            "review_notes": (
+                "凭据类形状（sk-/api_key/Bearer/token=）自动替换并自检；"
+                "本机绝对路径与用户名不做自动替换（替换会破坏原始记录可定位性），"
+                "分享前需由用户明确确认 C:\\Users\\<user>\\… 类路径是否保留。"
+            ),
         },
         "results": _results,
     }
@@ -842,7 +992,9 @@ def timing_split(events: list[dict[str, Any]], uses: list[dict], results: list[d
 
     env_wait_ms = 0
     timed_pairs = 0
+    terminal_pairs = 0
     untimed_failures = 0
+    unattributed: list[str] = []
     for _file, file_events in by_source_file.items():
         stamps: list[tuple[float | None, dict[str, Any]]] = [
             (_event_timestamp(event), event) for event in file_events
@@ -856,28 +1008,63 @@ def timing_split(events: list[dict[str, Any]], uses: list[dict], results: list[d
                     continue
                 if stamp is None:
                     untimed_failures += 1
+                    unattributed.append(f"{event.get('_source')} {code}: 无时间戳")
                     continue
-                # 找到该失败回执之后的第一条 tool_use，作为「恢复动作」时刻。
+                # 优先找该失败回执之后的第一条 tool_use，作为「恢复动作」时刻。
+                recovered = False
                 for later_stamp, later_event in stamps[index + 1 :]:
                     if later_stamp is None:
                         continue
                     if any(b.get("type") == "tool_use" for b in _content_blocks(later_event)):
                         env_wait_ms += max(0, int((later_stamp - stamp) * 1000))
                         timed_pairs += 1
+                        recovered = True
                         break
+                if recovered:
+                    continue
+                # 没有后续 tool_use 时，退化为「失败回执 → 本会话最后一条带时间戳事件」：
+                # 会话被环境故障直接终结，这段等待同样是环境等待，不能算进有效开发。
+                # 注意 result 事件本身不带 timestamp，不能用它当终点。
+                tail_stamp = next(
+                    (
+                        later_stamp
+                        for later_stamp, _later_event in reversed(stamps[index + 1 :])
+                        if later_stamp is not None
+                    ),
+                    None,
+                )
+                if tail_stamp is not None:
+                    env_wait_ms += max(0, int((tail_stamp - stamp) * 1000))
+                    terminal_pairs += 1
+                else:
+                    untimed_failures += 1
+                    unattributed.append(f"{event.get('_source')} {code}: 无后续时间戳")
 
     active_ms = max(0, total_ms - env_wait_ms)
     return {
         "total_duration_ms": total_ms,
         "active_development_ms": active_ms,
         "env_or_approval_wait_ms": env_wait_ms,
-        "timed_failure_pairs": timed_pairs,
-        "untimed_failures": untimed_failures,
-        "basis": (
-            "总时长取自客户端 result.duration_ms；等待取失败回执到下一条 tool_use "
-            "的时间戳差，属上界估算"
+        # 授权等待单独计时位。演练中没有任何「停下来等用户授权」的时间段：
+        # raw-01 的权限拒绝是客户端 dontAsk 模式下的工具拒绝（已按 protocol_error
+        # 计入 env_wait），用户事后切 auto 模式发生在该会话结束之后，未占用会话时长。
+        # 因此这里如实记 0 并保留口径说明，供正式开发替换为实测值。
+        "approval_wait_ms": 0,
+        "approval_wait_basis": (
+            "演练无独立授权等待段；raw-01 权限拒绝属客户端 dontAsk 模式工具拒绝，"
+            "已计入 env_wait。正式开发由协调者逐条登记。"
         ),
-        "status": "PASS" if timed_pairs or untimed_failures else "UNVERIFIED",
+        "timed_failure_pairs": timed_pairs,
+        "terminal_failure_pairs": terminal_pairs,
+        "untimed_failures": untimed_failures,
+        "unattributed_failures": unattributed,
+        "basis": (
+            "总时长取自客户端 result.duration_ms；等待取失败回执到下一条 tool_use 的"
+            "时间戳差，无后续 tool_use 时取到本会话 result 的时间戳差，均属上界估算"
+        ),
+        "status": (
+            "PASS" if (timed_pairs or terminal_pairs) and not untimed_failures else "UNVERIFIED"
+        ),
         "human_intervention_log": {
             "required_fields": [
                 "timestamp_with_tz",
@@ -992,6 +1179,85 @@ def cmd_orca_link(args: argparse.Namespace) -> int:
     else:
         record("终端标识", "FAIL", "缺少终端句柄")
 
+    # 检查点实际取值：字段名清单只说明「需要什么」，这里落「取到了什么」。
+    # head_sha / claude_session_id / last_raw_event_line 由本子命令直接采集；
+    # 计时三项从 collect 产出的 capture-evidence 读取，避免两处口径不一致。
+    worktree = (
+        Path(resolved["worktree_path"]) if resolved and resolved.get("worktree_path") else None
+    )
+    session_info = _latest_claude_session(worktree)
+    timing_values: dict[str, Any] = {
+        "active_seconds": None,
+        "env_wait_seconds": None,
+        "approval_wait_seconds": None,
+    }
+    timing_source = None
+    if args.evidence is not None and args.evidence.is_file():
+        try:
+            evidence_doc = json.loads(args.evidence.read_text(encoding="utf-8"))
+            timing_doc = evidence_doc.get("timing") or {}
+            if timing_doc.get("active_development_ms") is not None:
+                timing_values["active_seconds"] = round(
+                    timing_doc["active_development_ms"] / 1000, 3
+                )
+            if timing_doc.get("env_or_approval_wait_ms") is not None:
+                timing_values["env_wait_seconds"] = round(
+                    timing_doc["env_or_approval_wait_ms"] / 1000, 3
+                )
+            # 授权等待单独计时：演练无独立授权等待，有则如实取，没有保持 null。
+            if timing_doc.get("approval_wait_ms") is not None:
+                timing_values["approval_wait_seconds"] = round(
+                    timing_doc["approval_wait_ms"] / 1000, 3
+                )
+            timing_source = str(args.evidence).replace("\\", "/")
+        except (OSError, json.JSONDecodeError, TypeError):
+            timing_source = None
+
+    checkpoint = {
+        "run_id": (resolved or {}).get("run_id"),
+        "task_id": (resolved or {}).get("task_id"),
+        "dispatch_id": (resolved or {}).get("dispatch_id"),
+        "terminal_handle": (resolved or {}).get("terminal_handle"),
+        "terminal_incarnation_id": (resolved or {}).get("terminal_incarnation_id"),
+        "worktree_path": (resolved or {}).get("worktree_path"),
+        "branch": (resolved or {}).get("branch"),
+        "head_sha": _git_head(worktree),
+        "claude_session_id": (session_info or {}).get("claude_session_id"),
+        "last_raw_event_line": (session_info or {}).get("last_raw_event_line"),
+        **timing_values,
+    }
+    linkage["checkpoint_values"] = checkpoint
+    linkage["checkpoint_timing_source"] = timing_source
+    linkage["checkpoint_gaps"] = {
+        key: gap
+        for key, gap in {
+            "active_seconds": (
+                None
+                if checkpoint["active_seconds"] is not None
+                else "需 --evidence 指向 collect 产物"
+            ),
+            "env_wait_seconds": (
+                None
+                if checkpoint["env_wait_seconds"] is not None
+                else "需 --evidence 指向 collect 产物"
+            ),
+            "approval_wait_seconds": (
+                None
+                if checkpoint["approval_wait_seconds"] is not None
+                else "演练无独立授权等待；正式开发由协调者逐条登记"
+            ),
+        }.items()
+        if gap is not None
+    }
+    collected = [k for k, v in checkpoint.items() if v is not None]
+    missing = [k for k, v in checkpoint.items() if v is None]
+    record(
+        "重启检查点实际取值",
+        "PASS" if not missing else "UNVERIFIED",
+        f"已采集 {len(collected)}/{len(checkpoint)} 项"
+        + ("" if not missing else f"；缺 {missing}（{linkage['checkpoint_gaps']}）"),
+    )
+
     if args.out is not None:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(
@@ -1020,6 +1286,7 @@ def main(argv: list[str] | None = None) -> int:
 
     link = sub.add_parser("orca-link", help="采集 Orca Run/Task/Dispatch/终端/会话关联")
     link.add_argument("--dispatch", required=True)
+    link.add_argument("--evidence", type=Path, default=None)
     link.add_argument("--out", type=Path, default=None)
     link.set_defaults(func=cmd_orca_link)
 

@@ -6,34 +6,59 @@
     {
       "file": "raw-01.jsonl",
       "events": 134,
+      "physical_lines": 134,
+      "dropped_lines": 0,
       "bytes": 38867,
       "sha256": "3c6a18f44d3e6a42fd655e8630f48bc9bc7f1091baf688e7c9000d88be1bcc27"
     },
     {
       "file": "raw-02.jsonl",
       "events": 71,
+      "physical_lines": 73,
+      "dropped_lines": 2,
       "bytes": 28527,
       "sha256": "6fafd9b8f803b85d2c0a2a962333e2de31dd2da47dbfe184e64f93cbb9f45670"
     },
     {
       "file": "raw-03-resume.jsonl",
       "events": 5,
+      "physical_lines": 6,
+      "dropped_lines": 1,
       "bytes": 7937,
       "sha256": "29901edf95e0fbed07dfcb98674f1f6070115b34040191c03f33adee1075fb55"
     },
     {
       "file": "run-04/raw-04.jsonl",
       "events": 258,
+      "physical_lines": 260,
+      "dropped_lines": 2,
       "bytes": 66286,
       "sha256": "5c2c2c0dc04c86a7a2f0bc636c64db1721dc656b58d584373f5c1c9ca286b0f5"
     },
     {
       "file": "run-05/raw-05.jsonl",
       "events": 693,
+      "physical_lines": 695,
+      "dropped_lines": 2,
       "bytes": 161468,
       "sha256": "491d749e21c01817748a68b0acfc666beed9d0bbba83f1e72b7720c75c55f1b6"
     }
   ],
+  "event_integrity": {
+    "physical_lines": 1168,
+    "parsed_events": 1161,
+    "dropped_lines": 7,
+    "conserved": true,
+    "dropped_samples": [
+      "raw-02.jsonl#4: [claude-code:unrecognized_model] {\"model\":\"HUB-deepseek-v4.1-flash\",\"query_source\":\"sdk\"}",
+      "raw-02.jsonl#63: [claude-code:unrecognized_model] {\"model\":\"Rhy-deepseek-v4.1-flash\",\"query_source\":\"auto_mode\"}",
+      "raw-03-resume.jsonl#4: [claude-code:unrecognized_model] {\"model\":\"HUB-deepseek-v4.1-flash\",\"query_source\":\"sdk\"}",
+      "run-04/raw-04.jsonl#4: [claude-code:unrecognized_model] {\"model\":\"HUB-deepseek-v4.1-flash\",\"query_source\":\"sdk\"}",
+      "run-04/raw-04.jsonl#94: [claude-code:unrecognized_model] {\"model\":\"Rhy-deepseek-v4.1-flash\",\"query_source\":\"auto_mode\"}",
+      "run-05/raw-05.jsonl#4: [claude-code:unrecognized_model] {\"model\":\"HUB-deepseek-v4.1-flash\",\"query_source\":\"sdk\"}",
+      "run-05/raw-05.jsonl#45: [claude-code:unrecognized_model] {\"model\":\"Rhy-deepseek-v4.1-flash\",\"query_source\":\"auto_mode\"}"
+    ]
+  },
   "event_kinds": {
     "system/thinking_tokens": 1087,
     "assistant": 38,
@@ -67,14 +92,21 @@
       "runtime_disabled": 2
     },
     "retry_calls_after_failure": [
-      "mcp__halcon__get_operator",
-      "mcp__halcon__get_operator",
-      "mcp__halcon-runtime__validate_hdevelop",
       "mcp__halcon-runtime__validate_hdevelop",
       "mcp__halcon-runtime__validate_hdevelop",
       "Bash",
       "mcp__halcon-runtime__validate_hdevelop"
-    ]
+    ],
+    "retries_by_session": {
+      "run-04/raw-04.jsonl": [
+        "mcp__halcon-runtime__validate_hdevelop"
+      ],
+      "run-05/raw-05.jsonl": [
+        "Bash",
+        "mcp__halcon-runtime__validate_hdevelop",
+        "mcp__halcon-runtime__validate_hdevelop"
+      ]
+    }
   },
   "provenance": {
     "client_version": "2.1.280",
@@ -95,7 +127,21 @@
         "source": "dynamic"
       }
     ],
-    "tool_count": 39
+    "tool_count": 39,
+    "unrecognized_models": [
+      {
+        "model": "HUB-deepseek-v4.1-flash",
+        "query_source": "sdk",
+        "count": 4,
+        "source": "raw-02.jsonl#4"
+      },
+      {
+        "model": "Rhy-deepseek-v4.1-flash",
+        "query_source": "auto_mode",
+        "count": 3,
+        "source": "raw-02.jsonl#63"
+      }
+    ]
   },
   "usage": {
     "result_events": 5,
@@ -113,11 +159,15 @@
   },
   "timing": {
     "total_duration_ms": 262684,
-    "active_development_ms": 245468,
-    "env_or_approval_wait_ms": 17216,
+    "active_development_ms": 224138,
+    "env_or_approval_wait_ms": 38546,
+    "approval_wait_ms": 0,
+    "approval_wait_basis": "演练无独立授权等待段；raw-01 权限拒绝属客户端 dontAsk 模式工具拒绝，已计入 env_wait。正式开发由协调者逐条登记。",
     "timed_failure_pairs": 2,
+    "terminal_failure_pairs": 2,
     "untimed_failures": 0,
-    "basis": "总时长取自客户端 result.duration_ms；等待取失败回执到下一条 tool_use 的时间戳差，属上界估算",
+    "unattributed_failures": [],
+    "basis": "总时长取自客户端 result.duration_ms；等待取失败回执到下一条 tool_use 的时间戳差，无后续 tool_use 时取到本会话 result 的时间戳差，均属上界估算",
     "status": "PASS",
     "human_intervention_log": {
       "required_fields": [
@@ -141,13 +191,19 @@
   "redaction": {
     "patterns": 4,
     "replacements_in_transcript": 0,
-    "residual_secret_like": false
+    "residual_secret_like": false,
+    "review_notes": "凭据类形状（sk-/api_key/Bearer/token=）自动替换并自检；本机绝对路径与用户名不做自动替换（替换会破坏原始记录可定位性），分享前需由用户明确确认 C:\\Users\\<user>\\… 类路径是否保留。"
   },
   "results": [
     {
       "name": "原始事件存在",
       "status": "PASS",
       "detail": "5 个原始日志: ['raw-01.jsonl', 'raw-02.jsonl', 'raw-03-resume.jsonl', 'run-04\\\\raw-04.jsonl', 'run-05\\\\raw-05.jsonl']"
+    },
+    {
+      "name": "原始事件完整性（物理行 = 解析 + 丢弃）",
+      "status": "PASS",
+      "detail": "physical=1168 parsed=1161 dropped=7"
     },
     {
       "name": "事件类型分布",
@@ -162,17 +218,17 @@
     {
       "name": "调用分类",
       "status": "PASS",
-      "detail": "total=15 categories={'file': 1, 'knowledge': 3, 'orchestration-meta': 4, 'runtime': 5, 'shell': 2} failed=6 retries=7"
+      "detail": "total=15 categories={'file': 1, 'knowledge': 3, 'orchestration-meta': 4, 'runtime': 5, 'shell': 2} failed=6 retries=4 retries_by_session={'run-04/raw-04.jsonl': 1, 'run-05/raw-05.jsonl': 3}"
     },
     {
       "name": "失败与重试留存",
       "status": "PASS",
-      "detail": "失败回执 6 次，失败后重试 7 次"
+      "detail": "失败回执 6 次，失败后重试 4 次"
     },
     {
       "name": "客户端与模型来源",
       "status": "PASS",
-      "detail": "client=2.1.280 configured=HUB-deepseek-v4.1-flash response=deepseek-v4.1-flash canonical=HUB-deepseek-v4.1-flash"
+      "detail": "client=2.1.280 configured=HUB-deepseek-v4.1-flash response=deepseek-v4.1-flash canonical=HUB-deepseek-v4.1-flash unrecognized=['HUB-deepseek-v4.1-flash/sdk', 'Rhy-deepseek-v4.1-flash/auto_mode']"
     },
     {
       "name": "token / 费用 / 耗时",
@@ -182,7 +238,7 @@
     {
       "name": "有效开发 / 环境等待分离计时",
       "status": "PASS",
-      "detail": "total=262684ms active=245468ms env_wait=17216ms timed_pairs=2 untimed=0"
+      "detail": "total=262684ms active=224138ms env_wait=38546ms timed_pairs=2 terminal_pairs=2 untimed=0"
     },
     {
       "name": "初始提示词单独归档且中性",
@@ -202,27 +258,27 @@
   ],
   "artifacts": [
     {
-      "path": "tmp/ticket-13/rehearsal/raw-01.jsonl",
+      "path": "D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue13-session-capture/tmp/ticket-13/rehearsal/raw-01.jsonl",
       "bytes": 38867,
       "sha256": "3c6a18f44d3e6a42fd655e8630f48bc9bc7f1091baf688e7c9000d88be1bcc27"
     },
     {
-      "path": "tmp/ticket-13/rehearsal/raw-02.jsonl",
+      "path": "D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue13-session-capture/tmp/ticket-13/rehearsal/raw-02.jsonl",
       "bytes": 28527,
       "sha256": "6fafd9b8f803b85d2c0a2a962333e2de31dd2da47dbfe184e64f93cbb9f45670"
     },
     {
-      "path": "tmp/ticket-13/rehearsal/raw-03-resume.jsonl",
+      "path": "D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue13-session-capture/tmp/ticket-13/rehearsal/raw-03-resume.jsonl",
       "bytes": 7937,
       "sha256": "29901edf95e0fbed07dfcb98674f1f6070115b34040191c03f33adee1075fb55"
     },
     {
-      "path": "tmp/ticket-13/rehearsal/run-04/raw-04.jsonl",
+      "path": "D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue13-session-capture/tmp/ticket-13/rehearsal/run-04/raw-04.jsonl",
       "bytes": 66286,
       "sha256": "5c2c2c0dc04c86a7a2f0bc636c64db1721dc656b58d584373f5c1c9ca286b0f5"
     },
     {
-      "path": "tmp/ticket-13/rehearsal/run-05/raw-05.jsonl",
+      "path": "D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue13-session-capture/tmp/ticket-13/rehearsal/run-05/raw-05.jsonl",
       "bytes": 161468,
       "sha256": "491d749e21c01817748a68b0acfc666beed9d0bbba83f1e72b7720c75c55f1b6"
     },
@@ -238,9 +294,9 @@
     }
   ],
   "summary": {
-    "PASS": 11,
+    "PASS": 12,
     "FAIL": 0,
     "UNVERIFIED": 0
   },
-  "checks_total": 11
+  "checks_total": 12
 }

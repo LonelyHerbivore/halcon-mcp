@@ -34,13 +34,13 @@ FF 成功，未使用 `reset`/`clean`，未触碰集成工作树与预存 Golden
 
 | AC | 内容 | 状态 |
 | --- | --- | --- |
-| AC1 | 按官方 orchestration 协议核验新建会话与原始事件获取方式；准备 Run/Task/Dispatch/终端/会话关联与中断恢复检查点 | **PASS** |
-| AC2 | 无算法演练核对初始提示词、补充消息、失败/修复/成功轮次、工具请求/回执可完整留存；初始提示词单独归档 | **PASS** |
+| AC1 | 按官方 orchestration 协议核验新建会话与原始事件获取方式；准备 Run/Task/Dispatch/终端/会话关联与中断恢复检查点 | **PASS**（13 项检查点全部落值，见 §2.3） |
+| AC2 | 无算法演练核对初始提示词、补充消息、失败/修复/成功轮次、工具请求/回执可完整留存；初始提示词单独归档 | **PASS**（行数守恒 1168=1161+7，见 §2.1/§3.2） |
 | AC3 | 记录可核验客户端版本、实际模型、启动配置与来源；缺项准确披露 | **PASS**（含 1 项来源缺口，见 §5） |
 | AC4 | 起始材料只提供原图、任务要求与授权接口；预期数量/旧脚本/最终参数/Golden 留在验收侧 | **PASS**（可见性核对见 §6） |
-| AC5 | 原始记录、可读会话、调用分类、产物 SHA-256 本地导出；token/费用/时间附来源；分享副本先审阅敏感信息 | **PASS** |
-| AC6 | 有效开发/环境/授权等待分离计时与人工介入登记，沿用项目内默认保留策略 | **PASS**（计时为上界估算，见 §7） |
-| AC7 | 中文就绪报告及独立核验记录；独立角色、源码只读；正式开发等待用户启动 | **PASS（本报告）／独立核验待协调者派发** |
+| AC5 | 原始记录、可读会话、调用分类、产物 SHA-256 本地导出；token/费用/时间附来源；分享副本先审阅敏感信息 | **PASS**（脱敏审阅结论见 §10.1） |
+| AC6 | 有效开发/环境/授权等待分离计时与人工介入登记，沿用项目内默认保留策略 | **PASS**（4/4 环境失败全部归因，见 §7.2） |
+| AC7 | 中文就绪报告及独立核验记录；独立角色、源码只读；正式开发等待用户启动 | **PASS**（独立核验见 `ticket-13-review.md`） |
 
 **阻塞性环境发现（必须由协调者处理）**：当前本机 `halcon-runtime` MCP 返回
 `runtime_disabled`，因为注册的 `HALCON_MCP_RUNTIME_PYTHON`
@@ -69,8 +69,16 @@ claude -p "<prompt>" --output-format stream-json --verbose > raw.jsonl
 | `result` | 终态：`subtype`、`num_turns`、`total_cost_usd`、`usage`、`modelUsage`、`duration_ms` | 5 |
 | `system/thinking_tokens` | 思考 token 增量 | 1087 |
 | `system/hook_started` / `hook_response` | 钩子生命周期 | 5 / 5 |
+| `system/permission_denied` | 客户端拒绝工具调用（`raw-01` 的 dontAsk 模式） | 1 |
 
-合计 **1161** 个事件，8 种类型。结论：`stream-json` 覆盖「可见消息 + 工具调用参数 + 工具回执 + 错误 + 会话终态」全链路，满足 ADR-0003「原始会话」定义。
+合计 **1161** 个 JSON 事件，8 种类型。结论：`stream-json` 覆盖「可见消息 + 工具调用参数 + 工具回执 + 错误 + 会话终态」全链路，满足 ADR-0003「原始会话」定义。
+
+**事件行数守恒（必须披露）**：5 份原始日志的物理非空行合计 **1168**，其中 **7 行**是客户端诊断行，形如
+`[claude-code:unrecognized_model] {"model":"...","query_source":"..."}`，**不是合法 JSON**，
+因此不进事件流。它们不参与事件类型统计，但逐条留存在
+`ticket-13-capture-evidence.json` 的 `event_integrity.dropped_samples`，并参与模型来源提取（见 §5）。
+`event_integrity` 同时给出 `physical_lines=1168 / parsed_events=1161 / dropped_lines=7 / conserved=true`，
+可核对「物理行 = 解析 + 丢弃」，杜绝静默丢事件。
 
 ### 2.2 补充消息（多轮）留存
 
@@ -94,15 +102,32 @@ claude -p "<prompt>" --output-format stream-json --verbose > raw.jsonl
 | provider / host | `claude` / `local` |
 | 启动配置 | `launch.requested = {agent: claude, model: null, effort: null}`，`effective` 相同 |
 
-**检查点字段清单**（`ticket-13-orca-linkage.json` 的 `restart_checkpoint.fields_required`）：
-`run_id / task_id / dispatch_id / terminal_handle / terminal_incarnation_id / worktree_path /
-branch / head_sha / claude_session_id / last_raw_event_line / active_seconds /
-env_wait_seconds / approval_wait_seconds`。
+**检查点实际取值**（`ticket-13-orca-linkage.json` 的 `checkpoint_values`，13 项全部有值）：
+
+| 字段 | 实测值 |
+| --- | --- |
+| `run_id` | `run_83c29e7217c3` |
+| `task_id` | `task_00b56832f045` |
+| `dispatch_id` | `ctx_f74474c467a3` |
+| `terminal_handle` | `term_875f823a-168c-4837-a9a3-4fc2a2c27cb6` |
+| `terminal_incarnation_id` | `c84043f8-e5a2-4814-9b7e-f7d94656accf` |
+| `worktree_path` | `D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue13-session-capture` |
+| `branch` | `refs/heads/LonelyHerbivore/halcon-issue13-session-capture` |
+| `head_sha` | `48c433ed9b9faee9e5fb115a87a5c4e5ae111b02` |
+| `claude_session_id` | `839e50eb-644c-4965-b326-d81253fbb70b` |
+| `last_raw_event_line` | `1122` |
+| `active_seconds` | `224.138`（取自 `timing.active_development_ms`） |
+| `env_wait_seconds` | `38.546`（取自 `timing.env_or_approval_wait_ms`） |
+| `approval_wait_seconds` | `0.0`（演练无独立授权等待段，见 §7.2） |
+
+`claude_session_id` 取自 `~/.claude/projects/<转义 cwd>/` 下最新的 `.jsonl`，
+`last_raw_event_line` 为该文件非空行数——两者都是可直接复核的落盘事实。
 
 **恢复规则**：恢复时先核对 Run/Task/Dispatch 三者一致且 Dispatch 未 settlement，用同一
 `terminal_handle` 重读原始事件行号，**不重新派发新 Dispatch**。终端 incarnation 以
 `terminal list` 为准——`worker-show` 只给 `processIncarnation`，终端重启会换 incarnation，
-用旧值当关联键会把恢复点锚在失效进程上。
+用旧值当关联键会把恢复点锚在失效进程上。恢复时还要比对 `head_sha`，防止 HEAD 漂移后
+把新提交误当作恢复点。
 
 > **重要披露**：`worker-show` 的 `launch.effective.model` 为 `null`，说明 Orca 没有显式
 > 指定模型，实际模型来自用户 Claude Code 配置。真实模型必须以 §5 的事件证据为准。
@@ -134,14 +159,31 @@ Claude Code 自身把会话写入
 
 ```
 [PASS] 原始事件存在 — 5 个原始日志
+[PASS] 原始事件完整性（物理行 = 解析 + 丢弃） — physical=1168 parsed=1161 dropped=7
 [PASS] 事件类型分布 — events=1161 kinds=8
 [PASS] tool_use ↔ tool_result 配对 — tool_use=15 tool_result=15 missing=0 orphan=0 duplicated=0
-[PASS] 调用分类 — total=15 categories={'file':1,'knowledge':3,'orchestration-meta':4,'runtime':5,'shell':2} failed=6 retries=7
-[PASS] 失败与重试留存 — 失败回执 6 次，失败后重试 7 次
+[PASS] 调用分类 — total=15 failed=6 retries=4
+       retries_by_session={'run-04/raw-04.jsonl': 1, 'run-05/raw-05.jsonl': 3}
+[PASS] 失败与重试留存 — 失败回执 6 次，失败后重试 4 次
 ```
 
 失败回执的错误码分布：`invalid_argument: 2`、`protocol_error: 2`、`runtime_disabled: 2`。
-**每一类失败都有后续重试**，失败→修复→成功链路完整留存。
+
+**重试按会话分组统计**：5 份日志是 5 个互不相干的 Claude Code 会话，跨会话累积会把
+「另一个会话里的失败」误当成「本会话的重试」。逐会话真实重试为
+`run-04: 1`（`validate_hdevelop` 在 `runtime_disabled` 后重试）、
+`run-05: 3`（`validate_hdevelop` ×2、`Bash` ×1），合计 **4** 次；
+`raw-01/02/03` 均为 0。
+
+因此**不能笼统说「每一类失败都有后续重试」**，如实情况是：
+
+| 错误码 | 出现次数 | 后续重试 |
+| --- | --- | --- |
+| `runtime_disabled` | 2 | 有：`run-04#155` 同工具重试 |
+| `invalid_argument` | 2 | 有：`run-05` 经 `Glob`/`Bash` 换路径后 `#585` 成功 |
+| `protocol_error` | 2 | **无**：`raw-01#62` 权限拒绝后本会话直接结束；`run-05#191` 的 `Bash` 路径失败后经 `Glob` 定位再重试 |
+
+失败→修复→成功的完整链路由 `run-05` 覆盖（`invalid_argument` → 换路径 → `exit_status=0`）。
 
 > **这里修掉了一个真实缺陷**：最初只看 Claude Code 的 `is_error` 字段，业务层失败
 > （MCP 正常返回但载荷 `ok=false`，如 `runtime_disabled`）被统计成成功，失败数从 6
@@ -184,16 +226,25 @@ SHA-256 = `cc47fd33f54194285accaae8e18219edb26b62cce5cba777de80e85946950d98`，�
 | 启动配置模型 | `HUB-deepseek-v4.1-flash` | `system/init.model` |
 | **实际返回模型** | `deepseek-v4.1-flash` | `assistant.message.model` |
 | `modelUsage` 键 | `HUB-deepseek-v4.1-flash` | `result.modelUsage` |
-| 权限模式 | `auto` | `system/init.permissionMode` |
+| 权限模式 | `auto`（`raw-01` 为 `dontAsk`） | `system/init.permissionMode` |
 | MCP 服务器 | `halcon-runtime`（`connected`，`source=dynamic`） | `system/init.mcp_servers` |
 | 暴露工具数 | 39 | `system/init.tools` |
 
+**客户端「未识别模型」诊断行（两个标识，必须一并归档）**
+取自 `event_integrity.dropped_samples`，格式
+`[claude-code:unrecognized_model] {"model":"X","query_source":"Y"}`：
+
+| 模型标识 | `query_source` | 出现次数 | 与权限模式的对应 |
+| --- | --- | --- | --- |
+| `HUB-deepseek-v4.1-flash` | `sdk` | 4（每会话启动 1 次，`raw-01` 除外） | 会话启动阶段 |
+| `Rhy-deepseek-v4.1-flash` | `auto_mode` | 3（`raw-02#63`、`run-04#94`、`run-05#45`） | **只在 `auto` 权限模式下出现**；`raw-01`（`dontAsk`）无此行 |
+
 > **来源缺口（如实披露）**：启动配置值 `HUB-deepseek-v4.1-flash` 与实际返回
-> `deepseek-v4.1-flash` 不一致，客户端同时打出
-> `[claude-code:unrecognized_model] {"model":"HUB-deepseek-v4.1-flash"}`。
-> 说明当前接入的是自定义网关（`ANTHROPIC_BASE_URL` 指向非官方端点），客户端不认这个
-> 模型名。**正式开发前必须由用户确认最终用于归档的模型标识口径**；本报告按
-> 「客户端记录的模型标识」原样归档，不做归一化。
+> `deepseek-v4.1-flash` 不一致，客户端同时打出两条 `unrecognized_model` 诊断行。
+> `Rhy-deepseek-v4.1-flash` 只在 `auto` 模式的会话里出现，是**第三个候选标识**，
+> 说明当前接入的是自定义网关（`ANTHROPIC_BASE_URL` 指向非官方端点），客户端不认
+> 这些模型名，且 auto 模式还会额外改写出一个别名。**正式开发前必须由用户确认最终
+> 用于归档的模型标识口径**；本报告按「客户端记录的模型标识」原样归档，不做归一化。
 >
 > 费用 `costBasis` 为 `unknown`，因此 §7 的 `$0.897294` 只能作**估算**，不能当账单。
 
@@ -242,14 +293,22 @@ SHA-256 = `cc47fd33f54194285accaae8e18219edb26b62cce5cba777de80e85946950d98`，�
 ### 7.2 有效开发 / 环境等待分离
 
 ```
-[PASS] 有效开发 / 环境等待分离计时 — total=262684ms active=245468ms
-       env_wait=17216ms timed_pairs=2 untimed=0
+[PASS] 有效开发 / 环境等待分离计时 — total=262684ms active=224138ms
+       env_wait=38546ms timed_pairs=2 terminal_pairs=2 untimed=0
 ```
 
 - **总时长**：客户端 `result.duration_ms` 求和，来源明确。
 - **环境等待**：失败回执（错误码属环境类）到下一条 `tool_use` 的时间戳差，**上界估算**。
+  若失败回执之后**没有**任何 `tool_use`（会话被环境故障直接终结），退化为
+  「失败回执 → 本会话最后一条带时间戳事件」的时间差，计入 `terminal_pairs`。
+  4 个环境类失败回执全部归因：`timed_pairs=2`（`run-04#95→#155` 10437 ms、
+  `run-05#191→#369` 6779 ms）+ `terminal_pairs=2`（`raw-01#62→#132` 10530 ms、
+  `run-04#156→#258` 10777 ms），`untimed=0`。
 - **有效开发** = 总时长 − 环境等待。
-- **局限（UNVERIFIED 部分）**：`stream-json` 不提供逐事件毫秒级时间戳以外的时间归因，
+- **授权等待**：`approval_wait_ms = 0`。演练中没有任何「停下来等用户授权」的时间段；
+  `raw-01` 的权限拒绝是客户端 `dontAsk` 模式下的工具拒绝（已按 `protocol_error` 计入
+  `env_wait`），用户事后切 `auto` 模式发生在该会话结束之后，未占用会话时长。
+- **局限（UNVERIFIED 部分）**：`stream-json` 只给整轮 `duration_ms` 与部分事件时间戳，
   算法思考与工具往返无法进一步细分。正式开发若需精确归因，须客户端提供更细粒度事件。
 - **人工介入登记**：`human_intervention_log.required_fields` 已定义 6 个字段
   （时间戳含时区、介入者、类型、内容、观察效果、会话来源引用）。#13 演练**无人工算法介入**；
@@ -324,27 +383,35 @@ python scripts/ticket13_session_capture.py orca-link \
 
 静态检查：`ruff check` 通过，`ruff format --check` 通过。
 
-### 9.2 检查项汇总（11 项，全部 PASS）
+### 9.2 检查项汇总（12 项，全部 PASS）
 
-`ticket-13-capture-evidence.json` 的 `checks_total=11`、`summary={"PASS":11,"FAIL":0,"UNVERIFIED":0}`：
+`ticket-13-capture-evidence.json` 的 `checks_total=12`、`summary={"PASS":12,"FAIL":0,"UNVERIFIED":0}`：
 
 | # | 检查项 | 结论 |
 | --- | --- | --- |
 | 1 | 原始事件存在 | PASS |
-| 2 | 事件类型分布 | PASS |
-| 3 | tool_use ↔ tool_result 配对 | PASS |
-| 4 | 调用分类 | PASS |
-| 5 | 失败与重试留存 | PASS |
-| 6 | 客户端与模型来源 | PASS |
-| 7 | token / 费用 / 耗时 | PASS |
-| 8 | 有效开发 / 环境等待分离计时 | PASS |
-| 9 | 初始提示词单独归档且中性 | PASS |
-| 10 | 产物 SHA-256 清单 | PASS |
-| 11 | 分享副本脱敏 | PASS |
+| 2 | 原始事件完整性（物理行 = 解析 + 丢弃） | PASS |
+| 3 | 事件类型分布 | PASS |
+| 4 | tool_use ↔ tool_result 配对 | PASS |
+| 5 | 调用分类 | PASS |
+| 6 | 失败与重试留存 | PASS |
+| 7 | 客户端与模型来源 | PASS |
+| 8 | token / 费用 / 耗时 | PASS |
+| 9 | 有效开发 / 环境等待分离计时 | PASS |
+| 10 | 初始提示词单独归档且中性 | PASS |
+| 11 | 产物 SHA-256 清单 | PASS |
+| 12 | 分享副本脱敏 | PASS |
 
-> **修掉的第二个真实缺陷**：摘要原先在最后两项检查登记之前就算完，打印出的 PASS 数
-> 是 9，而实际检查项是 11。已改为最后统一计算，并额外输出 `checks_total`，
-> 便于核对「打印的通过数 == 实际检查项数」。
+`orca-link` 另有 4 项：Run/Task/Dispatch 关联、终端与工作树绑定、终端标识、
+重启检查点实际取值，全部 PASS。
+
+> **修掉的真实缺陷（累计）**：
+> 1. 摘要原先在最后两项检查登记之前就算完，打印 PASS 数 9 而实际检查 11 项 → 改为最后统一计算并输出 `checks_total`。
+> 2. 最初只看 `is_error`，业务层失败（`ok=false` + `error.code`，如 `runtime_disabled`）被算成成功 → 改为双路识别并加 `selfcheck` 防回归。
+> 3. 7 行非 JSON 客户端诊断行被静默丢弃 → 增加「原始事件完整性」检查项与 `event_integrity` 证据块。
+> 4. 「失败后重试」跨会话累积，把 4 次算成 7 次 → 改为按会话分组统计并输出 `retries_by_session`。
+> 5. 环境等待只认「失败回执 → 下一条 tool_use」，会话被环境故障直接终结的 2 段等待被漏计 → 增加 `terminal_pairs` 退化路径。
+> 6. 重启检查点只列字段名、无实际值 → 增加 `checkpoint_values`，13 项全部落值。
 
 ### 9.3 证据文件
 
@@ -366,15 +433,25 @@ python scripts/ticket13_session_capture.py orca-link \
 沿用 ADR-0006 与项目默认保留：所有记录留在项目目录内，不自动删除，清理只能由用户显式发起。
 原始日志原样保留并计算指纹；分享副本另行脱敏审阅。
 
+### 10.1 脱敏审阅结论（分享前必读）
+
+自动脱敏只覆盖**凭据形状**：`sk-…`、`"api_key": "…"`、`Bearer …`、`token=…` 四类，
+并有正反向自检。本次对 5 份原始日志做凭据扫描，**零命中**，可读会话替换 0 处。
+
+**本机路径与用户名不做自动替换**（替换会破坏「原始记录可定位」这一硬要求）。当前
+可读会话中保留了 `C:\Users\asus\AppData\Local\Programs\Python\Python312\python.exe`
+这类绝对路径。**分享到项目外之前，需由用户明确裁决这些路径是否保留**；该裁决已写入
+`ticket-13-capture-evidence.json` 的 `redaction.review_notes`。
+
 ---
 
 ## 11. 未完成项与风险
 
 | 项 | 状态 | 说明 |
 | --- | --- | --- |
-| 独立核验记录 | **待协调者派发** | AC7 要求「独立角色、源码只读」的核验。本 Worker 不得自证，需 Reviewer 独立复核 |
+| 独立核验记录 | **已出具** | `docs/runtime-acceptance/ticket-13-review.md`（独立 Reviewer，源码只读） |
 | Runtime MCP 不可用 | **阻塞 #14** | §8，需用户/协调者修复 `HALCON_MCP_RUNTIME_PYTHON` |
-| 模型标识口径 | **UNVERIFIED** | 配置值与返回值不一致，需用户确认归档口径 |
+| 模型标识口径 | **UNVERIFIED** | 三个候选标识（含 `Rhy-deepseek-v4.1-flash`），需用户确认归档口径 |
 | 费用口径 | **估算** | `costBasis=unknown` |
 | 逐事件精确计时 | **UNVERIFIED** | `stream-json` 粒度不足，等待类耗时为上界估算 |
 | 起始材料物理隔离 | **建议项** | 验收侧材料仍在工作树中可读，需 #14 启动前裁决 |
@@ -397,9 +474,10 @@ python scripts/ticket13_session_capture.py collect \
   --transcript docs/runtime-acceptance/ticket-13-transcript.md \
   --out docs/runtime-acceptance/ticket-13-capture-evidence.json
 
-# 3. Orca 关联
+# 3. Orca 关联（--evidence 用于把计时三项填进检查点）
 python scripts/ticket13_session_capture.py orca-link \
   --dispatch ctx_f74474c467a3 \
+  --evidence docs/runtime-acceptance/ticket-13-capture-evidence.json \
   --out docs/runtime-acceptance/ticket-13-orca-linkage.json
 
 # 4. 静态检查

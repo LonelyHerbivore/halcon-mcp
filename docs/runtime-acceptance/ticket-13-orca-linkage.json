@@ -11,14 +11,14 @@
         },
         "app": {
           "running": true,
-          "pid": 11984,
+          "pid": 25064,
           "desktopWindowStatus": "available"
         },
         "runtime": {
           "state": "ready",
           "reachable": true,
           "connectionState": "connected",
-          "runtimeId": "50a5ddf0-b2d3-4637-b549-47b05fd667d3",
+          "runtimeId": "0f01c4b1-efd8-4fac-950c-e6921edb7be5",
           "appVersion": "1.4.220",
           "remoteUpdateSupport": {
             "installMode": "interactive",
@@ -138,14 +138,14 @@
         }
       },
       "_meta": {
-        "runtimeId": "50a5ddf0-b2d3-4637-b549-47b05fd667d3"
+        "runtimeId": "0f01c4b1-efd8-4fac-950c-e6921edb7be5"
       }
     }
   },
   "worker": {
     "ok": true,
     "payload": {
-      "id": "7aea0c00-3ad6-4d67-9aa1-eaf9f39db813",
+      "id": "ff4c8f8e-4cbd-4356-b625-30d350253387",
       "ok": true,
       "result": {
         "dispatch": {
@@ -157,28 +157,28 @@
           "assigneeHandle": "term_875f823a-168c-4837-a9a3-4fc2a2c27cb6",
           "assigneePaneKey": "11b79840-dd30-417b-ab05-da5a7ed68823:afdd7531-bc99-4d1d-9248-3bc412e905e2",
           "processIncarnation": "cbd74e43-3db8-4dd1-b164-b3f589844f5b::D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue13-session-capture@@3e27c26d:c84043f8-e5a2-4814-9b7e-f7d94656accf",
-          "capabilityRevokedAt": null,
+          "capabilityRevokedAt": "2026-10-30T12:10:07.138Z",
           "retryOfDispatchId": null,
           "creatorDispatchId": null,
           "hostScope": {
             "kind": "local",
             "hostId": "local"
           },
-          "status": "dispatched",
+          "status": "completed",
           "failureCount": 0,
           "lastFailure": null,
           "terminationReason": null,
           "depth": 1,
           "dispatchedAt": "2026-10-30 11:33:32",
-          "completedAt": null,
+          "completedAt": "2026-10-30T12:10:07.138Z",
           "createdAt": "2026-10-30 11:33:32",
-          "lastHeartbeatAt": "2026-10-30T11:41:51Z"
+          "lastHeartbeatAt": "2026-10-30T12:07:29Z"
         },
         "worker": {
           "dispatchId": "ctx_f74474c467a3",
           "runtimeEpoch": "50a5ddf0-b2d3-4637-b549-47b05fd667d3",
-          "state": "ready",
-          "stage": "input_accepted",
+          "state": "succeeded",
+          "stage": "settled",
           "worktreeId": "cbd74e43-3db8-4dd1-b164-b3f589844f5b::D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue13-session-capture",
           "agentTerminalHandle": "term_875f823a-168c-4837-a9a3-4fc2a2c27cb6",
           "setupState": "not_configured",
@@ -260,7 +260,7 @@
           },
           "lastError": null,
           "createdAt": "2026-10-30 11:33:32",
-          "updatedAt": "2026-10-30 11:33:42"
+          "updatedAt": "2026-10-30T12:10:07.138Z"
         },
         "projection": {
           "id": "ctx_f74474c467a3",
@@ -282,21 +282,21 @@
             "kind": "folder_or_worktree"
           },
           "stage": {
-            "worker": "ready",
-            "dispatch": "dispatched",
-            "detail": "input_accepted",
-            "activity": "working"
+            "worker": "succeeded",
+            "dispatch": "completed",
+            "detail": "settled",
+            "activity": "unknown"
           },
-          "outcome": "in_progress",
+          "outcome": "succeeded",
           "liveness": {
-            "verdict": "live",
-            "observedAt": 1793361423812,
-            "source": "agent_status"
+            "verdict": "unverifiable",
+            "reason": "stale_status",
+            "observedAt": 1793362218490
           },
           "evidence": {
             "durable": true,
-            "liveStatus": "fresh",
-            "lastObservedAt": 1793361423812
+            "liveStatus": "stale",
+            "lastObservedAt": 1793362218490
           },
           "resource": {
             "state": "user_owned",
@@ -310,7 +310,10 @@
             "argv": []
           },
           "attention": {
-            "categories": [],
+            "categories": [
+              "stale",
+              "root_completion"
+            ],
             "requiresAction": false
           }
         },
@@ -324,11 +327,11 @@
           "branch": "refs/heads/LonelyHerbivore/halcon-issue13-session-capture",
           "tabId": "11b79840-dd30-417b-ab05-da5a7ed68823",
           "leafId": "afdd7531-bc99-4d1d-9248-3bc412e905e2",
-          "title": "◐ halcon-mcp Ticket-13 会话采集就绪性",
+          "title": "✳ halcon-mcp Ticket-13 会话采集就绪性",
           "connected": true,
           "writable": true,
-          "lastOutputAt": 1793361424994,
-          "preview": "───────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n[HUB-deepseek-v4.1-flash] │ halcon-issue13-session-capture git:(LonelyHerbivore/halcon-issue13-session-capture*)\n█████████░ 87% left\n⏵⏵ auto mode on (shift+tab to cycle) · ← for agents",
+          "lastOutputAt": 1793367338300,
+          "preview": "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n[HUB-deepseek-v4.1-flash] │ halcon-issue13-session-capture git:(LonelyHerbivore/halcon-issue13-session-capture)\n████████░░ 83% left\n⏵⏵ auto mode on (shift+tab to cycle) · ← for agents",
           "executionHostId": "local",
           "agentIdentity": "claude",
           "paneRuntimeId": 1,
@@ -363,35 +366,17 @@
         }
       },
       "_meta": {
-        "runtimeId": "50a5ddf0-b2d3-4637-b549-47b05fd667d3"
+        "runtimeId": "0f01c4b1-efd8-4fac-950c-e6921edb7be5"
       }
     }
   },
   "terminals": {
     "ok": true,
     "payload": {
-      "id": "4b5b0f5b-f165-4bbe-9858-c9433ba791ac",
+      "id": "f981a948-2111-4d2f-8c60-930dc121e6b6",
       "ok": true,
       "result": {
         "terminals": [
-          {
-            "handle": "term_a31acef2-fb86-405f-8816-8dfb38c9ae4a",
-            "ptyId": "cbd74e43-3db8-4dd1-b164-b3f589844f5b::D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue17-31-reviewer@@af690499",
-            "incarnationId": "a9e444e2-bbd1-4c30-a3f5-e4fd485d2df0",
-            "orphaned": false,
-            "worktreeId": "cbd74e43-3db8-4dd1-b164-b3f589844f5b::D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue17-31-reviewer",
-            "worktreePath": "D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue17-31-reviewer",
-            "branch": "refs/heads/LonelyHerbivore/halcon-issue17-31-reviewer",
-            "tabId": "87a423ab-cdb3-42e2-bb11-9350e145cd11",
-            "leafId": "a0a0eddf-c520-4266-91d5-fcc0ec192476",
-            "title": "✳ Issue #31 HALCON 独立评审",
-            "connected": true,
-            "writable": true,
-            "lastOutputAt": 1793361339805,
-            "preview": "84222 时把   read_image 的  \"One or more file names\" 判为真广播（被弱正则漏判）。31e\n随后指出该条与判定口径不一致，31f                独立核实官方原文确认无长度              1 广播语义。我本人直读官方页面复核：原文为                     \"One or\nmore file names can be passed in\nFileName\"，含义是「可以传多个」，缺少「传一个则作用于全部」的分支，control_tuple                              是正确归类。",
-            "executionHostId": "local",
-            "agentIdentity": "claude"
-          },
           {
             "handle": "term_875f823a-168c-4837-a9a3-4fc2a2c27cb6",
             "ptyId": "cbd74e43-3db8-4dd1-b164-b3f589844f5b::D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue13-session-capture@@3e27c26d",
@@ -402,11 +387,29 @@
             "branch": "refs/heads/LonelyHerbivore/halcon-issue13-session-capture",
             "tabId": "11b79840-dd30-417b-ab05-da5a7ed68823",
             "leafId": "afdd7531-bc99-4d1d-9248-3bc412e905e2",
-            "title": "◐ halcon-mcp Ticket-13 会话采集就绪性",
+            "title": "✳ halcon-mcp Ticket-13 会话采集就绪性",
             "connected": true,
             "writable": true,
-            "lastOutputAt": 1793361425320,
-            "preview": "✻ Booping…",
+            "lastOutputAt": 1793367338300,
+            "preview": "的「独立角色、源码只读」核验需协调者另行派发 Reviewer —— 我不自证。worker_done 已按 outcome=succeeded\n发送，正式硬币开发未启动。\n✻ Crunched for 36m 28s · done 8:10 PM\n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n⏵⏵ auto mode on (shift+tab to cycle) · ← for agentsB",
+            "executionHostId": "local",
+            "agentIdentity": "claude"
+          },
+          {
+            "handle": "term_406c78cb-4050-461c-8947-96ba8ced84a8",
+            "ptyId": "cbd74e43-3db8-4dd1-b164-b3f589844f5b::D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue13-session-review-clean@@07c23c1e",
+            "incarnationId": "612eea3f-6b29-4715-bc17-8a40bf0a56aa",
+            "orphaned": false,
+            "worktreeId": "cbd74e43-3db8-4dd1-b164-b3f589844f5b::D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue13-session-review-clean",
+            "worktreePath": "D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue13-session-review-clean",
+            "branch": "refs/heads/LonelyHerbivore/halcon-issue13-session-review-clean",
+            "tabId": "84ae089b-b200-4cc8-b588-fd8c55c81dcf",
+            "leafId": "a2aca173-c338-4496-8bcd-283b738492e6",
+            "title": "◑ Ticket #13 issue13 AC/ADR-0003 独立评审",
+            "connected": true,
+            "writable": true,
+            "lastOutputAt": 1793367911560,
+            "preview": "* Imagining…",
             "executionHostId": "local",
             "agentIdentity": "claude"
           },
@@ -414,17 +417,18 @@
             "handle": "term_1efd5357-3e4e-42d9-9749-248d248bf3e0",
             "ptyId": "cbd74e43-3db8-4dd1-b164-b3f589844f5b::D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-batch-first-issue17@@8696eab8",
             "incarnationId": "eec629da-7934-49c5-a2aa-0e6599e9937d",
-            "orphaned": false,
+            "orphaned": true,
+            "recordedPaneKey": "35cc3aaa-20b4-4d8a-83a0-a78ef2fad261:590cb91c-fe6c-41c9-be9f-c9768b179562",
             "worktreeId": "cbd74e43-3db8-4dd1-b164-b3f589844f5b::D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-batch-first-issue17",
             "worktreePath": "D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-batch-first-issue17",
             "branch": "refs/heads/LonelyHerbivore/halcon-batch-first-issue17",
-            "tabId": "35cc3aaa-20b4-4d8a-83a0-a78ef2fad261",
-            "leafId": "590cb91c-fe6c-41c9-be9f-c9768b179562",
-            "title": "MINGW64:/d/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-batch-first-issue17",
+            "tabId": "pty:cbd74e43-3db8-4dd1-b164-b3f589844f5b::D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-batch-first-issue17@@8696eab8",
+            "leafId": "pty:cbd74e43-3db8-4dd1-b164-b3f589844f5b::D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-batch-first-issue17@@8696eab8",
+            "title": null,
             "connected": true,
             "writable": true,
-            "lastOutputAt": 1793356908026,
-            "preview": "\"_meta\": {\n\"runtimeId\": \"50a5ddf0-b2d3-4637-b549-47b05fd667d3\"\n}\n}\nasus@LAPTOP-OSP6QTKR MINGW64 /d/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-batch-first-issue17 (LonelyHerbivore/halcon-batch-first-issue17)\n$",
+            "lastOutputAt": null,
+            "preview": "",
             "executionHostId": "local"
           }
         ],
@@ -435,15 +439,15 @@
           "omittedHostIds": []
         },
         "topologyRevisions": {
-          "cbd74e43-3db8-4dd1-b164-b3f589844f5b::D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue17-31-reviewer": 602,
-          "cbd74e43-3db8-4dd1-b164-b3f589844f5b::D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue13-session-capture": 602,
-          "cbd74e43-3db8-4dd1-b164-b3f589844f5b::D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-batch-first-issue17": 602
+          "cbd74e43-3db8-4dd1-b164-b3f589844f5b::D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue13-session-capture": 612,
+          "cbd74e43-3db8-4dd1-b164-b3f589844f5b::D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue13-session-review-clean": 612,
+          "cbd74e43-3db8-4dd1-b164-b3f589844f5b::D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-batch-first-issue17": 612
         },
         "totalCount": 3,
         "truncated": false
       },
       "_meta": {
-        "runtimeId": "50a5ddf0-b2d3-4637-b549-47b05fd667d3"
+        "runtimeId": "0f01c4b1-efd8-4fac-950c-e6921edb7be5"
       }
     }
   },
@@ -465,11 +469,26 @@
     ],
     "resume_rule": "恢复时先核对 Run/Task/Dispatch 三者一致且 Dispatch 未 settlement；用同一 terminal_handle 重读原始事件行号，不重新派发新 Dispatch。"
   },
+  "checkpoint_values": {
+    "run_id": "run_83c29e7217c3",
+    "task_id": "task_00b56832f045",
+    "dispatch_id": "ctx_f74474c467a3",
+    "terminal_handle": "term_875f823a-168c-4837-a9a3-4fc2a2c27cb6",
+    "terminal_incarnation_id": "c84043f8-e5a2-4814-9b7e-f7d94656accf",
+    "worktree_path": "D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue13-session-capture",
+    "branch": "refs/heads/LonelyHerbivore/halcon-issue13-session-capture",
+    "head_sha": "48c433ed9b9faee9e5fb115a87a5c4e5ae111b02",
+    "claude_session_id": "839e50eb-644c-4965-b326-d81253fbb70b",
+    "last_raw_event_line": 1122,
+    "active_seconds": 224.138,
+    "env_wait_seconds": 38.546,
+    "approval_wait_seconds": 0.0
+  },
   "resolved": {
     "run_id": "run_83c29e7217c3",
     "task_id": "task_00b56832f045",
     "dispatch_id": "ctx_f74474c467a3",
-    "dispatch_status": "dispatched",
+    "dispatch_status": "completed",
     "terminal_handle": "term_875f823a-168c-4837-a9a3-4fc2a2c27cb6",
     "terminal_pane_key": "11b79840-dd30-417b-ab05-da5a7ed68823:afdd7531-bc99-4d1d-9248-3bc412e905e2",
     "process_incarnation": "cbd74e43-3db8-4dd1-b164-b3f589844f5b::D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue13-session-capture@@3e27c26d:c84043f8-e5a2-4814-9b7e-f7d94656accf",
@@ -488,5 +507,7 @@
     "worktree_path": "D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue13-session-capture",
     "branch": "refs/heads/LonelyHerbivore/halcon-issue13-session-capture",
     "agent_identity": "claude"
-  }
+  },
+  "checkpoint_timing_source": "docs/runtime-acceptance/ticket-13-capture-evidence.json",
+  "checkpoint_gaps": {}
 }
