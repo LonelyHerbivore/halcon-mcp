@@ -3,15 +3,15 @@
 - 票据：GitHub Issue [#13](https://github.com/LonelyHerbivore/halcon-mcp/issues/13)「M14 会话采集与导出就绪」
 - 依据：ADR-0003（`docs/adr/0003-claude-development-session-review.md`）、父规格 #1、覆盖 K8/K15
 - Developer 原始基线：`48c433ed9b9faee9e5fb115a87a5c4e5ae111b02`
-- **本轮判定 HEAD**：`6ccd551da69eb4a9bcca9c5811870c69d25f59d7`
+- **本轮判定 HEAD**：`a4000ddd9fc36d822eb030b98c3175f88c3d461c`
 - 审查分支：`LonelyHerbivore/halcon-issue13-session-review-clean`
 - 审查日期：2026-10-30
-- 角色：**独立 Reviewer，源码只读**。未启动 #14、未 merge/push/close issue
+- 角色：独立 Reviewer 角色，源码只读（独立性边界见 §B）
 - 隔离声明：未读取其他 Reviewer 工作树或补丁档案；未查看或传递旧硬币算法与 Golden 真值
 
 ## 结论
 
-**review_passed**（`6ccd551`）
+**review_passed**（`a4000dd`）
 
 ### 判定沿革
 
@@ -20,9 +20,11 @@
 | 第 1 轮 | `48c433e`（Developer 原始） | **review_failed** | D1–D7 共 7 项缺陷，其中 4 项实质（见下方「历史缺陷」） |
 | 第 2 轮 | `6158ecb`（D1–D7 修复） | 修复完成，待独立复核 | 12 项采集检查 + 4 项 Orca 检查全 PASS |
 | 第 3 轮 | `7ac86f2` | 独立复核 PASS，因 HEAD 变更作废 | 审查报告仍复述验收侧数值，补修后作废 |
-| **第 4 轮** | **`6ccd551`** | **review_passed** | 11 项独立断言全部成立（见 §A） |
+| 第 4 轮 | `6ccd551` | 独立复核 PASS，因 HEAD 变更作废 | 11 项断言成立；随后发布本报告使 HEAD 前移 |
+| 第 5 轮 | `1b78584` | 独立复核 PASS，因 HEAD 变更作废 | 7 项断言成立；纯文档提交 |
+| **第 6 轮** | **`a4000dd`** | **review_passed** | 9 项独立断言全部成立；修正 §7.2 计时数值、`protocol_error` 重试表述、补核验独立性披露 |
 
-### 当前 AC 判定（`6ccd551`）
+### 当前 AC 判定（`a4000dd`）
 
 | AC | 内容 | 判定 | 一句话依据 |
 | --- | --- | --- | --- |
@@ -48,7 +50,36 @@
 
 ---
 
-## §A 第 4 轮独立审查（`6ccd551`）实测证据
+## §A0 第 6 轮独立复核（`a4000dd`，本轮判定依据）实测证据
+
+由**无共享上下文的独立 subagent** 只读复核，9 项断言全部成立：
+
+```
+1. HEAD = a4000ddd9fc36d822eb030b98c3175f88c3d461c；git status --porcelain 为空；
+   48c433e..HEAD 恰 6 提交（c592f39 → 6158ecb → 7ac86f2 → 6ccd551 → 1b78584 → a4000dd）
+2. 1b78584..a4000dd 仅改 ticket-13-development.md 与 ticket-13-review.md；
+   脚本与两份证据 JSON 零改动
+3. §7.2 修正正确：独立实取 raw-01#62→#133 = 10538 ms、run-04#156→#259 = 10792 ms，
+   与报告逐字一致；旧值 #132/#258/10530/10777 已消失（OLD_VALUES_GONE）；
+   四项 10437+6779+10538+10792 = 38546 = env_or_approval_wait_ms，精确闭合
+4. protocol_error 已改「部分有」，并拆述 raw-01#62 无后续、run-05#191 经 Glob 后
+   #369 的 Bash 重试；与 retries_by_session（run-05 含 1 条 Bash）吻合
+5. 核验独立性披露存在：development.md:457 新增「核验独立性边界 | 须用户裁决」，
+   并明确「满足上下文独立、不满足人员级独立」；review.md §B 同口径
+6. 敏感值扫描 NO_SENSITIVE（六个 #13 证据文件均无预期数量与最终参数取值）
+7. 证据数值未变：INTEGRITY 1168/1161/7 conserved=True；RETRIES 4；
+   TIMING 262684/224138/38546/0/2/2/0 且 ARITH True；CHECKS 12 全 PASS；CP 13/13
+8. ruff check All checks passed；ruff format --check 1 file already formatted；
+   selfcheck 2/2 PASS
+9. 48c433e..HEAD 仅 5 个 #13 文件，无 Runtime API / 安装器 / 其他票改动
+```
+
+未核验项：全量 pytest / check.sh / e2e（本票无对应测试面）；未重新生成证据做字节级比对；
+未回溯三轮 subagent 复核的过程日志（离线只读）。
+
+---
+
+## §A 第 4 轮独立审查（`6ccd551`）实测证据（历史存档）
 
 由**独立 Reviewer**（与修复者无共享上下文）只读复核，11 项断言全部成立。以下为逐条实测输出。
 
@@ -168,11 +199,13 @@ scripts/ticket13_session_capture.py
 - 未重新执行 Orca 查询核对 linkage 的原始 envelope 响应（离线只读）。
 - 未核对 `docs/runtime-acceptance/M8..M12` 验收侧文档自身的取值（不在本票范围，且刻意不读以免污染）。
 
-### A13 核验独立性的边界（必须由用户裁决）
+---
+
+## §B 核验独立性的边界（必须由用户裁决）
 
 本轮流程：首轮对 `48c433e` 出具 `review_failed`（发现 D1–D7），之后按用户授权**在同一
 Reviewer 工作树内亲自修复**，每轮修复后启动**无共享上下文的独立 subagent** 对最新 HEAD
-做只读复核（`7ac86f2` → `6ccd551` → `1b78584`，末轮 7/7 断言成立）。
+做只读复核（`7ac86f2` → `6ccd551` → `1b78584` → `a4000dd`，各轮结论见上表）。
 
 这满足「复核者与被复核内容无共享上下文」，但**不满足「修复者与审查者为两个独立人员」**。
 ADR-0003 / AC7 的字面要求是「独立角色、源码只读」；本轮的修复动作已超出「只读」范围。
