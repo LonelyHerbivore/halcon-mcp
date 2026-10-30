@@ -328,8 +328,11 @@ def test_control_tuple_broadcast_records_have_official_length_semantics() -> Non
     """``control_tuple_broadcast`` 必须由官方正文的「长度 1 或 N」语义支撑。
 
     只有参数表 ``-array`` 标注不足以断言广播：需要官方写明「长度 1 时用于全部 /
-    否则与另一参数等长」之类的对应规则。本测试逐条抽取官方 Description 原文，
-    记录里必须能对上至少一条等价措辞。
+    否则与另一参数等长」之类的**广播**规则。注意「两个参数必须等长」这类纯等长
+    约束**不是**广播——它是逐项对应（属 ``control_tuple``），因此下面的模式里刻意
+    不收 ``same length`` / ``number of elements`` / ``corresponding`` 等纯等长措辞；
+    唯一的等长例外是参数表 ``Number of elements: X == 1 || X == Y`` 形式，那条由
+    ``== 1`` 分支单独覆盖。
     """
     import re
 
@@ -342,16 +345,16 @@ def test_control_tuple_broadcast_records_have_official_length_semantics() -> Non
         r"length (?:of )?1\b",
         r"one or more",
         r"single (?:timeout|value|pose|string|position|element)",
-        r"same number of elements",
-        r"must have the same length",
-        r"same length",
-        r"number of elements",
         r"one transformation matrix",
         r"applied to all",
         r"one element",
         r"individually",
-        r"corresponding",
         r"in the same order",
+        # 「一个值用于全部，或每个输入一个值」：sample_object_model_3d 的 SamplingParam
+        r"one value, which is then used for all",
+        r"or one value per ",
+        # 「只给一个值 / 恰好一个数」：select_points_object_model_3d 的 MinValue/MaxValue
+        r"exactly one number must be passed",
     )
     unsupported: list[str] = []
     checked = 0
@@ -374,7 +377,7 @@ def test_control_tuple_broadcast_records_have_official_length_semantics() -> Non
         plain = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", segment))
         if not any(re.search(pattern, plain, re.I) for pattern in patterns):
             unsupported.append(record.operator)
-    assert checked >= 80, f"control_tuple_broadcast 记录数异常: {checked}"
+    assert checked >= 79, f"control_tuple_broadcast 记录数异常: {checked}"
     assert unsupported == [], (
         "以下记录标了 control_tuple_broadcast，但官方 Description 没有长度 1/N 依据: "
         + ", ".join(unsupported)

@@ -32,7 +32,7 @@ Server Instructions、Tool 描述与 Runtime 分离。
 | AC | 结论 | 证据 |
 | --- | --- | --- |
 | 用 #18 冻结清单与 12 分片研究覆盖证据做集合对账；无缺片、重叠、重复算子名、未处理名称或无来源记录；无批处理事实的算子不生成无意义 batching/status | **PASS** | `audit_coverage`：2387 算子 / 12 片 / 918 记录 / 0 重叠 / 0 重复名 / 0 清单外登记；`--coverage` 逐片回执；`test_frozen_manifest_and_twelve_shards_reconcile_without_gaps_or_overlap`、`test_every_record_is_registered_exactly_once_and_only_in_its_own_shard`、`test_unrecorded_operators_are_not_reported_as_unsupported`、`test_curated_source_declares_no_per_operator_status_fields` |
-| 合并为唯一正式数据源；冲突/版本不一致/参数广播/案例误标经官方文档复核；有案例才存实际官方代码与出处，不补造例句 | **PASS**（含 1 处纠错） | 918/918 `source_url` 指向自身 MVTec 24.11 页面；165/165 `example` 逐字来自官方 `Example (HDevelop)` 段；81 条 `control_tuple_broadcast` 逐条对照官方正文，80 条有依据、1 条（`set_profile_sheet_of_light`）语义纠错；`test_every_record_cites_its_own_official_page`、`test_control_tuple_broadcast_records_have_official_length_semantics`、`test_source_section_nodes_exist_and_declared_levels_are_accurate` |
+| 合并为唯一正式数据源；冲突/版本不一致/参数广播/案例误标经官方文档复核；有案例才存实际官方代码与出处，不补造例句 | **PASS**（含 2 处纠错） | 918/918 `source_url` 指向自身 MVTec 24.11 页面；165/165 `example` 逐字来自官方 `Example (HDevelop)` 段；81 条 `control_tuple_broadcast` 逐条对照官方正文，79 条有依据、2 条语义纠错（`set_profile_sheet_of_light`、`set_value_matrix`）；`test_every_record_cites_its_own_official_page`、`test_control_tuple_broadcast_records_have_official_length_semantics`、`test_source_section_nodes_exist_and_declared_levels_are_accurate` |
 | 管理员 index update 发布整个知识集；数据源指纹参与幂等；仅改知识触发新版本、未变化不发布、故障不覆盖旧索引 | **PASS** | 真实 e2e：`index-update-imports-all-curated-records`（batching=918 unmatched=[]）、`index-update-idempotent`（new_version=False）、`batching-change-publishes-new-version`（content_sha 变化）、`induced-failure-keeps-old-published-version`（pointer_unchanged=True）、`index-restored-to-repo-source`；`test_unchanged_source_is_idempotent_and_change_publishes_new_version`、`test_broken_record_keeps_old_published_version`、`test_manifest_participates_in_fingerprint` |
 | 真实 stdio MCP 测 get_operator 单名、batch(≤10、顺序与重复项)、compact/full、Procedure/unknown、来源与上下文体积；七工具与 Runtime 分离不变 | **PASS** | 真实 e2e 25 项全 PASS：`stdio-seven-knowledge-tools`(7)、`stdio-compact-mode-benefit-only`、`stdio-full-carries-evidence-and-source`、`stdio-full-without-official-example-omits-the-key`、`stdio-batch-order-and-duplicates-preserved`、`stdio-procedure-branch-intact`、`stdio-unknown-branch-intact`、`stdio-compact-smaller-than-full`(577 vs 5046 字节)；`test_batch_keeps_request_order_and_duplicates`、`test_batch_rejects_more_than_ten_names`、`test_seven_knowledge_tools_are_unchanged_and_runtime_stays_separate` |
 | 验证 halcon_usage_guide(workflow) 简短批量优先提醒；合法 for 允许；未扩散到 Server Instructions、Tool 描述、客户端模板 | **PASS** | `stdio-workflow-guide-batch-first-with-legit-for`；`test_batch_first_hint_is_confined_to_the_workflow_topic`、`test_no_prompt_injection_in_server_instructions_or_tool_descriptions` |
@@ -64,7 +64,7 @@ Server Instructions、Tool 描述与 Runtime 分离。
 照常返回官方签名与来源，只是不出现 `batching` 键（`test_unrecorded_operators_are_not_reported_as_unsupported`
 与真实 e2e 的 `stdio-operator-without-record-has-no-batching` 共同固定这一语义）。
 
-`mode` 分布：`iconic_object_array` 427、`control_tuple` 367、`control_tuple_broadcast` 80、
+`mode` 分布：`iconic_object_array` 427、`control_tuple` 368、`control_tuple_broadcast` 79、
 `intra_operator_parallel` 32、`mixed` 12。
 `parallel` 分布：`not_parallelized` 494、`tuple_level` 304、`internal_data_level` 111、缺省 9。
 
@@ -92,13 +92,13 @@ Server Instructions、Tool 描述与 Runtime 分离。
 `dev_inspect_ctrl`、`gen_gauss_pyramid`、`region_to_mean`）官方页面未给出可归入三档的表述，
 按"无证据不写"原则留空，未猜测填充。
 
-### 4.3 81 条 `control_tuple_broadcast` 逐条核验（预审重点）
+### 4.3 81 条 `control_tuple_broadcast` 逐条核验（预审重点；核验后为 79 条）
 
 Reviewer 预审指出 41 条正文无逐字 "Parameter Broadcasting"。本票逐条读取官方 `Description`
 与 `Parameters` 段核验"长度 1 或 N"语义：
 
 - **32 条**页面存在独立的 `Parameter Broadcasting`（h3）章节；
-- **48 条**无该章节标题，但官方正文有等价逐字依据，例如：
+- **47 条**无该章节标题，但官方正文有等价逐字依据，例如：
   - `tuple_*`（`tuple_add`/`tuple_and`/`tuple_div`/`tuple_max2`…）：
     "If both tuples have the same length … Otherwise, either S1 or S2 must have length 1."
   - `add_scene_3d_instance`："it is possible to set one pose for all instances or one pose for every instance."
@@ -111,14 +111,29 @@ Reviewer 预审指出 41 条正文无逐字 "Parameter Broadcasting"。本票逐
     "If the number of passwords Password equals 1, then every input file … otherwise the number … equal to the number of input files."
   - `sample_object_model_3d`：参数表 "Number of elements: SamplingParam == 1 || SamplingParam == ObjectModel3D"。
   - `rigid_trans_object_model_3d` / `affine_trans_object_model_3d`：官方明写 N:1 / 1:N / N:N 三种组合。
-- **1 条判定为语义错误并已纠错**：`set_profile_sheet_of_light`。官方原文为
-  "Each of the profiles can have an individual Pose set in MovementPoses … If only one pose is set,
-  this pose will become the default transformation."——单值语义是**设为默认变换**，并非广播到
-  全部 profile。已把 `mode` 由 `control_tuple_broadcast` 改为 `control_tuple`，并在 `limits`
-  写清三种位姿语义的区分（未给位姿→用默认变换；给一个→成为默认变换；逐 profile→按行相对前一行）。
+- **2 条判定为语义错误并已纠错**：
+  1. `set_profile_sheet_of_light`。官方原文为
+     "Each of the profiles can have an individual Pose set in MovementPoses … If only one pose is set,
+     this pose will become the default transformation."——单值语义是**设为默认变换**，并非广播到
+     全部 profile。已把 `mode` 由 `control_tuple_broadcast` 改为 `control_tuple`，并在 `limits`
+     写清三种位姿语义的区分（未给位姿→用默认变换；给一个→成为默认变换；逐 profile→按行相对前一行）。
+  2. `set_value_matrix`（Reviewer 独立复核发现，本票补修）。官方原文只有
+     "The number of values of Value must match the number of elements of Row and Column"，
+     即**三参数必须等长**，官方未声明长度 1 的广播规则。已把 `mode` 由 `control_tuple_broadcast`
+     改为 `control_tuple`，并在 `limits` 明写「三个元组必须等长——官方未声明长度 1 的广播规则，
+     因此不属参数广播」。
 
-核验后 `control_tuple_broadcast` 由 81 条降为 **80 条**，`control_tuple` 由 366 条升为 **367 条**，
+核验后 `control_tuple_broadcast` 由 81 条降为 **79 条**，`control_tuple` 由 366 条升为 **368 条**，
 总数仍为 918。
+
+**判定口径收紧（配套改动）**：`test_control_tuple_broadcast_records_have_official_length_semantics`
+原先的正则集合含 `same length` / `number of elements` / `corresponding` 等**纯等长**措辞，
+区分不出「参数广播（1 或 N）」与「逐项等长批处理」，`set_value_matrix` 正是靠这些模式蒙混通过。
+现已移除这三类纯等长模式，只保留真正的 1/N 广播措辞；同时补入
+`one value, which is then used for all` / `or one value per`（`sample_object_model_3d`）与
+`exactly one number must be passed`（`select_points_object_model_3d`）两条真实广播原文，
+确保这两条记录仍被正确覆盖而非误杀。
+
 
 ### 4.4 `source_section` 指针层级修正（预审 5 处）
 
@@ -252,7 +267,7 @@ python scripts/e2e_issue31_integration.py \
 - 918 条策编记录合并为唯一版本化数据源，真实 `index update` 全部导入，`unmatched=[]`。
 - 来源 918/918 指向自身官方页，案例 165/165 逐字可溯，0 占位、0 状态字段。
 - `parallel` 909/909 与官方 Execution Information 一致。
-- 81 条广播记录逐条核验，1 条语义纠错，5 处章节指针层级修正。
+- 81 条广播记录逐条核验，2 条语义纠错（`set_profile_sheet_of_light`、`set_value_matrix`），5 处章节指针层级修正。
 - 发布语义：变化发布、不变幂等、故障保留旧版本，均由真实索引验证。
 - 真实 stdio：七工具、compact/full、batch(≤10/顺序/重复)、Procedure/unknown、来源与体积全部通过。
 - `halcon_usage_guide(workflow)` 批量优先提醒存在、允许合法 `for`、未扩散、无注入。
