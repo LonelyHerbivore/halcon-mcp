@@ -322,6 +322,67 @@ def _iter_jsonl(path: Path) -> list[tuple[int, object]]:
     return rows
 
 
+@dataclass(frozen=True)
+class ShardCoverage:
+    """单个分片的覆盖对账结果（Issue #31）。
+
+    ``recorded`` 与 ``total`` 的差就是「本片查过但没有批处理依据」的算子数——
+    这是**研究覆盖**的度量，不是「算子不支持批处理」的结论：没有记录只表示策编
+    源没有该算子的批处理事实，`get_operator` 仍照常返回官方签名。
+    """
+
+    shard_id: str
+    total: int
+    recorded: int
+
+    @property
+    def unrecorded(self) -> int:
+        return self.total - self.recorded
+
+
+@dataclass(frozen=True)
+class CoverageReport:
+    """12 分片集合对账结果：无缺片、无重叠、无重复名、无清单外登记。"""
+
+    operator_count: int
+    recorded_count: int
+    shards: tuple[ShardCoverage, ...]
+    unrecorded: tuple[str, ...]
+
+    @property
+    def unrecorded_count(self) -> int:
+        return len(self.unrecorded)
+
+
+def audit_coverage(source_dir: Path) -> CoverageReport:
+    """把 12 个分片的策编记录与冻结清单做集合对账（Issue #31）。
+
+    复用 :func:`load_batching` 的校验（重复名、越片、清单外名字都会抛
+    :class:`BatchingError`），因此本函数只在**结构自洽**的前提下统计覆盖。
+    没有清单时无法对账，抛 :class:`BatchingError`：覆盖结论必须挂在冻结清单上，
+    不能凭空得出。
+    """
+    source_dir = Path(source_dir)
+    manifest = read_manifest(source_dir)
+    if manifest is None:
+        raise BatchingError(f"{source_dir} 没有冻结分片清单，无法做覆盖对账")
+    records = load_batching(source_dir)
+    recorded = {record.operator for record in records}
+    shards: list[ShardCoverage] = []
+    unrecorded: list[str] = []
+    for shard in manifest["shards"]:
+        names = list(shard["operators"])
+        hit = sum(1 for name in names if name in recorded)
+        shards.append(ShardCoverage(shard_id=str(shard["id"]), total=len(names), recorded=hit))
+        unrecorded.extend(name for name in names if name not in recorded)
+    return CoverageReport(
+        operator_count=sum(item.total for item in shards),
+        recorded_count=len(recorded),
+        shards=tuple(shards),
+        unrecorded=tuple(unrecorded),
+    )
+
+
 def load_batching(source_dir: Path) -> list[BatchingRecord]:
     """载入并校验全部策编记录（按算子名排序，重复名视为错误）。
 
@@ -374,6 +435,9 @@ __all__ = [
     "SHARDS_DIRNAME",
     "BatchingError",
     "BatchingRecord",
+    "CoverageReport",
+    "ShardCoverage",
+    "audit_coverage",
     "batching_source_dir",
     "default_batching_root",
     "load_batching",

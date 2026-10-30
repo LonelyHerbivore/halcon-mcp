@@ -30,7 +30,7 @@ from halcon_mcp.knowledge.publish import read_pointer, resolve_db_path  # noqa: 
 
 WITH_EXAMPLE = "set_gray"
 WITHOUT_EXAMPLE = "set_bar_code_param"
-BROADCAST = "set_value_matrix"
+BROADCAST = "set_operator_timeout"
 ICONIC_ARRAY = "serialize_object"
 TUPLE_CARDINALITY = "set_full_matrix"
 NO_BATCHING = "set_current_dir"
@@ -181,7 +181,7 @@ def main(argv: list[str] | None = None) -> int:
                 for key in ("input_rule", "output_rule", "parallel", "source_url", "source_section")
             )
             and full_batching.get("mode") == "control_tuple_broadcast"
-            and full_batching.get("source_url", "").endswith("set_value_matrix.html"),
+            and full_batching.get("source_url", "").endswith("set_operator_timeout.html"),
             json.dumps(full_batching, ensure_ascii=False),
         )
         full_no_example = captured["full_no_example"]

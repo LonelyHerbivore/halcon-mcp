@@ -33,7 +33,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 # 本片抽查用的代表算子，各代表一种批处理形态。
 WITH_EXAMPLE = "set_gray"  # 官方案例存在；显示灰度元组按对象个数取模
 WITHOUT_EXAMPLE = "set_bar_code_param"  # 名称与值成对，无 HDevelop 案例
-BROADCAST = "set_value_matrix"  # Row/Column/Value 按下标逐个写入
+BROADCAST = "set_operator_timeout"  # 单个 Timeout 施加给全部算子，或每个算子一个
 TUPLE_CARDINALITY = "set_full_matrix"  # 元素个数必须为 1 或等于矩阵全元素数
 ICONIC_ARRAY = "serialize_object"  # object(-array) 一次整体序列化
 NO_BATCHING = "set_current_dir"  # 单个目录名，无可批量语义
@@ -138,10 +138,11 @@ def _build(root: Path):
                 "Processed without parallelization.",
             ),
             BROADCAST: (
-                "set_value_matrix( : : MatrixID, Row, Column, Value : )",
-                "Set the values of matrix elements",
-                "set_value_matrix sets the values of the elements of the input Matrix at "
-                "the positions (Row,Column) to the values specified by Value.",
+                "set_operator_timeout( : : OperatorName, Timeout, Mode : )",
+                "Set a timeout for an operator",
+                "Multiple operator names can be passed to OperatorName. In this case, one "
+                "can either pass a single timeout in Timeout, which is then set for all "
+                "operators, or one timeout per operator.",
                 "Processed without parallelization.",
             ),
             TUPLE_CARDINALITY: (
@@ -264,12 +265,12 @@ def test_compact_omits_example_when_only_description_evidence(ctx: tools.ToolCon
 
 
 def test_full_carries_broadcast_rule_and_official_pointer(ctx: tools.ToolContext) -> None:
-    """Row/Column/Value 三参数按下标广播：full 必须给出输入输出规则与官方章节指针。"""
+    """单个 Timeout 广播到全部算子或逐算子一个：full 必须给出输入输出规则与官方章节指针。"""
     batching = tools.get_operator(ctx, BROADCAST)["batching"]
     assert batching["mode"] == "control_tuple_broadcast"
     assert batching["input_rule"] and batching["output_rule"]
     assert batching["parallel"] == "not_parallelized"
-    assert batching["source_url"].endswith("set_value_matrix.html")
+    assert batching["source_url"].endswith("set_operator_timeout.html")
     assert "Parameters" in batching["source_section"]
     # 该算子官方页面没有 HDevelop 示例，full 也不得凭空出现。
     assert "example" not in batching and "example_source" not in batching

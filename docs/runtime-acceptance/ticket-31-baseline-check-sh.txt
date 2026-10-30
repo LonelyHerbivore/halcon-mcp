@@ -1,0 +1,102 @@
+[env] PROJECT_ROOT=/d/Halcon MCP/tmp/review-baseline-31
+[env] TEMP=D:\Halcon MCP\tmp\review-baseline-31\tmp
+[env] PYTHON=/d/Halcon MCP/tmp/review-baseline-31/.venv/Scripts/python.exe
+
+=== deps ===
+[env] PROJECT_ROOT=/d/Halcon MCP/tmp/review-baseline-31
+[env] TEMP=D:\Halcon MCP\tmp\review-baseline-31\tmp
+[env] PYTHON=/d/Halcon MCP/tmp/review-baseline-31/.venv/Scripts/python.exe
+[info] uv=/c/Users/asus/.local/bin/uv  uv 0.11.3 (45da18ac3 2026-04-01 x86_64-pc-windows-msvc)
+
+--- uv lock --check --offline ---
+Resolved 51 packages in 1ms
+[PASS] uv lock --check --offline
+
+--- uv sync --locked --extra dev --check --offline ---
+Would use project environment at: .venv
+Resolved 51 packages in 1ms
+Checked 43 packages in 4ms
+Would make no changes
+[PASS] uv sync --locked --extra dev --check --offline
+
+DEPENDENCY GATE PASSED
+[PASS] deps
+
+=== ruff ===
+All checks passed!
+[PASS] ruff
+
+=== mypy ===
+Success: no issues found in 45 source files
+[PASS] mypy
+
+=== gate-self-test ===
+[info] 门禁内部运行，跳过门禁自测（防止递归）
+
+=== pytest ===
+[gate] 门禁内部运行：已剔除 8 项门禁自测（防递归）
+........................................................................ [  6%]
+........................................................................ [ 12%]
+..........................................................ss............ [ 18%]
+........................................................................ [ 24%]
+........................................................................ [ 30%]
+........................................................................ [ 37%]
+........................................................................ [ 43%]
+........................................................................ [ 49%]
+.....................................................s.................. [ 55%]
+........................................................................ [ 61%]
+........................................................................ [ 67%]
+........................................................................ [ 74%]
+.............................ss......................................... [ 80%]
+........................................................................ [ 86%]
+........................................................................ [ 92%]
+s....................................................................... [ 98%]
+...............                                                          [100%]
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_runtime_experiment_halcon.py:44: could not import 'halcon': No module named 'halcon'
+SKIPPED [1] tests\test_runtime_halcon.py:40: could not import 'halcon': No module named 'halcon'
+SKIPPED [1] tests\test_runtime_procedure_sweep_halcon.py:35: could not import 'halcon': No module named 'halcon'
+SKIPPED [1] tests\test_runtime_viewport_halcon.py:31: could not import 'halcon': No module named 'halcon'
+SKIPPED [1] tests\test_e2e_ticket09_preflight.py:292: 1122Z 真实证据不在本机
+SKIPPED [1] tests\test_e2e_ticket09_preflight.py:323: 1122Z 真实证据不在本机
+SKIPPED [1] tests\test_runtime_evidence_halcon.py:35: 缺少硬币夹具（halcon test/ 未复制到工作树）
+SKIPPED [1] tests\test_runtime_probes.py:297: could not import 'halcon': No module named 'halcon'
+SKIPPED [1] tests\test_runtime_probes.py:306: could not import 'halcon': No module named 'halcon'
+SKIPPED [1] tests\test_runtime_worker.py:137: could not import 'halcon': No module named 'halcon'
+1161 passed, 10 skipped in 111.89s (0:01:51)
+[PASS] pytest
+
+=== mcp-sdk ===
+[stderr] echo called with '阈值 threshold'
+{
+  "server_name": "halcon-mcp-probe",
+  "protocol_version": "2025-11-25",
+  "tools": [
+    "echo"
+  ],
+  "schema": {
+    "properties": {
+      "text": {
+        "title": "Text",
+        "type": "string"
+      }
+    },
+    "required": [
+      "text"
+    ],
+    "type": "object",
+    "title": "echoArguments"
+  },
+  "call_result": [
+    "echo:阈值 threshold"
+  ],
+  "is_error": false
+}
+MCP_SDK_STDIO_PROBE: PASS
+[PASS] mcp-sdk
+
+=== cli ===
+halcon-mcp 0.1.0
+[PASS] cli
+
+ALL CHECKS PASSED

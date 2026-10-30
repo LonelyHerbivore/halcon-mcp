@@ -1,0 +1,42 @@
+[PASS] reconcile-manifest-2387-x-12-shards — operators=2387 shards=12
+[PASS] reconcile-no-overlap-or-duplicate — records=918
+[PASS] reconcile-unrecorded-is-not-unsupported — recorded=918 unrecorded=1469
+  shard-01   44/199  unrecorded=155
+  shard-02   30/199  unrecorded=169
+  shard-03   42/199  unrecorded=157
+  shard-04  106/199  unrecorded= 93
+  shard-05   99/199  unrecorded=100
+  shard-06   36/199  unrecorded=163
+  shard-07   78/199  unrecorded=121
+  shard-08   82/199  unrecorded=117
+  shard-09   51/199  unrecorded=148
+  shard-10   93/199  unrecorded=106
+  shard-11  161/199  unrecorded= 38
+  shard-12   96/198  unrecorded=102
+[PASS] index-update-imports-all-curated-records — batching=918 records=918 unmatched=[]
+[PASS] current-json-published — db_file=versions/knowledge-20261030T121924-da613bf1.db
+  published: version=versions/knowledge-20261030T121924-da613bf1.db content_sha=e9f92a301ab91a63 size=23916544
+[PASS] index-update-idempotent — new_version=False
+[PASS] batching-change-publishes-new-version — new_version=True content_sha=49c5d2f6b1a547ee
+[PASS] induced-failure-keeps-old-published-version — failed_cleanly=True pointer_unchanged=True
+[PASS] index-restored-to-repo-source — new_version=True
+[halcon-mcp] HALCON 24.11.1.0 索引已加载 (operators=2387, examples=1002, guides=1599)
+[PASS] stdio-seven-knowledge-tools — tools=['get_guide_links', 'get_operator', 'halcon_usage_guide', 'read_example', 'read_guide_section', 'search_examples', 'search_knowledge']
+[PASS] stdio-compact-mode-benefit-only — {"mode": "iconic_object_array", "benefit": "一次传入多个 Region 就能拿到全部 Area/Row/Column，元组下标与输入 Region 下标一一对应，不必自己写 for 逐个取"}
+[PASS] stdio-full-carries-evidence-and-source — parallel=not_parallelized
+[PASS] stdio-full-without-official-example-omits-the-key — name=gen_region_hline
+[PASS] stdio-operator-without-record-has-no-batching — name=gen_random_region
+[PASS] stdio-batch-order-and-duplicates-preserved — names=['gen_circle', 'area_center', 'select_shape', 'gen_circle']
+[PASS] stdio-batch-entries-carry-batching — modes=['control_tuple_broadcast', 'iconic_object_array', 'control_tuple', 'control_tuple_broadcast']
+[PASS] stdio-procedure-branch-intact — kind=procedure
+[PASS] stdio-unknown-branch-intact — status=unavailable kind=unknown
+[PASS] stdio-compact-smaller-than-full — compact_bytes=577 full_bytes=5046
+[PASS] stdio-workflow-guide-batch-first-with-legit-for
+[PASS] stdio-search-knowledge-callable — keys=['halcon_version', 'has_more', 'index_built_at', 'kind', 'match_terms', 'next_offset']
+[PASS] stdio-search-examples-callable — keys=['halcon_version', 'has_more', 'index_built_at', 'next_offset', 'ok', 'origin']
+[PASS] stdio-get-guide-links-callable — keys=['halcon_version', 'has_more', 'index_built_at', 'next_offset', 'ok', 'origin']
+[PASS] stdio-read-guide-section-callable — keys=['format', 'guide_id', 'halcon_version', 'index_built_at', 'manual', 'max_chars']
+[PASS] stdio-read-example-callable — keys=['code_view', 'end_line', 'example_id', 'halcon_version', 'index_built_at', 'line_scheme']
+
+[PASS] issue-31-e2e (52.9s)  home=D:\Halcon MCP\tmp\parallel-worktrees\Halcon MCP\halcon-issue17-31-reviewer\tmp\issue31-e2e-reviewer
+EXIT=0

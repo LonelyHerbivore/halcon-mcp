@@ -20,10 +20,18 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import pytest
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 CHECK_SH = PROJECT_ROOT / "scripts" / "check.sh"
 CHECK_DEPS_SH = PROJECT_ROOT / "scripts" / "check_deps.sh"
 PYTHON = PROJECT_ROOT / ".venv" / "Scripts" / "python.exe"
+
+# 本文件里「端到端跑一遍 check.sh」的用例，耗时等于内层整套 pytest 的时长，
+# 会随套件规模线性增长（#31 加入 918 条策编数据的真实索引回归后，本机从
+# 约 117s 增到约 143s），因此不能再套用全局 --timeout=120。这里给它单独
+# 放宽到 600s：仍能拦住真正的死锁，但不会因为套件变大而误杀。
+END_TO_END_TIMEOUT = 600
 
 # 本文件会端到端调用 check.sh，而 check.sh 又会跑 pytest。嵌套运行由
 # tests/conftest.py 按 HALCON_MCP_GATE_INNER 在收集阶段剔除本文件，这里只需
@@ -159,8 +167,12 @@ def test_strict_mode_turns_critical_skips_into_failure() -> None:
     assert "HALCON_MCP_STRICT_SKIPS" in strict.stdout
 
 
+@pytest.mark.timeout(END_TO_END_TIMEOUT)
 def test_check_sh_end_to_end_fails_without_uv_and_still_runs_static_checks() -> None:
-    proc = _run([_bash(), str(CHECK_SH)], _env_without_uv())
+    # 这里必须显式传 timeout：``_run`` 的默认值是 300s，而 check.sh 内部还要再跑
+    # 一遍整套 pytest（本机实测 223s），加上 deps/ruff/mypy/probe/cli 已经越过 300s。
+    # 只放宽 pytest 标记不够——subprocess 会先抛 TimeoutExpired，用例照样红。
+    proc = _run([_bash(), str(CHECK_SH)], _env_without_uv(), timeout=END_TO_END_TIMEOUT)
     output = proc.stdout + proc.stderr
     assert proc.returncode != 0, f"缺 uv 时 check.sh 不得返回 0:\n{output}"
     assert "CHECKS FAILED" in output
