@@ -40,7 +40,7 @@ FF 成功，未使用 `reset`/`clean`，未触碰集成工作树与预存 Golden
 | AC4 | 起始材料只提供原图、任务要求与授权接口；预期数量/旧脚本/最终参数/Golden 留在验收侧 | **PASS**（可见性核对见 §6） |
 | AC5 | 原始记录、可读会话、调用分类、产物 SHA-256 本地导出；token/费用/时间附来源；分享副本先审阅敏感信息 | **PASS**（脱敏审阅结论见 §10.1） |
 | AC6 | 有效开发/环境/授权等待分离计时与人工介入登记，沿用项目内默认保留策略 | **PASS**（4/4 环境失败全部归因，见 §7.2） |
-| AC7 | 中文就绪报告及独立核验记录；独立角色、源码只读；正式开发等待用户启动 | **PASS**（独立核验见 `ticket-13-review.md`） |
+| AC7 | 中文就绪报告及独立核验记录；独立角色、源码只读；正式开发等待用户启动 | **PASS**（独立核验见 `ticket-13-review.md`，其判定为 `review_passed @ 6ccd551`，并附独立 subagent 复核证据；流程边界见 §11） |
 
 **阻塞性环境发现（必须由协调者处理）**：当前本机 `halcon-runtime` MCP 返回
 `runtime_disabled`，因为注册的 `HALCON_MCP_RUNTIME_PYTHON`
@@ -181,7 +181,7 @@ Claude Code 自身把会话写入
 | --- | --- | --- |
 | `runtime_disabled` | 2 | 有：`run-04#155` 同工具重试 |
 | `invalid_argument` | 2 | 有：`run-05` 经 `Glob`/`Bash` 换路径后 `#585` 成功 |
-| `protocol_error` | 2 | **无**：`raw-01#62` 权限拒绝后本会话直接结束；`run-05#191` 的 `Bash` 路径失败后经 `Glob` 定位再重试 |
+| `protocol_error` | 2 | **部分有**：`raw-01#62` 权限拒绝后本会话直接结束，无后续同工具调用；`run-05#191` 的 `Bash` 路径失败后经 `Glob` 定位，再由 `#369` 的 `Bash` 重试 |
 
 失败→修复→成功的完整链路由 `run-05` 覆盖（`invalid_argument` → 换路径 → `exit_status=0`）。
 
@@ -305,8 +305,9 @@ SHA-256 = `cc47fd33f54194285accaae8e18219edb26b62cce5cba777de80e85946950d98`，�
   若失败回执之后**没有**任何 `tool_use`（会话被环境故障直接终结），退化为
   「失败回执 → 本会话最后一条带时间戳事件」的时间差，计入 `terminal_pairs`。
   4 个环境类失败回执全部归因：`timed_pairs=2`（`run-04#95→#155` 10437 ms、
-  `run-05#191→#369` 6779 ms）+ `terminal_pairs=2`（`raw-01#62→#132` 10530 ms、
-  `run-04#156→#258` 10777 ms），`untimed=0`。
+  `run-05#191→#369` 6779 ms）+ `terminal_pairs=2`（`raw-01#62→#133` 10538 ms、
+  `run-04#156→#259` 10792 ms），`untimed=0`。
+  四项合计 `10437+6779+10538+10792 = 38546`，与 `env_or_approval_wait_ms` 精确闭合。
 - **有效开发** = 总时长 − 环境等待。
 - **授权等待**：`approval_wait_ms = 0`。演练中没有任何「停下来等用户授权」的时间段；
   `raw-01` 的权限拒绝是客户端 `dontAsk` 模式下的工具拒绝（已按 `protocol_error` 计入
@@ -452,13 +453,22 @@ python scripts/ticket13_session_capture.py orca-link \
 
 | 项 | 状态 | 说明 |
 | --- | --- | --- |
-| 独立核验记录 | **已出具** | `docs/runtime-acceptance/ticket-13-review.md`（独立 Reviewer，源码只读） |
+| 独立核验记录 | **已出具** | `docs/runtime-acceptance/ticket-13-review.md`（独立 Reviewer 角色，源码只读） |
+| 核验独立性边界 | **须用户裁决** | 本轮由同一 Reviewer 会话在自述工作树内完成修复，再由**无共享上下文的独立 subagent** 对最新 HEAD 复核；修复者与审查者并非两个独立人员，详见下方说明 |
 | Runtime MCP 不可用 | **阻塞 #14** | §8，需用户/协调者修复 `HALCON_MCP_RUNTIME_PYTHON` |
 | 模型标识口径 | **UNVERIFIED** | 三个候选标识（含 `Rhy-deepseek-v4.1-flash`），需用户确认归档口径 |
 | 费用口径 | **估算** | `costBasis=unknown` |
 | 逐事件精确计时 | **UNVERIFIED** | `stream-json` 粒度不足，等待类耗时为上界估算 |
 | 起始材料物理隔离 | **建议项** | 验收侧材料仍在工作树中可读，需 #14 启动前裁决 |
 | 原始事件入库 | **不入库** | `tmp/` 受 `.gitignore` 约束；如需长期留存须另行决定 |
+
+> **关于核验独立性（如实披露）**：ADR-0003 与 Issue #13 AC7 要求「独立角色、源码只读」的
+> 核验。本轮的实际流程是：Reviewer 首轮对 `48c433e` 出具 `review_failed`（发现 D1–D7），
+> 随后按用户授权**在同一 Reviewer 工作树内亲自修复**，每轮修复后启动**无共享上下文的独立
+> subagent** 对最新 HEAD 做只读复核（`7ac86f2` → `6ccd551` → `1b78584` 各一轮，末轮 7/7
+> 断言全部成立）。这满足「复核者与被复核内容无共享上下文」，但**不满足「修复者与审查者为
+> 两个独立人员」**。若用户要求更严格的人员级独立，需另派一名未参与修复的 Reviewer 重审
+> 当前 HEAD。
 
 ---
 
