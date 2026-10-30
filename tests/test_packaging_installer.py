@@ -484,3 +484,11 @@ def test_build_script_audits_before_compiling() -> None:
     audit_at = text.index("step \"audit")
     compile_at = text.index("step \"compile")
     assert audit_at < compile_at, "必须先审计冻结产物再编译安装包"
+
+def test_runtime_worker_source_is_shipped_for_external_python() -> None:
+    # Frozen EXE launches the worker in a separate Python interpreter.
+    spec = SPEC.read_text(encoding="utf-8")
+    assert "a.datas += Tree(" in spec
+    assert 'os.path.join(SRC, "halcon_mcp")' in spec
+    assert 'prefix="halcon_mcp"' in spec
+    assert '"__pycache__"' in spec

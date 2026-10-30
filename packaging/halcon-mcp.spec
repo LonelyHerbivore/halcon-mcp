@@ -39,6 +39,14 @@ a = Analysis(
     noarchive=False,
     optimize=0,
 )
+# External Runtime Python runs -m halcon_mcp.runtime.worker from disk.
+# PyInstaller PYZ is private to the frozen EXE; distribute only our
+# importable project Python modules (without MVTec binaries or caches).
+a.datas += Tree(
+    os.path.join(SRC, "halcon_mcp"),
+    prefix="halcon_mcp",
+    excludes=["__pycache__", "*.pyc", "*.pyo"],
+)
 pyz = PYZ(a.pure)
 
 exe = EXE(
