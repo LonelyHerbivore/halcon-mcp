@@ -15,9 +15,19 @@
 
 > **判定对象的定义（避免自我指涉）**：审查判定针对 `a4000dd` 的**代码与证据树内容**。
 > 本报告文件自身的发布提交、措辞修正与章节调整，**不改变被审内容**，因此不使本判定作废。
-> 判定的有效性条件是：`git diff a4000dd..HEAD` 在 `scripts/ticket13_session_capture.py`、
-> `ticket-13-capture-evidence.json`、`ticket-13-orca-linkage.json`、`ticket-13-transcript.md`、
-> `ticket-13-initial-prompt.md` 上为空。任何对这些文件的后续改动都会使本判定作废，须重新审查。
+> 判定的有效性条件是：`git diff a4000dd..HEAD` 在下列 **6 个被审文件**上为空：
+>
+> ```
+> scripts/ticket13_session_capture.py
+> docs/runtime-acceptance/ticket-13-capture-evidence.json
+> docs/runtime-acceptance/ticket-13-orca-linkage.json
+> docs/runtime-acceptance/ticket-13-development.md
+> docs/runtime-acceptance/ticket-13-transcript.md
+> docs/runtime-acceptance/ticket-13-initial-prompt.md
+> ```
+>
+> 任何对这些文件的后续改动都会使本判定作废，须重新审查。`ticket-13-review.md`（本文件）
+> 不在清单内——它只记录判定，不属于被审内容。
 
 ### 判定沿革
 
@@ -82,6 +92,10 @@
    selfcheck 2/2 PASS
 9. 48c433e..HEAD 仅 5 个 #13 文件，无 Runtime API / 安装器 / 其他票改动
 ```
+
+第 6 轮终审（`1485421`）另确认：`a4000dd..HEAD` 在被审文件上 diff 为空、blob 5/5 SAME，
+且改动仅限本报告文件；终审同时建议把 `ticket-13-development.md` 补入有效性条件清单，
+该建议已采纳并写入上方「判定对象的定义」。
 
 未核验项：全量 pytest / check.sh / e2e（本票无对应测试面）；未重新生成证据做字节级比对；
 未回溯三轮 subagent 复核的过程日志（离线只读）。
