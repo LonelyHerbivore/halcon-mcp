@@ -348,7 +348,10 @@ def test_control_tuple_broadcast_records_have_official_length_semantics() -> Non
         r"either one [^.]{0,60}or one",
         r"equals 1",
         r"length (?:of )?1\b",
-        r"one or more",
+        # 注意：这里刻意不收 ``one or more``。它只表示「可以传多个」，属于逐项等长
+        # 对应（control_tuple）的措辞，不含「长度 1 广播到全部」语义。read_image 的
+        # 官方原文只有「多个文件名 → 对应数量的图像元组」，正是被这个宽模式误放行
+        # 的，本票已改判为 control_tuple，故该模式必须移除才能守住判定口径。
         r"single (?:timeout|value|pose|string|position|element)",
         r"one transformation matrix",
         r"applied to all",
@@ -382,7 +385,7 @@ def test_control_tuple_broadcast_records_have_official_length_semantics() -> Non
         plain = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", segment))
         if not any(re.search(pattern, plain, re.I) for pattern in patterns):
             unsupported.append(record.operator)
-    assert checked >= 79, f"control_tuple_broadcast 记录数异常: {checked}"
+    assert checked >= 78, f"control_tuple_broadcast 记录数异常: {checked}"
     assert unsupported == [], (
         "以下记录标了 control_tuple_broadcast，但官方 Description 没有长度 1/N 依据: "
         + ", ".join(unsupported)

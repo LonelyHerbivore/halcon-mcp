@@ -169,7 +169,10 @@ def test_strict_mode_turns_critical_skips_into_failure() -> None:
 
 @pytest.mark.timeout(END_TO_END_TIMEOUT)
 def test_check_sh_end_to_end_fails_without_uv_and_still_runs_static_checks() -> None:
-    proc = _run([_bash(), str(CHECK_SH)], _env_without_uv())
+    # 这里必须显式传 timeout：``_run`` 的默认值是 300s，而 check.sh 内部还要再跑
+    # 一遍整套 pytest（本机实测 223s），加上 deps/ruff/mypy/probe/cli 已经越过 300s。
+    # 只放宽 pytest 标记不够——subprocess 会先抛 TimeoutExpired，用例照样红。
+    proc = _run([_bash(), str(CHECK_SH)], _env_without_uv(), timeout=END_TO_END_TIMEOUT)
     output = proc.stdout + proc.stderr
     assert proc.returncode != 0, f"缺 uv 时 check.sh 不得返回 0:\n{output}"
     assert "CHECKS FAILED" in output
