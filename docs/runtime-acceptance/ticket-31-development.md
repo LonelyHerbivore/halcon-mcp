@@ -186,7 +186,7 @@ python scripts/e2e_issue31_integration.py \
 | `ruff check src tests scripts packaging` | **PASS**（All checks passed!） | `ticket-31-static.txt` |
 | `mypy` | **PASS**（Success: no issues found in 45 source files） | 同上 |
 | 聚焦回归 `-k "batching or reconcile or shard"` | **PASS**（159 passed, 4 skipped） | 见 §6.1 |
-| 全量 `pytest -q` | **10 failed / 1181 passed / 10 skipped**；10 项失败全为本机环境门禁类（见 §6.2） | `ticket-31-pytest.txt` |
+| 全量 `pytest -q` | 本 worktree 无 `.venv` 时 **10 failed / 1181 passed / 10 skipped**（见 §6.2）；补齐 venv 后 **1191 passed / 0 failed / 10 skipped**（见 §6.3） | `ticket-31-pytest.txt`、`ticket-31-pytest-reviewer.txt` |
 | 真实 e2e | **PASS**（25 项） | `ticket-31-e2e.txt` |
 
 ### 6.1 聚焦回归
@@ -219,6 +219,30 @@ python scripts/e2e_issue31_integration.py \
 **本票自引入并已修复的一项**：`test_pytest_isolation.py::test_no_fixed_shared_write_paths_in_tests`
 最初被我的新测试触发（用了 `PROJECT_ROOT / "tmp" / "issue31-reconcile-home"` 固定路径）。
 已改为 `tmp_path_factory.mktemp(...)` 与 `AppConfig(home=PROJECT_ROOT)`，该用例恢复 PASS。
+
+### 6.3 Reviewer 独立复核补充：补齐 venv 后的全量与超时修正
+
+上述 10 项失败的前提是「worktree 内没有 `.venv`」。Reviewer 在独立 worktree 内
+`uv sync --locked --extra dev` 补齐 venv 后复跑，暴露出**一项 Developer 未识别的真实回归**：
+
+- `tests/test_check_gate.py::test_check_sh_end_to_end_fails_without_uv_and_still_runs_static_checks`
+  端到端跑一遍 `scripts/check.sh`，耗时等于内层整套 pytest 时长，随套件规模线性增长。
+  干净基线 `31b5b34` 实测 **116.8s**（余量仅约 3s），本票新增 918 条策编数据的真实索引
+  回归后实测 **143.2s**，撞上 `pyproject.toml` 的全局 `--timeout=120` 被 pytest-timeout
+  杀掉，表现为全量 pytest 的假失败。
+- 修复：仅给该条用例加 `@pytest.mark.timeout(600)`（`END_TO_END_TIMEOUT`），既保留死锁
+  防护，又不再因套件变大而误杀。未改动任何产品代码或其他用例的超时。
+
+补齐 venv 后的实测（Reviewer 独立 worktree，`tmp/full-pytest-fixed.txt`）：
+
+| 场景 | 结果 |
+| --- | --- |
+| 基线 `31b5b34` 全量 pytest（完整 venv） | **1169 passed, 10 skipped**（238.55s） |
+| 本票 `7e67c5f` 全量 pytest（完整 venv，未修超时） | 端到端用例被 120s 超时杀掉 → 假失败 |
+| 修复后全量 pytest（完整 venv） | **1191 passed, 0 failed, 10 skipped**（296.36s） |
+| `bash scripts/check.sh`（完整 venv） | **ALL CHECKS PASSED**（144s） |
+
+差额 22 项即本票新增的 `tests/test_batching_reconcile.py` 用例。
 
 ## 7. 结论与未决事项
 
