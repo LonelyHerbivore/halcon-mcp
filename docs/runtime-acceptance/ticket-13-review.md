@@ -3,7 +3,7 @@
 - 票据：GitHub Issue [#13](https://github.com/LonelyHerbivore/halcon-mcp/issues/13)「M14 会话采集与导出就绪」
 - 依据：ADR-0003（`docs/adr/0003-claude-development-session-review.md`）、父规格 #1、覆盖 K8/K15
 - Developer 原始基线：`48c433ed9b9faee9e5fb115a87a5c4e5ae111b02`
-- **本轮判定 HEAD**：`a4000ddd9fc36d822eb030b98c3175f88c3d461c`
+- **判定对象**：`a4000ddd9fc36d822eb030b98c3175f88c3d461c` 的**代码与证据树内容**
 - 审查分支：`LonelyHerbivore/halcon-issue13-session-review-clean`
 - 审查日期：2026-10-30
 - 角色：独立 Reviewer 角色，源码只读（独立性边界见 §B）
@@ -11,7 +11,13 @@
 
 ## 结论
 
-**review_passed**（`a4000dd`）
+**review_passed**（判定对象 `a4000dd`）
+
+> **判定对象的定义（避免自我指涉）**：审查判定针对 `a4000dd` 的**代码与证据树内容**。
+> 本报告文件自身的发布提交、措辞修正与章节调整，**不改变被审内容**，因此不使本判定作废。
+> 判定的有效性条件是：`git diff a4000dd..HEAD` 在 `scripts/ticket13_session_capture.py`、
+> `ticket-13-capture-evidence.json`、`ticket-13-orca-linkage.json`、`ticket-13-transcript.md`、
+> `ticket-13-initial-prompt.md` 上为空。任何对这些文件的后续改动都会使本判定作废，须重新审查。
 
 ### 判定沿革
 
@@ -22,7 +28,10 @@
 | 第 3 轮 | `7ac86f2` | 独立复核 PASS，因 HEAD 变更作废 | 审查报告仍复述验收侧数值，补修后作废 |
 | 第 4 轮 | `6ccd551` | 独立复核 PASS，因 HEAD 变更作废 | 11 项断言成立；随后发布本报告使 HEAD 前移 |
 | 第 5 轮 | `1b78584` | 独立复核 PASS，因 HEAD 变更作废 | 7 项断言成立；纯文档提交 |
-| **第 6 轮** | **`a4000dd`** | **review_passed** | 9 项独立断言全部成立；修正 §7.2 计时数值、`protocol_error` 重试表述、补核验独立性披露 |
+| **第 6 轮** | **`a4000dd`** | **review_passed（当前判定）** | 9 项独立断言全部成立；修正 §7.2 计时数值、`protocol_error` 重试表述、补核验独立性披露 |
+
+第 6 轮之后仅有**本报告文件自身**的措辞与结构提交（`2626aea` 等），未触及代码与证据，
+故不构成新的判定轮次；其有效性由上方「判定对象的定义」约束。
 
 ### 当前 AC 判定（`a4000dd`）
 
