@@ -1,0 +1,29 @@
+........................................................................ [  6%]
+........................................................................ [ 12%]
+.........FFFFF.......................................................... [ 18%]
+................ss...................................................... [ 24%]
+..................................F..................................... [ 30%]
+.....................................................................FFF [ 36%]
+..F..................................................................... [ 42%]
+........................................................................ [ 48%]
+........................................................................ [ 54%]
+...........s............................................................ [ 60%]
+........................................................................ [ 66%]
+........................................................................ [ 72%]
+...........................................................ss........... [ 78%]
+........................................................................ [ 84%]
+........................................................................ [ 90%]
+..............................s......................................... [ 96%]
+.............................................                            [100%]
+=========================== short test summary info ===========================
+FAILED tests/test_check_gate.py::test_dependency_gate_passes_when_uv_available
+FAILED tests/test_check_gate.py::test_installed_but_missing_from_path_is_discovered
+FAILED tests/test_check_gate.py::test_strict_mode_turns_critical_skips_into_failure
+FAILED tests/test_check_gate.py::test_check_sh_end_to_end_fails_without_uv_and_still_runs_static_checks
+FAILED tests/test_check_gate.py::test_critical_suites_run_without_skip_when_uv_available
+FAILED tests/test_lock_sync.py::test_venv_is_synchronized_with_lockfile_and_dev_extra
+FAILED tests/test_pytest_isolation.py::test_session_roots_are_unique_and_inside_project
+FAILED tests/test_pytest_isolation.py::test_fixed_basetemp_is_wiped_at_session_start
+FAILED tests/test_pytest_isolation.py::test_concurrent_sessions_do_not_delete_each_other
+FAILED tests/test_pytest_isolation.py::test_running_from_other_cwd_keeps_roots_in_project
+10 failed, 1181 passed, 10 skipped in 130.56s (0:02:10)

@@ -1,0 +1,36 @@
+$ python scripts/build_batching_manifest.py --halcon-root "F:/Halcon24/MVTec/HALCON-24.11-Progress-Steady" --check
+[PASS] manifest-self-consistent — D:\Halcon MCP\tmp\parallel-worktrees\Halcon MCP\halcon-issue17-31-developer\knowledge\batching\halcon-24.11.manifest.json
+[PASS] shard-count-12
+[PASS] no-duplicates — total=2387
+[PASS] sorted
+[PASS] balanced — sizes=198..199
+[PASS] shard-files-exist
+[PASS] operator-count-matches — declared=2387 actual=2387
+[info] operators=2387 skipped=325
+[PASS] manifest-matches-install — manifest=2387 install=2387
+EXIT=0
+
+$ python scripts/build_batching_manifest.py --coverage
+[PASS] manifest-self-consistent — D:\Halcon MCP\tmp\parallel-worktrees\Halcon MCP\halcon-issue17-31-developer\knowledge\batching\halcon-24.11.manifest.json
+[PASS] shard-count-12
+[PASS] no-duplicates — total=2387
+[PASS] sorted
+[PASS] balanced — sizes=198..199
+[PASS] shard-files-exist
+[PASS] operator-count-matches — declared=2387 actual=2387
+[info] 清单算子 2387，已策编 918，未记录 1469（未记录 ≠ 不支持批处理）
+  shard-01   44/199  unrecorded=155
+  shard-02   30/199  unrecorded=169
+  shard-03   42/199  unrecorded=157
+  shard-04  106/199  unrecorded= 93
+  shard-05   99/199  unrecorded=100
+  shard-06   36/199  unrecorded=163
+  shard-07   78/199  unrecorded=121
+  shard-08   82/199  unrecorded=117
+  shard-09   51/199  unrecorded=148
+  shard-10   93/199  unrecorded=106
+  shard-11  161/199  unrecorded= 38
+  shard-12   96/198  unrecorded=102
+[PASS] coverage-shard-count — shards=12
+[PASS] coverage-no-orphan-records — recorded=918 <= manifest=2387
+EXIT=0

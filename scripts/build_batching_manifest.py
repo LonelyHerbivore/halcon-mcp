@@ -14,6 +14,9 @@
 
     # 不读 HALCON，只做清单自洽校验（分片数、唯一性、排序、等量）
     python scripts/build_batching_manifest.py --check-only
+
+    # 覆盖对账（Issue #31）：逐片统计已策编记录数与未记录算子
+    python scripts/build_batching_manifest.py --coverage
 """
 
 from __future__ import annotations
@@ -31,6 +34,8 @@ from halcon_mcp.knowledge.batching import (  # noqa: E402
     BATCHING_SCHEMA_VERSION,
     MANIFEST_NAME,
     SHARDS_DIRNAME,
+    BatchingError,
+    audit_coverage,
     batching_source_dir,
     read_manifest,
 )
@@ -112,6 +117,34 @@ def _report(step: str, ok: bool, detail: str = "") -> bool:
     return ok
 
 
+def _report_coverage(source_dir: Path) -> bool:
+    """逐片覆盖对账（Issue #31）。
+
+    只报告**研究覆盖**：已登记记录数与清单总数。未记录不等于「不支持批处理」，
+    因此这里既不写状态字段也不把差额当失败——结构问题（重复名、越片、清单外
+    名字）由 :func:`audit_coverage` 内部复用 :func:`load_batching` 直接抛错。
+    """
+    try:
+        report = audit_coverage(source_dir)
+    except BatchingError as exc:
+        return _report("coverage-audit", False, str(exc))
+    print(f"[info] 清单算子 {report.operator_count}，已策编 {report.recorded_count}，"
+          f"未记录 {report.unrecorded_count}（未记录 ≠ 不支持批处理）")
+    for item in report.shards:
+        print(f"  {item.shard_id}  {item.recorded:3d}/{item.total:3d}  unrecorded={item.unrecorded:3d}")
+    ok = _report(
+        "coverage-shard-count",
+        len(report.shards) == SHARD_COUNT,
+        f"shards={len(report.shards)}",
+    )
+    ok &= _report(
+        "coverage-no-orphan-records",
+        report.recorded_count <= report.operator_count,
+        f"recorded={report.recorded_count} <= manifest={report.operator_count}",
+    )
+    return ok
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="生成/校验 12 分片算子清单")
     parser.add_argument("--halcon-root", type=Path, default=None, help="HALCON 24.11 安装根")
@@ -119,6 +152,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--write", action="store_true", help="把清单写入策编源根")
     parser.add_argument("--check", action="store_true", help="与当前 HALCON 安装比对")
     parser.add_argument("--check-only", action="store_true", help="只做清单自洽校验")
+    parser.add_argument(
+        "--coverage",
+        action="store_true",
+        help="逐片统计已策编记录数（覆盖对账，Issue #31；未记录 ≠ 不支持批处理）",
+    )
     args = parser.parse_args(argv)
     source_dir = args.source_dir or batching_source_dir(PROJECT_ROOT)
 
@@ -146,11 +184,15 @@ def main(argv: list[str] | None = None) -> int:
             f"declared={manifest.get('operator_count')} actual={len(names)}",
         )
 
+    if args.coverage:
+        ok &= _report_coverage(source_dir)
+        return 0 if ok else 1
+
     if args.check_only:
         return 0 if ok else 1
 
     if not args.write and not args.check:
-        parser.error("需要 --write / --check / --check-only 之一")
+        parser.error("需要 --write / --check / --check-only / --coverage 之一")
     if args.halcon_root is None:
         parser.error("--write/--check 需要 --halcon-root")
 
