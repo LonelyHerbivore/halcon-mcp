@@ -22,7 +22,7 @@
 | 新增 | `scripts/e2e_issue31_integration.py` | 真实 HALCON 全量 index update + 真实 stdio 的 25 项端到端核对 |
 | 新增 | `tests/test_batching_reconcile.py` | 22 项聚焦回归（对账、唯一数据源、发布语义、查询契约、提示边界） |
 | 修正 | `knowledge/batching/shards/shard-05.jsonl`（4 条） | `Characteristics of the parameter semantics` 标注为 h3 |
-| 修正 | `knowledge/batching/shards/shard-10.jsonl`（2 条） | `set_bar_code_param` 的 Attention 标注为 parcat；`set_profile_sheet_of_light` 广播语义纠错 |
+| 修正 | `knowledge/batching/shards/shard-10.jsonl`（3 条） | `set_bar_code_param` 的 Attention 标注为 parcat；`set_profile_sheet_of_light` 与 `set_value_matrix` 广播语义纠错 |
 
 产品代码只新增一个只读审计函数与一个 CLI 子能力，**未改动**导入器、SQLite schema、MCP 工具契约、
 Server Instructions、Tool 描述与 Runtime 分离。
@@ -54,7 +54,7 @@ Server Instructions、Tool 描述与 Runtime 分离。
 | shard-07 | 199 | 78 | 121 | `e7e648aa6c8819bc` | 70518 |
 | shard-08 | 199 | 82 | 117 | `6edeadf02142dbd4` | 65629 |
 | shard-09 | 199 | 51 | 148 | `7a9d44b7b1df2af9` | 57195 |
-| shard-10 | 199 | 93 | 106 | `19fea5e07bae0984` | 96420 |
+| shard-10 | 199 | 93 | 106 | `072cb2bbecd9af83` | 96509 |
 | shard-11 | 199 | 161 | 38 | `eb1c7123791c2b70` | 133244 |
 | shard-12 | 198 | 96 | 102 | `c41df1277464fb66` | 85215 |
 | **合计** | **2387** | **918** | **1469** | | |

@@ -39,6 +39,11 @@ needs_halcon = pytest.mark.skipif(
     not (OPS_DIR / "gen_circle.html").is_file(),
     reason="本机没有 HALCON 24.11 官方 Operator Reference",
 )
+# ``real_context`` 会真的跑一次 build_index（2387 个算子页 + 1016 个示例 + 1599 份指南
+# + PRAGMA integrity_check），本机实测单次 setup 已超过 pyproject 的全局 --timeout=120。
+# 依赖该 fixture 的用例因此必须单独放宽超时，否则全量 pytest 会在 fixture setup
+# 阶段被 pytest-timeout 杀掉，表现为与本票无关的假失败（Issue #31 复核发现）。
+REAL_INDEX_TIMEOUT = 600
 
 OPERATOR_PAGE = """<!DOCTYPE html><html><head>
 <title>{name} [HALCON Operator Reference / Version 24.11.1.0]</title></head>
@@ -548,6 +553,7 @@ def real_context(tmp_path_factory: pytest.TempPathFactory) -> tools.ToolContext:
 
 
 @needs_halcon
+@pytest.mark.timeout(REAL_INDEX_TIMEOUT)
 def test_real_curated_records_reach_compact_and_full_with_sources(
     real_context: tools.ToolContext,
 ) -> None:
@@ -568,6 +574,7 @@ def test_real_curated_records_reach_compact_and_full_with_sources(
 
 
 @needs_halcon
+@pytest.mark.timeout(REAL_INDEX_TIMEOUT)
 def test_real_index_imports_all_curated_records(real_context: tools.ToolContext) -> None:
     """918 条策编记录全部进入已发布索引，没有因名字/版本不匹配被跳过。"""
     records = load_batching(SOURCE)
