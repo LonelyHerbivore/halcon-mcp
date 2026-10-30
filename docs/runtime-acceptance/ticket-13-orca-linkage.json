@@ -145,7 +145,7 @@
   "worker": {
     "ok": true,
     "payload": {
-      "id": "ff4c8f8e-4cbd-4356-b625-30d350253387",
+      "id": "bc9b18e7-b202-4884-af87-bff4ef01cdd4",
       "ok": true,
       "result": {
         "dispatch": {
@@ -373,7 +373,7 @@
   "terminals": {
     "ok": true,
     "payload": {
-      "id": "f981a948-2111-4d2f-8c60-930dc121e6b6",
+      "id": "c39b521e-fb29-447f-b75e-d87eac440822",
       "ok": true,
       "result": {
         "terminals": [
@@ -405,11 +405,11 @@
             "branch": "refs/heads/LonelyHerbivore/halcon-issue13-session-review-clean",
             "tabId": "84ae089b-b200-4cc8-b588-fd8c55c81dcf",
             "leafId": "a2aca173-c338-4496-8bcd-283b738492e6",
-            "title": "◑ Ticket #13 issue13 AC/ADR-0003 独立评审",
+            "title": "◐ Ticket #13 issue13 AC/ADR-0003 独立评审",
             "connected": true,
             "writable": true,
-            "lastOutputAt": 1793367911560,
-            "preview": "* Imagining…",
+            "lastOutputAt": 1793373342008,
+            "preview": "✽ Imagining…",
             "executionHostId": "local",
             "agentIdentity": "claude"
           },
