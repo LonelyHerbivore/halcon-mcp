@@ -324,7 +324,29 @@ python scripts/ticket13_session_capture.py orca-link \
 
 静态检查：`ruff check` 通过，`ruff format --check` 通过。
 
-### 9.2 证据文件
+### 9.2 检查项汇总（11 项，全部 PASS）
+
+`ticket-13-capture-evidence.json` 的 `checks_total=11`、`summary={"PASS":11,"FAIL":0,"UNVERIFIED":0}`：
+
+| # | 检查项 | 结论 |
+| --- | --- | --- |
+| 1 | 原始事件存在 | PASS |
+| 2 | 事件类型分布 | PASS |
+| 3 | tool_use ↔ tool_result 配对 | PASS |
+| 4 | 调用分类 | PASS |
+| 5 | 失败与重试留存 | PASS |
+| 6 | 客户端与模型来源 | PASS |
+| 7 | token / 费用 / 耗时 | PASS |
+| 8 | 有效开发 / 环境等待分离计时 | PASS |
+| 9 | 初始提示词单独归档且中性 | PASS |
+| 10 | 产物 SHA-256 清单 | PASS |
+| 11 | 分享副本脱敏 | PASS |
+
+> **修掉的第二个真实缺陷**：摘要原先在最后两项检查登记之前就算完，打印出的 PASS 数
+> 是 9，而实际检查项是 11。已改为最后统一计算，并额外输出 `checks_total`，
+> 便于核对「打印的通过数 == 实际检查项数」。
+
+### 9.3 证据文件
 
 | 文件 | 内容 |
 | --- | --- |

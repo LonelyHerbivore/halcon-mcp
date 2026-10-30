@@ -736,10 +736,6 @@ def cmd_collect(args: argparse.Namespace) -> int:
             "residual_secret_like": bool(re.search(r"sk-[A-Za-z0-9_\-]{8,}", redacted_transcript)),
         },
         "results": _results,
-        "summary": {
-            status: sum(1 for item in _results if item["status"] == status)
-            for status in ("PASS", "FAIL", "UNVERIFIED")
-        },
     }
 
     fingerprint_paths = [*raw_files]
@@ -760,6 +756,15 @@ def cmd_collect(args: argparse.Namespace) -> int:
         f"替换 {transcript_hits} 处，残留可疑密钥={evidence['redaction']['residual_secret_like']}",
     )
 
+    # 摘要必须在最后两项检查登记之后再算：早算会把「产物指纹」和「分享脱敏」
+    # 漏出统计，导致打印的 PASS 数小于实际检查项数（已复现 9 vs 11）。
+    summary = {
+        status: sum(1 for item in _results if item["status"] == status)
+        for status in ("PASS", "FAIL", "UNVERIFIED")
+    }
+    evidence["summary"] = summary
+    evidence["checks_total"] = len(_results)
+
     if args.out is not None:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(
@@ -767,7 +772,6 @@ def cmd_collect(args: argparse.Namespace) -> int:
         )
         print(f"[info] 证据已写入 {args.out}")
 
-    summary = evidence["summary"]
     print("[info] summary " + json.dumps(summary, ensure_ascii=False))
     return 0 if summary.get("FAIL", 0) == 0 else 1
 

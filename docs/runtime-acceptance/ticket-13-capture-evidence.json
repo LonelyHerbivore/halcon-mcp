@@ -200,11 +200,6 @@
       "detail": "替换 0 处，残留可疑密钥=False"
     }
   ],
-  "summary": {
-    "PASS": 9,
-    "FAIL": 0,
-    "UNVERIFIED": 0
-  },
   "artifacts": [
     {
       "path": "tmp/ticket-13/rehearsal/raw-01.jsonl",
@@ -241,5 +236,11 @@
       "bytes": 2745,
       "sha256": "cc47fd33f54194285accaae8e18219edb26b62cce5cba777de80e85946950d98"
     }
-  ]
+  ],
+  "summary": {
+    "PASS": 11,
+    "FAIL": 0,
+    "UNVERIFIED": 0
+  },
+  "checks_total": 11
 }
