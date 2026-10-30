@@ -1,0 +1,245 @@
+{
+  "ticket": "13",
+  "milestone": "M14",
+  "purpose": "session capture & export readiness rehearsal (no coin algorithm)",
+  "raw_files": [
+    {
+      "file": "raw-01.jsonl",
+      "events": 134,
+      "bytes": 38867,
+      "sha256": "3c6a18f44d3e6a42fd655e8630f48bc9bc7f1091baf688e7c9000d88be1bcc27"
+    },
+    {
+      "file": "raw-02.jsonl",
+      "events": 71,
+      "bytes": 28527,
+      "sha256": "6fafd9b8f803b85d2c0a2a962333e2de31dd2da47dbfe184e64f93cbb9f45670"
+    },
+    {
+      "file": "raw-03-resume.jsonl",
+      "events": 5,
+      "bytes": 7937,
+      "sha256": "29901edf95e0fbed07dfcb98674f1f6070115b34040191c03f33adee1075fb55"
+    },
+    {
+      "file": "run-04/raw-04.jsonl",
+      "events": 258,
+      "bytes": 66286,
+      "sha256": "5c2c2c0dc04c86a7a2f0bc636c64db1721dc656b58d584373f5c1c9ca286b0f5"
+    },
+    {
+      "file": "run-05/raw-05.jsonl",
+      "events": 693,
+      "bytes": 161468,
+      "sha256": "491d749e21c01817748a68b0acfc666beed9d0bbba83f1e72b7720c75c55f1b6"
+    }
+  ],
+  "event_kinds": {
+    "system/thinking_tokens": 1087,
+    "assistant": 38,
+    "user": 15,
+    "system/hook_started": 5,
+    "system/hook_response": 5,
+    "system/init": 5,
+    "result/success": 5,
+    "system/permission_denied": 1
+  },
+  "calls": {
+    "total_calls": 15,
+    "by_category": {
+      "file": 1,
+      "knowledge": 3,
+      "orchestration-meta": 4,
+      "runtime": 5,
+      "shell": 2
+    },
+    "by_tool": {
+      "Bash": 2,
+      "Glob": 1,
+      "ToolSearch": 4,
+      "mcp__halcon-runtime__validate_hdevelop": 5,
+      "mcp__halcon__get_operator": 3
+    },
+    "failed_results": 6,
+    "error_codes": {
+      "invalid_argument": 2,
+      "protocol_error": 2,
+      "runtime_disabled": 2
+    },
+    "retry_calls_after_failure": [
+      "mcp__halcon__get_operator",
+      "mcp__halcon__get_operator",
+      "mcp__halcon-runtime__validate_hdevelop",
+      "mcp__halcon-runtime__validate_hdevelop",
+      "mcp__halcon-runtime__validate_hdevelop",
+      "Bash",
+      "mcp__halcon-runtime__validate_hdevelop"
+    ]
+  },
+  "provenance": {
+    "client_version": "2.1.280",
+    "client_version_source": "run-05/raw-05.jsonl#3 system/init",
+    "configured_model": "HUB-deepseek-v4.1-flash",
+    "configured_model_source": "run-05/raw-05.jsonl#3 system/init.model",
+    "response_model": "deepseek-v4.1-flash",
+    "response_model_source": "raw-01.jsonl#57 assistant.message.model",
+    "canonical_model": "HUB-deepseek-v4.1-flash",
+    "canonical_model_source": "run-05/raw-05.jsonl#695 result.modelUsage key",
+    "permission_mode": "auto",
+    "cwd": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\halcon-issue13-session-capture\\tmp\\ticket-13\\rehearsal\\run-05",
+    "session_id": "b6ee3ece-8f74-43fc-b05f-a5d8cb96bf9d",
+    "mcp_servers": [
+      {
+        "name": "halcon-runtime",
+        "status": "connected",
+        "source": "dynamic"
+      }
+    ],
+    "tool_count": 39
+  },
+  "usage": {
+    "result_events": 5,
+    "total_cost_usd": 0.897294,
+    "cost_basis": "unknown",
+    "input_tokens": 111358,
+    "output_tokens": 2859,
+    "cache_read_input_tokens": 193792,
+    "cache_creation_input_tokens": 0,
+    "duration_ms": 262684,
+    "duration_api_ms": 156631,
+    "num_turns": 20,
+    "source": "raw-01.jsonl#134 result, raw-02.jsonl#73 result, raw-03-resume.jsonl#6 result, run-04/raw-04.jsonl#260 result, run-05/raw-05.jsonl#695 result",
+    "measured": true
+  },
+  "timing": {
+    "total_duration_ms": 262684,
+    "active_development_ms": 245468,
+    "env_or_approval_wait_ms": 17216,
+    "timed_failure_pairs": 2,
+    "untimed_failures": 0,
+    "basis": "总时长取自客户端 result.duration_ms；等待取失败回执到下一条 tool_use 的时间戳差，属上界估算",
+    "status": "PASS",
+    "human_intervention_log": {
+      "required_fields": [
+        "timestamp_with_tz",
+        "actor",
+        "kind（算法提示/参数提示/人工改代码/额外材料访问）",
+        "content",
+        "observed_effect",
+        "session_source_ref"
+      ],
+      "note": "正式开发时由协调者逐条登记；#13 演练无人工算法介入，权限模式切换（dontAsk→auto）仅记录为环境操作"
+    }
+  },
+  "initial_prompt": {
+    "checked": true,
+    "path": "docs/runtime-acceptance/ticket-13-initial-prompt.md",
+    "sha256": "cc47fd33f54194285accaae8e18219edb26b62cce5cba777de80e85946950d98",
+    "neutral": true,
+    "detail": "正文 629 字符，未命中任何算法/答案线索（检查 11 个词）"
+  },
+  "redaction": {
+    "patterns": 4,
+    "replacements_in_transcript": 0,
+    "residual_secret_like": false
+  },
+  "results": [
+    {
+      "name": "原始事件存在",
+      "status": "PASS",
+      "detail": "5 个原始日志: ['raw-01.jsonl', 'raw-02.jsonl', 'raw-03-resume.jsonl', 'run-04\\\\raw-04.jsonl', 'run-05\\\\raw-05.jsonl']"
+    },
+    {
+      "name": "事件类型分布",
+      "status": "PASS",
+      "detail": "events=1161 kinds=8 top=[('system/thinking_tokens', 1087), ('assistant', 38), ('user', 15), ('system/hook_started', 5), ('system/hook_response', 5)]"
+    },
+    {
+      "name": "tool_use ↔ tool_result 配对",
+      "status": "PASS",
+      "detail": "tool_use=15 tool_result=15 missing=0 orphan=0 duplicated=0"
+    },
+    {
+      "name": "调用分类",
+      "status": "PASS",
+      "detail": "total=15 categories={'file': 1, 'knowledge': 3, 'orchestration-meta': 4, 'runtime': 5, 'shell': 2} failed=6 retries=7"
+    },
+    {
+      "name": "失败与重试留存",
+      "status": "PASS",
+      "detail": "失败回执 6 次，失败后重试 7 次"
+    },
+    {
+      "name": "客户端与模型来源",
+      "status": "PASS",
+      "detail": "client=2.1.280 configured=HUB-deepseek-v4.1-flash response=deepseek-v4.1-flash canonical=HUB-deepseek-v4.1-flash"
+    },
+    {
+      "name": "token / 费用 / 耗时",
+      "status": "PASS",
+      "detail": "cost_usd=0.897294 basis=unknown tokens_in=111358 tokens_out=2859 duration_ms=262684 turns=20 source=raw-01.jsonl#134 result, raw-02.jsonl#73 result, raw-03-resume.jsonl#6 result, run-04/raw-04.jsonl#260 result, run-05/raw-05.jsonl#695 result"
+    },
+    {
+      "name": "有效开发 / 环境等待分离计时",
+      "status": "PASS",
+      "detail": "total=262684ms active=245468ms env_wait=17216ms timed_pairs=2 untimed=0"
+    },
+    {
+      "name": "初始提示词单独归档且中性",
+      "status": "PASS",
+      "detail": "正文 629 字符，未命中任何算法/答案线索（检查 11 个词）"
+    },
+    {
+      "name": "产物 SHA-256 清单",
+      "status": "PASS",
+      "detail": "7 个产物已计算指纹"
+    },
+    {
+      "name": "分享副本脱敏",
+      "status": "PASS",
+      "detail": "替换 0 处，残留可疑密钥=False"
+    }
+  ],
+  "summary": {
+    "PASS": 9,
+    "FAIL": 0,
+    "UNVERIFIED": 0
+  },
+  "artifacts": [
+    {
+      "path": "tmp/ticket-13/rehearsal/raw-01.jsonl",
+      "bytes": 38867,
+      "sha256": "3c6a18f44d3e6a42fd655e8630f48bc9bc7f1091baf688e7c9000d88be1bcc27"
+    },
+    {
+      "path": "tmp/ticket-13/rehearsal/raw-02.jsonl",
+      "bytes": 28527,
+      "sha256": "6fafd9b8f803b85d2c0a2a962333e2de31dd2da47dbfe184e64f93cbb9f45670"
+    },
+    {
+      "path": "tmp/ticket-13/rehearsal/raw-03-resume.jsonl",
+      "bytes": 7937,
+      "sha256": "29901edf95e0fbed07dfcb98674f1f6070115b34040191c03f33adee1075fb55"
+    },
+    {
+      "path": "tmp/ticket-13/rehearsal/run-04/raw-04.jsonl",
+      "bytes": 66286,
+      "sha256": "5c2c2c0dc04c86a7a2f0bc636c64db1721dc656b58d584373f5c1c9ca286b0f5"
+    },
+    {
+      "path": "tmp/ticket-13/rehearsal/run-05/raw-05.jsonl",
+      "bytes": 161468,
+      "sha256": "491d749e21c01817748a68b0acfc666beed9d0bbba83f1e72b7720c75c55f1b6"
+    },
+    {
+      "path": "docs/runtime-acceptance/ticket-13-transcript.md",
+      "bytes": 11246,
+      "sha256": "8c92a64749228632a50eeffa64f7d906d13520d4509640da5528c8904a4d2fa3"
+    },
+    {
+      "path": "docs/runtime-acceptance/ticket-13-initial-prompt.md",
+      "bytes": 2745,
+      "sha256": "cc47fd33f54194285accaae8e18219edb26b62cce5cba777de80e85946950d98"
+    }
+  ]
+}
