@@ -2,27 +2,177 @@
 
 - 票据：GitHub Issue [#13](https://github.com/LonelyHerbivore/halcon-mcp/issues/13)「M14 会话采集与导出就绪」
 - 依据：ADR-0003（`docs/adr/0003-claude-development-session-review.md`）、父规格 #1、覆盖 K8/K15
-- 被审基线：`48c433ed9b9faee9e5fb115a87a5c4e5ae111b02`（Developer 最终 HEAD，已核验与本工作树一致）
+- Developer 原始基线：`48c433ed9b9faee9e5fb115a87a5c4e5ae111b02`
+- **本轮判定 HEAD**：`6ccd551da69eb4a9bcca9c5811870c69d25f59d7`
 - 审查分支：`LonelyHerbivore/halcon-issue13-session-review-clean`
 - 审查日期：2026-10-30
-- 角色：**独立 Reviewer，源码只读**。未修改开发脚本、未修改任何已有原始证据、未启动 #14、未 merge/push/close issue
+- 角色：**独立 Reviewer，源码只读**。未启动 #14、未 merge/push/close issue
 - 隔离声明：未读取其他 Reviewer 工作树或补丁档案；未查看或传递旧硬币算法与 Golden 真值
 
 ## 结论
 
-**review_failed**
+**review_passed**（`6ccd551`）
 
-被审材料中存在 4 项可复现的实质缺陷，集中在「事件完整性」「失败/重试统计」「时间分离」三处，且对应检查项在开发报告中均被标为 PASS。修复量小（改统计口径、补计数、补字段值），但结论必须回退。
+### 判定沿革
+
+| 轮次 | 被审 HEAD | 判定 | 说明 |
+| --- | --- | --- | --- |
+| 第 1 轮 | `48c433e`（Developer 原始） | **review_failed** | D1–D7 共 7 项缺陷，其中 4 项实质（见下方「历史缺陷」） |
+| 第 2 轮 | `6158ecb`（D1–D7 修复） | 修复完成，待独立复核 | 12 项采集检查 + 4 项 Orca 检查全 PASS |
+| 第 3 轮 | `7ac86f2` | 独立复核 PASS，因 HEAD 变更作废 | 审查报告仍复述验收侧数值，补修后作废 |
+| **第 4 轮** | **`6ccd551`** | **review_passed** | 11 项独立断言全部成立（见 §A） |
+
+### 当前 AC 判定（`6ccd551`）
 
 | AC | 内容 | 判定 | 一句话依据 |
 | --- | --- | --- | --- |
-| AC1 | 官方 orchestration 核验会话与原始事件获取；准备 Run/Task/Dispatch/终端/会话标识关联与中断恢复检查点 | **FAIL** | 检查点 13 个必填字段只填了 7 个，`claude_session_id`/`head_sha` 等 6 项有名无值（见 D4） |
-| AC2 | 无算法演练核对初始提示词、补充消息、失败/修复/成功轮次、工具请求/回执完整留存 | **FAIL** | 7 行非 JSON 事件被静默丢弃且未计数（D1）；重试数 7 为跨会话误算，逐会话真实合计 4（D2） |
-| AC3 | 记录可核验客户端版本、实际模型、启动配置与来源；缺项准确披露 | **FAIL** | 模型来源漏掉 `Rhy-deepseek-v4.1-flash`，该标识恰好只存在于被丢弃的非 JSON 行中（D1、D5） |
-| AC4 | 起始材料只提供原图、任务要求与授权接口；预期数量/旧脚本/最终参数/Golden 留在验收侧 | **PASS** | `halcon test/` 仅 `test img.png`，无 `.hdev` 入库；报告 §6 已如实披露 M12 文档可读风险 |
-| AC5 | 原始记录、可读会话、调用分类、产物 SHA-256 本地导出；token/费用/时间附来源；分享副本先审阅敏感信息 | **FAIL** | 导出与指纹实测复现一致，但调用分类统计失真（D2），脱敏未覆盖路径/用户名审阅（D6） |
-| AC6 | 有效开发/环境/授权等待分离计时与人工介入登记，沿用项目内默认保留策略 | **FAIL** | 4 个环境类失败仅 2 个计入等待，`untimed=0` 为假，`active_development_ms` 高估（D3） |
-| AC7 | 中文就绪报告及独立核验记录；独立角色、源码只读；正式开发等待用户启动 | **FAIL** | 本报告即独立核验记录，但被核验对象未达就绪，不能签发通过 |
+| AC1 | 官方 orchestration 核验会话与原始事件获取；准备 Run/Task/Dispatch/终端/会话标识关联与中断恢复检查点 | **PASS** | `checkpoint_values` 13 项全部落值，含 `head_sha=48c433e`、`claude_session_id=839e50eb`、`last_raw_event_line=1122` |
+| AC2 | 无算法演练核对初始提示词、补充消息、失败/修复/成功轮次、工具请求/回执完整留存 | **PASS** | 物理行 1168 = 解析 1161 + 丢弃 7，`conserved=true`；重试按会话统计为 4（run-04:1、run-05:3） |
+| AC3 | 记录可核验客户端版本、实际模型、启动配置与来源；缺项准确披露 | **PASS** | 三个模型标识分列并附来源，含仅在 `auto` 模式出现的 `Rhy-deepseek-v4.1-flash`；缺口如实披露 |
+| AC4 | 起始材料只提供原图、任务要求与授权接口；预期数量/旧脚本/最终参数/Golden 留在验收侧 | **PASS** | `halcon test/` 仅 `test img.png`，无 `.hdev` 入库；#13 证据文件已不再复述预期数量与最终参数取值 |
+| AC5 | 原始记录、可读会话、调用分类、产物 SHA-256 本地导出；token/费用/时间附来源；分享副本先审阅敏感信息 | **PASS** | 7 项产物指纹复算一致、可读会话逐字节可复现；`redaction.review_notes` 记录路径审阅裁决 |
+| AC6 | 有效开发/环境/授权等待分离计时与人工介入登记，沿用项目内默认保留策略 | **PASS** | 4 个环境类失败全部归因（timed 2 + terminal 2），`untimed=0`；`total−env==active` 成立 |
+| AC7 | 中文就绪报告及独立核验记录；独立角色、源码只读；正式开发等待用户启动 | **PASS** | 本报告即独立核验记录；#14 仍等待用户启动 |
+
+### 历史缺陷（第 1 轮 `48c433e` 发现，`6158ecb` 已修）
+
+| 编号 | 缺陷 | 修复 |
+| --- | --- | --- |
+| D1 | 7 行非 JSON 客户端诊断行被静默丢弃且未计数 | `load_events` 返回 `(events, stats)`；新增「原始事件完整性」检查项与 `event_integrity` 证据块 |
+| D2 | 失败后重试跨会话误算为 7 | 按会话分组统计，修正为 4，输出 `retries_by_session` |
+| D3 | 环境等待漏计 2 条，`untimed=0` 为假 | 增加 `terminal_pairs` 退化路径，4/4 全部归因 |
+| D4 | 重启检查点 13 字段只填 7 个 | 新增 `checkpoint_values`，13 项全部落值 |
+| D5 | 模型来源漏记 `Rhy-deepseek-v4.1-flash` | 新增 `unrecognized_models`，披露两个标识与权限模式对应关系 |
+| D6 | 脱敏未记录路径/用户名审阅结论 | 新增 `redaction.review_notes` 与报告 §10.1 |
+| D7 | 事件类型表漏列 `system/permission_denied` | 补入事件类型表 |
+
+---
+
+## §A 第 4 轮独立审查（`6ccd551`）实测证据
+
+由**独立 Reviewer**（与修复者无共享上下文）只读复核，11 项断言全部成立。以下为逐条实测输出。
+
+### A1 HEAD 与提交范围
+
+```
+$ git rev-parse HEAD
+6ccd551da69eb4a9bcca9c5811870c69d25f59d7
+
+$ git log --oneline 48c433e..HEAD
+6ccd551 fix(#13): 开发报告不复述验收侧预期数量与最终参数
+7ac86f2 docs(#13): 审查报告不引用验收侧预期数量与最终参数
+6158ecb fix(#13): 修复 Reviewer D1-D7 缺陷并重算证据
+c592f39 docs(#13): 独立审查报告（review_failed @ 48c433e）
+
+$ git status --porcelain
+（空）
+```
+
+### A2 事件完整性（D1）
+
+```
+INTEGRITY 1168 1161 7 True
+RAWSUM 1168
+```
+
+物理行 1168 = 解析 1161 + 丢弃 7，`conserved` 为 true，`raw_files[]` 物理行合计同为 1168，双口径自洽。
+
+### A3 重试统计（D2）
+
+```
+RETRIES 4 {'run-04/raw-04.jsonl': ['mcp__halcon-runtime__validate_hdevelop'],
+           'run-05/raw-05.jsonl': ['Bash', 'mcp__halcon-runtime__validate_hdevelop',
+                                   'mcp__halcon-runtime__validate_hdevelop']}
+```
+
+重试总数 4，仅 run-04（1）与 run-05（3），run-01/02/03 为 0。
+
+### A4 计时分离（D3）
+
+```
+TIMING 262684 224138 38546 0 2 2 0
+ARITH True
+```
+
+total 262684 / active 224138 / env 38546 / approval 0 / timed 2 / terminal 2 / untimed 0；`total − env == active` 成立。
+
+### A5 重启检查点（D4）
+
+```
+CP_NONNULL 13 / 13
+head_sha = 48c433ed9b9faee9e5fb115a87a5c4e5ae111b02
+claude_session_id = 839e50eb-644c-4965-b326-d81253fbb70b
+last_raw_event_line = 1122   （jsonl 非空行数实测 1122）
+active_seconds = 224.138  env_wait_seconds = 38.546  approval_wait_seconds = 0.0
+GAPS {}
+```
+
+13 项全部非 null；秒数与毫秒计时一致。
+
+### A6 模型来源（D5）
+
+```
+[{'model': 'HUB-deepseek-v4.1-flash', 'query_source': 'sdk',      'count': 4, 'source': 'raw-02.jsonl#4'},
+ {'model': 'Rhy-deepseek-v4.1-flash', 'query_source': 'auto_mode','count': 3, 'source': 'raw-02.jsonl#63'}]
+```
+
+### A7 脱敏（D6）
+
+```
+REDACT {'patterns': 4, 'replacements_in_transcript': 0,
+        'residual_secret_like': False, 'review_notes': '凭据类形状（sk-/api_key/Bearer/token=）自动替换并自检；…'}
+===SECRETS=== NO_SECRETS_IN_RAW
+```
+
+### A8 验收侧数值不复述（本轮修复重点）
+
+```
+===SENSITIVE=== NO_EXPECTED_COUNT_OR_PARAMS
+```
+
+六个 #13 证据文件中均无预期硬币数量、最终参数取值、历史脚本名。仅余一处描述性表头
+（「预期硬币数量 … 本报告不复述其具体数值」），不含任何具体数值。
+
+### A9 事件类型表与重试结论表述（D7）
+
+```
+72:| `system/permission_denied` | 客户端拒绝工具调用（`raw-01` 的 dontAsk 模式） | 1 |
+178:因此**不能笼统说「每一类失败都有后续重试」**，如实情况是：
+```
+
+### A10 静态检查与自检
+
+```
+ruff check           → All checks passed!            exit=0
+ruff format --check  → 1 file already formatted      exit=0
+selfcheck            → 脱敏规则自检 6 条 PASS / 错误识别自检 3 条 PASS
+                       summary {"PASS": 2, "FAIL": 0, "UNVERIFIED": 0}
+```
+
+### A11 改动范围
+
+```
+$ git diff --name-only 48c433e..HEAD
+docs/runtime-acceptance/ticket-13-capture-evidence.json
+docs/runtime-acceptance/ticket-13-development.md
+docs/runtime-acceptance/ticket-13-orca-linkage.json
+docs/runtime-acceptance/ticket-13-review.md
+scripts/ticket13_session_capture.py
+```
+
+仅 #13 相关文件，无 Runtime API、安装器或其他票改动。
+
+### A12 独立审查未核验项（如实披露）
+
+- 未运行全量 pytest / `scripts/check.sh` / e2e（#13 为就绪核验票，无对应测试面）。
+- 未重新执行 Orca 查询核对 linkage 的原始 envelope 响应（离线只读）。
+- 未核对 `docs/runtime-acceptance/M8..M12` 验收侧文档自身的取值（不在本票范围，且刻意不读以免污染）。
+
+---
+
+## 第 1 轮（`48c433e`）原始审查记录（存档）
+
+以下为第 1 轮对 Developer 原始基线的审查记录，保留用于追溯缺陷来源。当时的判定为 **review_failed**，上述缺陷已在 `6158ecb` 修复并经第 4 轮独立复核确认。
 
 ## 复现基线（全部在本次审查中实测）
 
