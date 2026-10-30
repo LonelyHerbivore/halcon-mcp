@@ -1,0 +1,513 @@
+{
+  "dispatch_id": "ctx_f74474c467a3",
+  "status": {
+    "ok": true,
+    "payload": {
+      "id": "local-status",
+      "ok": true,
+      "result": {
+        "target": {
+          "kind": "local"
+        },
+        "app": {
+          "running": true,
+          "pid": 25064,
+          "desktopWindowStatus": "available"
+        },
+        "runtime": {
+          "state": "ready",
+          "reachable": true,
+          "connectionState": "connected",
+          "runtimeId": "0f01c4b1-efd8-4fac-950c-e6921edb7be5",
+          "appVersion": "1.4.220",
+          "remoteUpdateSupport": {
+            "installMode": "interactive",
+            "automatic": true,
+            "reason": "available"
+          },
+          "capabilities": [
+            "agent-session.conversation-stop.v1",
+            "agent-session.prompt-cancel.v1",
+            "agent-session.repeated-stop.v1",
+            "agentSession.create.tab-id.v1",
+            "git.antigravity-configured-model.v1",
+            "files.pathsExist",
+            "runtime.status.compat.v1",
+            "runtime.environments.v1",
+            "remote-runtime.shared-control.v1",
+            "orchestration.federation.v1",
+            "orchestration.federation-control-mail.v1",
+            "orchestration.federation-lifecycle-settlement.v1",
+            "orchestration.worker-stop-verdict.v1",
+            "orchestration.worker-launch-preferences.v1",
+            "orchestration.federation-structured-read.v1",
+            "orchestration.federation-fleet-snapshot.v1",
+            "orchestration.federation-release-archive.v1",
+            "orchestration.contract.v1",
+            "browser.screencast.v1",
+            "browser.tab-create-known-id.v1",
+            "browser.clientHost.v1",
+            "browser.clientHost.pageMetadata.v1",
+            "browser.clientHost.automation.v1",
+            "browser.clientHost.fileChannel.v1",
+            "network.browserTunnel.v1",
+            "network.browserTunnel.executionHosts.v1",
+            "terminal.binary-stream.v1",
+            "terminal.multiplex.v1",
+            "workspace-ports.v1",
+            "mobile.tasks.v1",
+            "project-host-setup.v1",
+            "task-source-context.v1",
+            "workspace-run-context.v1",
+            "worktree.linked-work-item-context.v1",
+            "worktree.github-pr-suppression.v1",
+            "folder-workspace.path-status.v1",
+            "linear.issue-attribute-filter.v1",
+            "jira.user-fields.v1",
+            "aiVault.v1",
+            "aiVault.session-titles.v1",
+            "terminal.query-reply-input.v1",
+            "terminal.prompt-delivery.v1",
+            "terminal.paired-parking.v1",
+            "terminal.quick-commands.v1",
+            "worktree.create-idempotency.v1",
+            "worktree.archive-failure-blocking.v1",
+            "terminal.create-idempotency.v2",
+            "terminal.create-shell-selection.v1",
+            "session-tabs.close-intent.v1",
+            "session-tabs.authoritative-inventory.v1",
+            "session-tabs.split-group-placement.v1",
+            "agent-session.session-boundary.v1",
+            "updater.remote-control.v1",
+            "agent-session.host-authority.v1",
+            "agent-session.omp-resume-path.v1",
+            "agent-session.keyboard.v1",
+            "agent-session.structured.v1",
+            "agent-session.structured.client-launch-mode.v1",
+            "agent-session.pending-send-result.v1",
+            "agent-session.accepted-send.v1",
+            "agent-session.structured.hold.v1",
+            "agent-session.structured.reveal.v1",
+            "agent-session.structured.resume-history.v1",
+            "agent-session.status-feed.v1",
+            "agent-session.turn-completion.v1",
+            "agent-session.rewind.v1",
+            "agent-session.conversation-outline.v1",
+            "agent-session.background-task-stop.v1",
+            "agent-session.question-answers.v1",
+            "agent-session.turn-item.v1",
+            "agent-session.background-task-row-stop.v1",
+            "agent-session.background-task-child-views.v1",
+            "agent-session.kimi-resume.v1",
+            "agent-session.opencode2-resume.v1",
+            "agent-session.muse-resume.v1",
+            "agent-session.dsh-resume.v1",
+            "agent-session.qoder-resume.v1",
+            "agent-session.codebuddy-resume.v1",
+            "agent-session.zcode-resume.v1",
+            "files.mutation-ownership.v1",
+            "github.markPRReadyForReview",
+            "gitlab.updateMR.readyForReview.v1",
+            "worktree.visibility-defaults.v1",
+            "worktree.visibility-source-defaults.v1",
+            "accounts.import-host-credentials.v1",
+            "accounts.codex-reset-credit.v1",
+            "skills.install.v1",
+            "skills.install.bundle.v1",
+            "skills.install-cancel.v1",
+            "skills.install-progress.v1",
+            "skills.install-result.v2",
+            "skills.upload.v1",
+            "skills.manage.v1",
+            "skills.install-providers.v1",
+            "skills.delete.v1",
+            "automation.list-host-scope.v1",
+            "automation.owner-fencing.v1",
+            "automation.create-idempotency.v1",
+            "notifications.remote-push.v1",
+            "agent.launch.v2",
+            "agent.launch.replay.v1",
+            "agent.launch.replay-required.v1",
+            "browser.identity.v1",
+            "browser.certificate-trust.v1",
+            "mobileWeb.bundle.v1"
+          ]
+        },
+        "graph": {
+          "state": "ready"
+        }
+      },
+      "_meta": {
+        "runtimeId": "0f01c4b1-efd8-4fac-950c-e6921edb7be5"
+      }
+    }
+  },
+  "worker": {
+    "ok": true,
+    "payload": {
+      "id": "bc9b18e7-b202-4884-af87-bff4ef01cdd4",
+      "ok": true,
+      "result": {
+        "dispatch": {
+          "id": "ctx_f74474c467a3",
+          "runId": "run_83c29e7217c3",
+          "taskId": "task_00b56832f045",
+          "task_id": "task_00b56832f045",
+          "contractVersion": 1,
+          "assigneeHandle": "term_875f823a-168c-4837-a9a3-4fc2a2c27cb6",
+          "assigneePaneKey": "11b79840-dd30-417b-ab05-da5a7ed68823:afdd7531-bc99-4d1d-9248-3bc412e905e2",
+          "processIncarnation": "cbd74e43-3db8-4dd1-b164-b3f589844f5b::D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue13-session-capture@@3e27c26d:c84043f8-e5a2-4814-9b7e-f7d94656accf",
+          "capabilityRevokedAt": "2026-10-30T12:10:07.138Z",
+          "retryOfDispatchId": null,
+          "creatorDispatchId": null,
+          "hostScope": {
+            "kind": "local",
+            "hostId": "local"
+          },
+          "status": "completed",
+          "failureCount": 0,
+          "lastFailure": null,
+          "terminationReason": null,
+          "depth": 1,
+          "dispatchedAt": "2026-10-30 11:33:32",
+          "completedAt": "2026-10-30T12:10:07.138Z",
+          "createdAt": "2026-10-30 11:33:32",
+          "lastHeartbeatAt": "2026-10-30T12:07:29Z"
+        },
+        "worker": {
+          "dispatchId": "ctx_f74474c467a3",
+          "runtimeEpoch": "50a5ddf0-b2d3-4637-b549-47b05fd667d3",
+          "state": "succeeded",
+          "stage": "settled",
+          "worktreeId": "cbd74e43-3db8-4dd1-b164-b3f589844f5b::D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue13-session-capture",
+          "agentTerminalHandle": "term_875f823a-168c-4837-a9a3-4fc2a2c27cb6",
+          "setupState": "not_configured",
+          "effects": [
+            {
+              "kind": "worktree",
+              "action": "created_child",
+              "id": "cbd74e43-3db8-4dd1-b164-b3f589844f5b::D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue13-session-capture"
+            },
+            {
+              "kind": "terminal",
+              "role": "agent",
+              "action": "created",
+              "id": "term_875f823a-168c-4837-a9a3-4fc2a2c27cb6",
+              "tabId": "11b79840-dd30-417b-ab05-da5a7ed68823",
+              "leafId": "afdd7531-bc99-4d1d-9248-3bc412e905e2"
+            },
+            {
+              "kind": "setup",
+              "action": "run",
+              "requested": "run",
+              "effective": "run",
+              "source": "explicit_request",
+              "hookFound": false,
+              "startupPolicy": "start-immediately",
+              "state": "not_configured"
+            },
+            {
+              "kind": "dispatch_input",
+              "role": "agent",
+              "id": "term_875f823a-168c-4837-a9a3-4fc2a2c27cb6",
+              "state": "accepted"
+            }
+          ],
+          "residualResources": [
+            {
+              "kind": "worktree",
+              "action": "created_child",
+              "id": "cbd74e43-3db8-4dd1-b164-b3f589844f5b::D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue13-session-capture"
+            },
+            {
+              "kind": "terminal",
+              "role": "agent",
+              "action": "created",
+              "id": "term_875f823a-168c-4837-a9a3-4fc2a2c27cb6",
+              "tabId": "11b79840-dd30-417b-ab05-da5a7ed68823",
+              "leafId": "afdd7531-bc99-4d1d-9248-3bc412e905e2"
+            }
+          ],
+          "startOptions": {
+            "worktree": "new-child",
+            "mode": {
+              "mode": "terminal",
+              "preferred": "terminal",
+              "reason": "user_default",
+              "detail": "Started a terminal agent worker, the default for new agent tabs in your settings."
+            },
+            "resolvedWorktreeId": null,
+            "name": "halcon-issue13-session-capture",
+            "repo": "cbd74e43-3db8-4dd1-b164-b3f589844f5b",
+            "baseBranch": null,
+            "terminal": null,
+            "agent": "claude",
+            "launch": {
+              "requested": {
+                "agent": "claude",
+                "model": null,
+                "effort": null
+              },
+              "effective": {
+                "agent": "claude",
+                "model": null,
+                "effort": null
+              }
+            },
+            "timeoutMs": 60000,
+            "setup": "run",
+            "setupSource": "explicit_request"
+          },
+          "lastError": null,
+          "createdAt": "2026-10-30 11:33:32",
+          "updatedAt": "2026-10-30T12:10:07.138Z"
+        },
+        "projection": {
+          "id": "ctx_f74474c467a3",
+          "dispatchId": "ctx_f74474c467a3",
+          "taskId": "task_00b56832f045",
+          "runId": "run_83c29e7217c3",
+          "role": "worker",
+          "parent": null,
+          "provider": {
+            "id": "claude",
+            "model": null
+          },
+          "host": {
+            "kind": "local",
+            "id": "local"
+          },
+          "workspace": {
+            "id": "cbd74e43-3db8-4dd1-b164-b3f589844f5b::D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue13-session-capture",
+            "kind": "folder_or_worktree"
+          },
+          "stage": {
+            "worker": "succeeded",
+            "dispatch": "completed",
+            "detail": "settled",
+            "activity": "unknown"
+          },
+          "outcome": "succeeded",
+          "liveness": {
+            "verdict": "unverifiable",
+            "reason": "stale_status",
+            "observedAt": 1793362218490
+          },
+          "evidence": {
+            "durable": true,
+            "liveStatus": "stale",
+            "lastObservedAt": 1793362218490
+          },
+          "resource": {
+            "state": "user_owned",
+            "id": "wtr_7a4803552316",
+            "ownerDispatchId": "ctx_f74474c467a3",
+            "releaseState": "retained",
+            "terminalState": "retained"
+          },
+          "nextAction": {
+            "kind": "none",
+            "argv": []
+          },
+          "attention": {
+            "categories": [
+              "stale",
+              "root_completion"
+            ],
+            "requiresAction": false
+          }
+        },
+        "terminal": {
+          "handle": "term_875f823a-168c-4837-a9a3-4fc2a2c27cb6",
+          "ptyId": "cbd74e43-3db8-4dd1-b164-b3f589844f5b::D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue13-session-capture@@3e27c26d",
+          "incarnationId": "c84043f8-e5a2-4814-9b7e-f7d94656accf",
+          "orphaned": false,
+          "worktreeId": "cbd74e43-3db8-4dd1-b164-b3f589844f5b::D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue13-session-capture",
+          "worktreePath": "D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue13-session-capture",
+          "branch": "refs/heads/LonelyHerbivore/halcon-issue13-session-capture",
+          "tabId": "11b79840-dd30-417b-ab05-da5a7ed68823",
+          "leafId": "afdd7531-bc99-4d1d-9248-3bc412e905e2",
+          "title": "✳ halcon-mcp Ticket-13 会话采集就绪性",
+          "connected": true,
+          "writable": true,
+          "lastOutputAt": 1793367338300,
+          "preview": "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n[HUB-deepseek-v4.1-flash] │ halcon-issue13-session-capture git:(LonelyHerbivore/halcon-issue13-session-capture)\n████████░░ 83% left\n⏵⏵ auto mode on (shift+tab to cycle) · ← for agents",
+          "executionHostId": "local",
+          "agentIdentity": "claude",
+          "paneRuntimeId": 1,
+          "rendererGraphEpoch": 0,
+          "agentWait": null
+        },
+        "observation": {
+          "status": "live",
+          "exactWorker": true,
+          "agentWait": null
+        },
+        "terminalResource": {
+          "id": "wtr_7a4803552316",
+          "ownershipState": "user_owned",
+          "releaseState": "retained",
+          "retainedReason": "user_takeover",
+          "terminalHandle": "term_875f823a-168c-4837-a9a3-4fc2a2c27cb6",
+          "worktreeId": "cbd74e43-3db8-4dd1-b164-b3f589844f5b::D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue13-session-capture",
+          "endpointId": "50a5ddf0-b2d3-4637-b549-47b05fd667d3",
+          "endpointIncarnation": "cbd74e43-3db8-4dd1-b164-b3f589844f5b::D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue13-session-capture@@3e27c26d:c84043f8-e5a2-4814-9b7e-f7d94656accf",
+          "originDispatchId": "ctx_f74474c467a3",
+          "ownerDispatchId": "ctx_f74474c467a3",
+          "releaseRequestedAt": null,
+          "releaseCompletedAt": null,
+          "releaseError": null,
+          "recoveryAttemptCount": 0,
+          "lastRecoveryAt": null,
+          "archive": {
+            "source": null,
+            "status": null
+          }
+        }
+      },
+      "_meta": {
+        "runtimeId": "0f01c4b1-efd8-4fac-950c-e6921edb7be5"
+      }
+    }
+  },
+  "terminals": {
+    "ok": true,
+    "payload": {
+      "id": "c39b521e-fb29-447f-b75e-d87eac440822",
+      "ok": true,
+      "result": {
+        "terminals": [
+          {
+            "handle": "term_875f823a-168c-4837-a9a3-4fc2a2c27cb6",
+            "ptyId": "cbd74e43-3db8-4dd1-b164-b3f589844f5b::D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue13-session-capture@@3e27c26d",
+            "incarnationId": "c84043f8-e5a2-4814-9b7e-f7d94656accf",
+            "orphaned": false,
+            "worktreeId": "cbd74e43-3db8-4dd1-b164-b3f589844f5b::D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue13-session-capture",
+            "worktreePath": "D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue13-session-capture",
+            "branch": "refs/heads/LonelyHerbivore/halcon-issue13-session-capture",
+            "tabId": "11b79840-dd30-417b-ab05-da5a7ed68823",
+            "leafId": "afdd7531-bc99-4d1d-9248-3bc412e905e2",
+            "title": "✳ halcon-mcp Ticket-13 会话采集就绪性",
+            "connected": true,
+            "writable": true,
+            "lastOutputAt": 1793367338300,
+            "preview": "的「独立角色、源码只读」核验需协调者另行派发 Reviewer —— 我不自证。worker_done 已按 outcome=succeeded\n发送，正式硬币开发未启动。\n✻ Crunched for 36m 28s · done 8:10 PM\n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n⏵⏵ auto mode on (shift+tab to cycle) · ← for agentsB",
+            "executionHostId": "local",
+            "agentIdentity": "claude"
+          },
+          {
+            "handle": "term_406c78cb-4050-461c-8947-96ba8ced84a8",
+            "ptyId": "cbd74e43-3db8-4dd1-b164-b3f589844f5b::D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue13-session-review-clean@@07c23c1e",
+            "incarnationId": "612eea3f-6b29-4715-bc17-8a40bf0a56aa",
+            "orphaned": false,
+            "worktreeId": "cbd74e43-3db8-4dd1-b164-b3f589844f5b::D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue13-session-review-clean",
+            "worktreePath": "D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue13-session-review-clean",
+            "branch": "refs/heads/LonelyHerbivore/halcon-issue13-session-review-clean",
+            "tabId": "84ae089b-b200-4cc8-b588-fd8c55c81dcf",
+            "leafId": "a2aca173-c338-4496-8bcd-283b738492e6",
+            "title": "◐ Ticket #13 issue13 AC/ADR-0003 独立评审",
+            "connected": true,
+            "writable": true,
+            "lastOutputAt": 1793373342008,
+            "preview": "✽ Imagining…",
+            "executionHostId": "local",
+            "agentIdentity": "claude"
+          },
+          {
+            "handle": "term_1efd5357-3e4e-42d9-9749-248d248bf3e0",
+            "ptyId": "cbd74e43-3db8-4dd1-b164-b3f589844f5b::D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-batch-first-issue17@@8696eab8",
+            "incarnationId": "eec629da-7934-49c5-a2aa-0e6599e9937d",
+            "orphaned": true,
+            "recordedPaneKey": "35cc3aaa-20b4-4d8a-83a0-a78ef2fad261:590cb91c-fe6c-41c9-be9f-c9768b179562",
+            "worktreeId": "cbd74e43-3db8-4dd1-b164-b3f589844f5b::D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-batch-first-issue17",
+            "worktreePath": "D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-batch-first-issue17",
+            "branch": "refs/heads/LonelyHerbivore/halcon-batch-first-issue17",
+            "tabId": "pty:cbd74e43-3db8-4dd1-b164-b3f589844f5b::D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-batch-first-issue17@@8696eab8",
+            "leafId": "pty:cbd74e43-3db8-4dd1-b164-b3f589844f5b::D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-batch-first-issue17@@8696eab8",
+            "title": null,
+            "connected": true,
+            "writable": true,
+            "lastOutputAt": null,
+            "preview": "",
+            "executionHostId": "local"
+          }
+        ],
+        "hostScope": {
+          "hostIds": [
+            "local"
+          ],
+          "omittedHostIds": []
+        },
+        "topologyRevisions": {
+          "cbd74e43-3db8-4dd1-b164-b3f589844f5b::D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue13-session-capture": 612,
+          "cbd74e43-3db8-4dd1-b164-b3f589844f5b::D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue13-session-review-clean": 612,
+          "cbd74e43-3db8-4dd1-b164-b3f589844f5b::D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-batch-first-issue17": 612
+        },
+        "totalCount": 3,
+        "truncated": false
+      },
+      "_meta": {
+        "runtimeId": "0f01c4b1-efd8-4fac-950c-e6921edb7be5"
+      }
+    }
+  },
+  "restart_checkpoint": {
+    "fields_required": [
+      "run_id",
+      "task_id",
+      "dispatch_id",
+      "terminal_handle",
+      "terminal_incarnation_id",
+      "worktree_path",
+      "branch",
+      "head_sha",
+      "claude_session_id",
+      "last_raw_event_line",
+      "active_seconds",
+      "env_wait_seconds",
+      "approval_wait_seconds"
+    ],
+    "resume_rule": "恢复时先核对 Run/Task/Dispatch 三者一致且 Dispatch 未 settlement；用同一 terminal_handle 重读原始事件行号，不重新派发新 Dispatch。"
+  },
+  "checkpoint_values": {
+    "run_id": "run_83c29e7217c3",
+    "task_id": "task_00b56832f045",
+    "dispatch_id": "ctx_f74474c467a3",
+    "terminal_handle": "term_875f823a-168c-4837-a9a3-4fc2a2c27cb6",
+    "terminal_incarnation_id": "c84043f8-e5a2-4814-9b7e-f7d94656accf",
+    "worktree_path": "D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue13-session-capture",
+    "branch": "refs/heads/LonelyHerbivore/halcon-issue13-session-capture",
+    "head_sha": "48c433ed9b9faee9e5fb115a87a5c4e5ae111b02",
+    "claude_session_id": "839e50eb-644c-4965-b326-d81253fbb70b",
+    "last_raw_event_line": 1122,
+    "active_seconds": 224.138,
+    "env_wait_seconds": 38.546,
+    "approval_wait_seconds": 0.0
+  },
+  "resolved": {
+    "run_id": "run_83c29e7217c3",
+    "task_id": "task_00b56832f045",
+    "dispatch_id": "ctx_f74474c467a3",
+    "dispatch_status": "completed",
+    "terminal_handle": "term_875f823a-168c-4837-a9a3-4fc2a2c27cb6",
+    "terminal_pane_key": "11b79840-dd30-417b-ab05-da5a7ed68823:afdd7531-bc99-4d1d-9248-3bc412e905e2",
+    "process_incarnation": "cbd74e43-3db8-4dd1-b164-b3f589844f5b::D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue13-session-capture@@3e27c26d:c84043f8-e5a2-4814-9b7e-f7d94656accf",
+    "worktree_id": "cbd74e43-3db8-4dd1-b164-b3f589844f5b::D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue13-session-capture",
+    "provider": {
+      "id": "claude",
+      "model": null
+    },
+    "host": {
+      "kind": "local",
+      "id": "local"
+    },
+    "resource_id": "wtr_7a4803552316",
+    "terminal_incarnation_id": "c84043f8-e5a2-4814-9b7e-f7d94656accf",
+    "terminal_pty_id": "cbd74e43-3db8-4dd1-b164-b3f589844f5b::D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue13-session-capture@@3e27c26d",
+    "worktree_path": "D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/halcon-issue13-session-capture",
+    "branch": "refs/heads/LonelyHerbivore/halcon-issue13-session-capture",
+    "agent_identity": "claude"
+  },
+  "checkpoint_timing_source": "docs/runtime-acceptance/ticket-13-capture-evidence.json",
+  "checkpoint_gaps": {}
+}
