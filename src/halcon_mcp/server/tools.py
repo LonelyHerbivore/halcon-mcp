@@ -147,6 +147,7 @@ USAGE_GUIDE: dict[str, dict[str, str]] = {
             "因此 .hdvp 的文件名应与 procedure 名一致；\n"
             "- 只 `import` 不会解析库内语句（坏库也能 import 成功），"
             "**必须真实调用一次**才能暴露错误。\n\n"
+            "批处理优先：处理多个对象时，先检查 get_operator 的 batching 提示；支持时优先使用控制元组或原生批量算子，存在顺序依赖、逐对象分支或语义差异时保留 for。详见 topic=workflow。\n\n"
             "生成方式（都不需要手写 XML）：\n"
             "  halcon-mcp hdev new out.hdev                  # 最小可加载脚本\n"
             "  halcon-mcp hdev new lib.hdvp --procedure lib  # procedure 骨架\n"

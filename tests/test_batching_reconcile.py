@@ -648,7 +648,7 @@ def test_batch_first_hint_is_confined_to_the_workflow_topic() -> None:
     workflow = tools.halcon_usage_guide(ctx, "workflow")["content"]
     assert "优先考虑控制元组及原生批量算子" in workflow
     assert "顺序依赖" in workflow and "for" in workflow
-    for topic in ("overview", "version_policy", "examples", "generating"):
+    for topic in ("overview", "version_policy", "examples"):
         assert "原生批量算子" not in tools.halcon_usage_guide(ctx, topic)["content"]
     # Server Instructions 不得混入批量策略。
     assert "批量" not in INSTRUCTIONS

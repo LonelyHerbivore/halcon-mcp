@@ -438,6 +438,17 @@ def test_workflow_guide_gains_one_batch_first_sentence(ctx: tools.ToolContext) -
     assert "可使用 `for`" in content or "可使用 for" in content
 
 
+def test_generating_guide_exposes_conditional_batching_first(ctx: tools.ToolContext) -> None:
+    """A developer reading only generating must see the batch-first hint."""
+    content = tools.halcon_usage_guide(ctx, "generating")["content"]
+    assert "批处理优先" in content
+    assert "get_operator" in content and "batching" in content
+    assert "控制元组" in content and "原生批量算子" in content
+    assert "顺序依赖" in content and "逐对象分支" in content
+    assert "保留 for" in content
+    assert "topic=workflow" in content
+
+
 def test_other_usage_guide_topics_are_untouched(ctx: tools.ToolContext) -> None:
     """不扩散到其他 topic、Tool 描述或 Server Instructions。"""
     for topic in ("overview", "version_policy", "examples", "generating"):
