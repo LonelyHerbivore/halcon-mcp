@@ -3839,3 +3839,13 @@ def test_mcp_sweep_rejects_out_of_range_sample_limit(tmp_path: Path) -> None:
         assert payload["ok"] is False, (bad, payload)
         assert payload["error"]["field"] == "sample_limit"
     assert controller.ran == []
+
+
+def test_candidate_golden_tool_description_is_neutral(ctx: runtime_tools.RuntimeToolContext) -> None:
+    """The public tool list keeps test-set answers and algorithm hints private."""
+    entries = {item.name: item for item in asyncio.run(_runtime_server(ctx).list_tools())}
+    description = entries["build_golden"].description or ""
+    assert "候选 Golden" in description
+    assert "16 枚" not in description
+    assert "median" not in description
+    assert "动态阈值" not in description

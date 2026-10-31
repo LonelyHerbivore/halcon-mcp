@@ -731,8 +731,8 @@ def create_server(
 
     @tool_with_watch(
         description=(
-            "M12 用**独立于被测脚本**的管线（median 背景 + 动态阈值 + area 筛选）"
-            "从图像生成候选 Golden（16 枚硬币的中心/轮廓/游程）。"
+            "候选生成过程由请求参数控制，结果须经过独立审核。"
+            "从指定图像生成候选 Golden，并记录对象几何与来源指纹。"
             "默认 mark_verified=false：这只是候选真值，只能作为探索依据。"
             "**不自我认证**：mark_verified=true 必须同时给出 review="
             "{reviewer, reviewed_at(带时区), method, annotation_sha256}，"
