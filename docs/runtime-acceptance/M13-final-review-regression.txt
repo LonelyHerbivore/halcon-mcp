@@ -1,0 +1,11 @@
+[env] HEAD=6809496c40cc0e22d2a5d81688418a1d1384d63b
+
+=== 回归 10 文件 ===
+........................................................................ [ 81%]
+...................................................................      [100%]
+355 passed in 70.97s (0:01:10)
+
+=== 全量 pytest（含基线已知失败）===
+FAILED tests/test_runtime_halcon.py::test_missing_variable_is_reported_not_fabricated
+FAILED tests/test_runtime_procedure_sweep_halcon.py::test_procedure_sweep_public_diagnostics_for_expired_reference
+35 failed, 1101 passed, 3 skipped, 3 errors in 161.35s (0:02:41)
