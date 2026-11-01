@@ -1,0 +1,302 @@
+"""M13（#34）：``run_hdevelop(observe=...)`` 的契约测试（假控制器，不启动 HALCON）。
+
+真实 HALCON 端到端在 ``tests/test_runtime_observe_halcon.py``；这里只守住
+「执行前校验 / 捕获计划合并 / 状态分离 / 旧接口不变」这些纯逻辑。
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from halcon_mcp.runtime import tools as runtime_tools
+from halcon_mcp.runtime.contract import (
+    STATUS_FAILED,
+    STATUS_OK,
+    ContractError,
+    InspectRequest,
+    RunRequest,
+)
+from halcon_mcp.runtime.observe import (
+    OBSERVATION_FAILED,
+    OBSERVATION_OK,
+    OBSERVATION_PARTIAL,
+    OBSERVATION_SKIPPED,
+    ObserveRequest,
+    plan_capture,
+)
+
+
+class _FakeController:
+    """记录请求；可配置执行状态与逐项观察失败。"""
+
+    def __init__(self) -> None:
+        self.ran: list[RunRequest] = []
+        self.inspected: list[InspectRequest] = []
+        self.view_calls: list[tuple[str, dict[str, Any]]] = []
+        self.run_status = STATUS_OK
+        self.fail_items: set[str] = set()
+        self.preview_ok = True
+        self.run_count = 0
+
+    def run(self, request: RunRequest, *, cancel_event: Any = None) -> dict[str, Any]:
+        self.ran.append(request)
+        self.run_count += 1
+        ok = self.run_status == STATUS_OK
+        payload: dict[str, Any] = {
+            "ok": ok,
+            "run_id": "run_observe",
+            "status": self.run_status,
+            "exit_status": 0 if ok else 1,
+            "duration_ms": 12.5,
+            "object_refs": {"run_id": "run_observe", "worker_epoch": "epoch_abc"},
+        }
+        if not ok:
+            payload["failure"] = {"kind": "program_syntax", "message": "boom"}
+        return payload
+
+    def inspect(self, request: InspectRequest, *, cancel_event: Any = None) -> dict[str, Any]:
+        self.inspected.append(request)
+        item = "region_stats" if request.is_region_stats else (
+            "xld" if request.object_ref and request.object_type == "xld" else "regions"
+        )
+        if item in self.fail_items:
+            return {"ok": False, "error": {"kind": "object_not_found", "message": f"缺 {item}"}}
+        if item == "region_stats":
+            return {"ok": True, "mode": "region_stats", "items": [{"mean": 1.0}]}
+        return {
+            "ok": True,
+            "object_type": request.object_type,
+            "count": 16,
+            "objects": [{"index": 1, "area": 1600, "center": [10.0, 20.0]}],
+        }
+
+    def view(
+        self,
+        action: str,
+        payload: dict[str, Any],
+        *,
+        image_path: Path | None = None,
+        timeout_seconds: float = 60.0,
+        cancel_event: Any = None,
+    ) -> dict[str, Any]:
+        self.view_calls.append((action, dict(payload)))
+        if action == "open":
+            return {"ok": True, "view_id": "view_0123456789ab", "status": STATUS_OK}
+        if not self.preview_ok:
+            return {"ok": False, "error": {"kind": "capture_too_large", "message": "太大"}}
+        return {
+            "ok": True,
+            "view_id": payload.get("view_id"),
+            "display": {"path": "x.png", "fidelity": "exact_native_1to1"},
+            "geometry": {"zoom": 1.0},
+        }
+
+
+@pytest.fixture()
+def ctx(workdir: Path) -> runtime_tools.RuntimeToolContext:
+    return runtime_tools.RuntimeToolContext(
+        controller=_FakeController(), runs_dir=workdir / "runs"
+    )
+
+
+def _fake(ctx: runtime_tools.RuntimeToolContext) -> _FakeController:
+    assert isinstance(ctx.controller, _FakeController)
+    return ctx.controller
+
+
+# ---------------------------------------------------------------------------
+# 旧接口完全不变
+# ---------------------------------------------------------------------------
+
+
+def test_without_observe_returns_unchanged_shape(ctx: runtime_tools.RuntimeToolContext) -> None:
+    payload = runtime_tools.run_hdevelop(ctx, "a.hdev", capture_iconic=["Image"])
+    assert payload["ok"] is True
+    assert "observation" not in payload
+    assert "capture_plan" not in payload
+    request = _fake(ctx).ran[0]
+    assert request.capture_iconic == ("Image",)
+    assert _fake(ctx).inspected == []
+    assert _fake(ctx).view_calls == []
+
+
+# ---------------------------------------------------------------------------
+# 执行前捕获计划
+# ---------------------------------------------------------------------------
+
+
+def test_observe_merges_capture_plan_without_duplicates(
+    ctx: runtime_tools.RuntimeToolContext,
+) -> None:
+    runtime_tools.run_hdevelop(
+        ctx,
+        "a.hdev",
+        capture_iconic=["Image", "Other"],
+        capture_control=["CoinCount"],
+        observe={"image": "Image", "regions": "SelectedRegions", "metrics": ["count"]},
+    )
+    request = _fake(ctx).ran[0]
+    assert request.capture_iconic == ("Image", "Other", "SelectedRegions")
+    assert request.capture_control == ("CoinCount",)
+
+
+def test_observe_only_runs_hdevelop_once(ctx: runtime_tools.RuntimeToolContext) -> None:
+    runtime_tools.run_hdevelop(
+        ctx,
+        "a.hdev",
+        observe={
+            "image": "Image",
+            "regions": "SelectedRegions",
+            "metrics": ["count", "area"],
+            "region_stats": ["mean"],
+            "preview": True,
+        },
+    )
+    assert _fake(ctx).run_count == 1
+    observation = runtime_tools.run_hdevelop(
+        ctx,
+        "a.hdev",
+        observe={"regions": "SelectedRegions", "metrics": ["count"]},
+    )["observation"]
+    assert observation["single_execution"]["hdevelop_runs"] == 1
+
+
+@pytest.mark.parametrize(
+    "observe",
+    [
+        {},
+        {"metrics": ["count"]},
+        {"regions": "SelectedRegions", "metrics": ["nope"]},
+        {"regions": "SelectedRegions", "metrics": ["count"], "bogus": 1},
+        {"regions": "1bad", "metrics": ["count"]},
+        {"regions": "SelectedRegions", "metrics": ["count"], "limit": 0},
+        {"regions": "SelectedRegions", "region_stats": ["mean"]},
+        {"preview": True},
+        {"regions": "SelectedRegions", "metrics": ["count"], "layers": {"regions": {"region_ref": "x:y"}}},
+    ],
+)
+def test_invalid_observe_is_rejected_before_execution(
+    ctx: runtime_tools.RuntimeToolContext, observe: dict[str, Any]
+) -> None:
+    payload = runtime_tools.run_hdevelop(ctx, "a.hdev", observe=observe)
+    assert payload["ok"] is False
+    assert payload["error"]["code"] in (
+        "invalid_argument",
+        "invalid_request",
+        "unsupported_metric",
+    )
+    assert _fake(ctx).run_count == 0
+
+
+def test_capture_plan_rejects_overflow() -> None:
+    with pytest.raises(ContractError):
+        plan_capture(None, [f"V{index}" for index in range(65)], [])
+    with pytest.raises(ContractError):
+        plan_capture(ObserveRequest(regions="R", metrics=("count",)), [f"V{i}" for i in range(64)], [])
+
+
+# ---------------------------------------------------------------------------
+# 状态分离
+# ---------------------------------------------------------------------------
+
+
+def test_execution_failure_marks_observation_skipped(
+    ctx: runtime_tools.RuntimeToolContext,
+) -> None:
+    _fake(ctx).run_status = STATUS_FAILED
+    payload = runtime_tools.run_hdevelop(
+        ctx,
+        "a.hdev",
+        observe={"image": "Image", "regions": "SelectedRegions", "metrics": ["count"], "preview": True},
+    )
+    assert payload["status"] == STATUS_FAILED
+    assert payload["ok"] is False
+    assert payload["failure"]["kind"] == "program_syntax"
+    observation = payload["observation"]
+    assert observation["status"] == OBSERVATION_SKIPPED
+    assert observation["reason"] == "execution_failed"
+    assert _fake(ctx).inspected == []
+    assert _fake(ctx).view_calls == []
+
+
+def test_partial_success_keeps_execution_result(ctx: runtime_tools.RuntimeToolContext) -> None:
+    _fake(ctx).preview_ok = False
+    payload = runtime_tools.run_hdevelop(
+        ctx,
+        "a.hdev",
+        observe={
+            "image": "Image",
+            "regions": "SelectedRegions",
+            "metrics": ["count", "area"],
+            "preview": True,
+        },
+    )
+    assert payload["ok"] is True
+    assert payload["status"] == STATUS_OK
+    observation = payload["observation"]
+    assert observation["status"] == OBSERVATION_PARTIAL
+    assert observation["succeeded"] == ["regions"]
+    assert observation["failed"] == ["preview"]
+    assert observation["results"]["regions"]["count"] == 16
+    assert observation["acceptance"] == "not_evaluated"
+
+
+def test_all_items_failing_is_failed_not_ok(ctx: runtime_tools.RuntimeToolContext) -> None:
+    _fake(ctx).fail_items = {"regions"}
+    payload = runtime_tools.run_hdevelop(
+        ctx, "a.hdev", observe={"regions": "SelectedRegions", "metrics": ["count"]}
+    )
+    assert payload["ok"] is True
+    assert payload["observation"]["status"] == OBSERVATION_FAILED
+
+
+def test_metrics_only_observation_is_ok(ctx: runtime_tools.RuntimeToolContext) -> None:
+    payload = runtime_tools.run_hdevelop(
+        ctx, "a.hdev", observe={"regions": "SelectedRegions", "metrics": ["count"]}
+    )
+    observation = payload["observation"]
+    assert observation["status"] == OBSERVATION_OK
+    assert observation["worker_epoch"] == "epoch_abc"
+    assert observation["timing"]["observation_ms"] >= 0
+
+
+def test_preview_layers_use_run_id_and_stay_diagnostic(
+    ctx: runtime_tools.RuntimeToolContext,
+) -> None:
+    payload = runtime_tools.run_hdevelop(
+        ctx,
+        "a.hdev",
+        observe={"image": "Image", "regions": "Coins", "xld": "CoinsXld", "preview": True},
+    )
+    action, open_payload = _fake(ctx).view_calls[0]
+    assert action == "open"
+    assert open_payload["image_ref"] == "run_observe:Image"
+    layers = open_payload["layers"]
+    assert layers["regions"]["region_ref"] == "run_observe:Coins"
+    assert layers["regions"]["enabled"] is True
+    assert layers["indices"]["region_ref"] == "run_observe:Coins"
+    assert layers["xld"]["xld_ref"] == "run_observe:CoinsXld"
+    preview = payload["observation"]["results"]["preview"]
+    assert preview["diagnostic"] is True
+    assert preview["view_id"] == "view_0123456789ab"
+    assert preview["display"]["path"] == "x.png"
+
+
+def test_region_stats_requires_image_and_regions(ctx: runtime_tools.RuntimeToolContext) -> None:
+    payload = runtime_tools.run_hdevelop(
+        ctx,
+        "a.hdev",
+        observe={
+            "image": "Image",
+            "regions": "SelectedRegions",
+            "region_stats": ["mean", "stddev"],
+        },
+    )
+    assert payload["ok"] is True
+    stats_request = [request for request in _fake(ctx).inspected if request.is_region_stats][0]
+    assert stats_request.region_ref == "SelectedRegions"
+    assert stats_request.image_ref == "Image"
+    assert payload["observation"]["results"]["region_stats"]["mode"] == "region_stats"

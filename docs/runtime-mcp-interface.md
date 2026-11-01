@@ -1,4 +1,4 @@
-# Runtime MCP 接口契约（M12 实现版）
+# Runtime MCP 接口契约（M13 实现版）
 
 > 独立的**可选执行服务**。与只读知识 MCP（七工具）进程/权限分离：知识 MCP 永远
 > 不导入 `halcon`、永远不执行 `.hdev`；Runtime MCP 只在用户显式启动
@@ -10,9 +10,13 @@
 > （`inspect_runtime`、`release_runtime_objects`）；M11 增加 Agent Viewport
 > （`open_view`、`update_view`、`capture_view`）；M12 增加实验引擎
 > （`sweep_parameters`、`compare_runs`、`build_golden`）；Ticket #8 增加连接/实验归属
-> 与取消契约（`get_experiment_status`）。当前 Runtime 共**十二工具**。
+> 与取消契约（`get_experiment_status`）；M13（#34）给 `run_hdevelop` 增加**可选**
+> `observe` 参数（一次执行后取统计与诊断叠加图），不新增工具。当前 Runtime 仍共
+> **十二工具**。
 > **M12 只新增工具，原八工具的 schema 与行为一字未改**（兼容性证据见
-> `docs/runtime-acceptance/M12-development.md` §3）；知识 MCP 仍严格**七工具**。
+> `docs/runtime-acceptance/M12-development.md` §3）；**M13 省略 `observe` 时
+> `run_hdevelop` 的参数、返回结构与文本内容逐字不变**（见 §2.10）；知识 MCP
+> 仍严格**七工具**。
 
 ## 1. 启动方式与前置条件
 
@@ -73,6 +77,7 @@
 | `capture_control` | str[]? | **M10**：执行成功后留在 Worker 里的控制变量名 |
 | `limit` / `offset` / `mode` | int / int / `summary|items` | Tuple 采样（默认 16 / 0 / summary，上限 500） |
 | `timeout_seconds` | float? | 默认 60，上限 600；超时**强制结束 Worker 进程树** |
+| `observe` | object? | **M13**：执行后统计与诊断叠加预览，见 §2.10；省略时行为逐字不变 |
 
 输出（成功）：`run_id`、`status="ok"`、`exit_status=0`、`halcon_version`、
 `script_sha256`（原始文件）、`executed_script_sha256`（实际执行的文件）、
@@ -989,6 +994,84 @@ Worker 重启/释放/逐出后返回 `object_expired`。作业目录：
 因此调用方的稳妥读法是：**先读 `kind`（全部路径都有），需要时再读 `code` 作为
 请求级错误的同义字段**。统一两套字段名不在本阶段范围内（Ticket #4 只把文档收敛到
 实际分层，未改动深层错误构造，也未引入全局错误架构）。
+
+### 2.10 `run_hdevelop(observe=...)`（M13 / #34）
+
+给已有的 `run_hdevelop` 加一个**可选**的 `observe` 对象：一次 HDevelop 执行之后，
+在同一次调用里拿到指定 Image/Region/XLD 的真实统计，并可拿到诊断叠加图。
+`observe` 是**参数**，不是新工具；省略时 `run_hdevelop` 的参数表、返回结构与
+文本内容逐字不变。
+
+| `observe` 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `image` | str? | 要作为背景/统计源的 Image 变量名 |
+| `regions` | str? | Region 变量名（多对象时逐个统计） |
+| `xld` | str? | XLD 变量名 |
+| `metrics` | str[]? | Region：`count/area/center/bbox/...`；XLD：`count/length/bbox/...`（上限 32） |
+| `region_stats` | str[]? | Region×Image 灰度统计指标（需同时给 `image` 与 `regions`） |
+| `channel` | int/str? | 多通道图像的通道选择 |
+| `domain_policy` | str | 默认 `intersection`；可选 `region_only` |
+| `detail` / `limit` / `offset` / `max_bytes` / `time_budget_ms` | | 与 `inspect_runtime` 同名参数同义 |
+| `preview` | bool | 默认 false；true 时生成诊断叠加图并返回真实 PNG |
+| `layers` | object? | 图层开关（`regions` / `xld` / `indices` / `alpha` 等）；**不得**自带 `region_ref`/`xld_ref` |
+| `viewport_width` / `viewport_height` / `zoom` | | 与 Viewport 同名参数同义 |
+
+约束：至少给 `image` / `regions` / `xld` 之一；`metrics` 需要 `regions` 或 `xld`；
+`region_stats` 需要 `image` + `regions`；未知字段、非法变量名、超限一律在**执行前**
+拒绝（`invalid_request` / `invalid_argument` / `unsupported_metric`），不会先跑一遍。
+
+**执行前捕获计划**。`observe` 声明的变量与显式 `capture_iconic` 合并去重后一起
+下发，所以脚本**只执行一次**，不存在「事后重跑补捕获」。响应里带
+`capture_plan{iconic, control, from_observe, explicit_iconic, deduped, note}`。
+
+**状态分离**。执行结论保持 `ok` / `status` / `exit_status` / `failure` 的真实语义，
+观察结果单独放在 `observation`：
+
+| `observation.status` | 含义 |
+| --- | --- |
+| `ok` | 所有请求项都成功 |
+| `partial` | 部分项成功（成功项的结果仍然保留） |
+| `failed` | 所有项都失败（`errors[]` 逐项给 `item`/`kind`/`message`） |
+| `skipped` | 执行未成功，观察整体跳过（`reason="execution_failed"`） |
+
+`observation` 还带 `results{}`、`succeeded[]`、`failed[]`、`run_id`、`worker_epoch`、
+`single_execution.hdevelop_runs=1`、`timing{execution_ms, regions_ms, xld_ms,
+region_stats_ms, preview_ms, observation_ms}`。统计/绘图耗时与算法执行耗时分开披露。
+
+> **`acceptance` 恒为 `not_evaluated`**。执行成功、观察成功、叠加图好看都不等于
+> 算法正确；精度需独立 Golden 验收（见 M12 的 `compare_runs`）。
+
+**返回形态**：`preview` 成功时 MCP 响应是 `[文本 JSON, 图片内容]`；预览失败或
+未开启时仍是一段 JSON 文本（与旧接口一致），失败原因在 `observation.results.preview.error`。
+
+示例（一次调用取 16 枚 Region 统计 + 叠加图）：
+
+```json
+{
+  "path": "D:/work/detect_coins.hdev",
+  "observe": {
+    "image": "Image",
+    "regions": "SelectedRegions",
+    "metrics": ["count", "area", "center"],
+    "preview": true,
+    "viewport_width": 300,
+    "viewport_height": 300
+  }
+}
+```
+
+```json
+{
+  "path": "D:/work/detect_coins.hdev",
+  "capture_iconic": ["Image"],
+  "observe": {
+    "image": "Image",
+    "regions": "SelectedRegions",
+    "region_stats": ["mean", "stddev"],
+    "metrics": ["count"]
+  }
+}
+```
 
 ## 3. 状态与退出码（四种「非成功」必须可区分）
 

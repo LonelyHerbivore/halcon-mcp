@@ -64,6 +64,12 @@ from halcon_mcp.runtime.experiment_contract import (
     parse_output_mapping,
 )
 from halcon_mcp.runtime.objectives import ObjectivesError, parse_objectives
+from halcon_mcp.runtime.observe import (
+    OBSERVE_KEYS,
+    ObserveRequest,
+    observe_run,
+    plan_capture,
+)
 from halcon_mcp.runtime.sweep import (
     CompareRequest,
     SweepRequest,
@@ -300,6 +306,7 @@ def run_hdevelop(
     *,
     capture_iconic: list[str] | None = None,
     capture_control: list[str] | None = None,
+    observe: Mapping[str, Any] | None = None,
     cancel_event: Any = None,
 ) -> dict[str, Any]:
     """真实执行 HDevelop 脚本并采集变量。
@@ -312,6 +319,11 @@ def run_hdevelop(
     M10：``capture_iconic`` / ``capture_control`` 指定「执行成功后把哪些原始对象
     留在 Worker 里」，供之后的 ``inspect_runtime`` 按 run_id/object_ref 使用。
     不指定就不捕获——引用会占 Worker 内存，不能默认全留。
+
+    M13（#34）：``observe`` 是**可选**请求对象。给出时在执行前把它的变量并入
+    捕获计划（与显式 capture 去重），执行成功后在同一 Worker epoch 上复用
+    Inspector/Viewport 取统计与诊断预览；脚本**只执行一次**。省略时行为与返回
+    结构与旧版逐字一致。
     """
     if not ctx.enabled:
         return ctx.disabled()
@@ -319,6 +331,24 @@ def run_hdevelop(
         return _error("invalid_argument", "path 不能为空")
     if mode not in MODES:
         return _error("invalid_argument", f"mode 必须是 {'/'.join(MODES)}: {mode!r}")
+    observe_request: ObserveRequest | None = None
+    capture_plan: dict[str, Any] | None = None
+    if observe is not None:
+        # 执行前拒绝非法请求：绝不「先跑一遍再看参数对不对」。
+        try:
+            if not isinstance(observe, Mapping):
+                raise ContractError("observe 必须是对象")
+            unknown = [str(key) for key in observe if key not in OBSERVE_KEYS]
+            if unknown:
+                raise ContractError(
+                    f"observe 含未知字段: {unknown}；可用字段: {list(OBSERVE_KEYS)}"
+                )
+            observe_request = ObserveRequest(**dict(observe))
+            capture_plan = plan_capture(
+                observe_request, list(capture_iconic or ()), list(capture_control or ())
+            )
+        except (ContractError, ValueError, TypeError) as exc:
+            return _error(getattr(exc, "kind", "invalid_argument"), str(exc))
     try:
         sample = SampleSpec(
             limit=_clamp(limit, DEFAULT_SAMPLE_LIMIT, MAX_SAMPLE_LIMIT),
@@ -334,8 +364,12 @@ def run_hdevelop(
             outputs=tuple(outputs or ()),
             sample=sample,
             timeout_seconds=float(timeout_seconds or DEFAULT_TIMEOUT_SECONDS),
-            capture_iconic=tuple(capture_iconic or ()),
-            capture_control=tuple(capture_control or ()),
+            capture_iconic=(
+                capture_plan["iconic"] if capture_plan else tuple(capture_iconic or ())
+            ),
+            capture_control=(
+                capture_plan["control"] if capture_plan else tuple(capture_control or ())
+            ),
         )
     except (ContractError, ValueError, TypeError) as exc:
         return _error("invalid_argument", str(exc))
@@ -348,20 +382,41 @@ def run_hdevelop(
             result = ctx.controller.run(request, cancel_event=cancel_event)
         except ContractError as exc:
             return _error("invalid_argument", str(exc))
-    # 参数被忽略时必须显式提示：Agent 常以为 "传了就会生效"。
-    if request.parameters and not request.targets_procedure:
-        result.setdefault("notes", []).append(
-            "parameters 只在 Procedure 执行路径生效；本次执行的是 main 程序，"
-            "这些输入被忽略。要改老程序里的常量请用 constants（隔离副本改写）。"
+        # 参数被忽略时必须显式提示：Agent 常以为 "传了就会生效"。
+        if request.parameters and not request.targets_procedure:
+            result.setdefault("notes", []).append(
+                "parameters 只在 Procedure 执行路径生效；本次执行的是 main 程序，"
+                "这些输入被忽略。要改老程序里的常量请用 constants（隔离副本改写）。"
+            )
+        if request.constants and not result.get("constants_applied"):
+            result.setdefault("notes", []).append(
+                "constants 未生效：" + "；".join(f"{k}: {v}" for k, v in (
+                    result.get("constants_skipped") or {}
+                ).items())
+                if result.get("constants_skipped")
+                else "constants 未生效（脚本里没有匹配的字面量赋值）"
+            )
+        if observe_request is None:
+            return result
+        run_id = str(result.get("run_id") or "")
+        assert capture_plan is not None
+        observation = observe_run(
+            ctx.controller,
+            observe_request,
+            run_result=result,
+            run_id=run_id,
+            timeout_seconds=request.timeout_seconds,
         )
-    if request.constants and not result.get("constants_applied"):
-        result.setdefault("notes", []).append(
-            "constants 未生效：" + "；".join(f"{k}: {v}" for k, v in (
-                result.get("constants_skipped") or {}
-            ).items())
-            if result.get("constants_skipped")
-            else "constants 未生效（脚本里没有匹配的字面量赋值）"
-        )
+    # 观察是附加信息：execution 的 status/ok/exit_status 保持执行本身的语义。
+    result["capture_plan"] = {
+        "iconic": list(capture_plan["iconic"]),
+        "control": list(capture_plan["control"]),
+        "from_observe": list(capture_plan["from_observe"]),
+        "explicit_iconic": list(capture_plan["explicit_iconic"]),
+        "deduped": capture_plan["deduped"],
+        "note": "observe 声明的变量在执行前并入捕获计划，不会在事后重跑脚本补捕获",
+    }
+    result["observation"] = observation
     return result
 
 

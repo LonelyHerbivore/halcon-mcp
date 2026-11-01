@@ -306,6 +306,12 @@ def create_server(
             "副本中改写指定常量，用户原始 .hdev 字节不变。"
             "capture_iconic / capture_control 指定执行成功后要留给 inspect_runtime "
             "的对象/变量名（不指定就不保留引用）。"
+            "**observe（可选，M13）**：一次执行后直接拿到指定 Image/Region/XLD 的统计，"
+            "并可返回诊断叠加图（同一 MCP 响应里是 JSON + 图片）。例："
+            "统计 {regions: 'SelectedRegions', metrics: ['count','area','center']}；"
+            "叠加预览再加 {image: 'Image', preview: true}。"
+            "observe 声明的变量会在执行前并入捕获计划，脚本仍只执行一次；"
+            "执行成功≠算法正确，预览是诊断图，不构成 PASS。"
             "variables 默认只返回摘要，按需用 limit/offset/mode=items 展开。"
             "超时会强制结束 Worker 进程树并在下次运行时自动重启。"
         )
@@ -319,35 +325,39 @@ def create_server(
         outputs: list[str] | None = None,
         capture_iconic: list[str] | None = None,
         capture_control: list[str] | None = None,
+        observe: dict[str, Any] | None = None,
         limit: int = 16,
         offset: int = 0,
         mode: str = "summary",
         timeout_seconds: float | None = None,
         ctx: Context | None = NO_CONTEXT,
-    ) -> str:
-        return runtime_tools.dumps_tool(
-            ownership.execute(
-                ctx,
-                tool="run_hdevelop",
-                label=path,
-                call=lambda signal: runtime_tools.run_hdevelop(
-                    context,
-                    path,
-                    procedure=procedure,
-                    parameters=parameters,
-                    iconic_inputs=iconic_inputs,
-                    constants=constants,
-                    outputs=outputs,
-                    limit=limit,
-                    offset=offset,
-                    mode=mode,
-                    timeout_seconds=timeout_seconds,
-                    capture_iconic=capture_iconic,
-                    capture_control=capture_control,
-                    cancel_event=signal,
-                ),
-            )
+    ) -> Any:
+        payload = ownership.execute(
+            ctx,
+            tool="run_hdevelop",
+            label=path,
+            call=lambda signal: runtime_tools.run_hdevelop(
+                context,
+                path,
+                procedure=procedure,
+                parameters=parameters,
+                iconic_inputs=iconic_inputs,
+                constants=constants,
+                outputs=outputs,
+                limit=limit,
+                offset=offset,
+                mode=mode,
+                timeout_seconds=timeout_seconds,
+                capture_iconic=capture_iconic,
+                capture_control=capture_control,
+                observe=observe,
+                cancel_event=signal,
+            ),
         )
+        if observe is None:
+            # 旧接口返回形态逐字不变：仍是一段 JSON 文本。
+            return runtime_tools.dumps_tool(payload)
+        return _observe_content(payload)
 
     @tool_with_watch(
         description=(
@@ -1634,6 +1644,30 @@ def _pid() -> int:
     import os
 
     return os.getpid()
+
+
+def _observe_content(payload: dict[str, Any]) -> Any:
+    """observe 的返回：JSON 文本 + （预览成功时的）真实 PNG 图像内容。
+
+    与 ``_capture_content`` 同一套「文本在前」的约定：只给图会丢掉 fidelity、
+    run_id 与逐项错误，只给文本又让 Agent 看不到叠加图。
+    """
+    text = runtime_tools.dumps_tool(payload)
+    observation = payload.get("observation")
+    preview = observation.get("results", {}).get("preview") if isinstance(observation, dict) else None
+    if not isinstance(preview, dict) or not preview.get("ok"):
+        return text
+    display = preview.get("display")
+    path = display.get("path") if isinstance(display, dict) else None
+    if not path:
+        return text
+    try:
+        from mcp.server.mcpserver import Image as MCPImage
+    except Exception:  # pragma: no cover - SDK 版本差异时退化为纯文本
+        return text
+    from mcp.types import TextContent
+
+    return [TextContent(type="text", text=text), MCPImage(path=str(path))]
 
 
 def _capture_content(payload: dict[str, Any]) -> Any:

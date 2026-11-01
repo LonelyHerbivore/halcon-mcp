@@ -418,10 +418,16 @@ def _xld_mask_local(
 
 
 def _mask_image(ha: Any, mask: Any, height: int, width: int) -> Any:
-    """mask 区域 → 1 通道 byte 指示图（255 = 命中），便于随 display 一起缩放。"""
+    """mask 区域 → 1 通道 byte 指示图（255 = 命中），便于随 display 一起缩放。
+
+    ``paint_gray`` 只作用于 Region 的**第一个**对象：多对象 mask（例如 16 枚硬币）
+    若直接传入，指示图只保留第一个对象，叠加图就会只剩一圈轮廓（#34 复现）。
+    指示图本身是二值的，先 ``union1`` 合并全部对象再画，几何完全等价。
+    """
     blank = ha.gen_image_const("byte", width, height)
     white = _const_image(ha, "byte", width, height, 255.0)
-    return ha.paint_gray(ha.reduce_domain(white, mask), blank)
+    merged = ha.union1(mask) if int(ha.count_obj(mask)) > 1 else mask
+    return ha.paint_gray(ha.reduce_domain(white, merged), blank)
 
 
 def _resize_mask(ha: Any, mask_image: Any, width: int, height: int) -> Any:
