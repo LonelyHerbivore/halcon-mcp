@@ -1,0 +1,12 @@
+[env] HEAD=2a0bde98553b4501d94832784eff49a625082c4d
+[cmd] PYTHONPATH="D:/Halcon MCP/.venv-runtime/Lib/site-packages;D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/issue34-latest-integration/src"
+[cmd] pytest tests/test_runtime_observe.py tests/test_runtime_observe_halcon.py tests/test_runtime_viewport_halcon.py tests/test_runtime_tools.py tests/test_mcp_stdio_server.py -q
+
+============================== warnings summary ===============================
+..\..\..\..\.venv\Lib\site-packages\_pytest\config\__init__.py:1474
+  D:\Halcon MCP\.venv\Lib\site-packages\_pytest\config\__init__.py:1474: PytestConfigWarning: Unknown config option: cache_dir
+  
+    self._warn_or_fail_if_strict(f"Unknown config option: {key}\n")
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+167 passed, 1 warning in 23.31s

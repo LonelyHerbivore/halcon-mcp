@@ -1,0 +1,21 @@
+[env] HEAD=2a0bde98553b4501d94832784eff49a625082c4d
+[cmd] pytest -q --ignore=tests/test_check_gate.py --ignore=tests/test_lock_sync.py --ignore=tests/test_pytest_isolation.py
+
+  D:\Halcon MCP\.venv\Lib\site-packages\_pytest\config\__init__.py:1474: PytestConfigWarning: Unknown config option: cache_dir
+  
+    self._warn_or_fail_if_strict(f"Unknown config option: {key}\n")
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+SKIPPED [1] tests\test_runtime_experiment_halcon.py:44: could not import 'halcon': No module named 'halcon'
+SKIPPED [1] tests\test_runtime_halcon.py:40: could not import 'halcon': No module named 'halcon'
+SKIPPED [1] tests\test_runtime_observe_halcon.py:25: could not import 'halcon': No module named 'halcon'
+SKIPPED [1] tests\test_runtime_procedure_sweep_halcon.py:35: could not import 'halcon': No module named 'halcon'
+SKIPPED [1] tests\test_runtime_viewport_halcon.py:31: could not import 'halcon': No module named 'halcon'
+SKIPPED [1] tests\\test_e2e_ticket09_preflight.py:292: 1122Z \u771f\u5b9e\u8bc1\u636e\u4e0d\u5728\u672c\u673a
+SKIPPED [1] tests\\test_e2e_ticket09_preflight.py:323: 1122Z \u771f\u5b9e\u8bc1\u636e\u4e0d\u5728\u672c\u673a
+SKIPPED [1] tests\\test_runtime_evidence_halcon.py:35: \u7f3a\u5c11\u786c\u5e01\u5939\u5177\uff08halcon test/ \u672a\u590d\u5236\u5230\u5de5\u4f5c\u6811\uff09
+SKIPPED [1] tests\test_runtime_probes.py:297: could not import 'halcon': No module named 'halcon'
+SKIPPED [1] tests\test_runtime_probes.py:306: could not import 'halcon': No module named 'halcon'
+SKIPPED [1] tests\test_runtime_worker.py:137: could not import 'halcon': No module named 'halcon'
+1032 passed, 11 skipped, 1 warning in 95.57s (0:01:35)

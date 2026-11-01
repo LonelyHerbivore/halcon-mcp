@@ -1,0 +1,34 @@
+[halcon-runtime] Runtime 执行已启用；运行记录目录: D:\Halcon MCP\tmp\parallel-worktrees\Halcon MCP\issue34-latest-integration\tmp\i34-latest-stdio\runs
+[halcon-runtime] 连接结束：{'connection_id': 'conn_c660cc9323a0', 'marked_disconnected': [], 'cancelled': [], 'reconciled': True, 'cleanup': {'started': True, 'worker_pid': 31492, 'close': 'ok', 'tree_stopped': True, 'elapsed_seconds': 0.156}}
+[PASS] 工具数仍为 12（observe 是参数不是新工具） — 12: ['build_golden', 'capture_view', 'compare_runs', 'get_experiment_status', 'get_run_variables', 'inspect_runtime', 'open_view', 'release_runtime_objects', 'run_hdevelop', 'sweep_parameters', 'update_view', 'validate_hdevelop']
+[PASS] run_hdevelop schema 含可选 observe — ['capture_control', 'capture_iconic', 'constants', 'iconic_inputs', 'limit', 'mode', 'observe', 'offset', 'outputs', 'parameters', 'path', 'procedure', 'timeout_seconds']
+[PASS] observe 不在 required 中 — ['path']
+[PASS] 响应含 text + image — ['text', 'image']
+[PASS] 图片是 PNG — image/png base64=48488
+[PASS] 执行 ok — None
+[PASS] observation=ok 且四项成功 — []
+[PASS] Region 数量 = 16 — 16
+[PASS] 面积与同 run 的 Area 逐项一致 — 16 items
+[PASS] acceptance=not_evaluated
+[PASS] 单次执行 hdevelop_runs=1
+[PASS] observation.run_id 与 run 一致
+[PASS] worker_epoch 已披露 — 3428fc40407b4dc3b873b06c68ba8491
+[PASS] 预览 ok 且为诊断图 — None
+[PASS] 预览 fidelity=exact_native_1to1 且 300x300 — exact_native_1to1 300x300
+[PASS] regions 图层画出 16 个对象 — 16
+[PASS] 耗时分离披露 — ['execution_ms', 'observation_ms', 'preview_ms', 'regions_ms']
+[PASS] 源脚本与图片指纹不变
+[PASS] 一次 observe 只产生 1 个 run — 19 -> 20
+[PASS] 省略 observe 仅返回 text — ['text']
+[PASS] 省略 observe 无 observation/capture_plan
+[PASS] 省略 observe 仍正常执行
+[PASS] 非法 observe 被拒且 ok=false — {'code': 'invalid_request', 'kind': 'invalid_request', 'message': "observe 含未知字段: ['bogus']；可用字段: ['image', 'regions', 'xld', 'metrics', 'region_stats', 'channel', 'domain_policy', 'detail', 'limit', 'offset', 'max_bytes', 'time_budget_ms', 'preview', 'layers', 'viewport_width', 'viewport_height', 'zoom']"}
+[PASS] 非法 observe 不产生 run 目录 — 21 (legacy 新增 1)
+[PASS] 缺变量时执行仍 ok
+[PASS] 缺变量时 observation=failed — [{'item': 'regions', 'kind': 'object_not_found', 'message': "run run_20261101T115525860774_393678c0 中没有名为 'NoSuchRegion' 的对象或控制变量", 'available': []}]
+[PASS] 缺变量响应不含图片
+[PASS] 未知指标执行前拒绝 — {'code': 'unsupported_metric', 'kind': 'unsupported_metric', 'message': "observe.metrics 含未知指标: ['nonsense']；Region 可用: ['count', 'area', 'center', 'circularity', 'bbox', 'points']，XLD 可用: ['count', 'length', 'bbox', 'contours']"}
+[PASS] XLD 一次调用可取统计 — 16
+[PASS] Region×Image 灰度统计按契约 — 16 intersection
+
+30 PASS / 0 FAIL
