@@ -79,6 +79,20 @@ else
 fi
 
 if [ "$MODE" = "full" ]; then
+  step "runtime Worker E2E (冻结程序 + 外部 HALCON Python)"
+  RUNTIME_PY="${HALCON_MCP_RUNTIME_PYTHON:-$PROJECT_ROOT/.venv-runtime/Scripts/python.exe}"
+  if [ ! -x "$RUNTIME_PY" ]; then
+    fail "缺少真实 HALCON Runtime Python: $RUNTIME_PY（须验证发行版 Worker 才能编译 Setup.exe）"
+  elif "$PY" "$PROJECT_ROOT/scripts/probe_frozen_runtime.py" \
+      --exe "$STAGE/halcon-mcp.exe" --runtime-python "$RUNTIME_PY"; then
+    echo "[PASS] frozen Runtime Worker: validate + run_hdevelop + observe image"
+  else
+    fail "冻结版真实 HDevelop/observe 链路失败，拒绝编译安装包"
+  fi
+  if [ "$STATUS" -ne 0 ]; then
+    echo "PACKAGING_BUILD: FAIL (release gate)"
+    exit "$STATUS"
+  fi
   step "compile (Inno Setup)"
   ISCC="${HALCON_MCP_ISCC:-}"
   if [ -z "$ISCC" ]; then

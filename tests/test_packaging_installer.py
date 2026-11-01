@@ -39,6 +39,10 @@ def _staging(root: Path) -> Path:
     (root / "_internal").mkdir(parents=True)
     (root / "halcon-mcp.exe").write_bytes(b"MZ fake")
     (root / "_internal" / "python312.dll").write_bytes(b"MZ fake")
+    for source in packaging.REQUIRED_WORKER_SOURCES:
+        packaged = root / source
+        packaged.parent.mkdir(parents=True, exist_ok=True)
+        packaged.write_text("# test worker source fixture", encoding="utf-8")
     return root
 
 
@@ -159,9 +163,13 @@ def test_release_manifest_records_every_file_hash(workdir: Path) -> None:
     manifest = packaging.release_manifest(staged, installer)
 
     paths = {str(item["path"]) for item in manifest["frozen_root_files"]}  # type: ignore[union-attr]
-    assert paths == {"halcon-mcp.exe", "_internal/python312.dll"}
-    assert manifest["frozen_root_bytes"] == (staged / "halcon-mcp.exe").stat().st_size + len(
-        b"MZ fake"
+    assert paths == {
+        "halcon-mcp.exe",
+        "_internal/python312.dll",
+        *packaging.REQUIRED_WORKER_SOURCES,
+    }
+    assert manifest["frozen_root_bytes"] == sum(
+        file.stat().st_size for file in staged.rglob("*") if file.is_file()
     )
     installer_entry = manifest["installer"]
     assert isinstance(installer_entry, dict)
@@ -484,3 +492,33 @@ def test_build_script_audits_before_compiling() -> None:
     audit_at = text.index("step \"audit")
     compile_at = text.index("step \"compile")
     assert audit_at < compile_at, "必须先审计冻结产物再编译安装包"
+
+def test_pyinstaller_spec_ships_external_python_runtime_worker() -> None:
+    """独立 HALCON Python 通过 -m 启动，不能依赖 PyInstaller PYZ 内的模块。
+
+    发行包需要在 _internal/halcon_mcp/{__init__.py,runtime/*.py}
+    保留可直接导入的项目源文件；官方 halcon 绑定仍不随包分发。
+    """
+    text = SPEC.read_text(encoding="utf-8")
+    assert "WORKER_IMPORT_SOURCES" in text
+    assert 'datas=WORKER_IMPORT_SOURCES' in text
+    assert 'filename.endswith(".py")' in text
+    assert '"halcon_mcp/runtime"' in text
+    assert 'os.path.join(SRC, "halcon_mcp", "__init__.py")' in text
+    assert 'excludes=["pytest", "ruff", "mypy", "tests", "halcon"]' in text
+
+def test_audit_rejects_missing_external_runtime_worker(workdir: Path) -> None:
+    """发行包主 exe 即使能展示 MCP 工具，缺独立 Worker 模块也须拒绝发布。"""
+    staging = _staging(workdir / "frozen")
+    (staging / "_internal/halcon_mcp/runtime/worker.py").unlink()
+    problems = packaging.audit_staging(staging)
+    assert any("Worker" in problem and "worker.py" in problem for problem in problems)
+
+
+def test_build_requires_frozen_runtime_e2e_before_compiling() -> None:
+    """冻结主 EXE 能启动不足以放行 Setup，必须真实启动外部 Worker。"""
+    script = BUILD_SH.read_text(encoding="utf-8")
+    assert script.index("probe_frozen_runtime.py") < script.index('step "compile (Inno Setup)"')
+    assert 'if [ "$STATUS" -ne 0 ]; then' in script
+    assert "PACKAGING_BUILD: FAIL (release gate)" in script
+
