@@ -25,7 +25,7 @@ import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import Annotated, Any, get_type_hints
+from typing import Annotated, Any, cast, get_type_hints
 
 import anyio
 from mcp.server.mcpserver import MCPServer
@@ -331,7 +331,14 @@ def create_server(
         mode: str = "summary",
         timeout_seconds: float | None = None,
         ctx: Context | None = NO_CONTEXT,
-    ) -> Any:
+    ) -> str:
+        # 注解必须保持 ``-> str``：旧接口的 outputSchema 是
+        # ``{"result": {"title": "Result", "type": "string"}}``。改成 ``Any`` 会让
+        # SDK 丢掉 ``result`` 的类型，schema 退化为 ``{"result": {"title": "Result"}}``
+        # ——这是旧客户端可观测的契约变化（实测 mcp 2.3.0）。
+        # ``-> str`` 依然能返回 ``CallToolResult``：SDK 对 ``CallToolResult`` 走短路
+        # 分支，只校验 ``structured_content``，图片只走内容块。``cast`` 仅是类型说明，
+        # 运行期没有额外开销。
         payload = ownership.execute(
             ctx,
             tool="run_hdevelop",
@@ -357,7 +364,9 @@ def create_server(
         if observe is None:
             # 旧接口返回形态逐字不变：仍是一段 JSON 文本。
             return runtime_tools.dumps_tool(payload)
-        return _observe_content(payload)
+        # 有预览时实际返回 CallToolResult（图片只走内容块）；注解仍是 ``-> str``
+        # 是为了保住 outputSchema，SDK 对 CallToolResult 走短路分支，不校验该注解。
+        return cast(str, _observe_content(payload))
 
     @tool_with_watch(
         description=(

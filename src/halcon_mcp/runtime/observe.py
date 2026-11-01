@@ -332,6 +332,7 @@ def _inspect_for(
     metrics: tuple[str, ...],
     request: ObserveRequest,
     timeout_seconds: float,
+    cancel_event: Any = None,
 ) -> dict[str, Any]:
     inspect_request = InspectRequest(
         run_id=run_id,
@@ -346,7 +347,7 @@ def _inspect_for(
         timeout_seconds=timeout_seconds,
     )
     try:
-        return dict(controller.inspect(inspect_request))
+        return dict(controller.inspect(inspect_request, cancel_event=cancel_event))
     except ContractError as exc:
         return {"ok": False, "error": {"kind": exc.kind, "message": str(exc)}}
     except Exception as exc:  # 观察失败不得掩盖执行结果
@@ -359,6 +360,7 @@ def _region_stats_for(
     run_id: str,
     request: ObserveRequest,
     timeout_seconds: float,
+    cancel_event: Any = None,
 ) -> dict[str, Any]:
     inspect_request = InspectRequest(
         run_id=run_id,
@@ -375,7 +377,7 @@ def _region_stats_for(
         timeout_seconds=timeout_seconds,
     )
     try:
-        return dict(controller.inspect(inspect_request))
+        return dict(controller.inspect(inspect_request, cancel_event=cancel_event))
     except ContractError as exc:
         return {"ok": False, "error": {"kind": exc.kind, "message": str(exc)}}
     except Exception as exc:
@@ -388,6 +390,7 @@ def _preview_for(
     run_id: str,
     request: ObserveRequest,
     timeout_seconds: float,
+    cancel_event: Any = None,
 ) -> dict[str, Any]:
     view = getattr(controller, "view", None)
     if not callable(view):
@@ -409,6 +412,7 @@ def _preview_for(
                     "layers": layers,
                 },
                 timeout_seconds=timeout_seconds,
+                cancel_event=cancel_event,
             )
         )
     except ContractError as exc:
@@ -428,6 +432,7 @@ def _preview_for(
                 "capture",
                 {"view_id": view_id, "mode": "display", "include_layers": True},
                 timeout_seconds=timeout_seconds,
+                cancel_event=cancel_event,
             )
         )
     except ContractError as exc:
@@ -454,6 +459,14 @@ def _preview_for(
     }
 
 
+def _cancelled(cancel_event: Any) -> bool:
+    """取消是否已置位；没有取消通道时永远为 False。"""
+    if cancel_event is None:
+        return False
+    is_set = getattr(cancel_event, "is_set", None)
+    return bool(is_set()) if callable(is_set) else False
+
+
 def observe_run(
     controller: Any,
     request: ObserveRequest,
@@ -461,8 +474,14 @@ def observe_run(
     run_result: Mapping[str, Any],
     run_id: str,
     timeout_seconds: float,
+    cancel_event: Any = None,
 ) -> dict[str, Any]:
-    """在同一 Worker epoch 上执行统计与预览；**不重新运行** HDevelop。"""
+    """在同一 Worker epoch 上执行统计与预览；**不重新运行** HDevelop。
+
+    ``cancel_event`` 必须透传给每个 inspect/view 作业：观察阶段同样会阻塞在
+    Worker 上，不传的话「取消」要等全部观察项跑完才生效，与 Ticket #8 的取消
+    语义不一致。
+    """
     started = time.perf_counter()
     execution_ok = str(run_result.get("status") or "") == STATUS_OK and bool(run_result.get("ok"))
     observation: dict[str, Any] = {
@@ -500,6 +519,8 @@ def observe_run(
     ):
         if not name or not request.metrics:
             continue
+        if _cancelled(cancel_event):
+            break
         item_started = time.perf_counter()
         payload = _inspect_for(
             controller,
@@ -509,26 +530,35 @@ def observe_run(
             metrics=request.metrics,
             request=request,
             timeout_seconds=timeout_seconds,
+            cancel_event=cancel_event,
         )
         timings[f"{item}_ms"] = round((time.perf_counter() - item_started) * 1000, 2)
         results[item] = payload
         if not payload.get("ok"):
             errors.append(_error_item(item, payload))
 
-    if request.region_stats:
+    if request.region_stats and not _cancelled(cancel_event):
         item_started = time.perf_counter()
         payload = _region_stats_for(
-            controller, run_id=run_id, request=request, timeout_seconds=timeout_seconds
+            controller,
+            run_id=run_id,
+            request=request,
+            timeout_seconds=timeout_seconds,
+            cancel_event=cancel_event,
         )
         timings["region_stats_ms"] = round((time.perf_counter() - item_started) * 1000, 2)
         results["region_stats"] = payload
         if not payload.get("ok"):
             errors.append(_error_item("region_stats", payload))
 
-    if request.preview:
+    if request.preview and not _cancelled(cancel_event):
         item_started = time.perf_counter()
         payload = _preview_for(
-            controller, run_id=run_id, request=request, timeout_seconds=timeout_seconds
+            controller,
+            run_id=run_id,
+            request=request,
+            timeout_seconds=timeout_seconds,
+            cancel_event=cancel_event,
         )
         timings["preview_ms"] = round((time.perf_counter() - item_started) * 1000, 2)
         results["preview"] = payload
@@ -540,11 +570,21 @@ def observe_run(
 
     requested = request.requested_items()
     failed = {str(entry.get("item")) for entry in errors}
-    succeeded = [item for item in requested if item not in failed]
-    if not requested or not errors:
+    # 取消后未执行的项不能算「成功」：它连结果都没有。
+    not_run = [item for item in requested if item not in results]
+    succeeded = [item for item in requested if item in results and item not in failed]
+    if not_run:
+        # 被取消截断：已完成的项照常报告，未跑的项明确列出，状态按已有结果收敛。
+        observation["not_run"] = not_run
+        observation["reason"] = "cancelled"
+    if not requested or (not errors and not not_run):
         observation["status"] = OBSERVATION_OK
     elif succeeded:
         observation["status"] = OBSERVATION_PARTIAL
+    elif not_run and not errors:
+        # 取消导致一项都没跑成：没有任何项「失败」，它们只是没执行。
+        # 用 skipped 而非 failed，避免把「没跑」误报成「跑错」。
+        observation["status"] = OBSERVATION_SKIPPED
     else:
         observation["status"] = OBSERVATION_FAILED
 

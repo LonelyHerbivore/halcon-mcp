@@ -1031,8 +1031,18 @@ Worker 重启/释放/逐出后返回 `object_expired`。作业目录：
 | --- | --- |
 | `ok` | 所有请求项都成功 |
 | `partial` | 部分项成功（成功项的结果仍然保留） |
-| `failed` | 所有项都失败（`errors[]` 逐项给 `item`/`kind`/`message`） |
-| `skipped` | 执行未成功，观察整体跳过（`reason="execution_failed"`） |
+| `failed` | 所有已执行项都失败（`errors[]` 逐项给 `item`/`kind`/`message`） |
+| `skipped` | 观察整体没有执行：执行未成功（`reason="execution_failed"`），或取消导致一项都没跑成（`reason="cancelled"`） |
+
+**取消**。观察阶段同样会阻塞在 Worker 上，因此 `cancel_event` 会透传给每个
+`inspect` / `view` 作业。取消置位后：
+
+- 不再发起剩余的观察项；
+- 未执行的项列进 `observation.not_run[]`，既不计入 `succeeded[]` 也不计入 `failed[]`；
+- 状态按已有结果收敛（有成功项 → `partial`；一项都没跑成 → `failed`），
+  并写 `reason="cancelled"`。
+
+> 未发生取消时 `not_run` 不出现，返回结构与旧契约逐字一致。
 
 `observation` 还带 `results{}`、`succeeded[]`、`failed[]`、`run_id`、`worker_epoch`、
 `single_execution.hdevelop_runs=1`、`timing{execution_ms, regions_ms, xld_ms,

@@ -39,6 +39,9 @@ class _FakeController:
         self.run_status = STATUS_OK
         self.fail_items: set[str] = set()
         self.preview_ok = True
+        # 记录每次 inspect/view 收到的 cancel_event，用于断言取消被透传。
+        self.inspect_cancel_events: list[Any] = []
+        self.view_cancel_events: list[Any] = []
         # view() 抛 ContractError 的路径：error 里没有 item 键，曾把全失败误判为 partial。
         self.view_raises_contract_error = False
         self.run_count = 0
@@ -61,6 +64,7 @@ class _FakeController:
 
     def inspect(self, request: InspectRequest, *, cancel_event: Any = None) -> dict[str, Any]:
         self.inspected.append(request)
+        self.inspect_cancel_events.append(cancel_event)
         item = "region_stats" if request.is_region_stats else (
             "xld" if request.object_ref and request.object_type == "xld" else "regions"
         )
@@ -85,6 +89,7 @@ class _FakeController:
         cancel_event: Any = None,
     ) -> dict[str, Any]:
         self.view_calls.append((action, dict(payload)))
+        self.view_cancel_events.append(cancel_event)
         if self.view_raises_contract_error:
             raise ContractError("viewport 内部契约错误", kind="invalid_request")
         if action == "open":
@@ -356,6 +361,132 @@ def test_observe_content_stays_text_only_without_preview(tmp_path: Path) -> None
     result = _observe_content(payload)
     assert isinstance(result, str)
     assert '"ok": true' in result
+
+
+class _Signal:
+    """最小取消信号替身：与 CancellationSignal 一样只暴露 is_set()。"""
+
+    def __init__(self, *, is_set: bool = False) -> None:
+        self._set = is_set
+
+    def is_set(self) -> bool:
+        return self._set
+
+
+def test_observe_passes_cancel_event_to_every_observation_job(
+    ctx: runtime_tools.RuntimeToolContext,
+) -> None:
+    """观察阶段必须把 cancel_event 透传给 inspect / view。
+
+    不透传时，取消要等全部观察项跑完才生效（观察同样阻塞在 Worker 上），
+    与 Ticket #8 的取消语义不一致。
+    """
+    fake = _fake(ctx)
+    signal = _Signal()
+    runtime_tools.run_hdevelop(
+        ctx,
+        "a.hdev",
+        observe={
+            "image": "Image",
+            "regions": "R",
+            "xld": "X",
+            "metrics": ["count"],
+            "region_stats": ["mean"],
+            "preview": True,
+        },
+        cancel_event=signal,
+    )
+    assert fake.inspect_cancel_events == [signal, signal, signal]
+    assert fake.view_cancel_events == [signal, signal]
+
+
+def test_observe_stops_remaining_items_after_cancel(
+    ctx: runtime_tools.RuntimeToolContext,
+) -> None:
+    """取消置位后不得继续跑剩余观察项，且未跑的项必须明确列进 ``not_run``。"""
+    fake = _fake(ctx)
+    signal = _Signal(is_set=True)
+    payload = runtime_tools.run_hdevelop(
+        ctx,
+        "a.hdev",
+        observe={
+            "image": "Image",
+            "regions": "R",
+            "xld": "X",
+            "metrics": ["count"],
+            "region_stats": ["mean"],
+            "preview": True,
+        },
+        cancel_event=signal,
+    )
+    observation = payload["observation"]
+    assert fake.inspected == [], "取消已置位时不应再发起 inspect"
+    assert fake.view_calls == [], "取消已置位时不应再发起 view"
+    # 一项都没跑成时用 skipped：没有任何项「失败」，它们只是没执行。
+    assert observation["status"] == OBSERVATION_SKIPPED
+    assert observation["succeeded"] == []
+    assert observation["failed"] == []
+    assert observation["errors"] == []
+    assert observation["not_run"] == ["regions", "xld", "region_stats", "preview"]
+    assert observation["reason"] == "cancelled"
+    # 执行本身的结果不被观察阶段改写。
+    assert payload["ok"] is True
+
+
+def _tools_list(server: Any) -> dict[str, Any]:
+    """真实走 MCP ``tools/list``，取出 run_hdevelop 的 schema 片段。"""
+    import asyncio
+
+    from mcp.client.session import ClientSession
+    from mcp.shared.memory import create_client_server_memory_streams
+
+    async def scenario() -> dict[str, Any]:
+        async with create_client_server_memory_streams() as (client_streams, server_streams):
+            client_read, client_write = client_streams
+
+            async def serve() -> None:
+                await server._lowlevel_server.run(
+                    server_streams[0],
+                    server_streams[1],
+                    server._lowlevel_server.create_initialization_options(),
+                )
+
+            async def client() -> dict[str, Any]:
+                async with ClientSession(client_read, client_write) as session:
+                    await session.initialize()
+                    tools = {tool.name: tool for tool in (await session.list_tools()).tools}
+                    run = tools["run_hdevelop"]
+                    return {
+                        "run_hdevelop": run.output_schema,
+                        "run_hdevelop_params": run.input_schema.get("properties", {}),
+                        "run_hdevelop_required": run.input_schema.get("required", []),
+                    }
+
+            async with asyncio.TaskGroup() as group:
+                group.create_task(serve())
+                task = group.create_task(client())
+        return task.result()
+
+    return asyncio.run(scenario())
+
+
+def test_run_hdevelop_output_schema_keeps_result_as_string() -> None:
+    """``run_hdevelop`` 的 outputSchema 必须仍是 ``{"result": {"type": "string"}}``。
+
+    注解一旦改成 ``Any``，SDK 就丢掉 ``result`` 的类型，``tools/list`` 里的
+    outputSchema 退化为 ``{"result": {"title": "Result"}}``——这是旧客户端可观测的
+    契约变化。而 ``-> str`` 本身完全能返回 ``CallToolResult``（与 ``capture_view``
+    同一模式），所以没有任何理由退化。
+    """
+    from halcon_mcp.server import runtime_mcp_server as server_mod
+
+    captured = _tools_list(server_mod.create_server(server_mod.build_context()))
+    schema = captured["run_hdevelop"]
+    assert schema["properties"]["result"] == {"title": "Result", "type": "string"}
+    assert schema["required"] == ["result"]
+    # 参数只新增 observe，其余保持不变。
+    assert "observe" in captured["run_hdevelop_params"]
+    assert captured["run_hdevelop_required"] == ["path"]
 
 
 def test_region_stats_requires_image_and_regions(ctx: runtime_tools.RuntimeToolContext) -> None:

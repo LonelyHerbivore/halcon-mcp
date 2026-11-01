@@ -406,6 +406,9 @@ def run_hdevelop(
             run_result=result,
             run_id=run_id,
             timeout_seconds=request.timeout_seconds,
+            # 观察阶段同样阻塞在 Worker 上：取消必须能打断它，否则「取消」要等
+            # 全部观察项跑完才生效。
+            cancel_event=cancel_event,
         )
     # 观察是附加信息：execution 的 status/ok/exit_status 保持执行本身的语义。
     result["capture_plan"] = {
