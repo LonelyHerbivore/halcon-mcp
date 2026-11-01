@@ -39,6 +39,8 @@ class _FakeController:
         self.run_status = STATUS_OK
         self.fail_items: set[str] = set()
         self.preview_ok = True
+        # view() 抛 ContractError 的路径：error 里没有 item 键，曾把全失败误判为 partial。
+        self.view_raises_contract_error = False
         self.run_count = 0
 
     def run(self, request: RunRequest, *, cancel_event: Any = None) -> dict[str, Any]:
@@ -83,6 +85,8 @@ class _FakeController:
         cancel_event: Any = None,
     ) -> dict[str, Any]:
         self.view_calls.append((action, dict(payload)))
+        if self.view_raises_contract_error:
+            raise ContractError("viewport 内部契约错误", kind="invalid_request")
         if action == "open":
             return {"ok": True, "view_id": "view_0123456789ab", "status": STATUS_OK}
         if not self.preview_ok:
@@ -244,6 +248,27 @@ def test_partial_success_keeps_execution_result(ctx: runtime_tools.RuntimeToolCo
     assert observation["acceptance"] == "not_evaluated"
 
 
+def test_preview_contract_error_is_failed_not_partial(
+    ctx: runtime_tools.RuntimeToolContext,
+) -> None:
+    """view() 抛 ContractError 时 error 没有 item 键。
+
+    旧实现把它原样塞进 errors，导致 failed={"None"}、requested=("preview",)
+    不在其中 → 全失败被判 partial 且 succeeded 里出现实际失败项。
+    """
+    _fake(ctx).view_raises_contract_error = True
+    payload = runtime_tools.run_hdevelop(
+        ctx, "a.hdev", observe={"image": "Image", "regions": "Coins", "preview": True}
+    )
+    assert payload["ok"] is True
+    observation = payload["observation"]
+    assert observation["status"] == OBSERVATION_FAILED
+    assert observation["succeeded"] == []
+    assert observation["failed"] == ["preview"]
+    assert observation["errors"][0]["item"] == "preview"
+    assert observation["errors"][0]["kind"] == "invalid_request"
+
+
 def test_all_items_failing_is_failed_not_ok(ctx: runtime_tools.RuntimeToolContext) -> None:
     _fake(ctx).fail_items = {"regions"}
     payload = runtime_tools.run_hdevelop(
@@ -283,6 +308,54 @@ def test_preview_layers_use_run_id_and_stay_diagnostic(
     assert preview["diagnostic"] is True
     assert preview["view_id"] == "view_0123456789ab"
     assert preview["display"]["path"] == "x.png"
+
+
+def test_observe_content_wraps_image_in_call_tool_result(tmp_path: Path) -> None:
+    """预览成功时必须返回 ``CallToolResult``，不能返回裸内容列表。
+
+    ``run_hdevelop`` 挂了 ``tool_with_watch``，它会把 ``-> Any`` 解析成真类型，SDK 据此
+    生成结构化输出模型；裸列表里的 ``Image`` 会在 ``model_dump`` 时抛
+    ``Unable to serialize unknown type: Image``，真实 stdio 直接报
+    ``Error executing tool run_hdevelop``。这里守住「结构化输出仍是那段 JSON 文本、
+    图片只走内容块」这个形状。
+    """
+    from mcp.types import CallToolResult
+
+    from halcon_mcp.server.runtime_mcp_server import _observe_content
+
+    png = tmp_path / "preview.png"
+    png.write_bytes(
+        bytes.fromhex(
+            "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4"
+            "890000000a49444154789c6300010000050001"
+            "0d0a2db40000000049454e44ae426082"
+        )
+    )
+    payload = {
+        "ok": True,
+        "run_id": "run_observe",
+        "observation": {
+            "status": OBSERVATION_OK,
+            "results": {"preview": {"ok": True, "display": {"path": str(png)}}},
+        },
+    }
+    result = _observe_content(payload)
+    assert isinstance(result, CallToolResult)
+    assert [block.type for block in result.content] == ["text", "image"]
+    assert result.structured_content == {"result": result.content[0].text}  # type: ignore[union-attr]
+
+
+def test_observe_content_stays_text_only_without_preview(tmp_path: Path) -> None:
+    """没有预览产物时仍是纯 JSON 文本（旧接口形态）。"""
+    from halcon_mcp.server.runtime_mcp_server import _observe_content
+
+    payload = {
+        "ok": True,
+        "observation": {"status": OBSERVATION_FAILED, "results": {"preview": {"ok": False}}},
+    }
+    result = _observe_content(payload)
+    assert isinstance(result, str)
+    assert '"ok": true' in result
 
 
 def test_region_stats_requires_image_and_regions(ctx: runtime_tools.RuntimeToolContext) -> None:

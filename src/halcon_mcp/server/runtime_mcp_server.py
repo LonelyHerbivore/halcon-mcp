@@ -1651,10 +1651,22 @@ def _observe_content(payload: dict[str, Any]) -> Any:
 
     与 ``_capture_content`` 同一套「文本在前」的约定：只给图会丢掉 fidelity、
     run_id 与逐项错误，只给文本又让 Agent 看不到叠加图。
+
+    **为什么这里返回 CallToolResult 而不是内容列表**：``run_hdevelop`` 挂了
+    ``tool_with_watch``（Ticket #8），它会把 ``-> Any`` 这类字符串注解解析成真类型，
+    SDK 于是为它生成结构化输出模型；一旦返回列表里的 ``Image`` 参与
+    ``model_dump``，pydantic 会因未知类型直接崩（``Unable to serialize unknown
+    type: Image``）。SDK 对 ``CallToolResult`` 走短路分支，只校验
+    ``structured_content``，内容块原样下发——这与旧接口
+    ``structuredContent == {"result": <文本>}`` 的形状逐字一致。
     """
     text = runtime_tools.dumps_tool(payload)
     observation = payload.get("observation")
-    preview = observation.get("results", {}).get("preview") if isinstance(observation, dict) else None
+    preview = (
+        observation.get("results", {}).get("preview")
+        if isinstance(observation, dict)
+        else None
+    )
     if not isinstance(preview, dict) or not preview.get("ok"):
         return text
     display = preview.get("display")
@@ -1663,11 +1675,15 @@ def _observe_content(payload: dict[str, Any]) -> Any:
         return text
     try:
         from mcp.server.mcpserver import Image as MCPImage
+        from mcp.types import CallToolResult, TextContent
     except Exception:  # pragma: no cover - SDK 版本差异时退化为纯文本
         return text
-    from mcp.types import TextContent
 
-    return [TextContent(type="text", text=text), MCPImage(path=str(path))]
+    return CallToolResult(
+        content=[TextContent(type="text", text=text), MCPImage(path=str(path)).to_image_content()],
+        # 与旧接口一致：结构化输出就是那段 JSON 文本，图片只走内容块。
+        structured_content={"result": text},
+    )
 
 
 def _capture_content(payload: dict[str, Any]) -> Any:

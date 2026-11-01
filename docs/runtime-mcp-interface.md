@@ -1043,6 +1043,8 @@ region_stats_ms, preview_ms, observation_ms}`。统计/绘图耗时与算法执�
 
 **返回形态**：`preview` 成功时 MCP 响应是 `[文本 JSON, 图片内容]`；预览失败或
 未开启时仍是一段 JSON 文本（与旧接口一致），失败原因在 `observation.results.preview.error`。
+两种形态的 `structuredContent` 都是 `{"result": <同一段文本>}`，与省略 `observe`
+时逐字一致——图片只走内容块，不参与结构化输出。
 
 示例（一次调用取 16 枚 Region 统计 + 叠加图）：
 

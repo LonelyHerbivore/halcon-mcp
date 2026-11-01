@@ -533,7 +533,10 @@ def observe_run(
         timings["preview_ms"] = round((time.perf_counter() - item_started) * 1000, 2)
         results["preview"] = payload
         if not payload.get("ok"):
-            errors.append(payload.get("error") or _error_item("preview", payload))
+            # preview 的 error 可能来自 view() 抛出的 ContractError（只有 kind/message，
+            # 没有 item 键）。必须统一补上 item，否则 failed 集合会得到 "None"、
+            # 全部项失败时被误判为 partial，且 succeeded 里出现实际失败项。
+            errors.append(_error_item("preview", payload))
 
     requested = request.requested_items()
     failed = {str(entry.get("item")) for entry in errors}
