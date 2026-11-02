@@ -70,3 +70,27 @@
 - 本地已验收的 Worker、Controller、Inspector/Viewport、Runtime MCP 契约及上述 ADR。
 - MVTec HDevEngine 官方介绍：https://www.mvtec.com/products/halcon/features-tools/development-tools-programming/hdevengine
 - 本机 `grill-with-docs` 只包含对 `grilling`、`domain-modeling` 的委托；这两个子技能在当前本机技能目录中未找到。本次曾尝试通过 Claude Code 直接调用该技能，但 CLI 返回 `unrecognized_model` 并超时。因此以上是遵循其“关键问题质询 + 领域模型成文”方法的替代审查，**未宣称完成两个子技能调用**。
+
+## 2026-11-02 第二次聚焦评审：#38 完成后的 MVP 补充（待确认）
+
+本节延续 Proposed 状态，只保留三项会直接影响原型可用性的决策。核对基线为 `main` @ `13c1289`。已完成的 #38 错误定位能力可复用。此次尝试实际执行 `/grill-with-docs`，Claude Code 上游返回 422 model not found（deepseek-v4.1-flash）；本机仍缺 `grilling` 和 `domain-modeling` 子技能。因此记录为**按技能质询与领域建模方法进行的替代审查**，不宣称完整技能链执行成功。
+
+### 补充 1：Workbench 状态表必须与现有运行观察缓存分离
+
+**代码证据**：当前 ObjectStore 按 run_id 保存，最多留 4 个 run；控制元组存储至多 200,000 项，并可能截断。此结构适合 `inspect_runtime` 摘要与观察，不适合当下一步骤的真实输入数据源。
+
+**默认方案**：为单个 `WorkbenchSession` 建立独立具名 Binding 表（Image/Region/XLD 的原生 HObject、完整控制 HTuple），只允许在相同 client/session、Worker epoch 内通过显式 `inputs`/`exports` 传递。摘要和预览继续复用已有 inspect/observe；不以缓存摘要或图片序列化结果替代原生输入。配资源预算和显式释放。工作台不能无提示地截断传给下一步的元组。
+
+### 补充 2：临时 Procedure 是可卸载的版本化执行单元
+
+**代码和绑定证据**：现有 `_run_procedure_call` 每次用 `set_procedure_path` + `HDevProcedure.load_external`，图标输入从文件 `read_image`；HALCON 24.11 Python 绑定实测存在 `set_input_iconic_param_by_name`、`get_output_iconic_param_by_name`、`unload_procedure`，因此可以在同一 Worker 内直接传原生对象并卸载临时 Procedure。
+
+**默认方案**：每个 Step 使用唯一 Procedure 名及版本和隔离临时目录，在单 Worker 内串行创建、加载、执行、按需输出并卸载；生成器记录 Step 源语句到 Procedure body 行号映射，并调用已完成的 #38 诊断管道。仅在成功执行并成功取得全部约定输出后更新 Binding 表。普通失败保留先前已提交引用；超时/崩溃造成 Worker 重启则全部失效并可重放。**“回滚”仅指会话内引用更新**，对 HDevelop 代码可能产生的文件写入等外部副作用须独立披露，不作事务回滚承诺。
+
+### 补充 3：原型必须有 Agent 可以真实调用的入口
+
+**现有设计缺口**：原 ADR 只要求 Python Worker 内部原型，用户目标是让 Claude Code/Codex 通过 MCP 逐步实验。如果止步于内部测试，Agent 仍无法使用。
+
+**默认方案**：一个开发阶段分两道验收门禁：先以真实 Worker 证明原生对象跨步骤复用与失败/清理，再在同一阶段提供一个精简、可选启用的 Workbench MCP 入口（建议单工具按 action 区分 open/step/export/close），保留既有 `run_hdevelop`、`inspect_runtime`、`observe` 等工具。Agent 能用 inline HDevelop 片段执行、显式声明输入输出，返回小摘要及按需观察，避免过多工具往返。公开接口仅在内部原型通过后定稿。
+
+**补充验收**：从一个全新 Claude Code/MCP 会话中，以一张图片连续执行至少 5 个 Step，后续步骤仅凭原生 Binding 做计算；构造语法错误并保留前一成功结果；执行超时/重启后准确报告失效；导出程序在新 Worker 回放得到同等数值结果；重复实验后的临时 Procedure/资源已释放。对前述 3 个默认方案没有异议后即可执行 to-spec，其余超时秒数、缓存上限等由原型实测决定。
