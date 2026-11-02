@@ -47,12 +47,6 @@ EXPECTED_STATEMENTS = {
     44: "disp_message (WindowHandle, Index, 'image', SingleRow, SingleColumn, 'yellow', 'false')",
     45: "endfor",
 }
-EXPECTED_STATEMENTS = {
-    42: "for Index := 1 to CoinCount by 1",
-    43: "area_center (Index, SingleArea, SingleRow, SingleColumn)",
-    44: "disp_message (WindowHandle, Index, 'image', SingleRow, SingleColumn, 'yellow', 'false')",
-    45: "endfor",
-}
 
 
 def _sha(path: Path) -> str:
