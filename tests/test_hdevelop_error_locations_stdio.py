@@ -14,6 +14,7 @@ import asyncio
 import contextlib
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -117,12 +118,23 @@ def _text(result: object) -> str:
     return "".join(getattr(block, "text", "") for block in result.content)  # type: ignore[attr-defined]
 
 
+def _halcon_reported_order(message: str) -> list[int]:
+    """从真实 HALCON 消息里取它这一次报出的行号顺序（顺序本身不稳定）。"""
+    match = re.search(r"invalid program lines?:\s*([0-9][0-9,\s]*)", message)
+    assert match, message
+    return [int(token) for token in match.group(1).split(",") if token.strip().isdigit()]
+
+
 def _assert_four_nodes(body: dict) -> None:
     assert body["status"] == "failed"
     failure = body["failure"]
     assert failure["kind"] == "program_syntax"
     errors = failure["errors"]
-    assert [item["body_line"] for item in errors] == EXPECTED_ORDER
+    # 映射层必须逐条保持 HALCON 本次报出的原顺序（HALCON 自身可能给
+    # 44,42,45,43 或 44,42,43,45，约 8% 概率互换，故不写死）。
+    reported = _halcon_reported_order(failure["message"])
+    assert [item["body_line"] for item in errors] == reported
+    assert sorted(item["body_line"] for item in errors) == sorted(EXPECTED_ORDER)
     assert all(item["resolved"] for item in errors)
     by_line = {item["body_line"]: item for item in errors}
     for line, statement in EXPECTED_STATEMENTS.items():
@@ -131,7 +143,7 @@ def _assert_four_nodes(body: dict) -> None:
     assert not any("dev_set_color" in item["statement"] for item in errors)
     assert not any("dev_set_line_width" in item["statement"] for item in errors)
     # 旧标量字段保持第一条。
-    assert (failure["procedure"], failure["body_line"]) == ("main", 44)
+    assert (failure["procedure"], failure["body_line"]) == ("main", reported[0])
     assert failure["body_line_scheme"] == "procedure_body_node_index"
 
 

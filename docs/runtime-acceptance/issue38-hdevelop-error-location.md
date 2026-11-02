@@ -129,3 +129,19 @@ skip 全部为「本机知识 MCP 环境无 `halcon` 绑定」（`test_runtime_p
   `test_named_runtime_error_keeps_legacy_fields_real_halcon`（真 HALCON）。
 - **修后实测**：真 HALCON + stdio 7 passed；runtime 宽回归 303 passed；ruff / mypy 干净；
   具名形状 scalar 与基线逐字段一致；复数形状顺序/去重/截断/`errors_meta` 不变。
+
+### 5.1 Reviewer 追加发现：真机测试断言了 HALCON 不保证的顺序
+
+返修后压测发现原真机用例把 HALCON 报错顺序写死成 `44, 42, 45, 43`，而 HALCON 24.11
+**自身顺序不稳定**：同机、同夹具、重复运行约 8% 给出 `44, 42, 43, 45`（43/45 互换）。
+20 轮压测原断言有 1 轮失败，确认是非确定性而非环境抖动。
+
+映射层本身是对的（实测 `44,42,45,43`→原样、`44,42,43,45`→原样、`45,44,42,43`→原样），
+符合规格「顺序永远保持 HALCON 原样、不排序」。因此修真机断言：
+- 断言 `errors[]` 顺序 `==` 从**该次真实消息**里解析出的顺序；
+- 另断言四个节点**集合**固定（`sorted(...) == sorted(EXPECTED_LINES)`）；
+- 旧标量 = `reported[0]`（HALCON 本次的第一条）。
+
+`test_runtime_error_locations_halcon.py` 与 `test_hdevelop_error_locations_stdio.py` 同时修正。
+
+**压测证据**：真机用例 20/20 通过、stdio 用例 8/8 通过；全套 runtime 回归 310 passed。
