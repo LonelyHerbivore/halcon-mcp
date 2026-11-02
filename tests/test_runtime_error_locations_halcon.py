@@ -173,3 +173,40 @@ def test_unresolvable_message_keeps_original_error(
     )
     assert errors and errors[0]["resolved"] is False
     assert errors[0]["reason"] == "line_out_of_range"
+
+
+def test_named_runtime_error_keeps_legacy_fields_real_halcon(
+    runtime: controller.RuntimeController, workdir: Path
+) -> None:
+    """#38 P0 回归：真 HALCON 的算子级错误必须保留旧定位字段。
+
+    ``read_image`` 指向不存在的文件 → 真实 HDevEngine 报
+    ``HALCON error #5200: ... in procedure: 'main' line: N, read_image:``。修复前
+    ``failure.procedure/body_line/physical_line/statement`` 全为 None、``errors`` 为空。
+    """
+    script = workdir / "named_err.hdev"
+    script.write_text(
+        "<?xml version='1.0' encoding='utf-8'?>\n"
+        '<hdevelop file_version="1.2" halcon_version="24.11.1.0">\n'
+        '  <procedure name="main">\n    <interface />\n    <body>\n'
+        "      <l>A := 1</l>\n"
+        "      <l>read_image (Image, 'C:/definitely_missing_issue38.png')</l>\n"
+        "    </body>\n"
+        '    <docu id="main"><parameters /></docu>\n'
+        "  </procedure>\n</hdevelop>\n",
+        encoding="utf-8",
+    )
+    result = runtime.run(RunRequest(script=script, timeout_seconds=60))
+    assert result["status"] == STATUS_FAILED
+    failure = result["failure"]
+    assert failure["kind"] == "input_missing"
+    # 旧标量字段必须恢复（修复前均为 None）。
+    assert failure["procedure"] == "main"
+    assert failure["body_line"] == 2
+    assert failure["physical_line"] is not None
+    assert failure["statement"] == "read_image (Image, 'C:/definitely_missing_issue38.png')"
+    assert failure["operator"] == "read_image"
+    # errors[] 同步给出同一位置。
+    assert len(failure["errors"]) == 1
+    assert failure["errors"][0]["resolved"] is True
+    assert failure["errors"][0]["body_line"] == 2

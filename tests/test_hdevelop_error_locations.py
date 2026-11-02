@@ -365,3 +365,39 @@ def test_multi_procedure_writer_output_shares_no_index() -> None:
     # 1 号是注释，2 号起才是语句。
     assert per_procedure["main"][0].kind == "comment"
     assert per_procedure["main"][3].text == "B := )("
+
+
+# ---------------------------------------------------------------------------
+# P0 回归（#38 Reviewer）：具名运行错误的旧标量字段不得退化为 None
+# ---------------------------------------------------------------------------
+
+def test_named_runtime_error_keeps_legacy_scalar_fields() -> None:
+    """``in procedure: 'main' line: N`` 形状（#1201 / #1303 / #5200）必须照旧解析。
+
+    #38 修前 ``map_error_locations`` 只认复数装载期形状，worker 又改用它产出旧
+    标量字段，导致所有算子级运行错误的 procedure/body_line/physical_line/
+    statement 全部退化为 None（相对基线 ed8aa1d 的实质倒退）。
+    """
+    script = _program(["      <l>A := 1</l>", "      <l>read_image (Im, 'x.png')</l>"])
+    message = (
+        "HALCON error #1201: HALCON operator error  "
+        "in procedure: 'main' line: 2, read_image: \nWrong type of control parameter 1"
+    )
+    errors, scalar, meta = contract.map_error_locations(script, message)
+    assert len(errors) == 1
+    item = errors[0]
+    assert item["procedure"] == "main"
+    assert item["body_line"] == 2
+    assert item["resolved"] is True
+    assert item["statement"] == "read_image (Im, 'x.png')"
+    assert item["physical_line"] is not None
+    # 旧标量字段逐一回填，语义与 #38 之前一致。
+    assert scalar["procedure"] == "main"
+    assert scalar["body_line"] == 2
+    assert scalar["physical_line"] == item["physical_line"]
+    assert scalar["statement"] == "read_image (Im, 'x.png')"
+    assert meta["kept"] == 1
+    # 与基线等价路径（parse_error_location + map_error_location）逐字段一致。
+    baseline = contract.map_error_location(script, *contract.parse_error_location(message))
+    for key in ("procedure", "body_line", "physical_line", "statement"):
+        assert scalar[key] == baseline[key], key

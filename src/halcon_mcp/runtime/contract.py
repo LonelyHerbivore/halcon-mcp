@@ -480,12 +480,16 @@ def map_error_locations(
       截断一律显式披露，不静默丢弃。
     """
     per_procedure = dict(body_nodes_per_procedure(script_text))
+    # 位置真相源统一走 ``parse_error_locations``：它同时识别复数装载期错误
+    # （``invalid program lines: 44, 42, 45, 43``）与具名运行错误
+    # （``in procedure: 'main' line: N``）。#38 修前本函数只认复数形状，导致
+    # 具名运行错误的旧标量字段（procedure/body_line/physical_line/statement）
+    # 全部退化为 None（Tests: 具名形状回归）。
+    locations = parse_error_locations(message)
     numbers = _invalid_line_numbers(message)
-    procedure = _procedure_from_message(message)
-    unique_total = len(numbers)
-    kept = numbers[:MAX_ERRORS]
+    unique_total = len(numbers) if numbers else len(locations)
     errors: list[dict[str, Any]] = []
-    for body_line in kept:
+    for procedure, body_line in locations[:MAX_ERRORS]:
         item = _map_one_location(per_procedure, procedure, body_line)
         item["index"] = len(errors) + 1
         errors.append(item)
@@ -507,16 +511,9 @@ def map_error_locations(
         limit["truncated"] = True
         limit["dropped"] = unique_total - MAX_ERRORS
         limit["note"] = f"HALCON 报了 {unique_total} 条，按上限 {MAX_ERRORS} 截断"
+    # 主错误 = 第一条（HALCON 报的第一个），形状与 errors[] 项一致；
+    # 无任何位置时用 ``_map_one_location`` 的空结果，保持同一套字段。
     scalar = errors[0] if errors else _map_one_location(per_procedure, None, None)
-    if not errors:
-        scalar = {
-            "procedure": None,
-            "body_line": None,
-            "physical_line": None,
-            "statement": None,
-            "resolved": False,
-            "reason": "no_line_in_message",
-        }
     return errors, scalar, limit
 
 

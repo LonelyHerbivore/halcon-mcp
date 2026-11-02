@@ -220,3 +220,40 @@ def test_parse_helpers_match_halcon_messages() -> None:
     assert parse_operator_name(
         "HALCON error #5200: ... in procedure: 'main' line: 5, read_image:"
     ) == "read_image"
+
+
+def test_failure_from_exception_keeps_named_error_legacy_fields() -> None:
+    """#38 P0 回归：Worker 真实失败链路不得丢掉具名运行错误的定位字段。
+
+    这条走 ``_failure_from_exception``（即 run/validate 失败时真正调用的路径），
+    不是只测解析函数。
+    """
+    from halcon_mcp.runtime import worker
+
+    script = (
+        '<?xml version="1.0"?>\n<hdevelop>\n  <procedure name="main">\n'
+        "    <body>\n      <l>A := 1</l>\n"
+        "      <l>read_image (Im, 'x.png')</l>\n    </body>\n"
+        "  </procedure>\n</hdevelop>\n"
+    )
+    message = (
+        "HALCON error #1201: HALCON operator error  "
+        "in procedure: 'main' line: 2, read_image: \nWrong type of control parameter 1"
+    )
+
+    class _FakeError(Exception):
+        pass
+
+    failure = worker._failure_from_exception(
+        _FakeError(message),
+        script_text=script,
+        relative_path_used=False,
+        cwd_before=".",
+        location_source={},
+    )
+    assert failure["procedure"] == "main"
+    assert failure["body_line"] == 2
+    assert failure["physical_line"] is not None
+    assert failure["statement"] == "read_image (Im, 'x.png')"
+    assert len(failure["errors"]) == 1
+    assert failure["errors"][0]["resolved"] is True
