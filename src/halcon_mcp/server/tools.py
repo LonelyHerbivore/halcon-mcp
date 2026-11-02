@@ -74,7 +74,7 @@ USAGE_GUIDE: dict[str, dict[str, str]] = {
             "1. 先列出**这次真正要用的**算子（通常 5–10 个），用 "
             "get_operator(batch=[...], detail=\"compact\") 一次核对签名与来源。\n"
             "   逐名称单查会把每次 3–7 KB 的 description/params 全部塞进上下文；"
-            "compact 只返回 name/signature/one_liner/version/source。\n"
+            "compact 只返回 name/kind/status/signature/one_liner/version/source。\n"
             "   批量上限 10 个名称；需要参数细节时再对那一个算子单独查 detail=\"full\"。\n"
             "2. 名称查不到时看返回的 kind：kind=\"procedure\" 说明它是官方 procedure"
             "库成员（如 disp_message、dev_update_off），按 call_form 调用并 import 对应"
@@ -527,7 +527,7 @@ def get_operator(
 
     - ``name``：单个算子名（既有契约，输出字段一个不改）；
     - ``batch``：最多 :data:`MAX_BATCH_NAMES` 个名称，按请求顺序返回；
-    - ``detail="compact"``：只返回 name/signature/one_liner/version/source。
+    - ``detail="compact"``：只返回 name/kind/status/signature/one_liner/version/source。
 
     未收录名称一律不给算子签名：确认是官方 procedure 时说明它是 procedure，
     否则给出检索指引。

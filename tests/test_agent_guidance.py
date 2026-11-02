@@ -68,6 +68,9 @@ def test_runtime_instructions_teach_batch_then_xml_then_numeric_then_observe() -
     # 3) 先数值试探，再决定要不要看图。
     assert "数值试探" in text
     assert "count" in text and "area" in text
+    # 回执里没有顶层 outputs：outputs 是入参，数值在 variables 里。
+    assert "outputs" in text and "variables" in text
+    assert "看 outputs" not in text
     # 4) 首次有效对象后默认一次 observe 拿统计 + 预览。
     assert "observe={" in text
     assert "preview:true" in text or "preview: true" in text
@@ -104,6 +107,7 @@ def test_run_hdevelop_description_marks_observe_optional_and_default_after_first
     assert "observe" in described
     assert "可选" in described
     assert "数值试探" in described
+    assert "variables" in described and "看 outputs" not in described
     assert "preview: true" in described or "preview:true" in described
     assert "一次执行" in described or "只执行一次" in described
     # 只允许在需要细看 ROI 时用 Viewport，并禁止重复执行同一结果。
@@ -139,6 +143,8 @@ def test_usage_guide_workflow_covers_error_attribution_and_delivery() -> None:
     # 批量 compact 与 full 的分工仍在。
     assert 'detail="compact"' in content
     assert 'detail="full"' in content
+    # compact 的字段清单必须与 _compact_operator 的真实返回一致。
+    assert "name/kind/status/signature/one_liner/version/source" in content
     # 不臆造签名，按真实回执归因，并给出两轮收敛要求。
     assert "不要臆造签名" in content
     assert "failure.kind" in content
