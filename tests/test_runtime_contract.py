@@ -281,7 +281,9 @@ def test_parse_error_location_handles_both_message_shapes() -> None:
         "HDevEngine error #4: Error(s) in procedure 'main':\n"
         "there is an invalid program line: 4"
     )
-    assert procedure2 is None and line2 == 4
+    # Ticket #38：装载期错误消息自带 ``Error(s) in procedure 'main'``，因此 procedure
+    # 可确定时必须给出（#38 之前这里返回 None，属已被规格取代的旧口径）。
+    assert procedure2 == "main" and line2 == 4
     assert contract.parse_error_location("no location here") == (None, None)
 
 

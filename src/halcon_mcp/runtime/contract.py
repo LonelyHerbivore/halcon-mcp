@@ -110,8 +110,17 @@ MAX_OUTPUT_NAMES = 64
 MAX_RETURNED_ITEMS = MAX_SAMPLE_LIMIT
 
 _ERROR_LINE = re.compile(r"in procedure: '([^']*)' line: (\d+)")
-_INVALID_LINE = re.compile(r"invalid program line: (\d+)")
+# Ticket #38：HDevEngine 既报单数 ``invalid program line: N``，也报复数
+# ``invalid program lines: 44, 42, 45, 43``。复数的行号按 HALCON 自己的顺序原样
+# 给出（**不得**排序：44,42,45,43 就是它报的顺序），去重后逐条映射。
+_INVALID_LINES = re.compile(r"invalid program lines?:\s*([0-9][0-9,\s]*)")
+# 装载期错误会带 procedure 身份：``Error(s) in procedure 'main':``。
+_ERRORS_IN_PROCEDURE = re.compile(r"Error\(s\) in procedure '([^']*)'")
 _OPERATOR_NAME = re.compile(r"line: \d+, ([A-Za-z_][A-Za-z0-9_]*):")
+
+# 诊断数组与单条语句的长度上限：Agent 上下文预算有限，超限显式截断而不是静默丢弃。
+MAX_ERRORS = 16
+MAX_STATEMENT_CHARS = 200
 
 # 脚本里声明的输入文件（read_image 的第二参数是字符串字面量时才能静态发现）。
 _READ_IMAGE = re.compile(
@@ -213,18 +222,66 @@ def classify_runtime_error(
 
 
 def parse_error_location(message: str) -> tuple[str | None, int | None]:
-    """从 HALCON 错误消息里取 ``(procedure, body_line)``；取不到就返回 None。
+    """从 HALCON 错误消息里取 **主错误** 的 ``(procedure, body_line)``；取不到返回 None。
 
     ``body_line`` 是 **procedure body 的直接子节点序号（1 起，含 ``<c>``）**，
-    与 HALCON 自己的 ``line:`` 编号一致（M8/M9 本机实测）。
+    与 HALCON 自己的 ``line:`` 编号一致（M8/M9 本机实测）。多行错误时取**第一个**
+    行号作为旧标量字段的值；完整列表见 :func:`parse_error_locations`。
     """
     found = _ERROR_LINE.search(message)
     if found:
         return found.group(1), int(found.group(2))
-    invalid = _INVALID_LINE.search(message)
-    if invalid:
-        return None, int(invalid.group(1))
+    locations = parse_error_locations(message)
+    if locations:
+        return locations[0][0], locations[0][1]
     return None, None
+
+
+def _procedure_from_message(message: str) -> str | None:
+    """``Error(s) in procedure 'main':`` 里的 procedure 名（装载期错误才有）。"""
+    found = _ERRORS_IN_PROCEDURE.search(message)
+    return found.group(1) if found else None
+
+
+def _invalid_line_numbers(message: str) -> list[int]:
+    """``invalid program line(s): N, M, ...`` 里的全部行号：原顺序、已去重、不截断。"""
+    found = _INVALID_LINES.search(message)
+    if not found:
+        return []
+    seen: set[int] = set()
+    numbers: list[int] = []
+    for raw in found.group(1).split(","):
+        token = raw.strip()
+        if not token.isdigit():
+            continue
+        line = int(token)
+        if line in seen:
+            continue
+        seen.add(line)
+        numbers.append(line)
+    return numbers
+
+
+def parse_error_locations(message: str) -> tuple[tuple[str | None, int], ...]:
+    """解析 HALCON 报的**全部**错误行位置，按原消息顺序、去重、上限 :data:`MAX_ERRORS`。
+
+    返回 ``((procedure, body_line), ...)``：
+
+    - 单数 ``invalid program line: N`` → 一条；复数的逗号列表 → 多条，顺序原样保留；
+    - 具名运行错误 ``in procedure: 'main' line: 64`` → 一条带 procedure 的；
+    - 装载期错误（如 ``for`` / ``area_center(Index,...)`` / ``endfor``）走复数分支，
+      procedure 身份来自同一消息里的 ``Error(s) in procedure '...'``（取不到时为 None）。
+
+    完全匹配不到任何位置时返回空元组（HALCON 认不出的格式，不猜）。
+    """
+    found = _ERROR_LINE.search(message)
+    if found:
+        return ((found.group(1), int(found.group(2))),)
+    numbers = _invalid_line_numbers(message)
+    if not numbers:
+        return ()
+    procedure = _procedure_from_message(message)
+    return tuple((procedure, line) for line in numbers[:MAX_ERRORS])
 
 
 def parse_operator_name(message: str) -> str | None:
@@ -246,17 +303,22 @@ class BodyNode:
     kind: str
     text: str
     physical_line: int | None
+    procedure: str | None = None
 
 
-_LINE_TAG = re.compile(r"<(l|c)(?:\s[^>]*)?>")
+# 匹配 ``<l>`` / ``<c>``（含带属性的与自闭合的 ``<c/>`` / ``<c />``）：物理行号
+# 靠标签位置反算，标签数与 body 节点数必须一致，否则整份文件退化成「不给行号」。
+_LINE_TAG = re.compile(r"<(l|c)(?:\s[^>]*)?\s*/?>")
 
 
-def body_nodes(script_text: str) -> tuple[BodyNode, ...]:
-    """按文档顺序列出所有 procedure 的 body 节点（跨 procedure 连续编号）。
+def body_nodes_per_procedure(script_text: str) -> tuple[tuple[str | None, tuple[BodyNode, ...]], ...]:
+    """按**文档顺序**列出每个 procedure 的 body 节点，各自从 1 重新编号。
 
-    与 HALCON 自己报的 ``line:`` 一致：``detect_coins.hdev`` 的 64 号节点是
-    循环体内的 ``set_tposition``（含 63 号 ``for``）。物理行号用标签位置反算，
-    标签数与节点数不一致时宁可不给行号，也不给错位行号。
+    Ticket #38 的硬要求：``body_line`` 是「**有关** Procedure 的 body 直接子节点
+    序号」，不同 Procedure 各自编号。把多个 procedure 拼成一个连续索引会让
+    ``main`` 与库函数的同名行号互相串位（#38 的错误之一）。
+
+    XML 不合法时返回空元组——上层据此给出 ``unresolved``，绝不猜位置。
     """
     import xml.etree.ElementTree as ET
 
@@ -264,19 +326,33 @@ def body_nodes(script_text: str) -> tuple[BodyNode, ...]:
         root = ET.fromstring(script_text.lstrip("﻿"))
     except ET.ParseError:
         return ()
+    # 物理行号靠标签位置反算：文档顺序与 body 子节点的文档顺序一致。
+    # 若标签数与节点总数不一致（例如 <l> 出现在注释/字符串里），宁可不给行号。
     offsets = [
         script_text.count("\n", 0, match.start()) + 1 for match in _LINE_TAG.finditer(script_text)
     ]
-    nodes: list[BodyNode] = []
+    expected = sum(
+        1
+        for procedure in root.findall("procedure")
+        for body in (procedure.find("body"),)
+        if body is not None
+        for child in body
+        if child.tag in ("l", "c")
+    )
+    aligned = len(offsets) == expected
+    result: list[tuple[str | None, tuple[BodyNode, ...]]] = []
     cursor = 0
     for procedure in root.findall("procedure"):
+        name = procedure.get("name")
         body = procedure.find("body")
         if body is None:
+            result.append((name, ()))
             continue
+        nodes: list[BodyNode] = []
         for child in body:
             if child.tag not in ("l", "c"):
                 continue
-            physical = offsets[cursor] if cursor < len(offsets) else None
+            physical = offsets[cursor] if aligned and cursor < len(offsets) else None
             cursor += 1
             nodes.append(
                 BodyNode(
@@ -284,39 +360,164 @@ def body_nodes(script_text: str) -> tuple[BodyNode, ...]:
                     kind="statement" if child.tag == "l" else "comment",
                     text=(child.text or "").strip(),
                     physical_line=physical,
+                    procedure=name,
                 )
             )
-    return tuple(nodes)
+        result.append((name, tuple(nodes)))
+    return tuple(result)
 
 
-def map_error_location(
-    script_text: str, procedure: str | None, body_line: int | None
+def body_nodes(script_text: str) -> tuple[BodyNode, ...]:
+    """按文档顺序列出所有 procedure 的 body 节点（**跨 procedure 连续编号**）。
+
+    与 HALCON 自己报的 ``line:`` 一致：``detect_coins.hdev`` 的 64 号节点是
+    循环体内的 ``set_tposition``（含 63 号 ``for``）。物理行号用标签位置反算，
+    标签数与节点数不一致时宁可不给行号，也不给错位行号。
+
+    定位一律走 :func:`body_nodes_per_procedure`；本函数只保留给「单一 procedure」
+    的旧调用与跨模块一致性检查（Ticket #38 前的语义）。
+    """
+    flat: list[BodyNode] = []
+    for _name, nodes in body_nodes_per_procedure(script_text):
+        for node in nodes:
+            flat.append(
+                BodyNode(
+                    index=len(flat) + 1,
+                    kind=node.kind,
+                    text=node.text,
+                    physical_line=node.physical_line,
+                    procedure=node.procedure,
+                )
+            )
+    return tuple(flat)
+
+
+def _map_one_location(
+    per_procedure: Mapping[str | None, tuple[BodyNode, ...]],
+    procedure: str | None,
+    body_line: int | None,
 ) -> dict[str, Any]:
-    """把 HALCON 的 ``(procedure, line)`` 转成可直接打开的定位信息。"""
-    nodes = body_nodes(script_text)
+    """定位**一条** HALCON 报的 ``(procedure, line)``。
+
+    ``resolved=false`` 时 ``reason`` 一定是下面几种之一，绝不退化成「大概附近」：
+
+    - ``xml_unparsable``：脚本 XML 解析失败；
+    - ``procedure_ambiguous``：HALCON 没给 procedure，而文件里有多个 procedure；
+    - ``procedure_not_found``：HALCON 给的 procedure 不在文件里；
+    - ``line_out_of_range``：行号超出该 procedure 的 body 节点数；
+    - ``no_line_in_message``：消息里没有可用行号。
+    """
     payload: dict[str, Any] = {
         "procedure": procedure,
         "body_line": body_line,
         "body_line_scheme": "procedure_body_node_index",
         "physical_line": None,
         "statement": None,
+        "statement_truncated": False,
         "resolved": False,
     }
-    if body_line is None or not nodes:
+    if body_line is None:
+        payload["reason"] = "no_line_in_message"
+        return payload
+    if not per_procedure:
+        payload["reason"] = "xml_unparsable"
+        payload["note"] = "脚本不是合法 XML，无法把 body_line 映射到物理行"
+        return payload
+    if procedure is None:
+        candidates = [name for name, nodes in per_procedure.items() if nodes]
+        if len(candidates) > 1:
+            payload["reason"] = "procedure_ambiguous"
+            payload["candidate_procedures"] = candidates
+            payload["note"] = (
+                "HALCON 未给出 procedure 名，而文件里有多个 procedure；"
+                "同名 body_line 可能落在任一 body 里，故不定位"
+            )
+            return payload
+        procedure = candidates[0] if candidates else None
+        payload["procedure"] = procedure
+    nodes = per_procedure.get(procedure) or ()
+    if not nodes:
+        payload["reason"] = "procedure_not_found"
+        payload["note"] = f"文件里没有 procedure {procedure!r} 的 body 节点"
         return payload
     if not 1 <= body_line <= len(nodes):
+        payload["reason"] = "line_out_of_range"
         payload["note"] = f"HALCON 报的 line={body_line} 超出 body 节点数 {len(nodes)}"
         return payload
     node = nodes[body_line - 1]
+    statement = node.text
+    truncated = len(statement) > MAX_STATEMENT_CHARS
     payload.update(
         {
             "physical_line": node.physical_line,
-            "statement": node.text[:200],
+            "statement": statement[:MAX_STATEMENT_CHARS],
+            "statement_truncated": truncated,
             "kind": node.kind,
             "resolved": True,
         }
     )
     return payload
+
+
+def map_error_location(
+    script_text: str, procedure: str | None, body_line: int | None
+) -> dict[str, Any]:
+    """把 HALCON 的 ``(procedure, line)`` 转成可直接打开的定位信息（旧标量口径）。"""
+    per_procedure = dict(body_nodes_per_procedure(script_text))
+    return _map_one_location(per_procedure, procedure, body_line)
+
+
+def map_error_locations(
+    script_text: str, message: str
+) -> tuple[list[dict[str, Any]], dict[str, Any], dict[str, Any]]:
+    """把一条 HALCON 错误消息解析成 ``(errors[], 主错误, 限额信息)``。
+
+    - ``errors``：HALCON 报的**每一条**行位置，原顺序、已去重、长度上限
+      :data:`MAX_ERRORS`；每项自带 ``resolved`` 与 ``reason``；
+    - 主错误：旧标量字段（``procedure`` / ``body_line`` / ``physical_line`` /
+      ``statement``）只取自**第一**条，语义与 #38 之前一致；
+    - 限额信息：``truncated`` / ``reported`` / ``kept`` / ``duplicates_removed``，
+      截断一律显式披露，不静默丢弃。
+    """
+    per_procedure = dict(body_nodes_per_procedure(script_text))
+    numbers = _invalid_line_numbers(message)
+    procedure = _procedure_from_message(message)
+    unique_total = len(numbers)
+    kept = numbers[:MAX_ERRORS]
+    errors: list[dict[str, Any]] = []
+    for body_line in kept:
+        item = _map_one_location(per_procedure, procedure, body_line)
+        item["index"] = len(errors) + 1
+        errors.append(item)
+    limit: dict[str, Any] = {
+        "truncated": False,
+        "reported": unique_total,
+        "kept": len(errors),
+        "duplicates_removed": False,
+        "limit": MAX_ERRORS,
+    }
+    raw_count = 0
+    found = _INVALID_LINES.search(message)
+    if found:
+        raw_count = len([token for token in found.group(1).split(",") if token.strip().isdigit()])
+    if raw_count > unique_total:
+        limit["duplicates_removed"] = True
+        limit["raw_entries"] = raw_count
+    if unique_total > MAX_ERRORS:
+        limit["truncated"] = True
+        limit["dropped"] = unique_total - MAX_ERRORS
+        limit["note"] = f"HALCON 报了 {unique_total} 条，按上限 {MAX_ERRORS} 截断"
+    scalar = errors[0] if errors else _map_one_location(per_procedure, None, None)
+    if not errors:
+        scalar = {
+            "procedure": None,
+            "body_line": None,
+            "physical_line": None,
+            "statement": None,
+            "resolved": False,
+            "reason": "no_line_in_message",
+        }
+    return errors, scalar, limit
 
 
 # ---------------------------------------------------------------------------
@@ -852,6 +1053,12 @@ class RuntimeFailure:
     physical_line: int | None = None
     statement: str | None = None
     process_alive: bool | None = None
+    # Ticket #38：HALCON 报出的**全部**错误位置（原顺序、已去重、显式截断）。
+    # 旧标量字段保持既有语义（只映射主错误），新字段逐条给出 Procedure/物理行。
+    errors: tuple[dict[str, Any], ...] = ()
+    errors_meta: dict[str, Any] = field(default_factory=dict)
+    # 位置归属：执行可能发生在 constants 改写后的隔离副本上，必须说明是哪一份。
+    location_source: dict[str, Any] = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -867,10 +1074,14 @@ class RuntimeFailure:
             "physical_line": self.physical_line,
             "statement": self.statement,
             "process_alive": self.process_alive,
+            "errors": [dict(item) for item in self.errors],
+            "errors_meta": dict(self.errors_meta),
+            "location_source": dict(self.location_source),
         }
 
     @classmethod
     def from_dict(cls, raw: Mapping[str, Any]) -> RuntimeFailure:
+        raw_errors = raw.get("errors")
         return cls(
             kind=str(raw.get("kind") or KIND_UNKNOWN),
             message=str(raw.get("message") or ""),
@@ -883,6 +1094,17 @@ class RuntimeFailure:
             physical_line=_optional_int(raw.get("physical_line")),
             statement=_optional_str(raw.get("statement")),
             process_alive=raw.get("process_alive") if isinstance(raw.get("process_alive"), bool) else None,
+            errors=tuple(
+                dict(item) for item in raw_errors if isinstance(item, Mapping)
+            )
+            if isinstance(raw_errors, list)
+            else (),
+            errors_meta=dict(raw.get("errors_meta") or {})
+            if isinstance(raw.get("errors_meta"), Mapping)
+            else {},
+            location_source=dict(raw.get("location_source") or {})
+            if isinstance(raw.get("location_source"), Mapping)
+            else {},
         )
 
 

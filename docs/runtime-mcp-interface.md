@@ -1107,7 +1107,7 @@ region_stats_ms, preview_ms, observation_ms}`。统计/绘图耗时与算法执�
 | `program_missing` | 文件不存在（绝对路径） | `error_code=4` |
 | `cwd_dependent_path` | **N2**：相对路径 + CWD 被 HALCON 改变 | `error_code=4` |
 | `program_format` | 非 XML（纯文本改名） | `error_code=4` |
-| `program_syntax` | `invalid program line: N` | `body_line` / `physical_line` |
+| `program_syntax` | `invalid program line(s): N[, M...]` | `body_line` / `physical_line` / `errors[]` |
 | `input_missing` | `read_image` 找不到文件 → `#5200` | `error_code=5200` |
 | `input_not_initialized` | iconic 输入未赋值 | `error_code=21060` |
 | `variable_not_found` | 按名/按序号读不到变量 | `error_code=4` |
@@ -1124,6 +1124,38 @@ region_stats_ms, preview_ms, observation_ms}`。统计/绘图耗时与算法执�
 与 HALCON 自己报的 `line: N` 一致；`failure.physical_line` 是该节点在 XML 文件里的
 物理行号，可直接按行打开。本机实测：`detect_coins.hdev` 的 64 号节点正是循环体内的
 `set_tposition`；在 3 条语句前加 1 条注释后，语法错误从 3 变为 4。
+
+#### 多错误诊断 `failure.errors[]`（Ticket #38，新增）
+
+HDevEngine 可能一次报出多个坏行（复数形态），例如 #36 实物的
+`invalid program lines: 44, 42, 45, 43`。**旧标量字段逐字保留**（只映射 HALCON 报的
+**第一条**），新增 `failure.errors[]` 逐条给出全部位置：
+
+| 字段 | 含义 |
+| --- | --- |
+| `index` | 从 1 起，等于 HALCON 报出顺序 |
+| `body_line` | 该错误行的 body 直接子节点序号 |
+| `body_line_scheme` | 恒为 `procedure_body_node_index` |
+| `procedure` | 该行所属 Procedure（HALCON 给不出且文件有多个时见下） |
+| `physical_line` | 该节点在**实际执行文件**里的物理行 |
+| `statement` | 解码 XML 转义后的 HDevelop 语句（上限 200 字符） |
+| `statement_truncated` | 语句是否被截断 |
+| `resolved` | 是否已准确映射到某个节点 |
+| `reason` | `resolved=false` 时的原因：`no_line_in_message` / `xml_unparsable` / `procedure_ambiguous` / `procedure_not_found` / `line_out_of_range` |
+| `candidate_procedures` | `procedure_ambiguous` 时的候选 Procedure 名 |
+
+`failure.errors_meta` 披露限额与去重：`reported` / `kept` / `truncated` / `dropped` /
+`limit`（=16）/ `duplicates_removed` / `raw_entries`。重复行号去重，超长显式截断，
+**顺序永远保持 HALCON 原样**（不排序）。**无法确认位置时返回 `resolved=false` 与
+`reason`，绝不猜测附近的 `dev_*` 调用**。
+
+`failure.location_source` 给出来源归属：`executed_file`（HALCON 报的行号首先对应
+这份文件）、`original_file`、`isolated_copy` / `constants_rewritten`、
+`original_matches_executed`（仅当隔离副本与原件 procedure/body 节点结构一致时为
+`true`，此时同一 `physical_line` 也适用于原件）。用户原件 SHA-256 始终不变。
+
+`validate_hdevelop` 与 `run_hdevelop` 输出**同一套** `errors[]`；`sweep_parameters`
+的 `failure_detail` 同步带上 `errors` / `errors_meta` / `location_source`。
 
 ### 4.1 M10 新增的拒绝/失效归因
 

@@ -557,6 +557,8 @@ def _entry_from_run(
         # 失败候选同样保留原因与位置：条目原本只有 kind（``failure``）和 message，
         # 调用方看不到 error_code / body_line / physical_line。「失败也有历史」
         # 要求这些诊断在实验表里同样可复查。
+        # Ticket #38：同样的 ``errors[]`` 逐条位置在实验表里也可复查（含
+        # ``resolved`` / ``reason`` / ``physical_line``），旧字段逐字保留。
         "failure_detail": (
             {
                 key: value
@@ -571,6 +573,9 @@ def _entry_from_run(
                     "body_line",
                     "physical_line",
                     "statement",
+                    "errors",
+                    "errors_meta",
+                    "location_source",
                 )
             }
             if result.get("failure")

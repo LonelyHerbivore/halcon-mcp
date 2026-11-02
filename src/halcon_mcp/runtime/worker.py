@@ -49,8 +49,7 @@ from halcon_mcp.runtime.contract import (  # noqa: E402
     STATUS_OK,
     classify_runtime_error,
     describe_value,
-    map_error_location,
-    parse_error_location,
+    map_error_locations,
     parse_operator_name,
 )
 
@@ -252,6 +251,7 @@ def _failure_from_exception(
     script_text: str,
     relative_path_used: bool,
     cwd_before: str,
+    location_source: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     kind, detail = classify_runtime_error(
         exc,
@@ -259,8 +259,7 @@ def _failure_from_exception(
         cwd_changed=os.getcwd() != cwd_before,
     )
     message = str(exc)
-    procedure, body_line = parse_error_location(message)
-    location = map_error_location(script_text, procedure, body_line)
+    errors, scalar, errors_meta = map_error_locations(script_text, message)
     return {
         "kind": kind,
         "message": message,
@@ -268,11 +267,15 @@ def _failure_from_exception(
         "error_code": getattr(exc, "error_code", None),
         "error_type": type(exc).__name__,
         "operator": parse_operator_name(message),
-        "procedure": location["procedure"],
-        "body_line": location["body_line"],
-        "physical_line": location["physical_line"],
-        "statement": location["statement"],
+        "procedure": scalar["procedure"],
+        "body_line": scalar["body_line"],
+        "physical_line": scalar["physical_line"],
+        "statement": scalar["statement"],
         "process_alive": True,
+        # Ticket #38：全部错误位置 + 归属。
+        "errors": errors,
+        "errors_meta": errors_meta,
+        "location_source": dict(location_source or {}),
     }
 
 
@@ -373,6 +376,7 @@ def _run_program_call(
                 script_text=script_text,
                 relative_path_used=relative_path_used,
                 cwd_before=cwd_before,
+                location_source=job.get("location_source"),
             ),
         )
         # 失败后只读控制变量：绝不对这个 call 读 iconic（M8 D3）。
@@ -530,6 +534,7 @@ def _run_procedure_call(
                 script_text=script_text,
                 relative_path_used=relative_path_used,
                 cwd_before=cwd_before,
+                location_source=job.get("location_source"),
             ),
         )
         with contextlib.suppress(Exception):
@@ -645,6 +650,7 @@ def _validate(job: dict[str, Any], script: Path, script_text: str) -> dict[str, 
                 script_text=script_text,
                 relative_path_used=relative_path_used,
                 cwd_before=cwd_before,
+                location_source=job.get("location_source"),
             ),
         )
         return payload

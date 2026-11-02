@@ -37,7 +37,7 @@ from datetime import UTC
 from pathlib import Path
 from typing import Any
 
-from halcon_mcp.runtime import evidence
+from halcon_mcp.runtime import contract, evidence
 from halcon_mcp.runtime.contract import (
     DEFAULT_TIMEOUT_SECONDS,
     INPUT_SOURCE_DECLARED,
@@ -418,6 +418,8 @@ class RuntimeController:
             "kind": "validate",
             "script": str(script),
             "procedure": request.procedure,
+            # Ticket #38：校验直接读原件，位置与原件一一对应。
+            "location_source": _location_source(script, script, constants_changed=False),
         }
         outcome = self._dispatch(
             job,
@@ -485,6 +487,12 @@ class RuntimeController:
             "kind": "run",
             "script": str(executed),
             "procedure": request.procedure,
+            # Ticket #38：位置先是**实际送入 HDevEngine 的那份文件**；只有原件与副本
+            # 的 body 节点结构完全一致时才声称原件 physical_line 相同（见
+            # ``_location_source``），绝不让 constants 改写把行号悄悄挪位。
+            "location_source": _location_source(
+                script, executed, constants_changed=executed != script
+            ),
             "parameters": dict(request.parameters),
             "iconic_inputs": {
                 name: str(Path(path).resolve())
@@ -1334,6 +1342,9 @@ def _with_alive(failure: RuntimeFailure, alive: bool) -> RuntimeFailure:
         physical_line=failure.physical_line,
         statement=failure.statement,
         process_alive=alive,
+        errors=failure.errors,
+        errors_meta=failure.errors_meta,
+        location_source=failure.location_source,
     )
 
 
@@ -1358,6 +1369,50 @@ def _known_object_names(record: Mapping[str, Any]) -> set[str]:
     names = {str(name) for name in (refs.get("iconic") or ())}
     names |= {str(name) for name in (refs.get("control") or ())}
     return names
+
+
+def _body_shape(script_text: str) -> list[tuple[str | None, int]]:
+    """每个 procedure 的 body 直接子节点个数；用于判断副本是否挪动了行号。"""
+    return [
+        (procedure, len(nodes))
+        for procedure, nodes in contract.body_nodes_per_procedure(script_text)
+    ]
+
+
+def _location_source(
+    original: Path, executed: Path, *, constants_changed: bool
+) -> dict[str, Any]:
+    """错误位置归属：先给**实际执行的那份文件**，再声明与原件的关系。
+
+    Ticket #38 的硬要求：constants 改写发生在隔离副本里，报出的行号属于副本。
+    只有当副本与原件包含同样的 procedure 与 body 节点个数（改写只替换字面量，
+    不增删节点）时才声称 ``original_matches_executed=true``；否则明确
+    ``original_matches_executed=false``，调用方不得把副本行号当原件行号使用。
+    """
+    payload: dict[str, Any] = {
+        "executed_file": str(executed),
+        "original_file": str(original),
+        "isolated_copy": constants_changed,
+        "constants_rewritten": constants_changed,
+        "original_matches_executed": False,
+        "note": (
+            "错误位置首先对应实际送入 HDevEngine 的文件；"
+            "original_matches_executed 为 true 时同一 physical_line 也适用于原件"
+        ),
+    }
+    if not constants_changed:
+        payload["original_matches_executed"] = True
+        return payload
+    try:
+        executed_shape = _body_shape(executed.read_text(encoding="utf-8-sig"))
+        original_shape = _body_shape(original.read_text(encoding="utf-8-sig"))
+    except OSError as exc:
+        payload["note"] = f"无法读取副本/原件做结构比对: {type(exc).__name__}: {exc}"
+        return payload
+    payload["original_matches_executed"] = bool(executed_shape) and executed_shape == original_shape
+    payload["executed_body_shape"] = executed_shape
+    payload["original_body_shape"] = original_shape
+    return payload
 
 
 def _sha_unchanged(path: Path, expected: str) -> bool:
