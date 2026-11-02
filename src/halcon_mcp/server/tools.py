@@ -59,8 +59,13 @@ USAGE_GUIDE: dict[str, dict[str, str]] = {
             "- halcon_usage_guide：本说明（topic=generating 提供 .hdev XML 模板）。\n\n"
             "所有结果都带 halcon_version 与来源路径；查不到时返回 unavailable，"
             "不要凭记忆补全签名。\n"
+            "**典型用法**：先用 get_operator(batch=[...], detail=\"compact\") 一次核对本次"
+            "真正要用的算子；需要参数细节时只对那一个算子查 detail=\"full\"。"
+            "编写多个对象的操作时优先考虑控制元组与原生批量算子；有顺序依赖、条件分支或"
+            "语义不等价时用 for。\n"
             "需要交付**可运行**的 .hdev 时，先看 topic=generating：HALCON 24.11 的 "
-            ".hdev 是 XML，不能把纯文本代码改名成 .hdev。"
+            ".hdev 是 XML，不能把纯文本代码改名成 .hdev。\n"
+            "本服务不执行代码；真实执行、统计与预览属于独立的 Runtime MCP（可选）。"
         ),
     },
     "workflow": {
@@ -84,7 +89,14 @@ USAGE_GUIDE: dict[str, dict[str, str]] = {
             "6. 不要声称已运行过这些代码——本服务从不执行 .hdev。\n"
             "7. 要落地脚本时先读 topic=generating：用 XML 模板或 `halcon-mcp hdev new` "
             "生成骨架，用 `hrun.exe -b -P` 确认能加载，再扩展算法。顺序上**先出可加载"
-            "初稿再回头补细节**，不要先把整份文档读完。"
+            "初稿再回头补细节**，不要先把整份文档读完。\n"
+            "8. **错误处理要据实归因**：算子名查不到时按返回的 kind 与 next_steps 处理，"
+            "不要臆造签名；真实执行报错时保留工具回执里的错误位置与 failure.kind，"
+            "不要用相近算子替换来“让它跑通”。同一个失败假设连续两轮同因失败就停止重试，"
+            "换新证据（示例、指南、更小的脚本）再归因，不要反复试同一写法。\n"
+            "9. **交付数据**：真实执行后应直接用 Runtime MCP 返回的数值（如 count/area/"
+            "center）整理 CSV/JSON；不需要为导出结果再写一段 HDevelop 算子链手工拼 JSON。"
+            "本服务只提供知识，不执行代码，也不能替 Agent 判断结果是否正确。"
         ),
     },
     "version_policy": {
@@ -160,7 +172,13 @@ USAGE_GUIDE: dict[str, dict[str, str]] = {
             "--dump=<变量名>。\n\n"
             "**未真实运行不得称 PASS**：结构检查（halcon-mcp hdev check）只证明 XML "
             "与节点结构没问题，不证明算子调用合法、更不证明算法结果正确。"
-            "没有 hrun 退出码 0 与变量输出，就如实说“未在 HALCON 运行过”。"
+            "没有 hrun 退出码 0 与变量输出，就如实说“未在 HALCON 运行过”。\n\n"
+            "**用 Runtime MCP 执行（可选）**：若已启用独立的 HALCON Runtime MCP，"
+            "可直接把生成好的 .hdev 交给它执行，不必先装 hrun：validate_hdevelop 校验加载，"
+            "run_hdevelop 真实执行并返回控制变量、错误位置与耗时。脚本必须位于该服务"
+            "授权的本机目录内；首次得到有效 Image/Region/XLD 后，可在同一次 "
+            "run_hdevelop 里用 observe 取统计与诊断叠加图，无需重复执行。"
+            "执行成功与观察成功都不等于算法正确，精度仍需独立 Golden 判定。"
         ),
     },
 }

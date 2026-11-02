@@ -166,8 +166,9 @@ def create_server(ctx: tools.ToolContext | None = None) -> MCPServer:
 
     @server.tool(
         description=(
-            "返回本 MCP 的使用说明：何时查签名、如何组合示例、如何引用来源，"
-            "以及如何生成可被 HALCON 加载的 .hdev（含 XML 模板与真实验证命令）。"
+            "返回本 MCP 的使用说明：何时查签名、如何批量核对算子、如何组合示例、"
+            "如何引用来源与据实归因执行错误，以及如何生成可被 HALCON 加载的 .hdev"
+            "（含 XML 模板、真实验证命令与可选的 Runtime MCP 执行路径）。"
             "topic 可选 overview/workflow/version_policy/examples/generating。"
         )
     )
