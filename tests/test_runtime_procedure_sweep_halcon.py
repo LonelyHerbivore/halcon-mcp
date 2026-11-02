@@ -270,7 +270,16 @@ def test_procedure_sweep_public_diagnostics_for_missing_iconic_param(
     detail = entry["failure_detail"]
     assert detail["kind"] == "input_not_initialized"
     assert detail["error_code"] == 21060
-    assert detail["body_line"] == 1 and detail["physical_line"] >= 1
+    # HALCON 报的是执行包装器 main 的调用位置；当前 XML 只包含
+    # proc_sweep_coins Procedure，无法可靠反推出 main 的 XML 物理行号。
+    # #38 要求按实际 Procedure 定位，未知位置明确 unresolved。
+    assert detail["procedure"] == "main"
+    assert detail["body_line"] == 1
+    assert detail["physical_line"] is None
+    assert detail["statement"] is None
+    assert len(detail["errors"]) == 1
+    assert detail["errors"][0]["resolved"] is False
+    assert detail["errors"][0]["reason"] == "procedure_not_found"
     assert entry["run_id"]
     assert result["candidates_run"] == 1
 
