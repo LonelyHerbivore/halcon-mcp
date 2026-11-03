@@ -1,0 +1,179 @@
+"""Managed HALCON MCP guidance blocks for per-user Agent instruction files.
+
+Only the marker-delimited block is owned by HALCON MCP. All other text remains
+under the user's control. This module does not run client registration commands.
+"""
+
+from __future__ import annotations
+
+import codecs
+import os
+import re
+import stat
+import tempfile
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal
+
+BEGIN = "<!-- halcon-mcp:begin -->"
+END = "<!-- halcon-mcp:end -->"
+
+GUIDANCE_TEXT = """## HALCON Development
+For HALCON/HDevelop image-processing tasks, prefer the `halcon` and `halcon-runtime` MCP tools when available. Use native HALCON operators and HDevelop for algorithm development, testing, and debugging.
+These preferences apply to HALCON vision algorithms. For general software development, installers, MCP server implementation, and other tasks, use the tools and languages appropriate to those tasks.
+### Operator knowledge
+Prefer `get_operator`, `search_examples`, and `halcon_usage_guide` over guessing HALCON operator signatures, parameters, or behavior.
+Batch related `get_operator` queries (up to 10 names). Start with `detail="compact"` and request `detail="full"` when needed.
+Prefer native batch operators, iconic object arrays, and tuple operations over equivalent per-object loops when their semantics match. Batch support does not imply internal parallel execution.
+### HDevelop experiments
+When comparing parameters or processing alternatives, share common preprocessing and intermediate objects.
+- Compute unchanged upstream operations once.
+- Apply candidate parameters to the same source objects.
+- Keep separately named Region, Image, or XLD results when visual comparison is needed.
+- Collect candidate metrics in compact control tuples.
+- Prefer one HDevelop experiment over multiple scripts with duplicated preprocessing.
+For example, compute `connection` once, then apply several `select_shape` operations to the same connected regions. Use separate scripts for independent algorithms, changed upstream processing, or failure isolation.
+Use parameter loops when appropriate. Preserve successful candidates and their parameters instead of repeatedly rebuilding the same experiment.
+### Execution and inspection
+Prefer `halcon-runtime` tools for HDevelop execution and object inspection.
+Use `run_hdevelop` with `outputs` for required control values and `capture_iconic` / `capture_control` for objects that need subsequent inspection.
+Use `observe` to obtain statistics and previews during the same execution. Use `inspect_runtime` with the returned `run_id` to inspect other captured objects without rerunning the script.
+Use `open_view`, `update_view`, and `capture_view` for detailed visual inspection. Reuse existing views when practical.
+Captured references belong to their originating run and remain subject to Runtime lifetime rules. Avoid assuming that objects captured by one run can be passed directly into another run.
+Use `sweep_parameters` for independent parameter executions when appropriate. Prefer shared in-script experiments when expensive intermediate results can be reused.
+Request only the metrics and previews needed. Follow returned truncation and pagination information when additional data is required.
+### Debugging and auxiliary tools
+Use actual HALCON error codes, operators, statements, and source locations when available. Correct the identified problem before rerunning.
+Prefer native HALCON operators over reimplementing image-processing algorithms in Python, NumPy, OpenCV, or custom scripts.
+Python and shell tools remain appropriate for file operations, logging, automation, test orchestration, and other auxiliary tasks.
+Keep temporary experiments organized inside the task workspace. Avoid duplicate scripts and redundant intermediate files.
+If a required MCP tool is unavailable, report the limitation and continue with available tools when appropriate.
+### Final verification
+After the final HDevelop source modification, validate and execute that exact version.
+Verify all required input images, detection counts, object geometry, contours, centers, and visual outputs as applicable.
+Distinguish execution success, observation success, and verified algorithm correctness.
+Report actual results, unresolved failures, and relevant artifact paths.
+"""
+BEGIN_LINE = re.compile(r"^[ \t]*" + re.escape(BEGIN) + r"[ \t]*\r?$", re.MULTILINE)
+END_LINE = re.compile(r"^[ \t]*" + re.escape(END) + r"[ \t]*(?=\r?$)", re.MULTILINE)
+
+
+class GuidanceConflict(ValueError):
+    """Malformed markers, unsafe path, or concurrent file modification."""
+
+
+@dataclass(frozen=True)
+class GuidanceResult:
+    path: Path
+    status: Literal["created", "updated", "unchanged", "removed", "missing"]
+
+
+def guidance_path(client: str, *, env: Mapping[str, str] | None = None) -> Path:
+    """Resolve the original user's real Agent configuration directory."""
+    if client not in ("codex", "claude"):
+        raise ValueError(f"unsupported agent: {client}")
+    values = os.environ if env is None else env
+    profile = values.get("USERPROFILE")
+    home = Path(profile) if profile else Path.home()
+    if client == "codex":
+        root = Path(values.get("CODEX_HOME") or home / ".codex")
+        name = "AGENTS.md"
+    else:
+        root = Path(values.get("CLAUDE_CONFIG_DIR") or home / ".claude")
+        name = "CLAUDE.md"
+    if not root.is_absolute():
+        raise GuidanceConflict(f"Agent configuration directory must be absolute: {root}")
+    return root / name
+
+
+def _decode(raw: bytes) -> tuple[str, str, bytes]:
+    for bom, codec in (
+        (codecs.BOM_UTF8, "utf-8"),
+        (codecs.BOM_UTF16_LE, "utf-16-le"),
+        (codecs.BOM_UTF16_BE, "utf-16-be"),
+    ):
+        if raw.startswith(bom):
+            return raw[len(bom) :].decode(codec), codec, bom
+    try:
+        return raw.decode("utf-8"), "utf-8", b""
+    except UnicodeDecodeError:
+        try:
+            return raw.decode("gb18030"), "gb18030", b""
+        except UnicodeDecodeError as exc:
+            raise GuidanceConflict("Unsupported instruction-file encoding") from exc
+
+
+def _bounds(text: str) -> tuple[int, int] | None:
+    begin_count, end_count = text.count(BEGIN), text.count(END)
+    if begin_count == end_count == 0:
+        return None
+    starts, ends = list(BEGIN_LINE.finditer(text)), list(END_LINE.finditer(text))
+    if begin_count != 1 or end_count != 1 or len(starts) != 1 or len(ends) != 1:
+        raise GuidanceConflict("HALCON MCP markers are missing, malformed, or duplicated")
+    start, end = starts[0].start(), ends[0].end()
+    if starts[0].end() >= ends[0].start():
+        raise GuidanceConflict("HALCON MCP marker order is invalid")
+    return start, end
+
+
+def update_guidance(path: Path, action: Literal["install", "remove"] = "install") -> GuidanceResult:
+    """Replace only our managed block, atomically and idempotently."""
+    if action not in ("install", "remove"):
+        raise ValueError(f"unknown action: {action}")
+    if path.is_symlink() or path.parent.is_symlink():
+        raise GuidanceConflict(f"Refusing to update a symlink: {path}")
+    exists = path.exists()
+    if exists and not path.is_file():
+        raise GuidanceConflict(f"Target is not a regular file: {path}")
+    if not exists and action == "remove":
+        return GuidanceResult(path, "missing")
+
+    original = path.read_bytes() if exists else b""
+    text, codec, bom = _decode(original)
+    newline = "\r\n" if "\r\n" in text else ("\r" if "\r" in text and "\n" not in text else "\n")
+    bounds = _bounds(text)
+
+    if action == "remove":
+        if bounds is None:
+            return GuidanceResult(path, "missing")
+        start, end = bounds
+        if text[end:].startswith(newline):
+            end += len(newline)
+        updated = text[:start] + text[end:]
+        outcome: Literal["created", "updated", "unchanged", "removed", "missing"] = "removed"
+    else:
+        block = BEGIN + newline + GUIDANCE_TEXT.rstrip().replace("\n", newline) + newline + END
+        if bounds is None:
+            separator = "" if not text or text.endswith(("\r", "\n")) else newline
+            separator += newline if text else ""
+            updated = text + separator + block + newline
+            outcome = "created" if not exists else "updated"
+        else:
+            start, end = bounds
+            updated = text[:start] + block + text[end:]
+            outcome = "updated"
+
+    rendered = bom + updated.encode(codec)
+    if rendered == original:
+        return GuidanceResult(path, "unchanged")
+    if not exists:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp_name = tempfile.mkstemp(prefix=f".{path.name}.halcon-mcp-", dir=path.parent)
+    try:
+        if exists:
+            os.chmod(temp_name, stat.S_IMODE(path.stat().st_mode))
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(rendered)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if exists:
+            if not path.exists() or path.read_bytes() != original:
+                raise GuidanceConflict("Instruction file changed concurrently")
+        elif path.exists():
+            raise GuidanceConflict("Instruction file appeared during update")
+        os.replace(temp_name, path)
+    finally:
+        if os.path.exists(temp_name):
+            os.unlink(temp_name)
+    return GuidanceResult(path, outcome)

@@ -116,6 +116,12 @@ def find_worker_python(explicit: Path | None = None) -> Path:
         candidate = project_root / ".venv-runtime" / suffix
         if candidate.is_file() and _has_binding(candidate):
             return candidate
+    # 安装版优先使用安装根中的私有 Runtime，避免依赖开发机工作树。
+    from halcon_mcp.config import default_home
+
+    installed = default_home() / "runtime" / ".venv" / "Scripts" / "python.exe"
+    if installed.is_file() and _has_binding(installed):
+        return installed
     current = Path(sys.executable)
     if _has_binding(current):
         return current
@@ -172,6 +178,12 @@ def dll_env(base: dict[str, str] | None = None) -> dict[str, str]:
     root = os.environ.get("HALCONROOT")
     if root and root.strip():
         candidates.append(Path(root.strip()) / "bin" / "x64-win64")
+    # 安装包按 config.toml 的 HALCON 根目录解析 DLL。
+    from halcon_mcp.config import load_config
+
+    configured = load_config().halcon_root
+    if configured is not None:
+        candidates.append(configured / "bin" / "x64-win64")
     candidates.append(DEFAULT_HALCON_BIN)
     parts = env.get("PATH", "").split(os.pathsep)
     existing = {part.strip().lower() for part in parts if part.strip()}

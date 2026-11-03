@@ -55,13 +55,12 @@ PyInstaller `--onedir` 冻结进 `_internal/`。
 4. 安装后执行 `halcon-mcp.exe setup [--halcon-root <路径>]`：写 `config\config.toml`、
    构建索引、`integrity_check` + FTS + 计数自检，然后发布为
    `data\versions\knowledge-*.db` 并切换 `data\current.json`（M4 机制）。
-5. 自检结果与四条 Knowledge/Runtime 接入命令写入 `client-commands.txt`。用户在向导中
-   选择 Codex、Claude Code 后（两项**默认都不勾选**），安装器以原始用户上下文
-   （`ExecAsOriginalUser` + `{sys}\cmd.exe`）逐条执行对应注册命令；未选择的 Agent
-   不被修改。每条命令的成功/失败状态、选择结果与可重试命令写入
-   `agent-registration.txt`。注册失败只记录状态并给出重试指引，**程序文件安装照常
-   完成**，不回滚已安装内容、配置或索引。静默安装（`/SILENT`）不执行任何注册。
-
+   选择 Codex、Claude Code 后，安装器先在原始用户上下文核对与管理员安装账户
+   的 `USERPROFILE`；一致时由提权安装进程执行 `lifecycle sync`，更新已验证归属本
+   安装根的 JSON/TOML 同名条目，并将配置与指导文件路径记录在
+   `config/installer-agent-owners.json`。不同账户、外部项目同名条目或注册失败会
+   明确报告并保留原配置。成功后原始用户上下文仍运行指导区块安装命令。
+   回执写入 `agent-registration.txt`；静默安装跳过客户端注册。
 ## 数据保留与升级
 - **升级**：`AppId` 固定（跨版本不变，因此是升级而不是并装两份）；只重写程序文件
   与 `_internal\`，`config\ data\ users\ logs\` 原样保留。若 `config.toml` 已存在，
@@ -69,13 +68,14 @@ PyInstaller `--onedir` 冻结进 `_internal/`。
   提示 `--halcon-root`，不会静默改配置。索引内容未变时 M4 的幂等发布不新增版本。
 - **回滚/保留版本**：`data\versions\` 默认保留 2 个版本；`index cleanup` 只删未被
   占用的旧版本，被占用的只报告。
-- **卸载**：交互卸载会明确询问「是否同时删除知识索引、配置与日志数据？」，
-  默认按钮是**否**（保留数据）；静默卸载（`/SILENT`）**一律保留**数据，
-  绝不静默销毁索引。无论是否保留，都会删除安装器自己生成的 `client-commands.txt`
-  与 `agent-registration.txt`。卸载**不会**撤回客户端里的 `halcon` /
-  `halcon-runtime` 条目（那是用户账户下的配置，本程序没有可靠的跨客户端撤回
-  接口），交互卸载会明确披露这一点并给出对应 `mcp remove` 命令。
-
+- **卸载**：`InitializeUninstall` 先枚举当前安装根下的 exe 与专用 Python Worker，
+  如存在进程则交互询问自行关闭/重查、显式确认强制停止或取消卸载。静默卸载存在
+  活跃进程时直接中止；不尝试强制杀进程。随后通过卸载环境支持的 `Exec` 调用
+  `lifecycle remove`，依据原始用户安装时记录的配置路径和精确启动文件路径/
+  参数清理归属本安装的 Codex/Claude Code MCP 与 HALCON MCP 标记指导区块，
+  保留其它项目配置。清理结果在删文件前写入 `logs/uninstall-registration.txt`；
+  用户如选择删除全部数据，该日志一并删除，默认保留配置、知识索引与日志。
+  不使用卸载阶段不受支持的 `ExecAsOriginalUser`。
 ## 更新一致性
 - 只读客户端不使用 WAL（共享目录可能不可写 -wal/-shm）；索引以 `journal_mode=DELETE`
   生成，只读连接用 `mode=ro` URI，打开后不产生任何旁路文件。

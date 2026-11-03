@@ -121,3 +121,7 @@ MVTec HALCON 24.11 在线 Operator Reference（当前页面标记 24.11.3.0）�
 ## 决策收敛与实施状态
 
 Grill Q1–Q4 均已完成确认，规格见 docs/specs/halcon-operator-batching-knowledge.md。按用户决定，Codex 为 Orca 主编排 Agent，同时运行的 Claude Code（含子 Agent）最多 3 个；待用户启动编排并进一步执行 to-tickets。本文为已接受的架构决策；尚未修改 MCP 产品代码、索引数据或执行最终 Claude Code 验收。
+
+### 2026-11-03 提示入口决策变更（覆盖前文 Q2 的“不注入客户端文件”）
+
+用户依据实际 Claude Code 硬币开发会话及 FastCtx 的安装指导方式，确认安装器对所选 Codex / Claude Code **自动注入** HALCON MCP 全局开发优先级规则，保留现有 `get_operator` / `halcon_usage_guide` 知识分层。指导区块由明确的 `halcon-mcp:begin/end` 标记管理；升级时直接覆盖标记内旧内容，标记外原始指令保留。仅对所选 Agent 生效，静默安装仍跳过配置写入。详见 `docs/specs/halcon-mcp-global-agent-registration.md` 的 2026-11-03 扩展。

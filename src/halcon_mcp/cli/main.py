@@ -27,7 +27,7 @@ from halcon_mcp.knowledge.publish import index_status, resolve_db_path
 from halcon_mcp.knowledge.schema import KnowledgeError, connect_readonly, schema_problem
 from halcon_mcp.writers.hdevelop import ProcedureSpec
 
-COMMANDS = ("init", "doctor", "serve", "index", "setup", "hdev", "runtime")
+COMMANDS = ("init", "doctor", "serve", "index", "setup", "hdev", "runtime", "guidance", "lifecycle")
 
 
 def _err(message: str) -> None:
@@ -68,12 +68,8 @@ def build_parser() -> argparse.ArgumentParser:
     init_parser = sub.add_parser("init", help="发现 HALCON 安装并写入配置")
     init_parser.add_argument("--halcon-root", type=Path, default=None, help="HALCON 安装根")
     init_parser.add_argument("--examples", type=Path, default=None, help="官方示例目录")
-    init_parser.add_argument(
-        "--force", action="store_true", help="覆盖已存在的 config.toml"
-    )
-    init_parser.add_argument(
-        "--json", action="store_true", help="以 JSON 输出发现结果到 stdout"
-    )
+    init_parser.add_argument("--force", action="store_true", help="覆盖已存在的 config.toml")
+    init_parser.add_argument("--json", action="store_true", help="以 JSON 输出发现结果到 stdout")
 
     doctor_parser = sub.add_parser("doctor", help="只读诊断环境、配置与索引")
     doctor_parser.add_argument("--json", action="store_true", help="以 JSON 输出")
@@ -83,16 +79,28 @@ def build_parser() -> argparse.ArgumentParser:
     )
     setup_parser.add_argument("--halcon-root", type=Path, default=None, help="HALCON 安装根")
     setup_parser.add_argument("--examples", type=Path, default=None, help="官方示例目录")
-    setup_parser.add_argument(
-        "--force", action="store_true", help="覆盖已存在的 config.toml"
-    )
-    setup_parser.add_argument(
-        "--skip-index", action="store_true", help="只写配置，不构建索引"
-    )
+    setup_parser.add_argument("--force", action="store_true", help="覆盖已存在的 config.toml")
+    setup_parser.add_argument("--skip-index", action="store_true", help="只写配置，不构建索引")
     setup_parser.add_argument(
         "--no-registry", action="store_true", help="不查询 Windows 卸载注册表项"
     )
     setup_parser.add_argument("--json", action="store_true", help="以 JSON 输出到 stdout")
+
+    guidance_parser = sub.add_parser(
+        "guidance", help="管理当前用户的 HALCON MCP 全局 Agent 指导区块"
+    )
+    guidance_parser.add_argument("action", choices=("install", "remove"))
+    guidance_parser.add_argument("--client", choices=("codex", "claude"), required=True)
+
+    lifecycle_parser = sub.add_parser("lifecycle", help="安装器的 Agent 注册和卸载进程管理")
+    lifecycle_parser.add_argument(
+        "action", choices=("sync", "remove", "processes", "stop", "same-user")
+    )
+    lifecycle_parser.add_argument("--client", choices=("codex", "claude"))
+    lifecycle_parser.add_argument("--runtime-python", type=Path)
+    lifecycle_parser.add_argument("--profile", type=Path)
+    lifecycle_parser.add_argument("--force", action="store_true")
+    lifecycle_parser.add_argument("--json", action="store_true")
 
     sub.add_parser("serve", help="以 stdio 启动 MCP Server")
 
@@ -152,6 +160,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     runtime_sub = runtime_parser.add_subparsers(dest="runtime_action", required=True)
 
+    runtime_bootstrap = runtime_sub.add_parser(
+        "bootstrap", help="在安装根准备 Python、HALCON 绑定并实际执行 HDevelop"
+    )
+    runtime_bootstrap.add_argument("--halcon-root", type=Path, required=True)
+    runtime_bootstrap.add_argument("--python", type=Path, default=None)
+    runtime_bootstrap.add_argument("--wheel-dir", type=Path, default=None)
+    runtime_bootstrap.add_argument("--no-download", action="store_true")
+    runtime_bootstrap.add_argument("--json", action="store_true")
+
     runtime_serve = runtime_sub.add_parser(
         "serve", help="以 stdio 启动 Runtime MCP（validate/run/get_run_variables）"
     )
@@ -176,7 +193,9 @@ def build_parser() -> argparse.ArgumentParser:
         "validate", help="只加载 .hdev/.hdvp，由 HALCON 判定格式与语法（不执行）"
     )
     runtime_validate.add_argument("path", type=Path, help="待加载的 .hdev/.hdvp（绝对路径最稳）")
-    runtime_validate.add_argument("--procedure", default=None, help=".hdvp 的 procedure 名（默认文件 stem）")
+    runtime_validate.add_argument(
+        "--procedure", default=None, help=".hdvp 的 procedure 名（默认文件 stem）"
+    )
     runtime_validate.add_argument("--timeout", type=float, default=None, help="超时秒数")
     runtime_validate.add_argument("--runtime-python", type=Path, default=None)
     runtime_validate.add_argument("--runs-dir", type=Path, default=None)
@@ -232,9 +251,14 @@ def build_parser() -> argparse.ArgumentParser:
     runtime_run.add_argument("--limit", type=int, default=16, help="每个变量的采样条数（默认 16）")
     runtime_run.add_argument("--offset", type=int, default=0, help="采样起始位置")
     runtime_run.add_argument(
-        "--mode", choices=("summary", "items"), default="summary", help="summary=摘要，items=按页取真实值"
+        "--mode",
+        choices=("summary", "items"),
+        default="summary",
+        help="summary=摘要，items=按页取真实值",
     )
-    runtime_run.add_argument("--timeout", type=float, default=None, help="超时秒数（超时强制结束进程树）")
+    runtime_run.add_argument(
+        "--timeout", type=float, default=None, help="超时秒数（超时强制结束进程树）"
+    )
     runtime_run.add_argument("--runtime-python", type=Path, default=None)
     runtime_run.add_argument("--runs-dir", type=Path, default=None)
     runtime_run.add_argument("--json", action="store_true", help="以 JSON 输出到 stdout")
@@ -310,7 +334,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--channel", default=None, help="通道号（1 起）或 'all'（逐通道汇总）"
     )
     runtime_inspect.add_argument(
-        "--index", action="append", default=None, type=int, metavar="N",
+        "--index",
+        action="append",
+        default=None,
+        type=int,
+        metavar="N",
         help="对象索引（1 起，可重复）",
     )
     runtime_inspect.add_argument(
@@ -320,15 +348,24 @@ def build_parser() -> argparse.ArgumentParser:
     runtime_inspect.add_argument("--limit", type=int, default=16)
     runtime_inspect.add_argument("--offset", type=int, default=0)
     runtime_inspect.add_argument(
-        "--point-offset", type=int, default=0,
+        "--point-offset",
+        type=int,
+        default=0,
         help="点集（points/contours）的点偏移；与对象分页 offset 解耦，续页用容器返回的 next_offset",
     )
     runtime_inspect.add_argument(
-        "--pixel", action="append", default=None, metavar="ROW,COLUMN",
+        "--pixel",
+        action="append",
+        default=None,
+        metavar="ROW,COLUMN",
         help="按原始坐标逐点取像素（可重复）",
     )
     runtime_inspect.add_argument(
-        "--percentile", action="append", default=None, type=float, metavar="P",
+        "--percentile",
+        action="append",
+        default=None,
+        type=float,
+        metavar="P",
         help="百分位（0..100，可重复）",
     )
     runtime_inspect.add_argument("--max-bytes", type=int, default=131072)
@@ -356,7 +393,9 @@ def build_parser() -> argparse.ArgumentParser:
         choices=("open", "capture"),
         help="open 建立视图并输出 view_id；capture 在给定 view 上直接取图",
     )
-    runtime_view.add_argument("--image", type=Path, default=None, help="图像文件路径（与 --image-ref 二选一）")
+    runtime_view.add_argument(
+        "--image", type=Path, default=None, help="图像文件路径（与 --image-ref 二选一）"
+    )
     runtime_view.add_argument(
         "--image-ref", default=None, metavar="[RUN_ID:]NAME", help="已捕获的 Image 对象引用"
     )
@@ -365,7 +404,9 @@ def build_parser() -> argparse.ArgumentParser:
     runtime_view.add_argument("--viewport-width", type=int, default=800)
     runtime_view.add_argument("--viewport-height", type=int, default=600)
     runtime_view.add_argument("--zoom", type=float, default=None, help="绝对倍率（open 默认 1.0）")
-    runtime_view.add_argument("--zoom-factor", type=float, default=None, help="相对倍率（capture 前调整）")
+    runtime_view.add_argument(
+        "--zoom-factor", type=float, default=None, help="相对倍率（capture 前调整）"
+    )
     runtime_view.add_argument("--center-row", type=float, default=None)
     runtime_view.add_argument("--center-column", type=float, default=None)
     runtime_view.add_argument("--pan-row", type=float, default=None)
@@ -390,8 +431,13 @@ def build_parser() -> argparse.ArgumentParser:
     runtime_view.add_argument(
         "--indices-overlay", default=None, metavar="[RUN_ID:]NAME", help="打开编号图层"
     )
-    runtime_view.add_argument("--allow-root", action="append", default=None, type=Path,
-                              help="授权工作目录（图像文件必须位于其内）")
+    runtime_view.add_argument(
+        "--allow-root",
+        action="append",
+        default=None,
+        type=Path,
+        help="授权工作目录（图像文件必须位于其内）",
+    )
     runtime_view.add_argument("--runtime-python", type=Path, default=None)
     runtime_view.add_argument("--runs-dir", type=Path, default=None)
     runtime_view.add_argument("--json", action="store_true", help="以 JSON 输出到 stdout")
@@ -407,8 +453,8 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="NAME={...}",
         help=(
-            "参数网格（JSON，可重复）：{\"values\":[3,5,7]} 或 "
-            "{\"start\":3,\"stop\":7,\"step\":1,\"integer\":true}"
+            '参数网格（JSON，可重复）：{"values":[3,5,7]} 或 '
+            '{"start":3,"stop":7,"step":1,"integer":true}'
         ),
     )
     runtime_sweep.add_argument(
@@ -421,12 +467,13 @@ def build_parser() -> argparse.ArgumentParser:
     runtime_sweep.add_argument(
         "--golden", type=Path, default=None, help="独立 Golden JSON（缺省即探索模式）"
     )
-    runtime_sweep.add_argument(
-        "--object", default="SelectedRegions", help="要比较的 Region 对象名"
-    )
+    runtime_sweep.add_argument("--object", default="SelectedRegions", help="要比较的 Region 对象名")
     runtime_sweep.add_argument("--image-object", default="Image", help="原图对象名")
     runtime_sweep.add_argument(
-        "--output", action="append", default=None, metavar="NAME",
+        "--output",
+        action="append",
+        default=None,
+        metavar="NAME",
         help="额外要采集的控制变量名（映射之外的变量；可重复）",
     )
     runtime_sweep.add_argument(
@@ -454,9 +501,7 @@ def build_parser() -> argparse.ArgumentParser:
     runtime_sweep.add_argument(
         "--evidence-dir", type=Path, default=None, help="证据输出目录（默认 tmp/m12-sweep）"
     )
-    runtime_sweep.add_argument(
-        "--no-overlay", action="store_true", help="不生成叠加证据图"
-    )
+    runtime_sweep.add_argument("--no-overlay", action="store_true", help="不生成叠加证据图")
     runtime_sweep.add_argument(
         "--input",
         action="append",
@@ -547,9 +592,7 @@ def build_parser() -> argparse.ArgumentParser:
     evidence_status.add_argument("--min-free-bytes", type=int, default=None)
     evidence_status.add_argument("--json", action="store_true", help="以 JSON 输出到 stdout")
 
-    evidence_list = evidence_sub.add_parser(
-        "list", help="列出证据根下的记录及其所有权状态（只读）"
-    )
+    evidence_list = evidence_sub.add_parser("list", help="列出证据根下的记录及其所有权状态（只读）")
     evidence_list.add_argument("--dir", type=Path, required=True, help="证据根目录")
     evidence_list.add_argument(
         "--force-stale",
@@ -668,9 +711,7 @@ def _doctor_report(config: AppConfig) -> dict[str, object]:
     layout = None
     problems: list[str] = []
     if config.halcon_root is not None:
-        result = discover(
-            explicit_root=config.halcon_root, explicit_examples=config.examples_root
-        )
+        result = discover(explicit_root=config.halcon_root, explicit_examples=config.examples_root)
         layout = result.layout
         problems = list(result.errors)
     report["halcon_ok"] = layout is not None
@@ -713,9 +754,7 @@ def _doctor_report(config: AppConfig) -> dict[str, object]:
                     "operators": conn.execute("SELECT count(*) FROM operators").fetchone()[0],
                     "examples": conn.execute("SELECT count(*) FROM examples").fetchone()[0],
                     "guides": conn.execute("SELECT count(*) FROM guides").fetchone()[0],
-                    "procedures": conn.execute(
-                        "SELECT count(*) FROM procedures"
-                    ).fetchone()[0],
+                    "procedures": conn.execute("SELECT count(*) FROM procedures").fetchone()[0],
                 }
                 report["index"] = {"meta": meta, "counts": counts}
                 mismatch = (
@@ -1018,10 +1057,7 @@ def _verify_index(config: AppConfig, *, json_output: bool) -> int:
     integrity_mismatch = status.get("pointer_exists") and not status.get("sha256_matches", True)
     ok = integrity == "ok" and fts_ok and counts["operators"] > 0 and not integrity_mismatch
     if integrity_mismatch:
-        _err(
-            "索引文件哈希与指针记录不一致: "
-            f"{status.get('db_file')}（可能被手工替换或复制中断）"
-        )
+        _err(f"索引文件哈希与指针记录不一致: {status.get('db_file')}（可能被手工替换或复制中断）")
     if json_output:
         print(
             json.dumps(
@@ -1046,10 +1082,7 @@ def _verify_index(config: AppConfig, *, json_output: bool) -> int:
         _info(f"halcon_version: {meta.get('halcon_version', '')}")
         _info(f"db_file: {db_file}")
         if status.get("pointer_exists"):
-            _info(
-                f"versions: {status.get('versions')} "
-                f"legacy_db: {status.get('legacy_db_exists')}"
-            )
+            _info(f"versions: {status.get('versions')} legacy_db: {status.get('legacy_db_exists')}")
     return 0 if ok else 1
 
 
@@ -1133,7 +1166,7 @@ def cmd_hdev(args: argparse.Namespace) -> int:
                     _info(
                         "结构检查通过。注意：这不等于 HALCON 能执行——"
                         "`.hdvp` 是库文件，**不能被直接运行**；请先建立 import 它的 "
-                        f"driver（如 `{driver.name}`：用 `hdev new \"{args.path}\" "
+                        f'driver（如 `{driver.name}`：用 `hdev new "{args.path}" '
                         f"--procedure {args.path.stem} --verify-driver --overwrite` 生成），"
                         f"再运行那个 driver，例如：\n  {hint}\n并核对退出码为 0。"
                     )
@@ -1163,7 +1196,7 @@ def cmd_hdev(args: argparse.Namespace) -> int:
                 # 按 stem 调用才能通过——提示而不拒绝，保持既有 CLI 行为。
                 _info(
                     f"提示：HALCON 的外部调用名取文件主名 `{output.stem}`，"
-                    f"不是 <procedure name=\"{names[0]}\">；"
+                    f'不是 <procedure name="{names[0]}">；'
                     f"建议改为 --procedure {output.stem} 使二者一致。"
                 )
         else:
@@ -1281,12 +1314,86 @@ def _parse_scalar(raw: str) -> Any:
         return text
 
 
+def _cmd_runtime_bootstrap(args: argparse.Namespace) -> int:
+    """Provision Python in installation root and test actual HDevelop execution."""
+    from halcon_mcp.runtime.bootstrap import RuntimeBootstrapError, prepare_runtime
+    from halcon_mcp.runtime.contract import RunRequest, ValidateRequest
+    from halcon_mcp.runtime.controller import RuntimeController, RuntimeWorkerConfig
+
+    config = _resolve_config(args)
+    home = config.home.resolve()
+    report_path = home / "runtime" / "bootstrap-result.json"
+    result: dict[str, object] = {"ok": False}
+    controller: RuntimeController | None = None
+    old_bin = os.environ.get("HALCON_MCP_HALCON_BIN")
+    smoke = home / "runtime" / "tmp" / "bootstrap-smoke.hdev"
+    try:
+        prepared = prepare_runtime(
+            home,
+            args.halcon_root,
+            base_python=args.python,
+            offline_wheels=args.wheel_dir,
+            allow_download=not args.no_download,
+        )
+        os.environ["HALCON_MCP_HALCON_BIN"] = str(args.halcon_root.resolve() / "bin" / "x64-win64")
+        smoke.parent.mkdir(parents=True, exist_ok=True)
+        installed_version = (
+            (args.halcon_root / "version.txt").read_text(encoding="utf-8-sig").strip()
+        )
+        smoke.write_text(
+            '<?xml version="1.0" encoding="utf-8"?>\n'
+            f'<hdevelop file_version="1.2" halcon_version="{installed_version}">'
+            '<procedure name="main"><interface/><body>'
+            "<l>gen_circle (Circle, 8.0, 8.0, 4.0)</l>"
+            "<l>count_obj (Circle, Count)</l>"
+            '</body><docu id="main"><parameters/></docu></procedure></hdevelop>',
+            encoding="utf-8",
+        )
+        controller = RuntimeController(
+            RuntimeWorkerConfig(
+                python=prepared.python,
+                home=home,
+                runs_dir=home / "runtime" / "tmp" / "smoke-runs",
+            )
+        )
+        validation = controller.validate(ValidateRequest(script=smoke))
+        if not validation.get("ok"):
+            raise RuntimeBootstrapError(f"HDevelop 加载验证失败: {validation.get('failure')}")
+        execution = controller.run(RunRequest(script=smoke, outputs=("Count",)))
+        if not execution.get("ok"):
+            raise RuntimeBootstrapError(f"HDevelop 执行验证失败: {execution.get('failure')}")
+        count = execution.get("variables", {}).get("Count", {}).get("items")
+        if count != [1]:
+            raise RuntimeBootstrapError(f"HDevelop 执行结果异常: Count={count}")
+        result = {**prepared.as_dict(), "hdevelop_validated": True, "hdevelop_executed": True}
+    except (RuntimeBootstrapError, OSError, ValueError, RuntimeError) as exc:
+        result = {"ok": False, "error": str(exc)}
+    finally:
+        if controller is not None:
+            controller.close()
+        smoke.unlink(missing_ok=True)
+        if old_bin is None:
+            os.environ.pop("HALCON_MCP_HALCON_BIN", None)
+        else:
+            os.environ["HALCON_MCP_HALCON_BIN"] = old_bin
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    report_path.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False))
+    else:
+        _info(f"Runtime bootstrap: {result}")
+    return 0 if result["ok"] else 2
+
+
 def cmd_runtime(args: argparse.Namespace) -> int:
     """执行服务 CLI：``runtime validate|run|variables|serve``。
 
     与 ``serve`` 一样，stdout 在 ``--json`` 下只输出结果 JSON；``runtime serve``
     的 stdout 只承载 MCP 协议消息，诊断走 stderr。
     """
+    if args.runtime_action == "bootstrap":
+        return _cmd_runtime_bootstrap(args)
+
     from halcon_mcp.runtime import tools as runtime_tools
     from halcon_mcp.runtime.controller import (
         RuntimeController,
@@ -1313,9 +1420,7 @@ def cmd_runtime(args: argparse.Namespace) -> int:
         python=getattr(args, "runtime_python", None),
         runs_dir=getattr(args, "runs_dir", None),
         home=config.home,
-        allowed_roots=tuple(
-            path.resolve() for path in (getattr(args, "allow_root", None) or ())
-        ),
+        allowed_roots=tuple(path.resolve() for path in (getattr(args, "allow_root", None) or ())),
     )
     runs_dir = worker_config.resolved_runs_dir()
 
@@ -1343,7 +1448,9 @@ def cmd_runtime(args: argparse.Namespace) -> int:
             for name, entry in payload["variables"].items():
                 _info(f"{name}: length={entry.get('length')} items={entry.get('items')}")
             if payload.get("failure"):
-                _err(f"该 run 失败: {payload['failure'].get('kind')} {payload['failure'].get('message')}")
+                _err(
+                    f"该 run 失败: {payload['failure'].get('kind')} {payload['failure'].get('message')}"
+                )
         return 0
 
     try:
@@ -1417,8 +1524,10 @@ def cmd_runtime(args: argparse.Namespace) -> int:
     if args.json:
         print(json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False))
     else:
-        _info(f"run_id: {payload.get('run_id')}  状态: {payload.get('status')} "
-              f"exit={payload.get('exit_status')} 耗时={payload.get('duration_ms')}ms")
+        _info(
+            f"run_id: {payload.get('run_id')}  状态: {payload.get('status')} "
+            f"exit={payload.get('exit_status')} 耗时={payload.get('duration_ms')}ms"
+        )
         _info(f"HALCON {payload.get('halcon_version')}  脚本 sha256={payload.get('script_sha256')}")
         if payload.get("failure"):
             failure = payload["failure"]
@@ -1660,9 +1769,7 @@ def _evidence_clean(args: argparse.Namespace, config: AppConfig) -> int:
     return 0 if result.get("removed_count") and not result.get("failed") else 1
 
 
-def _cmd_runtime_inspect(
-    ctx: Any, args: argparse.Namespace
-) -> dict[str, Any]:
+def _cmd_runtime_inspect(ctx: Any, args: argparse.Namespace) -> dict[str, Any]:
     """把 CLI 参数转成 ``inspect_runtime`` 调用（M10 / M10.1 共用同一入口）。
 
     ``--script`` 时先在**同一个** Controller（同一个 Worker 进程）里执行该脚本，
@@ -1693,7 +1800,8 @@ def _cmd_runtime_inspect(
         if run.get("ok") is not True:
             return {
                 "ok": False,
-                "error": run.get("error") or {
+                "error": run.get("error")
+                or {
                     "kind": (run.get("failure") or {}).get("kind", "run_failed"),
                     "message": (run.get("failure") or {}).get("message", "脚本执行失败"),
                 },
@@ -1958,11 +2066,23 @@ def _cmd_runtime_experiment(ctx: Any, args: argparse.Namespace) -> dict[str, Any
         try:
             parsed = json.loads(args.review_json)
         except json.JSONDecodeError as exc:
-            return {"ok": False, "error": {"code": "invalid_argument", "kind": "invalid_argument",
-                                          "message": f"--review-json 不是合法 JSON: {exc}"}}
+            return {
+                "ok": False,
+                "error": {
+                    "code": "invalid_argument",
+                    "kind": "invalid_argument",
+                    "message": f"--review-json 不是合法 JSON: {exc}",
+                },
+            }
         if not isinstance(parsed, dict):
-            return {"ok": False, "error": {"code": "invalid_argument", "kind": "invalid_argument",
-                                          "message": "--review-json 必须是 JSON 对象"}}
+            return {
+                "ok": False,
+                "error": {
+                    "code": "invalid_argument",
+                    "kind": "invalid_argument",
+                    "message": "--review-json 必须是 JSON 对象",
+                },
+            }
         review = parsed
     return runtime_tools.build_golden(
         ctx,
@@ -1983,8 +2103,8 @@ def _report_experiment(payload: dict[str, Any]) -> None:
     """实验类结果的终端摘要（详细数据由 --json 或证据目录提供）。"""
     if payload.get("error"):
         _err(f"{payload['error'].get('kind')}: {payload['error'].get('message')}")
-    action = "sweep" if "sweep_id" in payload else (
-        "compare" if "comparisons" in payload else "golden"
+    action = (
+        "sweep" if "sweep_id" in payload else ("compare" if "comparisons" in payload else "golden")
     )
     if action == "golden":
         _info(
@@ -2020,8 +2140,10 @@ def _report_experiment(payload: dict[str, Any]) -> None:
         f"passing={summary.get('passing_candidates')} basis={summary.get('selection_basis')} "
         f"acceptance={summary.get('acceptance')}"
     )
-    _err(f"最优候选: {selection.get('best_parameters')} "
-         f"verdict={summary.get('best_verdict')} run_id={summary.get('best_run_id')}")
+    _err(
+        f"最优候选: {selection.get('best_parameters')} "
+        f"verdict={summary.get('best_verdict')} run_id={summary.get('best_run_id')}"
+    )
     if payload.get("stop_reason"):
         _info(f"提前结束: {payload['stop_reason']}")
     evidence = payload.get("evidence") or {}
@@ -2049,6 +2171,73 @@ def _report_inspect(payload: dict[str, Any], as_json: bool) -> int:
     return 0 if payload.get("ok") else 1
 
 
+def cmd_guidance(args: argparse.Namespace) -> int:
+    """由安装器使用原始用户上下文调用；只更新本产品标记区块。"""
+    from halcon_mcp.guidance import GuidanceConflict, guidance_path, update_guidance
+
+    try:
+        result = update_guidance(guidance_path(args.client), args.action)
+    except (GuidanceConflict, OSError, UnicodeError, ValueError) as exc:
+        _err(f"guidance {args.action} failed ({args.client}): {exc}")
+        return 1
+    _info(f"guidance {args.action}: {result.status}: {result.path}")
+    return 0
+
+
+def cmd_lifecycle(args: argparse.Namespace) -> int:
+    """Installer-only actions; caller must pass the exact install root."""
+    from halcon_mcp.installer.lifecycle import (
+        LifecycleError,
+        _norm,
+        active_processes,
+        remove_client,
+        stop_processes,
+        sync_client,
+    )
+
+    if args.home is None:
+        _err("lifecycle 要求显式 --home 指向安装根目录")
+        return 2
+    home = args.home.resolve()
+    try:
+        if args.action == "sync":
+            if args.client is None or args.runtime_python is None:
+                raise LifecycleError("sync 必须提供 --client 和 --runtime-python")
+            payload = sync_client(args.client, home, args.runtime_python.resolve())
+        elif args.action == "remove":
+            if args.client is None:
+                raise LifecycleError("remove 必须提供 --client")
+            payload = remove_client(args.client, home)
+        elif args.action == "same-user":
+            if args.profile is None:
+                raise LifecycleError("same-user 必须指定 --profile")
+            actual = os.environ.get("USERPROFILE") or str(Path.home())
+            if _norm(actual) != _norm(args.profile):
+                raise LifecycleError("原始用户账户与管理员安装账户不同")
+            payload = {"same_user": True}
+        elif args.action == "processes":
+            entries = active_processes(home)
+            payload = {"count": len(entries), "processes": entries}
+        elif args.action == "stop":
+            if not args.force:
+                raise LifecycleError("停止进程必须明确传入 --force")
+            payload = stop_processes(home)
+        else:
+            raise LifecycleError(f"未知生命周期操作: {args.action}")
+    except (LifecycleError, OSError, ValueError, json.JSONDecodeError) as exc:
+        _err(f"lifecycle {args.action} failed: {exc}")
+        return 2
+    if args.json:
+        print(json.dumps(payload, ensure_ascii=False))
+    else:
+        _info(json.dumps(payload, ensure_ascii=False))
+    if args.action == "processes" and payload["count"]:
+        return 10
+    if args.action == "stop" and not payload["ok"]:
+        return 11
+    return 0
+
+
 def cmd_serve(args: argparse.Namespace) -> int:
     from halcon_mcp.server.mcp_server import serve
 
@@ -2066,6 +2255,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         "serve": cmd_serve,
         "hdev": cmd_hdev,
         "runtime": cmd_runtime,
+        "guidance": cmd_guidance,
+        "lifecycle": cmd_lifecycle,
     }
     handler = handlers.get(args.command)
     if handler is None:  # pragma: no cover - argparse 已限制

@@ -152,49 +152,48 @@ python -m halcon_mcp.cli.main runtime serve \
 - Setup.exe 机器级安装；全部安装内容在用户选定的一个根目录中；索引只读、由管理员更新
 
 ## 安装流程（M5）
-1. 运行 `HALCON-MCP-<版本>-Setup.exe`（需要管理员权限），选择安装根目录。
-   **目标机不需要预装 Python**：运行时已冻结在安装包的 `_internal\` 内。
-2. 向导页「HALCON 24.11 安装位置」：安装器先用 `HALCONROOT` 与卸载注册表项
-   自动发现；发现不了可以留空，安装照常完成，之后再手动指定：
-   ```bash
-   "D:\Tools\HALCON-MCP\halcon-mcp.exe" setup --halcon-root "F:\Halcon24\MVTec\HALCON-24.11-Progress-Steady"
-   ```
-3. `setup` 会写入 `config\config.toml`、构建索引、自检
-   （`integrity_check` + FTS + 计数）并发布到 `data\versions\`。
-4. 安装器优先读取 `HALCON_MCP_RUNTIME_PYTHON`，并探测安装根或安装包旁的
-   `.venv-runtime\Scripts\python.exe`；探测不到时才显示 Runtime Python 选择页。
-   该解释器应安装 `mvtec-halcon`。向导还提供 Codex 与 Claude Code 两个 Agent 选项
-   （默认都不勾选）。选中 Agent 后，两个 MCP 条目都会写入
-   `HALCON_MCP_RUNTIME_PYTHON`。安装器随后注册两个全局 MCP：
-   `halcon`（知识服务）与 `halcon-runtime`（Runtime 服务）；同样的四条命令保存到
-   `<安装根>\client-commands.txt`，供复核或手动重试。每条注册动作的成功/失败状态、
-   选择结果与可重试命令另存到 `<安装根>\agent-registration.txt`；注册失败只记录状态，
-   程序文件安装照常完成。静默安装不执行任何注册。
+1. 运行 HALCON-MCP Setup.exe（管理员权限），选择安装根目录与 HALCON 24.11 安装根。
+   知识 MCP 使用安装包内已冻结的 Python 运行时，目标机器无须预装 Python。
+2. 安装器准备专用的 <安装根>\runtime\.venv：优先复用目标机器现有的 64 位
+   Python 3.11/3.12 作为基础解释器；如未找到，会联网下载官方 CPython 3.12.10
+   NuGet 发行包至 <安装根>\runtime\python。**不会向系统 Python 安装依赖。**
+3. 根据 HALCON 的 version.txt 安装精确匹配的 mvtec-halcon 绑定，真实执行
+   HDevelop 验证脚本。HALCON 本体及许可由目标机独立安装；MVTec 专有绑定
+   从 PyPI 在目标机安装，Setup.exe 不随包分发。
+4. 仅在 Runtime 验收通过时注册 halcon-runtime。失败时保留知识 MCP 接入，
+   并在 <安装根>\runtime\bootstrap-result.json 和 agent-registration.txt
+   报告原因。安装器仍按向导选中的 Codex / Claude Code 更新全局指导区块。
+5. 安装器随后完成知识索引初始化，并生成 client-commands.txt。静默安装跳过
+   自动注册和 Runtime 引导，可通过 CLI 手动执行。**新机器首次部署 Runtime
+   需要网络；离线使用需准备兼容 Python 和匹配的 MVTec wheel。**
 
-CLI：`halcon-mcp.exe setup`（安装后初始化）、`init`、`doctor`、
-`index update|verify|status|cleanup`、`serve`。
+Runtime 引导手动重试示例（程序位置按实际安装根修改）：
 
-### 升级与卸载的数据处理
-- **升级**：保留 `config\`、`data\`、`users\`、`logs\`；`setup` 沿用已有配置里的
-  HALCON 路径；索引内容未变时不新增版本。
-- **卸载**：交互卸载先询问是否移除当前用户 Codex / Claude Code 中的
-  `halcon` 与 `halcon-runtime` 条目，并记录逐条结果；静默卸载跳过客户端清理。
-  随后询问是否一并删除索引/配置/日志，默认**保留**。客户端清理回执保存为
-  `<安装根>\uninstall-registration.txt`。
-  删除时不会碰 HALCON 安装目录。
-
-### 接入命令示例
-假设安装于 `D:\Tools\HALCON-MCP`（实际路径以安装器输出为准）：
-
-```bash
-codex mcp add halcon --env "HALCON_MCP_RUNTIME_PYTHON=D:\Halcon MCP\.venv-runtime\Scripts\python.exe" -- "D:\Tools\HALCON-MCP\halcon-mcp.exe" serve
-codex mcp add halcon-runtime --env "HALCON_MCP_RUNTIME_PYTHON=D:\Halcon MCP\.venv-runtime\Scripts\python.exe" -- "D:\Tools\HALCON-MCP\halcon-mcp.exe" runtime serve
-claude mcp add --transport stdio --scope user halcon -e "HALCON_MCP_RUNTIME_PYTHON=D:\Halcon MCP\.venv-runtime\Scripts\python.exe" -- "D:\Tools\HALCON-MCP\halcon-mcp.exe" serve
-claude mcp add --transport stdio --scope user halcon-runtime -e "HALCON_MCP_RUNTIME_PYTHON=D:\Halcon MCP\.venv-runtime\Scripts\python.exe" -- "D:\Tools\HALCON-MCP\halcon-mcp.exe" runtime serve
+```powershell
+"F:\HALCON-MCP\halcon-mcp.exe" runtime bootstrap --halcon-root "<HALCON 安装根>" --json
 ```
 
-命令需在对应客户端版本核验。WebCodex 集成不在 v1 范围。
+离线安装可追加 --python、--wheel-dir 和 --no-download 参数，详细契约见
+docs/specs/runtime-python-installer-bootstrap.md。Runtime 成功后的解释器统一位于
+<安装根>\runtime\.venv\Scripts\python.exe。
 
+### 升级与卸载的数据处理
+- 升级保留 config、data、users、logs 及 runtime 环境；Runtime 引导会核对
+  已安装绑定版本，健康时复用，版本发生变化时自动升级匹配绑定。
+- 卸载时先检查本安装根下的 `halcon-mcp.exe` 与 Runtime Python 进程；运行中要求关闭、重查或经确认后仅终止匹配的进程。默认清理已登记且启动路径属于本安装根的 Codex/Claude Code MCP 和指导区块；异项目同名配置保留。静默卸载如仍有活跃进程则中止，配置清理仍进行。卸载回执默认保留在 <安装根>\logs\uninstall-registration.txt；删除程序时清理安装期生成的 runtime 目录。知识库和日志按卸载向导选项决定是否保留。
+### 接入命令示例
+
+假设安装于 F:\HALCON-MCP，并且 Runtime 验收通过：
+
+```powershell
+codex mcp add halcon -- "F:\HALCON-MCP\halcon-mcp.exe" serve
+codex mcp add halcon-runtime --env "HALCON_MCP_RUNTIME_PYTHON=F:\HALCON-MCP\runtime\.venv\Scripts\python.exe" -- "F:\HALCON-MCP\halcon-mcp.exe" runtime serve
+```
+
+Claude Code 同样使用安装根内的 Runtime Python；安装器会生成实际注册命令，
+WebCodex 的 MCP 注册需要通过其界面单独配置。知识服务可独立使用。
+
+升级时安装器先核对同名 MCP 的可执行文件路径与参数：属于当前安装根的条目会自动迁移到 <安装根>\runtime\.venv\Scripts\python.exe；其他项目拥有的同名条目保留并报告冲突。注册归属信息保存在 <安装根>\config\installer-agent-owners.json；仅归属记录可验证的条目会在卸载时自动清理。默认安装到 Program Files 时使用已核对的管理员账户写入安装根；若提权账户与启动安装的用户不同，会跳过自动注册并报告。
 ### 从源码构建安装包（开发机）
 ```bash
 # 需要 Inno Setup 6；编译器路径可用 HALCON_MCP_ISCC 覆盖

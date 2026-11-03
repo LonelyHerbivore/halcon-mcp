@@ -85,8 +85,10 @@ Filename: "{app}\{#MyAppExeName}"; Parameters: "setup{code:GetHalconArgs}"; \
   Flags: waituntilterminated skipifsilent
 
 [UninstallDelete]
+; 清理安装期生成的专用 CPython / venv，升级时保留。
+Type: filesandordirs; Name: "{app}\runtime"
 ; 无论是否保留用户数据，都清掉安装器自己生成的文件。
-; 客户端里的 MCP 条目不在安装根内，卸载不会自动撤回（见卸载时的披露）。
+; 本安装根所拥有的客户端 MCP 由卸载期 lifecycle remove 安全清理；其它项目条目保留。
 Type: files; Name: "{app}\client-commands.txt"
 Type: files; Name: "{app}\agent-registration.txt"
 Type: files; Name: "{app}\uninstall-registration.txt"
@@ -103,6 +105,8 @@ var
   AgentPage: TInputOptionWizardPage;
   DetectedHalconRoot: String;
   DetectedRuntimePython: String;
+  RuntimeSetupSucceeded: Boolean;
+  RuntimeBootstrapNote: String;
   RegistrationFailures: Integer;
   RegistrationReceiptPath: String;
   UninstallReceipt: TStringList;
@@ -249,8 +253,8 @@ begin
     '全局 MCP 注册',
     '选择要接入 HALCON MCP 的 Agent',
     '安装完成后会把 halcon（知识服务）与 halcon-runtime（执行服务）注册到所选'
-    + ' Agent 的用户级全局配置。未选择的 Agent 不会被修改，因此默认全部不勾选；'
-    + '注册失败不影响本程序安装，可按安装根下的回执重试。静默安装不执行注册。',
+    + ' Agent 的用户级全局配置，并自动更新该 Agent 的 HALCON MCP 指导区块。'
+    + '未选择的 Agent 保持不变；失败状态写入回执。静默安装不修改客户端配置。',
     True, False);
   AgentPage.Add('Codex');
   AgentPage.Add('Claude Code');
@@ -312,6 +316,55 @@ begin
     Result := ''
   else
     Result := ' ' + Prefix + ' "HALCON_MCP_RUNTIME_PYTHON=' + Value + '"';
+end;
+
+
+{ Runtime is registered only after a real HDevelop bootstrap and execution gate. }
+function BootstrapRuntime: Boolean;
+var
+  ResultCode: Integer;
+  CommandLine, Value, Candidate: String;
+begin
+  Result := False;
+  RuntimeBootstrapNote := '';
+  if WizardSilent then
+  begin
+    RuntimeBootstrapNote := '静默安装：可手动执行 runtime bootstrap';
+    Exit;
+  end;
+  Value := TrimTrailingBackslash(Trim(HalconPage.Values[0]));
+  if Value = '' then
+  begin
+    RuntimeBootstrapNote := '缺少 HALCON 安装根';
+    Exit;
+  end;
+  Candidate := DetectedRuntimePython;
+  CommandLine := 'runtime bootstrap --halcon-root "' + Value + '"';
+  if (Candidate <> '') and FileExists(Candidate) then
+    CommandLine := CommandLine + ' --python "' + Candidate + '"';
+  ResultCode := -1;
+  try
+    Result := Exec(ExePath, CommandLine, ExpandConstant('{app}'),
+      SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  except
+    Result := False;
+  end;
+  if Result and (ResultCode = 0) then
+  begin
+    DetectedRuntimePython := ExpandConstant('{app}\runtime\.venv\Scripts\python.exe');
+    Result := FileExists(DetectedRuntimePython);
+  end
+  else
+    Result := False;
+  if Result then
+    RuntimeBootstrapNote := 'Runtime 自检通过：' + DetectedRuntimePython
+  else
+  begin
+    DetectedRuntimePython := '';
+    RuntimeBootstrapNote := 'Runtime 引导失败 (exit='
+      + IntToStr(ResultCode) + ')，详见 '
+      + ExpandConstant('{app}\runtime\bootstrap-result.json');
+  end;
 end;
 
 function CodexKnowledgeCommand: String;
@@ -379,9 +432,44 @@ begin
     Lines.Add('# HALCON MCP — 接入命令（halcon=知识服务，halcon-runtime=执行服务）');
     Lines.Add('# 安装器按向导勾选注册 Agent；下列命令可用于复核或手动重试。');
     Lines.Add(ManualCommands);
+    Lines.Add('# 指导文件重试命令（按选中的 Agent 执行）：');
+    Lines.Add('"' + ExePath + '" guidance install --client codex');
+    Lines.Add('"' + ExePath + '" guidance install --client claude');
     Lines.SaveToFile(Path);
   finally
     Lines.Free;
+  end;
+end;
+
+{ ---------- 全局指导区块：由同一 exe 在原始用户上下文安全更新 ---------- }
+
+function RunAgentGuidance(ClientLabel, Action, Client: String;
+  Receipt: TStringList): Boolean;
+var
+  ResultCode: Integer;
+begin
+  ResultCode := -1;
+  try
+    Result := ExecAsOriginalUser(ExePath,
+      'guidance ' + Action + ' --client ' + Client,
+      '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  except
+    Result := False;
+  end;
+  if Result and (ResultCode = 0) then
+  begin
+    Receipt.Add('[OK] ' + ClientLabel + '/guidance ' + Action);
+    Result := True;
+  end
+  else
+  begin
+    if Result then
+      Receipt.Add('[FAILED] ' + ClientLabel + '/guidance ' + Action
+        + ' (exit code ' + IntToStr(ResultCode) + ')')
+    else
+      Receipt.Add('[FAILED] ' + ClientLabel + '/guidance ' + Action
+        + ' (无法启动 halcon-mcp.exe)');
+    Result := False;
   end;
 end;
 
@@ -436,6 +524,56 @@ begin
   end;
 end;
 
+{ ---------- 安装/升级：原始用户上下文中的归属校验及无冲突迁移 ---------- }
+
+function SyncSelectedAgent(ClientLabel, Client: String;
+  Receipt: TStringList): Boolean;
+var
+  ResultCode: Integer;
+  CommandLine, CheckUser: String;
+  SameUser: Boolean;
+begin
+  { 原始用户与管理员身份一致时，由提权的安装器安全写入安装根内的
+    归属记录；避免在 Program Files 下由普通用户写文件导致注册失败。
+    账户不同则保留已有客户端配置并报告，不跨用户误写。 }
+  CheckUser := '--home "' + ExpandConstant('{app}')
+    + '" lifecycle same-user --profile "' + GetEnv('USERPROFILE') + '"';
+  ResultCode := -1;
+  try
+    SameUser := ExecAsOriginalUser(ExePath, CheckUser, '',
+      SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  except
+    SameUser := False;
+  end;
+  if not SameUser or (ResultCode <> 0) then
+  begin
+    Receipt.Add('[FAILED] ' + ClientLabel +
+      '/lifecycle：提权账户与原始用户不一致，跳过自动注册以保护用户配置。');
+    Result := False;
+    Exit;
+  end;
+  CommandLine := '--home "' + ExpandConstant('{app}') + '" lifecycle sync --client '
+    + Client + ' --runtime-python "' + DetectedRuntimePython + '"';
+  ResultCode := -1;
+  try
+    Result := Exec(ExePath, CommandLine, ExpandConstant('{app}'),
+      SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  except
+    Result := False;
+  end;
+  if Result and (ResultCode = 0) then
+  begin
+    Receipt.Add('[OK] ' + ClientLabel + '/halcon + halcon-runtime（归属校验/迁移成功）');
+    Result := True;
+  end
+  else
+  begin
+    Receipt.Add('[FAILED] ' + ClientLabel
+      + '/lifecycle sync (exit=' + IntToStr(ResultCode)
+      + ')：仅允许更新本安装根拥有的同名条目；请查看客户端配置。');
+    Result := False;
+  end;
+end;
 procedure RegisterSelectedAgents;
 var
   Receipt: TStringList;
@@ -449,6 +587,7 @@ begin
     Receipt.Add('# HALCON MCP Agent 全局注册回执');
     Receipt.Add('# 安装根: ' + ExpandConstant('{app}'));
     Receipt.Add('# 可执行文件: ' + ExePath);
+    Receipt.Add('# Runtime 引导: ' + RuntimeBootstrapNote);
     Receipt.Add('# 选择: Codex=' + YesNo(AgentSelected(0))
       + ' Claude Code=' + YesNo(AgentSelected(1)));
     if WizardSilent then
@@ -457,18 +596,38 @@ begin
     begin
       if ShouldRegisterCodex then
       begin
-        if not RegisterOneCommand('Codex/halcon', CodexKnowledgeCommand, Receipt) then
+        if RuntimeSetupSucceeded then
+        begin
+          if not SyncSelectedAgent('Codex', 'codex', Receipt) then
+            Failures := Failures + 1;
+        end
+        else
+        begin
+          if not RegisterOneCommand('Codex/halcon', CodexKnowledgeCommand, Receipt) then
+            Failures := Failures + 1;
+          Receipt.Add('[FAILED] Codex/halcon-runtime: ' + RuntimeBootstrapNote);
           Failures := Failures + 1;
-        if not RegisterOneCommand('Codex/halcon-runtime', CodexRuntimeCommand, Receipt) then
+        end;
+        if not RunAgentGuidance('Codex', 'install', 'codex', Receipt) then
           Failures := Failures + 1;
       end
       else
         Receipt.Add('[SKIPPED] Codex：未勾选，配置保持不变。');
       if ShouldRegisterClaude then
       begin
-        if not RegisterOneCommand('Claude Code/halcon', ClaudeKnowledgeCommand, Receipt) then
+        if RuntimeSetupSucceeded then
+        begin
+          if not SyncSelectedAgent('Claude Code', 'claude', Receipt) then
+            Failures := Failures + 1;
+        end
+        else
+        begin
+          if not RegisterOneCommand('Claude Code/halcon', ClaudeKnowledgeCommand, Receipt) then
+            Failures := Failures + 1;
+          Receipt.Add('[FAILED] Claude Code/halcon-runtime: ' + RuntimeBootstrapNote);
           Failures := Failures + 1;
-        if not RegisterOneCommand('Claude Code/halcon-runtime', ClaudeRuntimeCommand, Receipt) then
+        end;
+        if not RunAgentGuidance('Claude Code', 'install', 'claude', Receipt) then
           Failures := Failures + 1;
       end
       else
@@ -496,6 +655,7 @@ var
 begin
   if CurStep = ssPostInstall then
   begin
+    RuntimeSetupSucceeded := BootstrapRuntime;
     WriteClientCommandsFile;
     RegisterSelectedAgents;
     if not WizardSilent then
@@ -519,55 +679,105 @@ begin
   end;
 end;
 
-{ ---------- 卸载：客户端注册与数据默认保留 ---------- }
+{ ---------- 卸载：先清理可验证的本安装进程和原始用户注册 ---------- }
 
-function RemoveClientRegistration(ClientLabel, CommandLine: String;
-  Receipt: TStringList): Boolean;
-var
-  ResultCode: Integer;
+function RunLifecycleUninstall(const Action: String; var ResultCode: Integer): Boolean;
 begin
   ResultCode := -1;
   try
-    Result := ExecAsOriginalUser(ExpandConstant('{sys}\cmd.exe'), '/C ' + CommandLine,
-      '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+    Result := Exec(ExePath,
+      '--home "' + ExpandConstant('{app}') + '" lifecycle ' + Action,
+      ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode);
   except
     Result := False;
   end;
-  if Result and (ResultCode = 0) then
+end;
+
+{ 在开始删除文件前检查。静默卸载如存在活跃进程则中止，避免破坏运行中服务。 }
+function InitializeUninstall: Boolean;
+var
+  ResultCode, Choice: Integer;
+  Started: Boolean;
+begin
+  Result := True;
+  if not FileExists(ExePath) then
+    Exit;
+  while True do
   begin
-    Receipt.Add('[OK] ' + ClientLabel);
-    Result := True;
-  end
-  else
-  begin
-    if Result then
-      Receipt.Add('[FAILED] ' + ClientLabel + ' (exit code ' + IntToStr(ResultCode) + '): '
-        + CommandLine)
-    else
-      Receipt.Add('[FAILED] ' + ClientLabel + ' (无法启动 cmd.exe): ' + CommandLine);
-    Result := False;
+    Started := RunLifecycleUninstall('processes', ResultCode);
+    if not Started or ((ResultCode <> 0) and (ResultCode <> 10)) then
+    begin
+      if not UninstallSilent then
+        MsgBox('HALCON MCP 无法检查正在运行的进程，已取消卸载以避免文件损坏。'
+          + #13#10 + '请检查 PowerShell 与安装目录，再重试。', mbError, MB_OK);
+      Result := False;
+      Exit;
+    end;
+    if ResultCode = 0 then
+      Exit;
+    if UninstallSilent then
+    begin
+      Result := False;
+      Exit;
+    end;
+    Choice := MsgBox(
+      '发现正在运行的 HALCON MCP 服务或属于本安装目录的 Runtime Python。'
+      + #13#10 + '请先关闭相关 Codex / Claude Code 会话。'
+      + #13#10#13#10
+      + '【是】强制停止本安装目录中的服务进程，可能中断正在进行的任务。'
+      + #13#10 + '【否】我已经自行关闭，重新检查。'
+      + #13#10 + '【取消】取消卸载。',
+      mbConfirmation, MB_YESNOCANCEL or MB_DEFBUTTON2);
+    if Choice = IDCANCEL then
+    begin
+      Result := False;
+      Exit;
+    end;
+    if Choice = IDYES then
+    begin
+      Started := RunLifecycleUninstall('stop --force', ResultCode);
+      if not Started or (ResultCode <> 0) then
+      begin
+        MsgBox('停止 HALCON MCP 进程失败；卸载已经取消。'
+          + #13#10 + '请手动关闭相关客户端后重试。', mbError, MB_OK);
+        Result := False;
+        Exit;
+      end;
+    end;
   end;
+end;
+
+procedure RemoveTrackedClient(ClientLabel, Client: String; Receipt: TStringList);
+var
+  ResultCode: Integer;
+  Started: Boolean;
+begin
+  Started := RunLifecycleUninstall('remove --client ' + Client, ResultCode);
+  if Started and (ResultCode = 0) then
+    Receipt.Add('[OK] ' + ClientLabel + '：已验证归属并清理对应客户端配置与指导区块。')
+  else
+    Receipt.Add('[FAILED] ' + ClientLabel + '：未能完成安全清理 (exit='
+      + IntToStr(ResultCode) + ')；检查 config\installer-agent-owners.json。');
 end;
 
 procedure RemoveClientRegistrations(const AppDir: String);
 begin
   UninstallReceipt := TStringList.Create;
-  UninstallReceipt.Add('# HALCON MCP 客户端注册清理回执');
-  UninstallReceipt.Add('# 执行身份：原始用户');
-  RemoveClientRegistration('Codex/halcon', 'codex mcp remove halcon', UninstallReceipt);
-  RemoveClientRegistration('Codex/halcon-runtime', 'codex mcp remove halcon-runtime', UninstallReceipt);
-  RemoveClientRegistration('Codex/halcon-e', 'codex mcp remove halcon-e', UninstallReceipt);
-  RemoveClientRegistration('Codex/halcon-runtime-e',
-    'codex mcp remove halcon-runtime-e', UninstallReceipt);
-  RemoveClientRegistration('Claude Code/halcon',
-    'claude mcp remove --scope user halcon', UninstallReceipt);
-  RemoveClientRegistration('Claude Code/halcon-runtime',
-    'claude mcp remove --scope user halcon-runtime', UninstallReceipt);
-  RemoveClientRegistration('Claude Code/halcon-e',
-    'claude mcp remove --scope user halcon-e', UninstallReceipt);
-  RemoveClientRegistration('Claude Code/halcon-runtime-e',
-    'claude mcp remove --scope user halcon-runtime-e', UninstallReceipt);
-  UninstallReceiptPath := AddBackslash(AppDir) + 'uninstall-registration.txt';
+  UninstallReceipt.Add('# HALCON MCP 卸载注册清理回执');
+  UninstallReceipt.Add('# 只清理由本安装根登记且启动路径可验证的客户端条目');
+  RemoveTrackedClient('Codex', 'codex', UninstallReceipt);
+  RemoveTrackedClient('Claude Code', 'claude', UninstallReceipt);
+  UninstallReceiptPath := AddBackslash(AppDir) + 'logs\uninstall-registration.txt';
+  try
+    { 卸载删除文件之前立即写回执，默认保留在安装根 logs 中。 }
+    UninstallReceipt.SaveToFile(UninstallReceiptPath);
+  except
+    if not UninstallSilent then
+      MsgBox('卸载回执写入失败：' + UninstallReceiptPath,
+        mbError, MB_OK);
+  end;
+  UninstallReceipt.Free;
+  UninstallReceipt := nil;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
@@ -575,38 +785,19 @@ var
   AppDir: String;
 begin
   AppDir := ExpandConstant('{app}');
-  if UninstallSilent then
-  begin
-    { 静默卸载绝不静默销毁索引：按文档约定保留数据。 }
-    Exit;
-  end;
   if CurUninstallStep = usUninstall then
   begin
-    if MsgBox('是否同时移除当前用户 Codex / Claude Code 中的 HALCON MCP 注册？'
-        + #13#10#13#10 +
-        '将执行 halcon、halcon-runtime 及历史别名的 remove 命令。'
-        + #13#10 + '如果这些同名条目后来被你改作其他用途，也会一并移除。'
-        + #13#10#13#10 +
-        '执行结果会保存到：' + AddBackslash(AppDir)
-        + 'uninstall-registration.txt',
-        mbConfirmation, MB_YESNO or MB_DEFBUTTON1) = IDYES then
-      RemoveClientRegistrations(AppDir);
+    { 同一安装器注册的客户端被安全删除；异项目同名配置保留。 }
+    RemoveClientRegistrations(AppDir);
     Exit;
   end;
   if CurUninstallStep <> usPostUninstall then
     Exit;
-  if Assigned(UninstallReceipt) then
-  begin
-    try
-      UninstallReceipt.SaveToFile(UninstallReceiptPath);
-    except
-      { 卸载不能因回执写入失败中断。 }
-    end;
-    UninstallReceipt.Free;
-    UninstallReceipt := nil;
-  end;
+  if UninstallSilent then
+    Exit;
   if MsgBox('是否同时删除知识索引、配置与日志数据？' + #13#10#13#10 +
       '默认保留（否），以便重新安装后继续使用已有索引。' + #13#10 +
+      '选择删除后，卸载回执也会随 logs 目录删除。' + #13#10 +
       '配置与数据目录：' + AppDir + '\config、\data、\users、\logs',
       mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES then
   begin
@@ -614,9 +805,6 @@ begin
     DelTree(AddBackslash(AppDir) + 'config', True, True, True);
     DelTree(AddBackslash(AppDir) + 'users', True, True, True);
     DelTree(AddBackslash(AppDir) + 'logs', True, True, True);
-    { 只删本项目自己的子目录，然后仅当安装根已空时才移除它。
-      绝不对 AppDir 整体递归删除：用户可以把安装根选在一个已经含其它
-      内容的公共目录，递归删除会连带销毁与本产品无关的文件。 }
     RemoveDir(AppDir);
   end;
 end;

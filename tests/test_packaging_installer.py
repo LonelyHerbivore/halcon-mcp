@@ -109,7 +109,9 @@ def test_audit_missing_directory_is_reported(workdir: Path) -> None:
     assert packaging.audit_staging(workdir / "absent")
 
 
-def test_packaging_module_cli_audit_exit_codes(workdir: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_packaging_module_cli_audit_exit_codes(
+    workdir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     clean = _staging(workdir / "clean")
     assert packaging.main(["audit", str(clean), "--json"]) == 0
     assert '"ok": true' in capsys.readouterr().out
@@ -270,14 +272,13 @@ def test_installer_writes_client_commands_contract() -> None:
         Path(r"C:\Python312\python.exe"),
     )
     assert all(
-        'HALCON_MCP_RUNTIME_PYTHON=C:\\Python312\\python.exe' in item.command
-        for item in configured
+        "HALCON_MCP_RUNTIME_PYTHON=C:\\Python312\\python.exe" in item.command for item in configured
     )
     assert configured[0].command.startswith(
         'codex mcp add halcon --env "HALCON_MCP_RUNTIME_PYTHON='
     )
     assert configured[1].command.startswith(
-        'claude mcp add --transport stdio --scope user halcon -e '
+        "claude mcp add --transport stdio --scope user halcon -e "
     )
 
 
@@ -326,13 +327,44 @@ def test_installer_agent_checkboxes_default_to_unselected() -> None:
     """默认不勾选：用户必须显式选择，才改动客户端配置（Story 8）。"""
     text = _iss_code()
 
-    wizard = text.split("procedure InitializeWizard", 1)[1].split(
-        "procedure NextButtonClick", 1
-    )[0]
+    wizard = text.split("procedure InitializeWizard", 1)[1].split("procedure NextButtonClick", 1)[0]
     assert "AgentPage.Add('Codex')" in wizard
     # 不得把任何一项默认置为 True：那会让用户一路回车就改掉两个客户端配置。
     assert "AgentPage.Values[0] := True" not in wizard
     assert "AgentPage.Values[1] := True" not in wizard
+
+
+def test_installer_installs_guidance_by_default_for_selected_agent() -> None:
+    """既有 Agent 选择框决定范围；勾选后自动附带指导，无第二次确认。"""
+    code = _iss_code()
+    wizard = code.split("procedure InitializeWizard", 1)[1].split("procedure NextButtonClick", 1)[0]
+    assert "AgentPage.Add('Codex')" in wizard
+    assert "AgentPage.Add('Claude Code')" in wizard
+    assert "HALCON MCP 指导区块" in wizard
+    register = code.split("procedure RegisterSelectedAgents", 1)[1].split("\nend;", 1)[0]
+    assert "SyncSelectedAgent('Codex', 'codex', Receipt)" in register
+    assert "SyncSelectedAgent('Claude Code', 'claude', Receipt)" in register
+    assert "RunAgentGuidance('Codex', 'install', 'codex', Receipt)" in register
+    assert "RunAgentGuidance('Claude Code', 'install', 'claude', Receipt)" in register
+    assert "if WizardSilent then" in register
+    assert (
+        "RunAgentGuidance" not in register.split("if WizardSilent then", 1)[1].split("else", 1)[0]
+    )
+    assert "CreateInputOptionPage" in wizard
+
+
+def test_installer_guidance_uses_original_user_and_supports_removal() -> None:
+    code = _iss_code()
+    helper = code.split("function RunAgentGuidance", 1)[1].split("\nend;", 1)[0]
+    assert "ExecAsOriginalUser(ExePath," in helper
+    assert "'guidance ' + Action + ' --client ' + Client" in helper
+    uninstall = code.split("procedure RemoveClientRegistrations", 1)[1].split("\nend;", 1)[0]
+    assert "RemoveTrackedClient('Codex', 'codex', UninstallReceipt)" in uninstall
+    assert "RemoveTrackedClient('Claude Code', 'claude', UninstallReceipt)" in uninstall
+    assert "ExecAsOriginalUser" not in code.split("function RunLifecycleUninstall", 1)[1]
+    assert "指导区块" in code.split("function RunLifecycleUninstall", 1)[1]
+    assert '" guidance install --client codex' in code
+    assert '" guidance install --client claude' in code
 
 
 def test_installer_uses_documented_command_shell() -> None:
@@ -397,27 +429,23 @@ def test_installer_completion_popup_points_to_receipts() -> None:
     assert "Summary := Summary + '接入命令：'" not in step
 
 
-def test_uninstall_discloses_remaining_client_registrations() -> None:
-    """卸载提供客户端条目清理确认，并记录逐条结果。"""
+def test_uninstall_checks_processes_and_cleans_only_tracked_registrations() -> None:
+    """卸载前进程预检，注册清理执行在受支持的卸载上下文。"""
     text = _iss_code()
-    uninstall_code = text.split("{ ---------- 卸载：客户端注册与数据默认保留 ---------- }", 1)[1]
-
-    for command in (
-        "codex mcp remove halcon",
-        "codex mcp remove halcon-runtime",
-        "claude mcp remove --scope user halcon",
-        "claude mcp remove --scope user halcon-runtime",
-    ):
-        assert command in uninstall_code
-    assert "RemoveClientRegistrations" in uninstall_code
-    assert "uninstall-registration.txt" in uninstall_code
-    assert "ExecAsOriginalUser(ExpandConstant('{sys}\\cmd.exe')" in uninstall_code
+    uninstall_code = text.split(
+        "{ ---------- 卸载：先清理可验证的本安装进程和原始用户注册 ---------- }", 1
+    )[1]
+    assert "function InitializeUninstall: Boolean" in uninstall_code
+    assert "RunLifecycleUninstall('processes'" in uninstall_code
+    assert "RunLifecycleUninstall('stop --force'" in uninstall_code
+    assert "Result := False" in uninstall_code
+    assert "RemoveTrackedClient('Codex', 'codex', UninstallReceipt)" in uninstall_code
+    assert "RemoveTrackedClient('Claude Code', 'claude', UninstallReceipt)" in uninstall_code
+    assert "logs\\uninstall-registration.txt" in uninstall_code
+    assert "ExecAsOriginalUser" not in uninstall_code
     assert "if CurUninstallStep = usUninstall then" in uninstall_code
     assert "if CurUninstallStep <> usPostUninstall then" in uninstall_code
-    # 静默卸载不弹窗，也不执行客户端清理。
-    assert "UninstallSilent" in uninstall_code
-    silent_branch = uninstall_code.split("if UninstallSilent then", 1)[1].split("end;", 1)[0]
-    assert "RemoveClientRegistrations" not in silent_branch
+    assert "if UninstallSilent then" in uninstall_code
 
 
 def test_uninstall_never_recursively_deletes_user_chosen_install_root() -> None:
@@ -427,7 +455,9 @@ def test_uninstall_never_recursively_deletes_user_chosen_install_root() -> None:
     只能 RemoveDir（仅空目录才移除），不得 DelTree 递归。
     """
     text = _iss_code()
-    uninstall_code = text.split("{ ---------- 卸载：客户端注册与数据默认保留 ---------- }", 1)[1]
+    uninstall_code = text.split(
+        "{ ---------- 卸载：先清理可验证的本安装进程和原始用户注册 ---------- }", 1
+    )[1]
 
     assert "RemoveDir(AppDir)" in uninstall_code
     assert "DelTree(AppDir," not in uninstall_code
@@ -489,9 +519,10 @@ def test_build_script_is_parameterized_and_never_runs_installer() -> None:
 
 def test_build_script_audits_before_compiling() -> None:
     text = BUILD_SH.read_text(encoding="utf-8")
-    audit_at = text.index("step \"audit")
-    compile_at = text.index("step \"compile")
+    audit_at = text.index('step "audit')
+    compile_at = text.index('step "compile')
     assert audit_at < compile_at, "必须先审计冻结产物再编译安装包"
+
 
 def test_pyinstaller_spec_ships_external_python_runtime_worker() -> None:
     """独立 HALCON Python 通过 -m 启动，不能依赖 PyInstaller PYZ 内的模块。
@@ -501,11 +532,12 @@ def test_pyinstaller_spec_ships_external_python_runtime_worker() -> None:
     """
     text = SPEC.read_text(encoding="utf-8")
     assert "WORKER_IMPORT_SOURCES" in text
-    assert 'datas=WORKER_IMPORT_SOURCES' in text
+    assert "datas=WORKER_IMPORT_SOURCES" in text
     assert 'filename.endswith(".py")' in text
     assert '"halcon_mcp/runtime"' in text
     assert 'os.path.join(SRC, "halcon_mcp", "__init__.py")' in text
     assert 'excludes=["pytest", "ruff", "mypy", "tests", "halcon"]' in text
+
 
 def test_audit_rejects_missing_external_runtime_worker(workdir: Path) -> None:
     """发行包主 exe 即使能展示 MCP 工具，缺独立 Worker 模块也须拒绝发布。"""
@@ -521,4 +553,3 @@ def test_build_requires_frozen_runtime_e2e_before_compiling() -> None:
     assert script.index("probe_frozen_runtime.py") < script.index('step "compile (Inno Setup)"')
     assert 'if [ "$STATUS" -ne 0 ]; then' in script
     assert "PACKAGING_BUILD: FAIL (release gate)" in script
-

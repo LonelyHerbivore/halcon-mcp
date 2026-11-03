@@ -36,3 +36,14 @@
 | 阶段放行 | 满足该阶段要求的验收条件后，允许推进后续阶段的决策。 |
 
 Golden 可信规则见 `docs/adr/0005-golden-identity-and-review.md`；字段解析与身份核验的实现待办见 `docs/project-review-2026-10-24.md` R1/R2。
+## 候选术语（待 ADR-0008 确认）
+
+以下术语用于方案讨论，暂未纳入已冻结运行接口。
+
+| 术语 | 草案含义 |
+| --- | --- |
+| post-run observe / 执行后观察 | 一次 HDevelop 执行完成后，在同一 Worker epoch 对显式声明的对象进行统计及可选视图预览，保留原 run_id。 |
+| capture plan / 捕获计划 | 根据请求中声明的变量，执行前确定最小 capture_iconic / capture_control 清单；默认零额外捕获。 |
+| diagnostic preview / 诊断预览 | 面向 Agent 分析的可视化叠加图，带原始坐标和保真信息，独立于正式交付结果图。 |
+| observation status / 观察状态 | 用于描述统计、渲染及图像返回的执行后状态，区别于 HDevelop 脚本运行状态。 |
+

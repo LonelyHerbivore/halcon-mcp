@@ -57,6 +57,9 @@
   Golden 机制与 M13 的知识查询批量化、procedure 来源核验按现有验收证据结案。
   M12 的 Golden 人工审核、M13 的真实 Agent token/费用测量仍作为后续风险记录，
   不影响本次项目状态判定。下一步进入 **M14（Session Readiness）**。
+  
+## Fastctx使用策略
+优先使用fastctx工具，否则会遇到权限失败问题
 
 ## Orca使用策略
 承担 Orca 协调、派单、监督或交接职责时，先读 `docs/agents/orchestration.md`。
