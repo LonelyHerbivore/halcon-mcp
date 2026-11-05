@@ -26,6 +26,10 @@ These preferences apply to HALCON vision algorithms. For general software develo
 Prefer `get_operator`, `search_examples`, and `halcon_usage_guide` over guessing HALCON operator signatures, parameters, or behavior.
 Batch related `get_operator` queries (up to 10 names). Start with `detail="compact"` and request `detail="full"` when needed.
 Prefer native batch operators, iconic object arrays, and tuple operations over equivalent per-object loops when their semantics match. Batch support does not imply internal parallel execution.
+### Existing HDevelop source
+Prefer `read_hdevelop_code` for reading saved `.hdev` and `.hdvp` programs; use the read-only `halcon-mcp hdev show` CLI when terminal access is more convenient.
+Use Procedure-local `body_line` positions and carry the returned `file_sha256` as `expected_sha256` for subsequent pages. Check `incomplete_semantic_view` before relying on the rendered source.
+Operate on saved files: unsaved changes in the HDevelop editor are outside the disk source view. Keep raw XML inspection for targeted developer diagnostics.
 ### HDevelop experiments
 When comparing parameters or processing alternatives, share common preprocessing and intermediate objects.
 - Compute unchanged upstream operations once.

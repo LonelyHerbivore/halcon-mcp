@@ -80,6 +80,6 @@ def read_code(
         "incomplete_semantic_view": bool(document.semantic_warnings),
         "semantic_warnings": list(document.semantic_warnings),
     }
-    if len(json.dumps(result, ensure_ascii=False).encode("utf-8")) > 256 * 1024:
+    if len(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False).encode("utf-8")) > 256 * 1024:
         return error("response_too_large", "响应超过 256 KiB，请缩小 limit 或选择更小的源码")
     return result

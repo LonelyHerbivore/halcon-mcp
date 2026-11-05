@@ -356,8 +356,18 @@ def body_nodes(script_text: str) -> tuple[BodyNode, ...]:
     return tuple(flat)
 
 
+def _procedure_location_index(
+    script_text: str,
+) -> dict[str | None, tuple[BodyNode, ...] | None]:
+    """保留重复名称的歧义状态，供单条与批量诊断共用。"""
+    index: dict[str | None, tuple[BodyNode, ...] | None] = {}
+    for name, nodes in body_nodes_per_procedure(script_text):
+        index[name] = None if name in index else nodes
+    return index
+
+
 def _map_one_location(
-    per_procedure: Mapping[str | None, tuple[BodyNode, ...]],
+    per_procedure: Mapping[str | None, tuple[BodyNode, ...] | None],
     procedure: str | None,
     body_line: int | None,
 ) -> dict[str, Any]:
@@ -366,7 +376,7 @@ def _map_one_location(
     ``resolved=false`` 时 ``reason`` 一定是下面几种之一，绝不退化成「大概附近」：
 
     - ``xml_unparsable``：脚本 XML 解析失败；
-    - ``procedure_ambiguous``：HALCON 没给 procedure，而文件里有多个 procedure；
+    - ``procedure_ambiguous``：Procedure 名称重复，或未具名且存在多个候选；
     - ``procedure_not_found``：HALCON 给的 procedure 不在文件里；
     - ``line_out_of_range``：行号超出该 procedure 的 body 节点数；
     - ``no_line_in_message``：消息里没有可用行号。
@@ -388,7 +398,7 @@ def _map_one_location(
         payload["note"] = "脚本不是合法 XML，无法把 body_line 映射到物理行"
         return payload
     if procedure is None:
-        candidates = [name for name, nodes in per_procedure.items() if nodes]
+        candidates = [name for name, nodes in per_procedure.items() if nodes is None or nodes]
         if len(candidates) > 1:
             payload["reason"] = "procedure_ambiguous"
             payload["candidate_procedures"] = candidates
@@ -399,6 +409,11 @@ def _map_one_location(
             return payload
         procedure = candidates[0] if candidates else None
         payload["procedure"] = procedure
+    if procedure in per_procedure and per_procedure[procedure] is None:
+        payload["reason"] = "procedure_ambiguous"
+        payload["candidate_procedures"] = [procedure]
+        payload["note"] = f"文件里存在重复名称的 procedure {procedure!r}，无法唯一定位"
+        return payload
     nodes = per_procedure.get(procedure) or ()
     if not nodes:
         payload["reason"] = "procedure_not_found"
@@ -427,7 +442,7 @@ def map_error_location(
     script_text: str, procedure: str | None, body_line: int | None
 ) -> dict[str, Any]:
     """把 HALCON 的 ``(procedure, line)`` 转成可直接打开的定位信息（旧标量口径）。"""
-    per_procedure = dict(body_nodes_per_procedure(script_text))
+    per_procedure = _procedure_location_index(script_text)
     return _map_one_location(per_procedure, procedure, body_line)
 
 
@@ -443,7 +458,7 @@ def map_error_locations(
     - 限额信息：``truncated`` / ``reported`` / ``kept`` / ``duplicates_removed``，
       截断一律显式披露，不静默丢弃。
     """
-    per_procedure = dict(body_nodes_per_procedure(script_text))
+    per_procedure = _procedure_location_index(script_text)
     # 位置真相源统一走 ``parse_error_locations``：它同时识别复数装载期错误
     # （``invalid program lines: 44, 42, 45, 43``）与具名运行错误
     # （``in procedure: 'main' line: N``）。#38 修前本函数只认复数形状，导致

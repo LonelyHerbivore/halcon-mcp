@@ -35,6 +35,7 @@ RUNTIME_TOOLS = [
     "get_run_variables",
     "inspect_runtime",
     "open_view",
+    "read_hdevelop_code",
     "release_runtime_objects",
     "run_hdevelop",
     "sweep_parameters",
