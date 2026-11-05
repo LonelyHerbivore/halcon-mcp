@@ -4,7 +4,7 @@
 - 诊断信息一律走 stderr；``serve`` 的 stdout 只输出 MCP 协议消息；
 - 普通命令成功返回 0，失败返回非 0 并给出可操作原因；
 - 安装器按向导选择注册 Agent 全局 MCP；CLI 本身不写客户端配置，不写系统环境变量；
-- ``hdev`` 只生成/校验 HDevelop XML 文件，不执行 HALCON、不改官方资源。
+- ``hdev`` 提供纯代码读取、生成与结构校验；执行由 Runtime 承担，官方资源保持只读。
 """
 
 from __future__ import annotations
@@ -153,6 +153,15 @@ def build_parser() -> argparse.ArgumentParser:
         help="要求存在 main procedure（用于可执行脚本，而不是 .hdvp 库）",
     )
     check_parser.add_argument("--json", action="store_true", help="以 JSON 输出到 stdout")
+
+    show_parser = hdev_sub.add_parser("show", help="只读展示纯 HDevelop 代码与 Procedure 接口")
+    show_parser.add_argument("path", type=Path, help="待展示的 .hdev/.hdvp")
+    show_parser.add_argument("--procedure", default=None, help="选择 Procedure，默认第一个")
+    show_parser.add_argument("--start-line", type=int, default=1)
+    show_parser.add_argument("--limit", type=int, default=100)
+    show_parser.add_argument("--search", default=None, help="按解码后的代码做字面搜索")
+    show_parser.add_argument("--expected-sha256", default=None, help="后续分页的文件版本")
+    show_parser.add_argument("--json", action="store_true", help="以 JSON 输出到 stdout")
 
     runtime_parser = sub.add_parser(
         "runtime",
@@ -1131,6 +1140,29 @@ def _verification_hint(path: Path, *, is_library: bool) -> str:
 
 
 def cmd_hdev(args: argparse.Namespace) -> int:
+    if args.hdev_action == "show":
+        from halcon_mcp.readers.code import read_code
+
+        view = read_code(
+            str(args.path), procedure=args.procedure, start_line=args.start_line,
+            limit=args.limit, search=args.search, expected_sha256=args.expected_sha256,
+            allowed_roots=(args.path.absolute().parent,),
+        )
+        if args.json:
+            print(json.dumps(view, ensure_ascii=False, indent=2))
+        elif view["ok"]:
+            print(f"Procedure: {view['procedure']}")
+            for item in view["procedures"]:
+                print(f"{item['name']}: {json.dumps(item['interface'], ensure_ascii=False)}")
+            for line in view["lines"]:
+                print(f"{line['body_line']:>5}  {line['text']}")
+            _info(f"file_sha256={view['file_sha256']} next_line={view['next_line']}")
+            for warning in view["semantic_warnings"]:
+                _err(f"incomplete_semantic_view: {warning}")
+        else:
+            _err(f"[{view['error']['code']}] {view['error']['message']}")
+        return 0 if view["ok"] else 1
+
     from halcon_mcp.writers.hdevelop import (
         HDevelopWriteError,
         minimal_program,

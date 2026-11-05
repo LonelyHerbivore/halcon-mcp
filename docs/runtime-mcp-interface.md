@@ -11,8 +11,8 @@
 > （`open_view`、`update_view`、`capture_view`）；M12 增加实验引擎
 > （`sweep_parameters`、`compare_runs`、`build_golden`）；Ticket #8 增加连接/实验归属
 > 与取消契约（`get_experiment_status`）；M13（#34）给 `run_hdevelop` 增加**可选**
-> `observe` 参数（一次执行后取统计与诊断叠加图），不新增工具。当前 Runtime 仍共
-> **十二工具**。
+> `observe` 参数（一次执行后取统计与诊断叠加图），不新增工具。Ticket #40 增加
+> `read_hdevelop_code`（已保存源码的纯代码视图，无需 Worker），当前共 **十三工具**。
 > **M12 只新增工具，原八工具的 schema 与行为一字未改**（兼容性证据见
 > `docs/runtime-acceptance/M12-development.md` §3）；**M13 省略 `observe` 时
 > `run_hdevelop` 的参数、返回结构与文本内容逐字不变**（见 §2.10）；知识 MCP
@@ -37,10 +37,49 @@
 | 解释器发现 | `--runtime-python` → `HALCON_MCP_RUNTIME_PYTHON` → 项目内 `.venv-runtime` → 当前解释器；**显式指定但不可用时报错，不静默回退** |
 | 工作目录边界 | `--allow-root` 可重复；脚本必须位于其中之一。CLI 子命令不设根（本机显式操作） |
 | 运行记录 | `<home>/users/runtime/runs/<run_id>/`（`run.json` / `job.json` / `worker-result.json`），可用 `--runs-dir` 覆盖 |
-| 执行未启用 | 全部工具统一返回 `ok=false` + `error.code="runtime_disabled"`，服务本身仍可启动 |
+| 执行未启用 | 执行类工具返回 `ok=false` + `error.code="runtime_disabled"`；`read_hdevelop_code` 仍可读取授权目录内的保存文件 |
 | 退出清理 | `serve()` 用 `try/finally` 关闭 `RuntimeController`（M9 验收 D2） |
 
-## 2. 十二个工具
+## 2. 十三个工具
+
+### `read_hdevelop_code`（Ticket #40）
+
+只读已保存的 `.hdev/.hdvp`，直接返回纯 HDevelop 代码及全部 Procedure 清单，
+无需启动 HDevEngine Worker。读取与现有 CLI `hdev show` 使用同一核心。
+
+| 输入 | 类型 | 说明 |
+| --- | --- | --- |
+| `path` | str（必填） | 授权工作根内的普通 `.hdev/.hdvp` 文件；最长 4096 字符 |
+| `procedure` | str? | 精确选择唯一 Procedure；省略时选择第一个；最长 256 字符 |
+| `start_line` | int | Procedure 内 1 起代码索引；默认 1，注释与空注释占位 |
+| `limit` | int | 默认 100，范围 1–500 |
+| `search` | str? | 对解码代码做大小写敏感的字面包含搜索；最长 1024 字符 |
+| `expected_sha256` | str? | 原文件 bytes 的小写 SHA-256；`start_line > 1` 时必填 |
+
+成功结果包含 `ok`、`file_sha256`、`procedure`、`procedures[]`、
+`body_line_scheme="procedure_body_node_index"`、`lines[]`、`total_lines`、
+`returned`、`truncated`、`next_line`、`incomplete_semantic_view` 和 `semantic_warnings`。
+Procedure 项含名称、四类接口（`iconic_inputs/iconic_outputs/control_inputs/control_outputs`）
+与行数；每条代码含 `procedure/body_line/kind/text`，保留缩进、注释和实体解码后的文本。
+默认结果仅提供代码视图与简洁元数据。旧 reader/静态检查的跨 Procedure 连续编号保留原义。
+
+后续页保持 `procedure/search` 并携带首屏 SHA；文件变化返回 `file_changed`，重新读取首屏。
+`next_line` 是下一次扫描的代码索引，搜索结果仍沿用原始代码索引。
+文件上限 4 MiB，序列化 JSON 响应上限 256 KiB。失败统一返回
+`ok=false` 与 `error{code,kind,message}`，代码包括 `invalid_argument`、`path_not_allowed`、
+`version_required`、`source_too_large`、`source_unavailable`、`file_changed`、
+`procedure_not_found`、`response_too_large`。
+
+未可靠表达的行为属性、未知节点或嵌套代码显式标记 `incomplete_semantic_view=true`。
+`body_line` 是代码视图的 Procedure 内索引；GUI 编辑器显示行号尚待独立核验。
+
+```sh
+halcon-mcp hdev show saved.hdev --procedure main --limit 100
+halcon-mcp hdev show saved.hdvp --json
+```
+
+CLI 显式文件所在目录作为授权根，文本模式在 stderr 输出 SHA、续页和语义提示；
+`--json` 返回同一结构。CLI 支持同名的 `--start-line/--limit/--search/--expected-sha256` 选项。
 
 ### 2.1 `validate_hdevelop`
 

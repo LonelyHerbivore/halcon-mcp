@@ -60,6 +60,7 @@ RUNTIME_TOOLS = [
     "get_run_variables",
     "inspect_runtime",
     "open_view",
+    "read_hdevelop_code",
     "release_runtime_objects",
     "run_hdevelop",
     "sweep_parameters",
@@ -417,7 +418,7 @@ def _runtime_server(ctx: runtime_tools.RuntimeToolContext) -> Any:
 
 
 def test_runtime_server_lists_exactly_expected_tools(ctx: runtime_tools.RuntimeToolContext) -> None:
-    """M12 起是十一工具（M10 五 + M11 三 + M12 三）；Ticket #8 再加 get_experiment_status。"""
+    """M12 十一工具，加 #8 实验状态与 #40 纯源码读取，共十三工具。"""
     server = _runtime_server(ctx)
     listed = asyncio.run(server.list_tools())
     assert sorted(tool.name for tool in listed) == RUNTIME_TOOLS
@@ -510,6 +511,13 @@ def _runtime_serve_env(workdir: Path) -> dict[str, str]:
 
 
 def test_runtime_stdio_stdout_contains_only_protocol(workdir: Path) -> None:
+    source = workdir / "saved.hdev"
+    source.write_text(
+        '<hdevelop><procedure name="main"><interface/><body>'
+        '<c>* 中文</c><c/><l>    Value := 7</l>'
+        '</body></procedure></hdevelop>', encoding="utf-8",
+    )
+    before = source.read_bytes()
     requests = [
         {
             "jsonrpc": "2.0",
@@ -529,6 +537,11 @@ def test_runtime_stdio_stdout_contains_only_protocol(workdir: Path) -> None:
             "method": "tools/call",
             "params": {"name": "validate_hdevelop", "arguments": {"path": "a.hdev"}},
         },
+        {
+            "jsonrpc": "2.0", "id": 4, "method": "tools/call",
+            "params": {"name": "read_hdevelop_code",
+                       "arguments": {"path": str(source), "limit": 2}},
+        },
     ]
     proc = subprocess.Popen(
         [
@@ -541,6 +554,8 @@ def test_runtime_stdio_stdout_contains_only_protocol(workdir: Path) -> None:
             "serve",
             "--runs-dir",
             str(workdir / "runs"),
+            "--allow-root",
+            str(workdir),
         ],
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
@@ -562,6 +577,16 @@ def test_runtime_stdio_stdout_contains_only_protocol(workdir: Path) -> None:
             assert parsed.get("jsonrpc") == "2.0"
             assert parsed.get("id") == request_id
             replies[int(str(request_id))] = parsed
+            if request_id == 4:
+                first = json.loads(parsed["result"]["content"][0]["text"])
+                assert first["ok"] is True
+                requests.append({
+                    "jsonrpc": "2.0", "id": 5, "method": "tools/call",
+                    "params": {"name": "read_hdevelop_code", "arguments": {
+                        "path": str(source), "start_line": first["next_line"],
+                        "expected_sha256": first["file_sha256"], "search": "Value",
+                    }},
+                })
     finally:
         if proc.stdin is not None:
             proc.stdin.close()
@@ -574,6 +599,14 @@ def test_runtime_stdio_stdout_contains_only_protocol(workdir: Path) -> None:
     # 解释器不可用时降级为结构化拒绝，但**服务本身仍正常**。
     assert payload["ok"] is False
     assert payload["error"]["code"] == "runtime_disabled"
+    read = json.loads(replies[4]["result"]["content"][0]["text"])
+    assert [line["text"] for line in read["lines"]] == ["* 中文", ""]
+    page = json.loads(replies[5]["result"]["content"][0]["text"])
+    assert page["lines"] == [{"procedure": "main", "body_line": 3,
+                              "kind": "statement", "text": "    Value := 7"}]
+    assert source.read_bytes() == before
+    assert not list((workdir / "runs").iterdir())
+    assert proc.returncode == 0
     # 诊断只能出现在 stderr。
     assert b"halcon-runtime" in stderr
 

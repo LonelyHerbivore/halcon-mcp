@@ -144,6 +144,9 @@ def new_experiment_id() -> str:
 INSTRUCTIONS = (
     "本服务在本机真实执行 HALCON 24.11 HDevelop 脚本（HDevEngine），并返回控制变量、"
     "错误位置与耗时。它是**可选**的执行服务，与只读知识 MCP 分开启动。\n"
+    "**读取源码**：已保存 .hdev/.hdvp 优先用 read_hdevelop_code 获取纯代码、Procedure 清单"
+    "和接口；按各 Procedure 内 body_line 定位。后续分页传 expected_sha256，文件变化后"
+    "重新读取首屏；incomplete_semantic_view 表示存在尚未可靠解释的内容。读取无需 Worker。\n"
     "**典型流程**：1) 用知识 MCP 的 get_operator(batch=[...], detail=\"compact\") 一次核对"
     "本任务真正要用的算子；需要参数细节时只对那一个算子查 detail=\"full\"；写多个对象的"
     "操作时优先用控制元组与原生批量算子。2) 用 `halcon-mcp hdev new` 或 "
@@ -242,7 +245,8 @@ def build_context(
         else:
             controller = RuntimeController(cfg)
     return runtime_tools.RuntimeToolContext(
-        controller=controller, runs_dir=runs_dir, disabled_reason=reason
+        controller=controller, runs_dir=runs_dir, disabled_reason=reason,
+        allowed_roots=cfg.allowed_roots,
     )
 
 
@@ -283,6 +287,27 @@ def create_server(
             return fn
 
         return decorator
+
+    @tool(
+        description=(
+            "读取已保存 .hdev/.hdvp 的纯 HDevelop 代码、Procedure 清单和四类接口。"
+            "按 Procedure 内 1 起 body_line 定位，保留注释、空行与缩进；无需启动 Worker。"
+            "使用授权工作目录；后续分页须传 expected_sha256，文件变化返回 file_changed。"
+            "search 为大小写敏感字面搜索；未可靠表达的语义标记 incomplete_semantic_view。"
+        )
+    )
+    def read_hdevelop_code(
+        path: str,
+        procedure: str | None = None,
+        start_line: int = 1,
+        limit: int = 100,
+        search: str | None = None,
+        expected_sha256: str | None = None,
+    ) -> str:
+        return runtime_tools.dumps_tool(runtime_tools.read_hdevelop_code(
+            context, path, procedure=procedure, start_line=start_line, limit=limit,
+            search=search, expected_sha256=expected_sha256,
+        ))
 
     @tool_with_watch(
         description=(

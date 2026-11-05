@@ -160,6 +160,8 @@ async def _session(home: Path, runs_dir: Path, script: Path) -> dict[str, object
     captured: dict[str, object] = {}
     async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
         await session.initialize()
+        source = await session.call_tool("read_hdevelop_code", {"path": str(script)})
+        captured["source"] = json.loads(_text(source))
         validated = await session.call_tool(
             "validate_hdevelop", {"path": str(script), "timeout_seconds": 60}
         )
@@ -182,6 +184,12 @@ def test_stdio_validate_and_run_expose_same_multi_error_diagnostics(workdir: Pat
 
     _assert_four_nodes(captured["validate"])  # type: ignore[arg-type]
     _assert_four_nodes(captured["run"])  # type: ignore[arg-type]
+    source = captured["source"]
+    assert source["ok"] is True
+    by_line = {line["body_line"]: line for line in source["lines"]}
+    for item in captured["validate"]["failure"]["errors"]:
+        assert item["procedure"] == source["procedure"]
+        assert by_line[item["body_line"]]["text"].strip() == item["statement"]
     # 两条入口给出同一套位置（顺序与物理行都一致）。
     assert [
         (item["body_line"], item["physical_line"])
@@ -190,6 +198,59 @@ def test_stdio_validate_and_run_expose_same_multi_error_diagnostics(workdir: Pat
         (item["body_line"], item["physical_line"])
         for item in captured["run"]["failure"]["errors"]  # type: ignore[index]
     ]
+
+
+@pytest.mark.parametrize(
+    ("relative", "procedure"),
+    [("examples/hdevelop/Image/Acquisition/file.hdev", "main"),
+     ("procedures/general/disp_message.hdvp", "disp_message")],
+)
+def test_stdio_reads_native_saved_sources(
+    workdir: Path, relative: str, procedure: str
+) -> None:
+    import hashlib
+
+    official_root = Path(os.environ.get(
+        "HALCONROOT", "F:/Halcon24/MVTec/HALCON-24.11-Progress-Steady"))
+    original = official_root / relative
+    if not original.is_file():
+        pytest.skip(f"本机缺少官方保存源: {original}")
+    raw = original.read_bytes()
+    script = workdir / original.name
+    script.write_bytes(raw)
+    home = workdir / "home"
+    home.mkdir()
+    runs_dir = workdir / "runs"
+
+    async def read_saved() -> dict:
+        from mcp import ClientSession
+        from mcp.client.stdio import StdioServerParameters, stdio_client
+
+        params = StdioServerParameters(
+            command=sys.executable, args=_runtime_server(home, runs_dir)[1:],
+            env=_env(), cwd=str(PROJECT_ROOT),
+        )
+        async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
+            await session.initialize()
+            result = await session.call_tool(
+                "read_hdevelop_code", {"path": str(script), "limit": 500})
+            return json.loads(_text(result))
+
+    view = asyncio.run(read_saved())
+    assert view["ok"] is True
+    assert view["procedure"] == procedure
+    assert view["incomplete_semantic_view"] is False
+    assert view["file_sha256"] == hashlib.sha256(raw).hexdigest()
+    assert view["returned"] > 0
+    assert [line["body_line"] for line in view["lines"]] == list(
+        range(1, view["returned"] + 1))
+    assert all("physical_line" not in line for line in view["lines"])
+    if procedure == "disp_message":
+        assert view["procedures"][0]["interface"]["control_inputs"] == [
+            "WindowHandle", "String", "CoordSystem", "Row", "Column", "Color", "Box"]
+    assert script.read_bytes() == raw
+    assert original.read_bytes() == raw
+    assert not list(runs_dir.iterdir())
 
 
 def test_stdio_stdout_stays_protocol_pure_on_diagnostics(workdir: Path) -> None:

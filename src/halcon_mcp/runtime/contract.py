@@ -306,11 +306,6 @@ class BodyNode:
     procedure: str | None = None
 
 
-# 匹配 ``<l>`` / ``<c>``（含带属性的与自闭合的 ``<c/>`` / ``<c />``）：物理行号
-# 靠标签位置反算，标签数与 body 节点数必须一致，否则整份文件退化成「不给行号」。
-_LINE_TAG = re.compile(r"<(l|c)(?:\s[^>]*)?\s*/?>")
-
-
 def body_nodes_per_procedure(script_text: str) -> tuple[tuple[str | None, tuple[BodyNode, ...]], ...]:
     """按**文档顺序**列出每个 procedure 的 body 节点，各自从 1 重新编号。
 
@@ -320,59 +315,28 @@ def body_nodes_per_procedure(script_text: str) -> tuple[tuple[str | None, tuple[
 
     XML 不合法时返回空元组——上层据此给出 ``unresolved``，绝不猜位置。
     """
-    import xml.etree.ElementTree as ET
+    from halcon_mcp.readers.source import SourceError, parse_source
 
     try:
-        root = ET.fromstring(script_text.lstrip("﻿"))
-    except ET.ParseError:
+        document = parse_source(script_text)
+    except (SourceError, UnicodeError):
         return ()
-    # 物理行号靠标签位置反算：文档顺序与 body 子节点的文档顺序一致。
-    # 若标签数与节点总数不一致（例如 <l> 出现在注释/字符串里），宁可不给行号。
-    offsets = [
-        script_text.count("\n", 0, match.start()) + 1 for match in _LINE_TAG.finditer(script_text)
-    ]
-    expected = sum(
-        1
-        for procedure in root.findall("procedure")
-        for body in (procedure.find("body"),)
-        if body is not None
-        for child in body
-        if child.tag in ("l", "c")
+    return tuple(
+        (item.name or None, tuple(
+            BodyNode(line.body_line, line.kind, line.text.strip(), line.physical_line,
+                     item.name or None)
+            for line in item.lines
+        ))
+        for item in document.procedures
     )
-    aligned = len(offsets) == expected
-    result: list[tuple[str | None, tuple[BodyNode, ...]]] = []
-    cursor = 0
-    for procedure in root.findall("procedure"):
-        name = procedure.get("name")
-        body = procedure.find("body")
-        if body is None:
-            result.append((name, ()))
-            continue
-        nodes: list[BodyNode] = []
-        for child in body:
-            if child.tag not in ("l", "c"):
-                continue
-            physical = offsets[cursor] if aligned and cursor < len(offsets) else None
-            cursor += 1
-            nodes.append(
-                BodyNode(
-                    index=len(nodes) + 1,
-                    kind="statement" if child.tag == "l" else "comment",
-                    text=(child.text or "").strip(),
-                    physical_line=physical,
-                    procedure=name,
-                )
-            )
-        result.append((name, tuple(nodes)))
-    return tuple(result)
 
 
 def body_nodes(script_text: str) -> tuple[BodyNode, ...]:
     """按文档顺序列出所有 procedure 的 body 节点（**跨 procedure 连续编号**）。
 
     与 HALCON 自己报的 ``line:`` 一致：``detect_coins.hdev`` 的 64 号节点是
-    循环体内的 ``set_tposition``（含 63 号 ``for``）。物理行号用标签位置反算，
-    标签数与节点数不一致时宁可不给行号，也不给错位行号。
+    循环体内的 ``set_tposition``（含 63 号 ``for``）。物理行号来自共享源码
+    解析模型记录的元素起始位置。
 
     定位一律走 :func:`body_nodes_per_procedure`；本函数只保留给「单一 procedure」
     的旧调用与跨模块一致性检查（Ticket #38 前的语义）。

@@ -1,7 +1,8 @@
 """M9 Runtime 工具层：``validate_hdevelop`` / ``run_hdevelop`` / ``get_run_variables``。
 
-与只读知识 MCP 完全分离：这三个函数**会启动 HALCON Worker 并执行脚本**，
-因此只在用户显式启用的 Runtime MCP（``halcon-mcp runtime serve``）或
+与只读知识 MCP 完全分离：执行类工具会启动 HALCON Worker，
+``read_hdevelop_code`` 只读取已保存源码，执行关闭时仍可用。
+这些工具只在 Runtime MCP（``halcon-mcp runtime serve``）或
 ``halcon-mcp runtime run|validate|variables`` 里被调用。知识 MCP 的七个工具
 与 stdout 协议不受影响。
 
@@ -217,6 +218,7 @@ class RuntimeToolContext:
     runs_dir: Path
     disabled_reason: str | None = None
     lock: threading.Lock = field(default_factory=threading.Lock)
+    allowed_roots: tuple[Path, ...] = ()
 
     def space_policy(self) -> Any:
         """本次调用使用的空间策略（Ticket #10）：环境变量覆盖默认 256 MiB。"""
@@ -252,6 +254,23 @@ class RuntimeToolContext:
                 "并确保 HALCON_MCP_RUNTIME_PYTHON 指向装了 mvtec-halcon 的解释器。"
             ),
         )
+
+
+def read_hdevelop_code(
+    ctx: RuntimeToolContext,
+    path: str,
+    procedure: str | None = None,
+    start_line: int = 1,
+    limit: int = 100,
+    search: str | None = None,
+    expected_sha256: str | None = None,
+) -> dict[str, Any]:
+    """读取纯代码；执行关闭时仍可用，全程不访问控制器。"""
+    from halcon_mcp.readers.code import read_code
+
+    return read_code(path, procedure=procedure, start_line=start_line, limit=limit,
+                     search=search, expected_sha256=expected_sha256,
+                     allowed_roots=ctx.allowed_roots)
 
 
 def validate_hdevelop(

@@ -6,7 +6,7 @@
 
 - ``physical_line``：该节点在 .hdev 文件里的物理行号（1 起，可直接按行打开）；
 - ``body_line``：procedure body 展平后的行号（与 :mod:`readers.hdevelop` 的
-  ``procedure_body_flattened`` 方案一致，HDevelop 报错里用的也是这个）。
+  ``procedure_body_flattened`` 旧契约一致）；Runtime #38 按各 Procedure 独立编号。
 
 本模块只读、不执行 HALCON、不修改文件。它不能替代真实 ``hrun -b -P`` 加载：
 结构合法 ≠ 语句里的算子调用合法，后者只有 HALCON 自己能判定。
@@ -15,13 +15,12 @@
 from __future__ import annotations
 
 import re
-import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
 
+from halcon_mcp.readers.source import SourceError, parse_source
+
 _IDENTIFIER = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
-_LINE_TAG = re.compile(r"<(l|c)(?:\s[^>]*)?>")
-_PROCEDURE_TAG = re.compile(r"<procedure(?:\s[^>]*)?>")
 
 
 @dataclass(frozen=True)
@@ -88,20 +87,6 @@ class ValidationResult:
         }
 
 
-def _line_offsets(text: str) -> list[tuple[str, int]]:
-    """按文档顺序列出每个 ``<l>``/``<c>`` 的标签与其所在物理行号。"""
-    return [
-        (match.group(1), text.count("\n", 0, match.start()) + 1)
-        for match in _LINE_TAG.finditer(text)
-    ]
-
-
-def _procedure_offsets(text: str) -> list[int]:
-    return [
-        text.count("\n", 0, match.start()) + 1 for match in _PROCEDURE_TAG.finditer(text)
-    ]
-
-
 def validate_text(
     text: str, *, require_main: bool = False, source: str = "<memory>"
 ) -> ValidationResult:
@@ -144,10 +129,10 @@ def validate_text(
         )
 
     try:
-        root = ET.fromstring(text.lstrip("﻿"))
-    except ET.ParseError as exc:
-        # ElementTree 的 position 就是物理行/列，可直接回给 Agent 定位。
-        line, column = getattr(exc, "position", (None, None))
+        document = parse_source(text.lstrip("﻿"), require_hdevelop=False)
+    except (SourceError, UnicodeError) as exc:
+        position = getattr(exc, "position", None)
+        line = position[0] if position is not None else None
         return ValidationResult(
             ok=False,
             diagnostics=(
@@ -164,6 +149,7 @@ def validate_text(
             file_version=None,
         )
 
+    root = document.root
     if root.tag != "hdevelop":
         diagnostics.append(
             Diagnostic(
@@ -173,15 +159,12 @@ def validate_text(
             )
         )
 
-    procedure_lines = _procedure_offsets(text)
-    line_tags = _line_offsets(text)
-    tag_cursor = 0
     body_counter = 0
     names: list[str] = []
     has_main = False
 
-    for index, procedure in enumerate(root.findall("procedure")):
-        physical = procedure_lines[index] if index < len(procedure_lines) else None
+    for procedure in root.findall("procedure"):
+        physical = document.element_lines.get(id(procedure))
         name = procedure.get("name") or ""
         if not name:
             diagnostics.append(
@@ -252,12 +235,7 @@ def validate_text(
                 continue
             body_counter += 1
             current = body_counter
-            tag, physical_line = (
-                line_tags[tag_cursor] if tag_cursor < len(line_tags) else (child.tag, None)
-            )
-            tag_cursor += 1
-            if tag != child.tag:
-                physical_line = None  # 标签顺序对不上时宁可不给行号
+            physical_line = document.element_lines.get(id(child))
             content = child.text or ""
             if child.tag == "c":
                 # 实测（HALCON 24.11.1.0，hrun -b -P）：空 / 纯空白 / 自闭合的

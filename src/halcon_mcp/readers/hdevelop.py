@@ -12,12 +12,12 @@ HDevelop 自身的行号与文件物理行号都不等于该值，因此工具�
 from __future__ import annotations
 
 import re
-import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
 
+from halcon_mcp.readers.source import SourceError, parse_source
+
 _OPERATOR_CALL = re.compile(r"^\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\(")
-_PROGRAM_LINE = re.compile(r"<(l|c)(?:\s[^>]*)?>")
 _KEYWORDS = {
     "if",
     "elseif",
@@ -114,61 +114,26 @@ class HDevelopFile:
         return summary[:max_chars].strip()
 
 
-def _physical_line_numbers(raw: bytes) -> list[int]:
-    """按文档顺序列出每个 ``<l>``/``<c>`` 标签所在的物理行号（1 起）。
-
-    ElementTree 不保留行号。``acceptance.md`` 要求「保留原文件/行号」，
-    这里额外给出物理行号，让工具输出可被人工按行核对；标签数量与解析结果
-    不一致时由调用方丢弃该映射（宁可没有，也不能给出错位的行号）。
-    """
-    text = raw.decode("utf-8", errors="replace")
-    return [
-        text.count("\n", 0, match.start()) + 1 for match in _PROGRAM_LINE.finditer(text)
-    ]
-
-
 def read_hdevelop(path: Path) -> HDevelopFile:
     try:
         raw = path.read_bytes()
     except OSError as exc:
         raise HDevelopParseError(f"无法读取 {path}: {exc}") from exc
     try:
-        root = ET.fromstring(raw)
-    except ET.ParseError as exc:
+        document = parse_source(raw)
+    except SourceError as exc:
         raise HDevelopParseError(f"不是有效的 HDevelop XML: {path}: {exc}") from exc
-    if root.tag != "hdevelop":
-        raise HDevelopParseError(f"根元素不是 <hdevelop>: {path}")
-    physical = _physical_line_numbers(raw)
-
-    procedures: list[Procedure] = []
-    lines: list[CodeLine] = []
-    number = 0
-    for procedure in root.findall("procedure"):
-        name = procedure.get("name") or ""
-        body = procedure.find("body")
-        if body is None:
-            procedures.append(Procedure(name=name, line_numbers=()))
-            continue
-        first = number + 1
-        for child in body:
-            if child.tag not in ("l", "c"):
-                continue
-            number += 1
-            text = child.text or ""
-            lines.append(
-                CodeLine(
-                    number=number,
-                    kind="statement" if child.tag == "l" else "comment",
-                    text=text.rstrip("\n"),
-                    procedure=name,
-                    physical_line=(
-                        physical[number - 1] if number <= len(physical) else None
-                    ),
-                )
-            )
-        procedures.append(
-            Procedure(name=name, line_numbers=tuple(range(first, number + 1)))
-        )
+    root = document.root
+    procedures = [
+        Procedure(item.name, tuple(line.legacy_line for line in item.lines))
+        for item in document.procedures
+    ]
+    lines = [
+        CodeLine(line.legacy_line, line.kind, line.text.rstrip("\n"), item.name,
+                 line.physical_line)
+        for item in document.procedures
+        for line in item.lines
+    ]
     return HDevelopFile(
         path=path,
         halcon_version=root.get("halcon_version"),
