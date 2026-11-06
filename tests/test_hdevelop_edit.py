@@ -257,6 +257,43 @@ def test_edit_failure_before_load_validation_leaves_file_untouched(workdir: Path
     assert not list(workdir.glob(".hdevelop-edit-*"))
 
 
+@pytest.mark.parametrize(
+    "failure",
+    [
+        RuntimeError("RuntimeUnavailable: HALCON 解释器不存在"),
+        OSError("mkdtemp 失败"),
+        b"not a mapping",
+    ],
+    ids=["runtime-error", "os-error", "non-mapping"],
+)
+def test_edit_validator_failure_is_structured_and_keeps_file(
+    workdir: Path, failure: object
+) -> None:
+    """校验器抛错或返回非 mapping 时不得把异常穿透到工具层，原文件保持不变。"""
+    path = _write(workdir)
+    before = path.read_bytes()
+    from halcon_mcp.readers import edit as edit_module
+
+    def validator(candidate: Path) -> object:
+        if isinstance(failure, BaseException):
+            raise failure
+        return failure
+
+    result = edit_module.edit_hdevelop_code(
+        str(path), hashlib.sha256(before).hexdigest(),
+        [{"procedure": "main", "operation": "replace", "start_line": 2,
+          "new_text": "Value := 9"}],
+        allowed_roots=(workdir,), validator=validator,
+    )
+    assert result["ok"] is False
+    assert result["error"]["code"] == "validation_failed"
+    assert result["validation"]["validation_level"] == "hdevengine_load"
+    assert result["validation"]["executed"] is False
+    assert result["validation"]["candidate_sha256"] == result["new_file_sha256"]
+    assert path.read_bytes() == before
+    assert not list(workdir.glob(".hdevelop-edit-*"))
+
+
 def test_edit_dry_run_does_not_call_load_validator(workdir: Path) -> None:
     path = _write(workdir)
     before = path.read_bytes()

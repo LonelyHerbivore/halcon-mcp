@@ -196,6 +196,33 @@ def _node_markup(kind: str, text: str, encoding: str) -> bytes:
     return f"<{tag}>{escape(text)}</{tag}>".encode(_byte_encoding(encoding))
 
 
+def _run_validator(validator: Any, candidate: Path) -> tuple[dict[str, Any], str | None]:
+    """执行外部加载校验器，任何异常/非 Mapping 返回值都收敛为结构化失败。
+
+    Worker 不可用（``RuntimeUnavailable``）、临时目录不可写、校验器自己抛错，
+    都属于「没有拿到校验结论」。此时必须按失败处理并保持原文件不动，不能让
+    异常穿透到 MCP 工具层——那会变成一次没有结构化诊断的 500。
+    """
+    try:
+        outcome = validator(candidate)
+    except Exception as exc:  # noqa: BLE001 - 任何校验器失败都等价于「未通过」
+        return (
+            {"ok": False, "status": "FAIL", "validation_level": "hdevengine_load",
+             "executed": False,
+             "failure": {"kind": "validator_error", "message": f"{type(exc).__name__}: {exc}"}},
+            f"非执行加载校验未能完成（{type(exc).__name__}），原文件保持不变",
+        )
+    if not isinstance(outcome, dict):
+        return (
+            {"ok": False, "status": "FAIL", "validation_level": "hdevengine_load",
+             "executed": False,
+             "failure": {"kind": "validator_error",
+                         "message": f"校验器返回了 {type(outcome).__name__}，期望 mapping"}},
+            "非执行加载校验返回了无效结果，原文件保持不变",
+        )
+    return dict(outcome), None
+
+
 def _is_self_closing(raw: bytes, node: _Node) -> bool:
     """``<c/>`` 没有文本区；写入必须改写整个元素，否则文本会落到 ``/>`` 之后。"""
     return raw[node.start:node.text_start].rstrip().endswith(b"/>")
@@ -480,13 +507,16 @@ def edit_hdevelop_code(
             temp_dir = Path(tempfile.mkdtemp(prefix=".hdevelop-edit-", dir=target.parent))
             temp_path = temp_dir / target.name
             temp_path.write_bytes(candidate)
-            validation = dict(validator(temp_path))
+            validation, failure = _run_validator(validator, temp_path)
             validation.setdefault("validation_level", "hdevengine_load")
             validation.setdefault("executed", False)
             validation["candidate_sha256"] = candidate_sha
-            if not validation.get("ok", False):
-                return _error("validation_failed", "候选源码未通过非执行加载校验",
-                              validation=validation, new_file_sha256=candidate_sha)
+            if failure is not None or not validation.get("ok", False):
+                return _error(
+                    "validation_failed",
+                    failure or "候选源码未通过非执行加载校验",
+                    validation=validation, new_file_sha256=candidate_sha,
+                )
             result["validation"] = validation
         if not changed:
             return result
