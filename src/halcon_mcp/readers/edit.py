@@ -283,7 +283,10 @@ def _render_insert(raw: bytes, selected: list[_Node], siblings: list[_Node], bod
 
 def _closing_indent(raw: bytes, body: _Body, newline: bytes) -> bytes:
     """取 body 自身所在行的缩进，作为新行缩进的基准（空 body 时退回 0）。"""
-    line_start = max(raw.rfind(newline, 0, body.element_start), 0)
+    # rfind 返回换行符本身的偏移，行首在它之后；漏掉这一步会把换行带进缩进，
+    # 空 body 插入就会多出空行。
+    index = raw.rfind(newline, 0, body.element_start)
+    line_start = index + len(newline) if index >= 0 else 0
     prefix = raw[line_start:body.element_start]
     return prefix if prefix.strip() == b"" else b""
 
@@ -379,9 +382,10 @@ def _apply(
         else:
             newline = _line_ending(raw)
             indent = selected[0].indent
+            # 替换区间从原节点标签开始，行首缩进留在原文里；首行不能重复前缀。
             rendered = newline.join(
                 indent + _node_markup(kind, value, encoding) for value in values
-            )
+            )[len(indent):]
             patches.append((selected[0].start, selected[-1].end, rendered, edit))
     intervals = sorted(((start, end) for start, end, _payload, _edit in patches))
     for left, right in zip(intervals, intervals[1:], strict=False):

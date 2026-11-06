@@ -319,6 +319,45 @@ def test_edit_replacing_self_closing_node_rebuilds_markup(workdir: Path) -> None
         assert [line["text"] for line in reread["lines"]] == [expected, "KEEP := 1"]
 
 
+def test_edit_empty_body_insert_has_no_blank_lines(workdir: Path) -> None:
+    """空 body 的缩进基准取 body 所在行；旧实现把换行符算进缩进，多出空行。"""
+    for index, body in enumerate(("<body></body>", "<body/>", "<body>\n    </body>")):
+        path = workdir / f"empty-body-{index}.hdev"
+        path.write_text(
+            '<hdevelop file_version="1.2" halcon_version="24.11.1.0">\n'
+            f'<procedure name="main"><interface/>\n  {body}\n</procedure>\n</hdevelop>\n',
+            encoding="utf-8",
+        )
+        result = runtime_tools.edit_hdevelop_code(
+            _ctx(workdir), str(path), hashlib.sha256(path.read_bytes()).hexdigest(),
+            edits=[{"procedure": "main", "operation": "insert", "start_line": 1,
+                    "new_lines": ["X := 1", "Y := 2"]}],
+        )
+        assert result["ok"] is True
+        text = path.read_text(encoding="utf-8")
+        assert "\n\n" not in text.replace("\r\n\r\n", "\n\n")
+        reread = runtime_tools.read_hdevelop_code(_ctx(workdir), str(path))
+        assert [line["text"] for line in reread["lines"]] == ["X := 1", "Y := 2"]
+
+
+def test_edit_multi_line_replace_does_not_duplicate_indent(workdir: Path) -> None:
+    """多行替换的区间从标签开始，首行缩进留在原文里，重建时不得再加一次。"""
+    path = workdir / "multi-indent.hdev"
+    path.write_text(
+        '<hdevelop file_version="1.2" halcon_version="24.11.1.0">\n'
+        '<procedure name="main"><interface/><body>\n'
+        "    <l>A := 1</l>\n    <l>B := 2</l>\n</body></procedure>\n</hdevelop>\n",
+        encoding="utf-8",
+    )
+    result = runtime_tools.edit_hdevelop_code(
+        _ctx(workdir), str(path), hashlib.sha256(path.read_bytes()).hexdigest(),
+        edits=[{"procedure": "main", "operation": "replace", "start_line": 1,
+                "end_line": 2, "new_lines": ["X := 1", "Y := 2"]}],
+    )
+    assert result["ok"] is True
+    assert "\n    <l>X := 1</l>\n    <l>Y := 2</l>\n" in path.read_text(encoding="utf-8")
+
+
 def test_edit_insert_uses_single_sibling_indent(workdir: Path) -> None:
     """插入行的缩进取自兄弟节点一次；重复插入不得让缩进逐次累积。"""
     path = workdir / "indent.hdev"
