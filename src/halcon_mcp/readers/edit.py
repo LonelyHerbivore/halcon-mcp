@@ -504,9 +504,27 @@ def edit_hdevelop_code(
         if validator is not None and changed:
             # 候选必须保留原文件名：HDevelop 按文件主名解析 .hdvp 的 procedure 名，
             # 换成随机名会让加载报「No external procedure ... found」而不是语法错误。
-            temp_dir = Path(tempfile.mkdtemp(prefix=".hdevelop-edit-", dir=target.parent))
-            temp_path = temp_dir / target.name
-            temp_path.write_bytes(candidate)
+            try:
+                temp_dir = Path(tempfile.mkdtemp(prefix=".hdevelop-edit-", dir=target.parent))
+                temp_path = temp_dir / target.name
+                temp_path.write_bytes(candidate)
+            except OSError as exc:
+                validation = {
+                    "ok": False,
+                    "status": "FAIL",
+                    "validation_level": "hdevengine_load",
+                    "executed": False,
+                    "failure": {
+                        "kind": "candidate_preparation_error",
+                        "message": f"{type(exc).__name__}: {exc}",
+                    },
+                    "candidate_sha256": candidate_sha,
+                }
+                return _error(
+                    "validation_failed",
+                    f"非执行加载校验的候选准备失败（{type(exc).__name__}），原文件保持不变",
+                    validation=validation, new_file_sha256=candidate_sha,
+                )
             validation, failure = _run_validator(validator, temp_path)
             validation.setdefault("validation_level", "hdevengine_load")
             validation.setdefault("executed", False)
@@ -529,8 +547,8 @@ def edit_hdevelop_code(
             if temp_path is None:
                 fd, temp_name = tempfile.mkstemp(prefix=".hdevelop-edit-", suffix=target.suffix,
                                                   dir=target.parent)
-                os.close(fd)
                 temp_path = Path(temp_name)
+                os.close(fd)
                 temp_path.write_bytes(candidate)
             os.chmod(temp_path, mode)
             with temp_path.open("r+b") as handle:
@@ -538,6 +556,8 @@ def edit_hdevelop_code(
                 os.fsync(handle.fileno())
             os.replace(temp_path, target)
             temp_path = None
+        except UnsafePathError as exc:
+            return _error("path_not_allowed", f"写入目标路径校验失败，原文件保持不变: {exc}")
         except OSError as exc:
             return _error("write_failed", f"原子替换失败，原文件保持不变: {exc}")
         return result

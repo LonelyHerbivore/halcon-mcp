@@ -294,6 +294,88 @@ def test_edit_validator_failure_is_structured_and_keeps_file(
     assert not list(workdir.glob(".hdevelop-edit-*"))
 
 
+def test_edit_mkdtemp_failure_is_structured_and_keeps_file(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """候选临时目录创建失败时不得把 OSError 穿透到 MCP 层。"""
+    path = _write(workdir)
+    before = path.read_bytes()
+    from halcon_mcp.readers import edit as edit_module
+
+    def deny_mkdtemp(*args: object, **kwargs: object) -> str:
+        raise OSError("PROBE_mkdtemp_denied")
+
+    monkeypatch.setattr(edit_module.tempfile, "mkdtemp", deny_mkdtemp)
+    result = edit_module.edit_hdevelop_code(
+        str(path), hashlib.sha256(before).hexdigest(),
+        [{"procedure": "main", "operation": "replace", "start_line": 2,
+          "new_text": "Value := 9"}],
+        allowed_roots=(workdir,), validator=lambda candidate: {"ok": True},
+    )
+    assert result["ok"] is False
+    assert result["error"]["code"] == "validation_failed"
+    assert result["validation"]["failure"]["kind"] == "candidate_preparation_error"
+    assert "PROBE_mkdtemp_denied" in result["validation"]["failure"]["message"]
+    assert result["validation"]["candidate_sha256"] == result["new_file_sha256"]
+    assert path.read_bytes() == before
+    assert not list(workdir.glob(".hdevelop-edit-*"))
+
+
+def test_edit_candidate_write_failure_is_structured_and_keeps_file(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """候选临时文件写入失败时必须清理临时目录并保持源文件不变。"""
+    path = _write(workdir)
+    before = path.read_bytes()
+    from halcon_mcp.readers import edit as edit_module
+
+    original_write_bytes = Path.write_bytes
+
+    def deny_candidate_write(candidate: Path, data: bytes) -> int:
+        if candidate.parent.name.startswith(".hdevelop-edit-"):
+            raise OSError("PROBE_candidate_write_denied")
+        return original_write_bytes(candidate, data)
+
+    monkeypatch.setattr(Path, "write_bytes", deny_candidate_write)
+    result = edit_module.edit_hdevelop_code(
+        str(path), hashlib.sha256(before).hexdigest(),
+        [{"procedure": "main", "operation": "replace", "start_line": 2,
+          "new_text": "Value := 9"}],
+        allowed_roots=(workdir,), validator=lambda candidate: {"ok": True},
+    )
+    assert result["ok"] is False
+    assert result["error"]["code"] == "validation_failed"
+    assert result["validation"]["failure"]["kind"] == "candidate_preparation_error"
+    assert "PROBE_candidate_write_denied" in result["validation"]["failure"]["message"]
+    assert path.read_bytes() == before
+    assert not list(workdir.glob(".hdevelop-edit-*"))
+
+
+def test_edit_atomic_replace_failure_is_structured_and_keeps_file(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """原子替换失败时必须返回 write_failed 并清理落盘候选。"""
+    path = _write(workdir)
+    before = path.read_bytes()
+    from halcon_mcp.readers import edit as edit_module
+
+    def deny_replace(source: Path, target: Path) -> None:
+        raise OSError("PROBE_replace_denied")
+
+    monkeypatch.setattr(edit_module.os, "replace", deny_replace)
+    result = edit_module.edit_hdevelop_code(
+        str(path), hashlib.sha256(before).hexdigest(),
+        [{"procedure": "main", "operation": "replace", "start_line": 2,
+          "new_text": "Value := 9"}],
+        allowed_roots=(workdir,),
+    )
+    assert result["ok"] is False
+    assert result["error"]["code"] == "write_failed"
+    assert "PROBE_replace_denied" in result["error"]["message"]
+    assert path.read_bytes() == before
+    assert not list(workdir.glob(".hdevelop-edit-*"))
+
+
 def test_edit_dry_run_does_not_call_load_validator(workdir: Path) -> None:
     path = _write(workdir)
     before = path.read_bytes()
