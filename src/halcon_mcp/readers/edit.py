@@ -196,6 +196,11 @@ def _node_markup(kind: str, text: str, encoding: str) -> bytes:
     return f"<{tag}>{escape(text)}</{tag}>".encode(_byte_encoding(encoding))
 
 
+def _is_self_closing(raw: bytes, node: _Node) -> bool:
+    """``<c/>`` 没有文本区；写入必须改写整个元素，否则文本会落到 ``/>`` 之后。"""
+    return raw[node.start:node.text_start].rstrip().endswith(b"/>")
+
+
 def _texts(edit: dict[str, Any]) -> list[str]:
     if "new_lines" in edit:
         values = edit["new_lines"]
@@ -255,8 +260,9 @@ def _render_insert(raw: bytes, selected: list[_Node], siblings: list[_Node], bod
         indent = target.indent
         block = newline.join(indent + item for item in rendered)
         if position == "before":
-            return target.start, target.start, block + newline + indent
-        return target.end, target.end, newline + indent + block
+            # 插入点已经在目标行缩进之后，payload 不再重复缩进，只补上一行的缩进。
+            return target.start, target.start, block[len(indent):] + newline + indent
+        return target.end, target.end, newline + block
     closing_indent = _closing_indent(raw, body, newline)
     sibling_indent = siblings[-1].indent if siblings else closing_indent + b"  "
     block = newline.join(sibling_indent + item for item in rendered)
@@ -362,9 +368,14 @@ def _apply(
                     f"改写为 {kind} 请改用 delete + insert"
                 )
             _validate_node_text(kind, values[0])
-            payload = escape(values[0]).encode(_byte_encoding(encoding))
-            patches.append((selected[0].text_start, selected[0].text_end, payload,
-                            edit))
+            if _is_self_closing(raw, selected[0]):
+                # ``<c/>`` 没有文本区：写入文本区会得到 ``<c/>text``，必须重建整个元素。
+                patches.append((selected[0].start, selected[0].end,
+                                _node_markup(kind, values[0], encoding), edit))
+            else:
+                payload = escape(values[0]).encode(_byte_encoding(encoding))
+                patches.append((selected[0].text_start, selected[0].text_end, payload,
+                                edit))
         else:
             newline = _line_ending(raw)
             indent = selected[0].indent

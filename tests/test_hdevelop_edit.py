@@ -292,3 +292,50 @@ def test_edit_preserves_bom_and_crlf(workdir: Path, encoding: str) -> None:
     assert b"<l>Value := 9</l>" in after
     assert b"\r\n" in after and b"\n" not in after.replace(b"\r\n", b"")
     assert after.count(b"<l>Value := 2</l>") == 1
+
+
+def test_edit_replacing_self_closing_node_rebuilds_markup(workdir: Path) -> None:
+    """``<c/>`` / ``<l/>`` 没有文本区：写入必须重建元素，否则得到 ``<c/>text`` 游离文本。"""
+    for tag, text in (("c", "* note"), ("l", "A := 1")):
+        expected = text
+        path = workdir / f"empty-{tag}.hdev"
+        path.write_text(
+            '<hdevelop file_version="1.2" halcon_version="24.11.1.0">\n'
+            f'<procedure name="main"><interface/><body>\n<{tag}/>\n<l>KEEP := 1</l>\n'
+            "</body></procedure>\n</hdevelop>\n",
+            encoding="utf-8",
+        )
+        result = runtime_tools.edit_hdevelop_code(
+            _ctx(workdir), str(path), hashlib.sha256(path.read_bytes()).hexdigest(),
+            edits=[{"procedure": "main", "operation": "replace", "start_line": 1,
+                    "new_text": text}],
+        )
+        assert result["ok"] is True
+        after = path.read_text(encoding="utf-8")
+        assert f"<{tag}>{expected}</{tag}>" in after
+        assert f"<{tag}/>" not in after
+        reread = runtime_tools.read_hdevelop_code(_ctx(workdir), str(path))
+        assert reread["semantic_warnings"] == []
+        assert [line["text"] for line in reread["lines"]] == [expected, "KEEP := 1"]
+
+
+def test_edit_insert_uses_single_sibling_indent(workdir: Path) -> None:
+    """插入行的缩进取自兄弟节点一次；重复插入不得让缩进逐次累积。"""
+    path = workdir / "indent.hdev"
+    path.write_text(
+        '<hdevelop file_version="1.2" halcon_version="24.11.1.0">\n'
+        '<procedure name="main"><interface/><body>\n'
+        "    <l>A := 1</l>\n    <l>B := 2</l>\n</body></procedure>\n</hdevelop>\n",
+        encoding="utf-8",
+    )
+    for index in range(3):
+        sha = hashlib.sha256(path.read_bytes()).hexdigest()
+        result = runtime_tools.edit_hdevelop_code(
+            _ctx(workdir), str(path), sha,
+            edits=[{"procedure": "main", "operation": "insert", "start_line": 1,
+                    "new_text": f"I{index} := 0"}],
+        )
+        assert result["ok"] is True
+    body = path.read_text(encoding="utf-8")
+    assert "\n    <l>I2 := 0</l>\n    <l>I1 := 0</l>\n    <l>I0 := 0</l>\n" in body
+    assert "        <l>" not in body
