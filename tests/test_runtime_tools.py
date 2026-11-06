@@ -51,10 +51,12 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 # M12：Runtime 从 8 工具增至 11（新增 sweep_parameters / compare_runs / build_golden）。
 # Ticket #8：增至 12（新增只读的 get_experiment_status —— 归属/终态/中断原因）。
+# #41：新增 edit_hdevelop_code，保持 Knowledge MCP 工具集合不变。
 # 既有工具的名称、参数与返回结构一字未改（见 M12 开发报告 §3、Ticket #8 报告）。
 RUNTIME_TOOLS = [
     "build_golden",
     "capture_view",
+    "edit_hdevelop_code",
     "compare_runs",
     "get_experiment_status",
     "get_run_variables",

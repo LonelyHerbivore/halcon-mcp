@@ -309,6 +309,25 @@ def create_server(
             search=search, expected_sha256=expected_sha256,
         ))
 
+    @tool(
+        description=(
+            "按 Procedure 与 body_line 对已保存 .hdev/.hdvp 执行 insert/replace/delete 多编辑。"
+            "必须提供 read_hdevelop_code 返回的 expected_sha256；多编辑位置均针对同一原始快照。"
+            "默认执行 dry_run=false 的原子写入，dry_run=true 只返回 HDevelop 风格 diff；"
+            "expected_text、重叠/歧义目标、越界路径或语义不完整源码会拒绝且保持原文件。"
+            "此工具只做结构校验和可选非执行加载验证，绝不隐式运行编辑后的用户代码。"
+        )
+    )
+    def edit_hdevelop_code(
+        path: str,
+        expected_sha256: str,
+        edits: list[dict[str, Any]],
+        dry_run: bool = False,
+    ) -> str:
+        return runtime_tools.dumps_tool(runtime_tools.edit_hdevelop_code(
+            context, path, expected_sha256, edits, dry_run=dry_run,
+        ))
+
     @tool_with_watch(
         description=(
             "只加载一个 .hdev/.hdvp，由 HALCON 判定格式与语法，**不执行任何语句**。"

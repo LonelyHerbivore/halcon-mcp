@@ -29,6 +29,7 @@ Prefer native batch operators, iconic object arrays, and tuple operations over e
 ### Existing HDevelop source
 Prefer `read_hdevelop_code` for reading saved `.hdev` and `.hdvp` programs; use the read-only `halcon-mcp hdev show` CLI when terminal access is more convenient.
 Use Procedure-local `body_line` positions and carry the returned `file_sha256` as `expected_sha256` for subsequent pages. Check `incomplete_semantic_view` before relying on the rendered source.
+For explicit saved-file edits, use `edit_hdevelop_code` with the read hash and independent insert/replace/delete operations; start with `dry_run=true`, review the diff, then perform the atomic write. It validates structure and may report non-executing HDevEngine load validation; it never runs edited code implicitly.
 Operate on saved files: unsaved changes in the HDevelop editor are outside the disk source view. Keep raw XML inspection for targeted developer diagnostics.
 ### HDevelop experiments
 When comparing parameters or processing alternatives, share common preprocessing and intermediate objects.

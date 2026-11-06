@@ -31,6 +31,7 @@ RUNTIME_TOOLS = [
     "build_golden",
     "capture_view",
     "compare_runs",
+    "edit_hdevelop_code",
     "get_experiment_status",
     "get_run_variables",
     "inspect_runtime",

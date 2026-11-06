@@ -273,6 +273,25 @@ def read_hdevelop_code(
                      allowed_roots=ctx.allowed_roots)
 
 
+def edit_hdevelop_code(
+    ctx: RuntimeToolContext,
+    path: str,
+    expected_sha256: str,
+    edits: list[dict[str, Any]],
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """按原始源码快照精准编辑；结构校验通过后才允许显式写入。"""
+    from halcon_mcp.readers.edit import edit_hdevelop_code as _edit
+
+    return _edit(
+        path,
+        expected_sha256,
+        edits,
+        dry_run=dry_run,
+        allowed_roots=ctx.allowed_roots,
+    )
+
+
 def validate_hdevelop(
     ctx: RuntimeToolContext,
     path: str,
