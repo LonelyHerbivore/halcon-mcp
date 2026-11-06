@@ -51,13 +51,13 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 # M12：Runtime 从 8 工具增至 11（新增 sweep_parameters / compare_runs / build_golden）。
 # Ticket #8：增至 12（新增只读的 get_experiment_status —— 归属/终态/中断原因）。
-# #41：新增 edit_hdevelop_code，保持 Knowledge MCP 工具集合不变。
+# #40/#41：增至 14（read_hdevelop_code / edit_hdevelop_code），Knowledge 仍 7 工具。
 # 既有工具的名称、参数与返回结构一字未改（见 M12 开发报告 §3、Ticket #8 报告）。
 RUNTIME_TOOLS = [
     "build_golden",
     "capture_view",
-    "edit_hdevelop_code",
     "compare_runs",
+    "edit_hdevelop_code",
     "get_experiment_status",
     "get_run_variables",
     "inspect_runtime",
@@ -420,7 +420,7 @@ def _runtime_server(ctx: runtime_tools.RuntimeToolContext) -> Any:
 
 
 def test_runtime_server_lists_exactly_expected_tools(ctx: runtime_tools.RuntimeToolContext) -> None:
-    """M12 十一工具，加 #8 实验状态与 #40 纯源码读取，共十三工具。"""
+    """M12 十一工具，加 #8 实验状态、#40 读取与 #41 编辑，共十四工具。"""
     server = _runtime_server(ctx)
     listed = asyncio.run(server.list_tools())
     assert sorted(tool.name for tool in listed) == RUNTIME_TOOLS

@@ -877,7 +877,8 @@ def test_runtime_tool_set_is_unchanged_by_ticket_10() -> None:
     from tests.test_runtime_tools import RUNTIME_TOOLS
 
     # Ticket #8 的 get_experiment_status 已进清单；#10 自身不得再新增工具。
-    assert len(RUNTIME_TOOLS) == 12
+    # #40/#41 追加只读读取与显式编辑工具，因此这里锁定 14 而不是 12。
+    assert len(RUNTIME_TOOLS) == 14
     assert "get_experiment_status" in RUNTIME_TOOLS
     assert "evidence" not in " ".join(RUNTIME_TOOLS)
     assert "cleanup" not in " ".join(RUNTIME_TOOLS)

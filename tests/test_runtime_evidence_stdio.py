@@ -35,11 +35,14 @@ TOOLS = [
     "build_golden",
     "capture_view",
     "compare_runs",
+    # #40/#41 的源码读取与显式编辑；它们都不新增 Worker 执行路径。
+    "edit_hdevelop_code",
     # Ticket #8 新增的归属与历史读取工具：工具集变化只来自 #8，不是 #10。
     "get_experiment_status",
     "get_run_variables",
     "inspect_runtime",
     "open_view",
+    "read_hdevelop_code",
     "release_runtime_objects",
     "run_hdevelop",
     "sweep_parameters",

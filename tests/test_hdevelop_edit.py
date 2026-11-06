@@ -5,8 +5,9 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 
-from halcon_mcp.runtime import tools as runtime_tools
+import pytest
 
+from halcon_mcp.runtime import tools as runtime_tools
 
 SOURCE = b'''<?xml version="1.0" encoding="utf-8"?>\n<hdevelop file_version="1.2" halcon_version="24.11.1.0">\n  <procedure name="main">\n    <interface />\n    <body>\n      <c>* keep &amp; comment</c>\n      <l>Value := 1</l>\n      <l>Value := 2</l>\n    </body>\n    <docu id="main"><parameters /></docu>\n  </procedure>\n</hdevelop>\n'''
 
@@ -94,3 +95,200 @@ def test_edit_rejects_path_outside_authorized_root(workdir: Path) -> None:
     )
     assert result["ok"] is False
     assert result["error"]["code"] == "path_not_allowed"
+
+
+def test_edit_duplicate_positions_are_rejected_not_crashing(workdir: Path) -> None:
+    """同一位置的两次插入必须结构化拒绝：旧实现会抛 TypeError 冒出协议层。"""
+    path = _write(workdir)
+    before = path.read_bytes()
+    result = runtime_tools.edit_hdevelop_code(
+        _ctx(workdir), str(path), hashlib.sha256(before).hexdigest(),
+        edits=[
+            {"procedure": "main", "operation": "insert", "start_line": 2, "new_text": "A := 0"},
+            {"procedure": "main", "operation": "insert", "start_line": 2, "new_text": "B := 0"},
+        ],
+    )
+    assert result["ok"] is False
+    assert result["error"]["code"] == "invalid_edit"
+    assert path.read_bytes() == before
+
+
+def test_edit_multiline_replaces_tags_not_escaped_text(workdir: Path) -> None:
+    """多行替换必须重建 <l> 标签；旧实现把 "A := 9" 当正文写进 <body>。"""
+    path = _write(workdir)
+    before = path.read_bytes()
+    result = runtime_tools.edit_hdevelop_code(
+        _ctx(workdir), str(path), hashlib.sha256(before).hexdigest(),
+        edits=[{
+            "procedure": "main", "operation": "replace", "start_line": 2, "end_line": 3,
+            "new_lines": ["Value := 9", "* 新注释", "Value := 10"],
+        }],
+    )
+    assert result["ok"] is False
+    assert result["error"]["code"] == "invalid_edit"
+    assert path.read_bytes() == before
+
+    ok = runtime_tools.edit_hdevelop_code(
+        _ctx(workdir), str(path), hashlib.sha256(before).hexdigest(),
+        edits=[{
+            "procedure": "main", "operation": "replace", "start_line": 2, "end_line": 3,
+            "new_lines": ["Value := 9", "Value := 10"],
+        }],
+    )
+    assert ok["ok"] is True
+    after = path.read_bytes()
+    assert b"<l>Value := 9</l>" in after and b"<l>Value := 10</l>" in after
+    reread = runtime_tools.read_hdevelop_code(_ctx(workdir), str(path))
+    assert [line["text"] for line in reread["lines"]] == [
+        "* keep & comment", "Value := 9", "Value := 10",
+    ]
+
+
+def test_edit_delete_on_shared_line_keeps_sibling_nodes(workdir: Path) -> None:
+    """同一物理行上的两个节点：删除其一不得连带删掉另一个（旧实现整行删除）。"""
+    path = workdir / "shared.hdev"
+    path.write_text(
+        '<hdevelop file_version="1.2" halcon_version="24.11.1.0">\n'
+        '<procedure name="main"><interface/><body>\n'
+        '<c>* a</c><c/>\n<l>A := 1</l><l>B := 2</l>\n</body></procedure>\n</hdevelop>\n',
+        encoding="utf-8",
+    )
+    result = runtime_tools.edit_hdevelop_code(
+        _ctx(workdir), str(path), hashlib.sha256(path.read_bytes()).hexdigest(),
+        edits=[{"procedure": "main", "operation": "delete", "start_line": 2}],
+    )
+    assert result["ok"] is True
+    after = path.read_bytes()
+    assert b"<c>* a</c>" in after and b"<c/>" not in after
+    assert b"<l>A := 1</l>" in after and b"<l>B := 2</l>" in after
+    reread = runtime_tools.read_hdevelop_code(_ctx(workdir), str(path))
+    assert [line["text"] for line in reread["lines"]] == ["* a", "A := 1", "B := 2"]
+
+
+def test_edit_insert_into_empty_body_keeps_valid_xml(workdir: Path) -> None:
+    path = workdir / "empty.hdev"
+    path.write_text(
+        '<hdevelop file_version="1.2" halcon_version="24.11.1.0">\n'
+        '<procedure name="main"><interface/><body>\n    </body></procedure>\n</hdevelop>\n',
+        encoding="utf-8",
+    )
+    result = runtime_tools.edit_hdevelop_code(
+        _ctx(workdir), str(path), hashlib.sha256(path.read_bytes()).hexdigest(),
+        edits=[{"procedure": "main", "operation": "insert", "start_line": 1,
+                "new_text": "Value := 1"}],
+    )
+    assert result["ok"] is True
+    reread = runtime_tools.read_hdevelop_code(_ctx(workdir), str(path))
+    assert reread["ok"] is True
+    assert [line["text"] for line in reread["lines"]] == ["Value := 1"]
+
+
+def test_edit_rejects_node_kind_change_without_delete_insert(workdir: Path) -> None:
+    """把注释原地改成语句会写出不合法的 <c> 文本；必须显式 delete + insert。"""
+    path = _write(workdir)
+    before = path.read_bytes()
+    result = runtime_tools.edit_hdevelop_code(
+        _ctx(workdir), str(path), hashlib.sha256(before).hexdigest(),
+        edits=[{"procedure": "main", "operation": "replace", "start_line": 1,
+                "kind": "statement", "new_text": "Value := 0"}],
+    )
+    assert result["ok"] is False
+    assert result["error"]["code"] == "invalid_edit"
+    assert path.read_bytes() == before
+
+
+def test_edit_rejects_utf16_source_instead_of_mis_encoding(workdir: Path) -> None:
+    path = workdir / "utf16.hdev"
+    raw = SOURCE.decode("utf-8").replace('encoding="utf-8"', 'encoding="utf-16"')
+    path.write_bytes(raw.encode("utf-16"))
+    before = path.read_bytes()
+    result = runtime_tools.edit_hdevelop_code(
+        _ctx(workdir), str(path), hashlib.sha256(before).hexdigest(),
+        edits=[{"procedure": "main", "operation": "replace", "start_line": 2,
+                "new_text": "Value := 9"}],
+    )
+    assert result["ok"] is False
+    assert result["error"]["code"] == "unsupported_encoding"
+    assert path.read_bytes() == before
+
+
+def test_edit_validation_is_explicit_and_never_claims_execution(workdir: Path) -> None:
+    """执行未启用时只能报结构校验；dry_run 不启动校验也不写文件。"""
+    path = _write(workdir)
+    before = path.read_bytes()
+    result = runtime_tools.edit_hdevelop_code(
+        _ctx(workdir), str(path), hashlib.sha256(before).hexdigest(),
+        edits=[{"procedure": "main", "operation": "replace", "start_line": 2,
+                "new_text": "Value := 9"}],
+        dry_run=True,
+    )
+    assert result["ok"] is True
+    assert result["validation"]["validation_level"] == "structure"
+    assert result["validation"]["executed"] is False
+    assert result["validation"]["status"] == "UNVERIFIED"
+    assert path.read_bytes() == before
+
+
+def test_edit_failure_before_load_validation_leaves_file_untouched(workdir: Path) -> None:
+    """候选未通过非执行加载时不得落盘，并带回校验证据。"""
+    path = _write(workdir)
+    before = path.read_bytes()
+    calls: list[Path] = []
+
+    def validator(candidate: Path) -> dict[str, object]:
+        calls.append(candidate)
+        return {"ok": False, "status": "FAIL", "validation_level": "hdevengine_load",
+                "executed": False, "failure": {"kind": "program_syntax"}}
+
+    from halcon_mcp.readers import edit as edit_module
+
+    result = edit_module.edit_hdevelop_code(
+        str(path), hashlib.sha256(before).hexdigest(),
+        [{"procedure": "main", "operation": "replace", "start_line": 2,
+          "new_text": "Value := ("}],
+        allowed_roots=(workdir,), validator=validator,
+    )
+    assert result["ok"] is False
+    assert result["error"]["code"] == "validation_failed"
+    assert result["validation"]["validation_level"] == "hdevengine_load"
+    assert result["validation"]["candidate_sha256"] == result["new_file_sha256"]
+    assert len(calls) == 1
+    assert path.read_bytes() == before
+    assert not list(workdir.glob(".hdevelop-edit-*"))
+
+
+def test_edit_dry_run_does_not_call_load_validator(workdir: Path) -> None:
+    path = _write(workdir)
+    before = path.read_bytes()
+    calls: list[Path] = []
+    from halcon_mcp.readers import edit as edit_module
+
+    result = edit_module.edit_hdevelop_code(
+        str(path), hashlib.sha256(before).hexdigest(),
+        [{"procedure": "main", "operation": "replace", "start_line": 2,
+          "new_text": "Value := 9"}],
+        allowed_roots=(workdir,), validator=lambda candidate: calls.append(candidate) or {"ok": True},
+        dry_run=True,
+    )
+    assert result["ok"] is True
+    assert result["dry_run"] is True
+    assert calls == []
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("encoding", ["utf-8-sig"])
+def test_edit_preserves_bom_and_crlf(workdir: Path, encoding: str) -> None:
+    path = workdir / "bom.hdev"
+    raw = SOURCE.decode("utf-8").replace("\n", "\r\n").encode("utf-8-sig")
+    path.write_bytes(raw)
+    result = runtime_tools.edit_hdevelop_code(
+        _ctx(workdir), str(path), hashlib.sha256(raw).hexdigest(),
+        edits=[{"procedure": "main", "operation": "replace", "start_line": 2,
+                "new_text": "Value := 9"}],
+    )
+    assert result["ok"] is True
+    after = path.read_bytes()
+    assert after.startswith(b"\xef\xbb\xbf")
+    assert b"<l>Value := 9</l>" in after
+    assert b"\r\n" in after and b"\n" not in after.replace(b"\r\n", b"")
+    assert after.count(b"<l>Value := 2</l>") == 1

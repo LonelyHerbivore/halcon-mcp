@@ -12,7 +12,9 @@
 > （`sweep_parameters`、`compare_runs`、`build_golden`）；Ticket #8 增加连接/实验归属
 > 与取消契约（`get_experiment_status`）；M13（#34）给 `run_hdevelop` 增加**可选**
 > `observe` 参数（一次执行后取统计与诊断叠加图），不新增工具。Ticket #40 增加
-> `read_hdevelop_code`（已保存源码的纯代码视图，无需 Worker），当前共 **十三工具**。
+> `read_hdevelop_code`（已保存源码的纯代码视图，无需 Worker），Ticket #41 增加
+> `edit_hdevelop_code`（按 SHA 与代码位置的多编辑原子写入，绝不隐式执行），
+> 当前共 **十四工具**。
 > **M12 只新增工具，原八工具的 schema 与行为一字未改**（兼容性证据见
 > `docs/runtime-acceptance/M12-development.md` §3）；**M13 省略 `observe` 时
 > `run_hdevelop` 的参数、返回结构与文本内容逐字不变**（见 §2.10）；知识 MCP
@@ -40,7 +42,7 @@
 | 执行未启用 | 执行类工具返回 `ok=false` + `error.code="runtime_disabled"`；`read_hdevelop_code` 仍可读取授权目录内的保存文件 |
 | 退出清理 | `serve()` 用 `try/finally` 关闭 `RuntimeController`（M9 验收 D2） |
 
-## 2. 十三个工具
+## 2. 十四个工具
 
 ### `read_hdevelop_code`（Ticket #40）
 

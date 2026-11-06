@@ -280,16 +280,62 @@ def edit_hdevelop_code(
     edits: list[dict[str, Any]],
     dry_run: bool = False,
 ) -> dict[str, Any]:
-    """按原始源码快照精准编辑；结构校验通过后才允许显式写入。"""
+    """按原始源码快照精准编辑；结构校验通过后才允许显式写入。
+
+    执行能力可用时，候选源码还会走一次 ``validate_hdevelop`` 的非执行加载；
+    执行未启用或候选无变化时只做 XML 结构校验，并在 ``validation`` 里如实写明
+    层级——不会把「只解析了 XML」说成「HALCON 已确认可加载」。
+    """
     from halcon_mcp.readers.edit import edit_hdevelop_code as _edit
 
+    validator = _load_validator(ctx) if ctx.enabled else None
     return _edit(
         path,
         expected_sha256,
         edits,
         dry_run=dry_run,
         allowed_roots=ctx.allowed_roots,
+        validator=validator,
     )
+
+
+def _load_validator(ctx: RuntimeToolContext) -> Any:
+    """把 ``controller.validate`` 包成 edit 层的候选加载校验器（不执行语句）。"""
+    from halcon_mcp.runtime.contract import ContractError, ValidateRequest
+
+    controller = ctx.controller
+    assert controller is not None
+
+    def validate(candidate: Path) -> dict[str, Any]:
+        try:
+            with ctx.lock:
+                result = controller.validate(ValidateRequest(script=candidate))
+        except ContractError as exc:
+            return {
+                "ok": False,
+                "status": "FAIL",
+                "validation_level": "hdevengine_load",
+                "executed": False,
+                "error": {"code": exc.kind, "kind": exc.kind, "message": str(exc)},
+            }
+        return {
+            # HALCON 能构造 HDevProgram 只说明格式/语法可解析，不等于算法执行成功。
+            "ok": bool(result.get("ok")),
+            "status": "PASS" if result.get("ok") else "FAIL",
+            "validation_level": "hdevengine_load",
+            "executed": False,
+            "run_id": result.get("run_id"),
+            "script_sha256": result.get("script_sha256"),
+            "halcon_version": result.get("halcon_version"),
+            "loaded": result.get("loaded"),
+            "failure": result.get("failure"),
+            "note": (
+                "HDevEngine 非执行加载：只确认格式与语句语法可解析，"
+                "未执行任何语句；外部 Procedure 的 body 可能不被 import 阶段解析。"
+            ),
+        }
+
+    return validate
 
 
 def validate_hdevelop(
