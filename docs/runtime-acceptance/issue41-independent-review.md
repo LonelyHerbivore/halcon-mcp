@@ -63,7 +63,8 @@
 | 真实 HALCON 24.11 非执行加载 | PASS / FAIL 均真实 | 正确语句 → `validation.status=PASS, validation_level=hdevengine_load, executed=false, loaded=true`；`gen_circle (` → `program_syntax`，`candidate_sha256 == new_file_sha256`，原文件 bytes 不变 |
 | 真 MCP stdio 端到端 | 通过 | 14 工具；`read` → `dry_run`（文件未变）→ `edit`（2 处）→ 重新 `read`（`['Value := 0','Value := 1','Value := 2','* added note']`）→ `validate_hdevelop`（`loaded=true`，`script_sha256` 与磁盘一致）；陈旧 SHA 返回 `file_changed` 且文件稳定 |
 | 官方保存源字节保真 | 通过 | `examples/hdevelop/Image/Acquisition/file.hdev`、`procedures/general/calculate_lines_gauss_parameters.hdvp`、`disp_message.hdvp`：插入 2 行注释 + 真实加载校验全 PASS，difflib 仅报告这 2 行新增 |
-| 第二轮独立复审 | `review_passed` | 由独立子代理对 `84497e9` 出结论：自闭合 5 种写法全判定 True、CRLF/空缩进/连续插入稳定、pytest 与 ruff 通过 |
+| 第二轮独立复审 | `review_passed` | 独立子代理对 `84497e9` 出结论：自闭合 5 种写法全判定 True、CRLF/空缩进/连续插入稳定、pytest 与 ruff 通过 |
+| 第三轮独立复审 | `review_passed` | 另一独立子代理对 `89eaa43` 增量出结论：LF/CRLF 空 body 缩进、Tab/无缩进/同物理行多节点 replace 均无重复缩进，`31 passed`、ruff 通过；父提交上两个新用例 failed |
 | 官方示例解析扫描 | `1034` 个文件，`1024` 无警告 | 10 个含未知行为属性（如 `as_id`），读取标记 `incomplete_semantic_view`、编辑拒绝，符合规格 5 |
 
 ## 5. 未验证（如实保留）
@@ -79,3 +80,4 @@
 - 共享物理行的删除只移除目标节点，不再重排兄弟节点；产物是合法 XML，但同行的两个节点会保持同行。
 - 多行开标签（如跨行的 `<c\n  />`）在替换重建时会压缩成单行；内容与语义不变，纯格式归并。
 - 编辑只保证单字节兼容编码（UTF-8/ASCII/UTF-8-BOM）的字节保真；UTF-16 源码由 `read_hdevelop_code` 支持读取，`edit_hdevelop_code` 明确返回 `unsupported_encoding`。
+- `replace` 传 `new_lines=[]` 会把选中区间清空（原 `137cd67` 起即有行为，非本轮引入）；需要删行请用 `operation="delete"`。
