@@ -24,6 +24,20 @@ SPEC = PROJECT_ROOT / "packaging" / "halcon-mcp.spec"
 BUILD_SH = PROJECT_ROOT / "packaging" / "build_installer.sh"
 
 
+def test_frozen_release_probe_matches_runtime_tool_contract() -> None:
+    """Release gate must track the live Runtime tools, including read/edit."""
+    import asyncio
+    import runpy
+
+    from halcon_mcp.server.runtime_mcp_server import build_context, create_server
+
+    probe = runpy.run_path(str(PROJECT_ROOT / "scripts" / "probe_frozen_runtime.py"))
+    expected = probe["EXPECTED_RUNTIME_TOOL_NAMES"]
+    actual = asyncio.run(create_server(build_context()).list_tools())
+    assert {tool.name for tool in actual} == expected
+    assert {"read_hdevelop_code", "edit_hdevelop_code"} <= expected
+
+
 def _iss_code() -> str:
     """去掉纯注释行后的安装脚本（注释里允许提到 config/data 等词）。"""
     lines = [

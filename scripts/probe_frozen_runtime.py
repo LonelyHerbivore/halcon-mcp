@@ -22,6 +22,23 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_EXE = PROJECT_ROOT / "build/pyinstaller/dist/halcon-mcp/halcon-mcp.exe"
 DEFAULT_PYTHON = PROJECT_ROOT / ".venv-runtime/Scripts/python.exe"
 DEFAULT_TEST = PROJECT_ROOT / "tmp/frozen-runtime-release-probe"
+EXPECTED_RUNTIME_TOOL_NAMES = frozenset({
+    "build_golden",
+    "capture_view",
+    "compare_runs",
+    "edit_hdevelop_code",
+    "get_experiment_status",
+    "get_run_variables",
+    "inspect_runtime",
+    "open_view",
+    "read_hdevelop_code",
+    "release_runtime_objects",
+    "run_hdevelop",
+    "sweep_parameters",
+    "update_view",
+    "validate_hdevelop",
+})
+
 
 
 def _payload(result: object) -> dict[str, object]:
@@ -73,7 +90,11 @@ async def probe(exe: Path, runtime_python: Path, workspace: Path) -> dict[str, o
         await session.initialize()
         tools = (await session.list_tools()).tools
         names = [tool.name for tool in tools]
-        assert len(names) == 12, names
+        actual_names = set(names)
+        assert actual_names == EXPECTED_RUNTIME_TOOL_NAMES, {
+            "missing": sorted(EXPECTED_RUNTIME_TOOL_NAMES - actual_names),
+            "extra": sorted(actual_names - EXPECTED_RUNTIME_TOOL_NAMES),
+        }
         run_tool = next(t for t in tools if t.name == "run_hdevelop")
         assert "observe" in run_tool.input_schema["properties"]
         assert "observe" not in run_tool.input_schema.get("required", [])
