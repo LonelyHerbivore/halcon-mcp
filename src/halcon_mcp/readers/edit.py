@@ -548,7 +548,14 @@ def edit_hdevelop_code(
                 fd, temp_name = tempfile.mkstemp(prefix=".hdevelop-edit-", suffix=target.suffix,
                                                   dir=target.parent)
                 temp_path = Path(temp_name)
-                os.close(fd)
+                try:
+                    os.close(fd)
+                except OSError:
+                    # 某些平台/注入故障可能在 close 失败时仍保留 fd；通过 file
+                    # object 再关闭一次，避免 Windows 下临时文件无法清理。
+                    with contextlib.suppress(OSError):
+                        os.fdopen(fd, "rb", closefd=True).close()
+                    raise
                 temp_path.write_bytes(candidate)
             os.chmod(temp_path, mode)
             with temp_path.open("r+b") as handle:

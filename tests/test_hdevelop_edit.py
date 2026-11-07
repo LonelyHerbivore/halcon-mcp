@@ -351,6 +351,34 @@ def test_edit_candidate_write_failure_is_structured_and_keeps_file(
     assert not list(workdir.glob(".hdevelop-edit-*"))
 
 
+def test_edit_close_failure_is_structured_and_cleans_temp_file(
+    workdir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """mkstemp 的 close 失败也必须清理候选并保持源文件不变。"""
+    path = _write(workdir)
+    before = path.read_bytes()
+    from halcon_mcp.readers import edit as edit_module
+
+    real_close = edit_module.os.close
+
+    def deny_close(fd: int) -> None:
+        raise OSError("PROBE_close_denied")
+
+    monkeypatch.setattr(edit_module.os, "close", deny_close)
+    result = edit_module.edit_hdevelop_code(
+        str(path), hashlib.sha256(before).hexdigest(),
+        [{"procedure": "main", "operation": "replace", "start_line": 2,
+          "new_text": "Value := 9"}],
+        allowed_roots=(workdir,),
+    )
+    monkeypatch.setattr(edit_module.os, "close", real_close)
+    assert result["ok"] is False
+    assert result["error"]["code"] == "write_failed"
+    assert "PROBE_close_denied" in result["error"]["message"]
+    assert path.read_bytes() == before
+    assert not list(workdir.glob(".hdevelop-edit-*"))
+
+
 def test_edit_atomic_replace_failure_is_structured_and_keeps_file(
     workdir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
