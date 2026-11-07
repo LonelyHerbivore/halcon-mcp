@@ -24,6 +24,13 @@ def test_install_creates_idempotent_default_block(tmp_path: Path) -> None:
     original = target.read_bytes()
     assert original.count(BEGIN.encode()) == 1 and original.count(END.encode()) == 1
     assert b"connection" in original and b"inspect_runtime" in original
+    text = original.decode("utf-8")
+    assert text.index("read_hdevelop_code") < text.index("edit_hdevelop_code")
+    for keyword in ("body_line", "file_sha256", "expected_sha256", "edits[]",
+                    "dry_run=true", "dry_run=false", "validation.status=UNVERIFIED",
+                    "new_file_sha256", "validate_hdevelop", "run_hdevelop"):
+        assert keyword in text
+    assert "Batch independent changes in one transaction" in text
     assert update_guidance(target).status == "unchanged"
     assert target.read_bytes() == original
 

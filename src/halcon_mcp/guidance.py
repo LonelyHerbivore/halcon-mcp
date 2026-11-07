@@ -27,10 +27,12 @@ Prefer `get_operator`, `search_examples`, and `halcon_usage_guide` over guessing
 Batch related `get_operator` queries (up to 10 names). Start with `detail="compact"` and request `detail="full"` when needed.
 Prefer native batch operators, iconic object arrays, and tuple operations over equivalent per-object loops when their semantics match. Batch support does not imply internal parallel execution.
 ### Existing HDevelop source
-Prefer `read_hdevelop_code` for reading saved `.hdev` and `.hdvp` programs; use the read-only `halcon-mcp hdev show` CLI when terminal access is more convenient.
-Use Procedure-local `body_line` positions and carry the returned `file_sha256` as `expected_sha256` for subsequent pages. Check `incomplete_semantic_view` before relying on the rendered source.
-For explicit saved-file edits, use `edit_hdevelop_code` with the read hash and independent insert/replace/delete operations; start with `dry_run=true`, review the diff, then perform the atomic write. It validates structure and may report non-executing HDevEngine load validation; it never runs edited code implicitly.
-Operate on saved files: unsaved changes in the HDevelop editor are outside the disk source view. Keep raw XML inspection for targeted developer diagnostics.
+For saved `.hdev` / `.hdvp`, use the Runtime MCP `read_hdevelop_code` first (`procedure`, `start_line`, `limit`, `search`); `halcon-mcp hdev show` is a read-only terminal alternative. Prefer this code view over raw XML.
+Use 1-based Procedure-local `body_line` positions, not XML physical lines. Carry `file_sha256` as `expected_sha256` for pagination and edits; on `file_changed`, reread first. Check `incomplete_semantic_view` and its warnings before editing.
+For saved-file changes, use the Runtime MCP `edit_hdevelop_code` with `path`, `expected_sha256`, and `edits[]`. Each edit specifies `procedure`, `operation=insert|replace|delete`, and `start_line` (optional `end_line`); use `position=before|after` for insertion and `expected_text` for replacement/deletion. Batch independent changes in one transaction; all positions refer to the original source snapshot. Reject overlapping or ambiguous targets.
+Call `dry_run=true` first; inspect `diff` and `edits_applied`, then commit the same edits with `dry_run=false`. On `file_changed`, `expected_text_mismatch`, or `invalid_edit`, reread and replan rather than retrying blindly.
+Dry-run performs structural checks only (`validation.status=UNVERIFIED`); a commit can perform non-executing HDevEngine load validation. Check `validation.status` and `validation_level`, reread using `new_file_sha256`, and use `validate_hdevelop` for source validation. Run algorithms only with explicit `run_hdevelop` and verify actual outputs.
+Operate on saved files under authorized work roots; copy official HALCON examples before modifying them. Unsaved HDevelop editor changes are outside this disk view. Reserve raw XML inspection/writing for targeted diagnostics or unavailable MCP tools, preserving unaffected source bytes.
 ### HDevelop experiments
 When comparing parameters or processing alternatives, share common preprocessing and intermediate objects.
 - Compute unchanged upstream operations once.
