@@ -32,7 +32,9 @@
 
 ## 构建产物与状态
 
-- 最终日志：`build/dsh-sandbox/release-client-final.log`，完整回归日志：`build/dsh-sandbox/full-suite-client-final.log`。
-- Setup 路径：`dist/HALCON-MCP-0.1.0-Setup.exe`（相对 D: 集成工作树），大小 23,116,171 bytes，SHA-256 `2e73004cd1a97aa4f47d02d6137ca5247cf364e2fe6b62319af11ab9169ca94b`。
+- **安装向导修复（2026-11-10）**：用户截图来自 `D:\Halcon MCP\dist\HALCON-MCP-0.1.0-Setup.exe`（2026-11-08 构建，22,675,682 bytes），当时安装包确实只有 Codex / Claude Code。开发工作树虽已有 DSH 选项，`CreateInputOptionPage(..., True, False)` 仍是 Inno Setup 单选 radio（`Exclusive=True`），而非规格要求的多选。已改为 `False, False`，显示 Codex / Claude Code / DeepSeek Harness 三个独立 checkbox，默认全部不选，DSH 对应真实 `dsh-sync`；去掉原先“仅 Manager 探测”的过期文案。`tests/test_packaging_installer.py` 新增三项、非互斥、默认值与勾选后注册的防回归断言；旧实现先 FAIL，修复后 PASS。
+- 当前编译日志：`build/dsh-sandbox/release-3agent-checkbox.log`；对应完整回归日志：`build/dsh-sandbox/full-suite-3agent-checkbox.log`。
+- 最新 Setup：`dist/HALCON-MCP-0.1.0-Setup.exe`（相对 D: 隔离工作树），23,117,286 bytes，SHA-256 `5f4617bdc9fb9bc632fc38cb9a9ea09b09f639ce3512f0c7aa7a283fafd5e64c`。
+- 为防止再次运行旧版，已复制相同字节的安装包到 `D:\Halcon MCP\dist\HALCON-MCP-0.1.0-DSH-Setup.exe`；新旧 Setup 均保留、不覆盖旧同名安装包。复制后 `cmp` 与 SHA-256 检验一致。
 - 发行清单：`dist/release-manifest.json`。尚未执行真实 Setup.exe。
 - 真实 Setup 首装、升级、卸载及新会话指导词验收需要另行授权。合成测试和 Host E2E 的 PASS 不替代真实安装的验证；按新版 Spec #42 分别记录 PASS/FAIL/UNVERIFIED。

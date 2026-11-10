@@ -315,14 +315,19 @@ def test_installer_registers_only_selected_agents() -> None:
     """注册由用户勾选驱动，未勾选的 Agent 不产生任何注册动作。"""
     text = _iss_code()
 
-    # 向导提供 Agent 多选页，两项：Codex、Claude Code。
+    # 向导提供 Agent 多选页，三项：Codex、Claude Code、DeepSeek Harness。
     assert "CreateInputOptionPage" in text
     assert "AgentPage.Add('Codex')" in text
     assert "AgentPage.Add('Claude Code')" in text
-    # 勾选判定按索引区分 Codex(0) / Claude(1)。
+    assert "AgentPage.Add('DeepSeek Harness')" in text
+    # 勾选判定按索引区分 Codex(0) / Claude(1) / DSH(2)。
     assert "function ShouldRegisterCodex" in text
     assert "function ShouldRegisterClaude" in text
     assert "AgentSelected(0)" in text and "AgentSelected(1)" in text
+    assert "AgentSelected(2)" in text
+    assert "function ShouldRegisterDsh" in text
+    assert "if ShouldRegisterDsh then" in text
+    assert "SyncSelectedDsh(Receipt)" in text
     # 注册不在 [Run] 段执行（那里拿不到退出码，无法记录成败）。
     run_section = text.split("[Run]", 1)[1].split("\n[", 1)[0]
     assert "codex" not in run_section.lower()
@@ -345,9 +350,20 @@ def test_installer_agent_checkboxes_default_to_unselected() -> None:
 
     wizard = text.split("procedure InitializeWizard", 1)[1].split("procedure NextButtonClick", 1)[0]
     assert "AgentPage.Add('Codex')" in wizard
-    # 不得把任何一项默认置为 True：那会让用户一路回车就改掉两个客户端配置。
-    assert "AgentPage.Values[0] := True" not in wizard
-    assert "AgentPage.Values[1] := True" not in wizard
+    assert "AgentPage.Add('Claude Code')" in wizard
+    assert "AgentPage.Add('DeepSeek Harness')" in wizard
+    # Inno 的 Exclusive=True 是单选 radio；三种 Agent 必须是相互独立的复选框。
+    assert re.search(
+        r"AgentPage\s*:=\s*CreateInputOptionPage\(.*?False,\s*False\s*\);",
+        wizard,
+        re.DOTALL,
+    ), "Exclusive 必须为 False，才会显示三个可同时勾选的 checkbox"
+    # 默认都不勾选，避免用户直接下一步就修改任何 Agent。
+    for index in range(3):
+        assert f"AgentPage.Values[{index}] := True" not in wizard
+        assert f"AgentPage.Values[{index}] := False" in wizard
+    assert "仅探测官方 Manager" not in wizard
+    assert "官方 MCP Client" in wizard
 
 
 def test_installer_installs_guidance_by_default_for_selected_agent() -> None:

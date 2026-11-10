@@ -253,15 +253,19 @@ begin
   AgentPage := CreateInputOptionPage(AgentAfterPage,
     '全局 MCP 注册',
     '选择要接入 HALCON MCP 的 Agent',
-    'Codex/Claude Code 按勾选注册双 MCP 与 HALCON MCP 指导区块；DeepSeek Harness 当前'
-    + '仅探测官方 Manager/Settings 兼容性并生成手动接入说明。'
-    + '未选择的 Agent 保持不变；失败或需手动处理的状态写入回执。静默安装不修改客户端配置。',
-    True, False);
+    '可以同时勾选多个 Agent。安装器将注册 halcon（知识服务）与'
+    + ' halcon-runtime（执行服务，取决于 Runtime 引导结果），并更新 HALCON MCP 指导区块。'
+    + ' DeepSeek Harness 使用官方 MCP Client 自动接入。'
+    + ' 未勾选的 Agent 保持不变；静默安装不修改客户端配置。',
+    False, False);
+  { Exclusive=False：显示多个独立复选框；True 会变成只能选一个的单选按钮。 }
   AgentPage.Add('Codex');
   AgentPage.Add('Claude Code');
-  AgentPage.Add('DeepSeek Harness (Web；当前仅执行官方接口兼容性检测)');
-  { 默认全部不勾选：用户必须显式选择才改动客户端配置（Story 8）。
-    CreateInputOptionPage(..., False) 已保证默认未选中，这里不再赋值覆盖。 }
+  AgentPage.Add('DeepSeek Harness');
+  { 三项默认均不选；保留显式初始化，防止后续界面重构意外改变默认值。 }
+  AgentPage.Values[0] := False;
+  AgentPage.Values[1] := False;
+  AgentPage.Values[2] := False;
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
@@ -416,6 +420,11 @@ end;
 function ShouldRegisterClaude: Boolean;
 begin
   Result := (not WizardSilent) and AgentSelected(1);
+end;
+
+function ShouldRegisterDsh: Boolean;
+begin
+  Result := (not WizardSilent) and AgentSelected(2);
 end;
 
 function YesNo(Value: Boolean): String;
@@ -686,7 +695,7 @@ begin
       end
       else
         Receipt.Add('[SKIPPED] Claude Code：未勾选，配置保持不变。');
-      if AgentSelected(2) then
+      if ShouldRegisterDsh then
       begin
         if not SyncSelectedDsh(Receipt) then
           Failures := Failures + 1;
