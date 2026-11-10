@@ -366,6 +366,49 @@ def test_installer_agent_checkboxes_default_to_unselected() -> None:
     assert "官方 MCP Client" in wizard
 
 
+def test_installer_rejects_running_selected_agents_before_install() -> None:
+    code = _iss_code()
+    wizard = code.split("function RunningAgentMask", 1)[1].split(
+        "function TrimTrailingBackslash", 1
+    )[0]
+    assert "Get-CimInstance Win32_Process" in wizard
+    assert "codex.exe" in wizard
+    assert "claude.exe" in wizard
+    assert "node.exe" in wizard and "bun.exe" in wizard
+    assert "@deepseek-ai\\dsh\\" in wizard
+    assert "@anthropic-ai\\claude-code\\" in wizard
+    assert "WindowsPowerShell\\v1.0\\powershell.exe" in wizard
+    assert "if (CurPageID = AgentPage.ID)" in wizard
+    for i, bit in enumerate((1, 2, 4)):
+        assert f"AgentPage.Values[{i}] and ((Mask and {bit}) <> 0)" in wizard
+    assert "请完全退出后再安装" in wizard
+    assert "Result := False" in wizard
+    # 不能主动杀掉用户的进程，用户关闭后由 NextButtonClick 重新检查。
+    assert "Stop-Process" not in wizard
+    assert "taskkill" not in wizard.lower()
+
+
+def test_dsh_installer_surfaces_failure_reason_and_minimum_version() -> None:
+    code = _iss_code()
+    assert "DSH 0.2.0 及以上" in code
+    wizard = code.split("function DshVersionPreflightCode", 1)[1].split(
+        "function TrimTrailingBackslash", 1
+    )[0]
+    assert "Get-Command dsh.cmd" in wizard
+    assert "--version" in wizard
+    assert "ExecAsOriginalUser(" in wizard
+    assert "DshCheck := DshVersionPreflightCode" in wizard
+    assert "DSH 版本低于 0.2.0" in wizard
+    assert "未找到 dsh 命令" in wizard
+    sync = code.split("function SyncSelectedDsh", 1)[1].split(
+        "procedure RegisterSelectedAgents", 1
+    )[0]
+    assert "lifecycle dsh-sync" in sync
+    assert "LoadStringsFromFile(DetailPath, DetailLines)" in sync
+    assert "dsh-sync-error.txt" in sync
+    assert "[DETAIL] DeepSeek Harness" in sync
+
+
 def test_installer_installs_guidance_by_default_for_selected_agent() -> None:
     """既有 Agent 选择框决定范围；勾选后自动附带指导，无第二次确认。"""
     code = _iss_code()

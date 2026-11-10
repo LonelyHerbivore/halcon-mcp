@@ -62,12 +62,13 @@ class FakeDsh:
         self.fail_add_after_register = False
         self.fail_remove = False
         self.fail_client_add = False
+        self.version = "0.2.2-rc.1"
 
     def run(self, argv: list[str], **kwargs: object) -> SimpleNamespace:
         assert kwargs["env"]["DSH_HOME"] == str(self.home)
         self.calls.append(argv)
         if argv[1:] == ["--version"]:
-            return SimpleNamespace(returncode=0, stdout="0.2.2-rc.1\n", stderr="")
+            return SimpleNamespace(returncode=0, stdout=self.version + "\n", stderr="")
         path = self.home / "profiles" / "web"
         if argv[1] == "plugin":
             assert argv[2:4] == ["--profile", "web"]
@@ -246,6 +247,58 @@ def test_foreign_name_conflict_does_not_trigger_official_client_install(
     with pytest.raises(LifecycleError, match="同名"):
         bridge.sync_dsh(install, worker, dsh_home=home)
     assert not any("add" in call for call in fake.calls)
+
+
+@pytest.mark.parametrize("version", ["0.1.7-rc.2", "0.1.9", "bad"])
+def test_dsh_below_020_rejected_before_any_registration(
+    sandbox: tuple[Path, Path, Path, FakeDsh], version: str,
+) -> None:
+    install, home, worker, fake = sandbox
+    fake.version = version
+    with pytest.raises(LifecycleError, match="0.2.0"):
+        bridge.sync_dsh(install, worker, dsh_home=home)
+    assert not (install / bridge.BUNDLE_RELATIVE).exists()
+    assert not any("add" in call for call in fake.calls)
+
+
+def test_dsh_020_release_candidate_is_accepted(
+    sandbox: tuple[Path, Path, Path, FakeDsh],
+) -> None:
+    install, home, worker, fake = sandbox
+    fake.version = "0.2.0-rc.2"
+    profile = home / "profiles" / "web"
+    manifest_file = profile / "package.json"
+    manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+    manifest["dependencies"]["@deepseek-ai/dsh-mcp-client"] = fake.version
+    manifest_file.write_text(json.dumps(manifest), encoding="utf-8")
+    package = profile / "node_modules" / "@deepseek-ai" / "dsh-mcp-client" / "package.json"
+    package.write_text(json.dumps({
+        "name": "@deepseek-ai/dsh-mcp-client", "version": fake.version,
+    }), encoding="utf-8")
+    result = bridge.sync_dsh(install, worker, dsh_home=home)
+    assert result["client_version"] == fake.version
+    assert result["client"] == "reused"
+    assert ">=0.2.0-rc.1" in (install / bridge.BUNDLE_RELATIVE / "package.json").read_text(
+        encoding="utf-8"
+    )
+    assert bridge.remove_dsh(install)["status"] == "removed"
+
+
+def test_dsh_cli_failure_writes_actionable_receipt_and_success_clears_it(
+    sandbox: tuple[Path, Path, Path, FakeDsh],
+) -> None:
+    install, home, worker, fake = sandbox
+    fake.version = "0.1.7-rc.2"
+    command = [
+        "--home", str(install), "lifecycle", "dsh-sync",
+        "--dsh-home", str(home), "--runtime-python", str(worker),
+    ]
+    assert main(command) == 2
+    report = install / "logs" / "dsh-sync-error.txt"
+    assert "要求 0.2.0" in report.read_text(encoding="utf-8")
+    fake.version = "0.2.2-rc.1"
+    assert main(command) == 0
+    assert not report.exists()
 
 
 def test_uninstall_only_removes_our_bundle_and_guidance(

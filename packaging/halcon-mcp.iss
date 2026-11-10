@@ -255,7 +255,7 @@ begin
     '选择要接入 HALCON MCP 的 Agent',
     '可以同时勾选多个 Agent。安装器将注册 halcon（知识服务）与'
     + ' halcon-runtime（执行服务，取决于 Runtime 引导结果），并更新 HALCON MCP 指导区块。'
-    + ' DeepSeek Harness 使用官方 MCP Client 自动接入。'
+    + ' DeepSeek Harness 使用官方 MCP Client 自动接入（要求 DSH 0.2.0 及以上）。'
     + ' 未勾选的 Agent 保持不变；静默安装不修改客户端配置。',
     False, False);
   { Exclusive=False：显示多个独立复选框；True 会变成只能选一个的单选按钮。 }
@@ -268,9 +268,77 @@ begin
   AgentPage.Values[2] := False;
 end;
 
+{ Win32_Process 能区分 node.exe 启动的 DSH/Claude 与其它 Node 服务。
+  返回位掩码：1 Codex；2 Claude Code；4 DSH；16 查询失败。
+  不结束任何进程，仅阻止安装时修改正在运行的所选客户端。 }
+function RunningAgentMask: Integer;
+var
+  Script, Params: String;
+  ExitCode: Integer;
+  Started: Boolean;
+begin
+  Script := '$ErrorActionPreference=''Stop'';$mask=0;try{'
+    + '$items=Get-CimInstance Win32_Process -ErrorAction Stop;'
+    + 'foreach($p in $items){'
+    + '$n=([string]$p.Name).ToLowerInvariant();'
+    + '$c=([string]$p.CommandLine).ToLowerInvariant().Replace(''/'',''\'');'
+    + '$js=($n -eq ''node.exe'' -or $n -eq ''bun.exe'');'
+    + 'if($n -eq ''codex.exe'' -or ($js -and $c.Contains(''\@openai\codex\''))){$mask=$mask -bor 1};'
+    + 'if($n -eq ''claude.exe'' -or ($js -and $c.Contains(''\@anthropic-ai\claude-code\''))){$mask=$mask -bor 2};'
+    + 'if($n -eq ''dsh.exe'' -or ($js -and $c.Contains(''\@deepseek-ai\dsh\''))){$mask=$mask -bor 4};'
+    + '};exit $mask}catch{exit 16}';
+  Params := '-NoProfile -NonInteractive -Command "' + Script + '"';
+  ExitCode := -1;
+  try
+    Started := Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+      Params, '', SW_HIDE, ewWaitUntilTerminated, ExitCode);
+  except
+    Started := False;
+  end;
+  if Started and (ExitCode >= 0) and (ExitCode <= 7) then
+    Result := ExitCode
+  else
+    Result := 16;
+end;
+
+{ 在用户自己的 PATH 下检查 DSH CLI 的版本；18=未找到，19=启动失败，
+  20=输出非法，21=版本低于 0.2.0。仅校验版本，不启动 DSH Host。 }
+function DshVersionPreflightCode: Integer;
+var
+  Script, Params: String;
+  ExitCode: Integer;
+  Started: Boolean;
+begin
+  Script := '$ErrorActionPreference=''Stop'';'
+    + '$d=Get-Command dsh.cmd -ErrorAction SilentlyContinue;'
+    + 'if(-not $d){$d=Get-Command dsh.exe -ErrorAction SilentlyContinue};'
+    + 'if(-not $d){$d=Get-Command dsh -ErrorAction SilentlyContinue};'
+    + 'if(-not $d){exit 18};'
+    + 'try{$v=& $d.Source --version}catch{exit 19};'
+    + 'if($LASTEXITCODE -ne 0){exit 19};'
+    + '$m=[regex]::Match(([string]$v).Trim(),''^(\d+)\.(\d+)\.(\d+)(?:[-+].+)?$'');'
+    + 'if(-not $m.Success){exit 20};'
+    + '$a=[int]$m.Groups[1].Value;$b=[int]$m.Groups[2].Value;'
+    + 'if($a -eq 0 -and $b -lt 2){exit 21};exit 0';
+  Params := '-NoProfile -NonInteractive -Command "' + Script + '"';
+  ExitCode := -1;
+  try
+    Started := ExecAsOriginalUser(
+      ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+      Params, '', SW_HIDE, ewWaitUntilTerminated, ExitCode);
+  except
+    Started := False;
+  end;
+  if Started then
+    Result := ExitCode
+  else
+    Result := 19;
+end;
+
 function NextButtonClick(CurPageID: Integer): Boolean;
 var
-  Value: String;
+  Value, RunningList: String;
+  Mask, DshCheck: Integer;
 begin
   Result := True;
   if CurPageID = HalconPage.ID then
@@ -282,6 +350,54 @@ begin
         + #13#10 + '该目录缺失、为空或版本不符。',
         mbError, MB_OK);
       Result := False;
+    end;
+  end;
+  if (CurPageID = AgentPage.ID) and (not WizardSilent) then
+  begin
+    if AgentPage.Values[0] or AgentPage.Values[1] or AgentPage.Values[2] then
+    begin
+      Mask := RunningAgentMask;
+      if Mask = 16 then
+      begin
+        MsgBox('无法检查 Codex / Claude Code / DeepSeek Harness 的进程状态。'
+          + #13#10 + '请检查 Windows Management Instrumentation 服务后重试。',
+          mbError, MB_OK);
+        Result := False;
+        Exit;
+      end;
+      RunningList := '';
+      if AgentPage.Values[0] and ((Mask and 1) <> 0) then
+        RunningList := RunningList + 'Codex' + #13#10;
+      if AgentPage.Values[1] and ((Mask and 2) <> 0) then
+        RunningList := RunningList + 'Claude Code' + #13#10;
+      if AgentPage.Values[2] and ((Mask and 4) <> 0) then
+        RunningList := RunningList + 'DeepSeek Harness' + #13#10;
+      if RunningList <> '' then
+      begin
+        MsgBox('以下已选 Agent 正在运行，请完全退出后再安装：'
+          + #13#10#13#10 + RunningList + #13#10
+          + '包括相关后台进程。关闭后再次点击“下一步”即可重新检测。',
+          mbError, MB_OK);
+        Result := False;
+        Exit;
+      end;
+      if AgentPage.Values[2] then
+      begin
+        DshCheck := DshVersionPreflightCode;
+        if DshCheck <> 0 then
+        begin
+          case DshCheck of
+            18: Value := '未找到 dsh 命令。请先安装 DeepSeek Harness 并检查用户 PATH。';
+            21: Value := 'DSH 版本低于 0.2.0，请升级 DeepSeek Harness 后重试。';
+          else
+            Value := '无法检查 DSH 版本（诊断码 '
+              + IntToStr(DshCheck) + '），请运行 dsh --version 确认。';
+          end;
+          MsgBox(Value, mbError, MB_OK);
+          Result := False;
+          Exit;
+        end;
+      end;
     end;
   end;
 end;
@@ -595,7 +711,8 @@ end;
 function SyncSelectedDsh(Receipt: TStringList): Boolean;
 var
   ResultCode: Integer;
-  CheckUser, CommandLine: String;
+  CheckUser, CommandLine, DetailPath: String;
+  DetailLines: TArrayOfString;
   SameUser, Started: Boolean;
 begin
   Result := False;
@@ -632,9 +749,21 @@ begin
     Result := True;
   end
   else
+  begin
     Receipt.Add('[FAILED] DeepSeek Harness：官方 Bundle 接入失败 (exit='
-      + IntToStr(ResultCode) + ')。未覆盖原有同名服务；'
-      + '可使用 halcon-mcp.exe lifecycle dsh-sync --json 排查。');
+      + IntToStr(ResultCode) + ')。未覆盖原有同名服务。');
+    DetailPath := ExpandConstant('{app}\logs\dsh-sync-error.txt');
+    if FileExists(DetailPath) then
+    begin
+      if LoadStringsFromFile(DetailPath, DetailLines) then
+      begin
+        if GetArrayLength(DetailLines) > 0 then
+          Receipt.Add('[DETAIL] DeepSeek Harness：' + DetailLines[0]);
+      end;
+    end;
+    Receipt.Add('诊断路径：' + DetailPath
+      + '；确认 DSH 0.2.0 及以上及 Web Profile 后重试。');
+  end;
 end;
 procedure RegisterSelectedAgents;
 var

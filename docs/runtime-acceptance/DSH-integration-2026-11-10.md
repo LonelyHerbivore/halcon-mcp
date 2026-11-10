@@ -19,8 +19,8 @@
 | Knowledge 调用 | PASS | `mcp__halcon__get_operator('threshold')` |
 | Runtime 调用 | PASS | `validate_hdevelop` 成功；`run_hdevelop` 输出 `Smoke=42` |
 | 官方 CLI 移除及清理 | PASS | `dsh-remove=removed`，重复为 `untracked` |
-| 定向测试、静态检查 | PASS | 88 passed；Ruff / mypy 通过 |
-| 完整回归（排除旧 Windows 并发门禁自测） | PASS | 1205 passed、20 skipped |
+| 定向测试、静态检查 | PASS | 95 passed；Ruff / mypy 通过 |
+| 完整回归（排除旧 Windows 并发门禁自测） | PASS | 1212 passed、20 skipped |
 | 冻结 Runtime Worker、PyInstaller/Inno 编译、许可审计 | PASS | 发行门禁通过 |
 | 真实 Setup.exe 首装/重装/升级/卸载 | UNVERIFIED | 未在真实安装环境执行 |
 | DSH 全局指导词前置条件 | PASS | 隔离 Profile 的 `AGENTS.md` 标记区块、官方 `dsh-agent-instructions` 挂载均通过 |
@@ -33,8 +33,10 @@
 ## 构建产物与状态
 
 - **安装向导修复（2026-11-10）**：用户截图来自 `D:\Halcon MCP\dist\HALCON-MCP-0.1.0-Setup.exe`（2026-11-08 构建，22,675,682 bytes），当时安装包确实只有 Codex / Claude Code。开发工作树虽已有 DSH 选项，`CreateInputOptionPage(..., True, False)` 仍是 Inno Setup 单选 radio（`Exclusive=True`），而非规格要求的多选。已改为 `False, False`，显示 Codex / Claude Code / DeepSeek Harness 三个独立 checkbox，默认全部不选，DSH 对应真实 `dsh-sync`；去掉原先“仅 Manager 探测”的过期文案。`tests/test_packaging_installer.py` 新增三项、非互斥、默认值与勾选后注册的防回归断言；旧实现先 FAIL，修复后 PASS。
-- 当前编译日志：`build/dsh-sandbox/release-3agent-checkbox.log`；对应完整回归日志：`build/dsh-sandbox/full-suite-3agent-checkbox.log`。
-- 最新 Setup：`dist/HALCON-MCP-0.1.0-Setup.exe`（相对 D: 隔离工作树），23,117,286 bytes，SHA-256 `5f4617bdc9fb9bc632fc38cb9a9ea09b09f639ce3512f0c7aa7a283fafd5e64c`。
-- 为防止再次运行旧版，已复制相同字节的安装包到 `D:\Halcon MCP\dist\HALCON-MCP-0.1.0-DSH-Setup.exe`；新旧 Setup 均保留、不覆盖旧同名安装包。复制后 `cmp` 与 SHA-256 检验一致。
-- 发行清单：`dist/release-manifest.json`。尚未执行真实 Setup.exe。
+- **运行进程与最低版本预检（2026-11-10）**：在向导 Agent 选择页点击“下一步”时检查所选 Codex / Claude Code / DSH；PowerShell 5.1 的 `Win32_Process` 可识别 `codex.exe` 与 Node 托管的 `@deepseek-ai/dsh`（幻16实测退出掩码 `5`），同时排除其它无关 Node 进程。存在所选 Agent 进程时提示关闭并停留在当前页，不强制停止。勾选 DSH 后单独在原始用户环境检查 CLI 及 `dsh --version`，最低 0.2.0 系列；本机 `0.2.2-rc.1` 返回 0。Python `dsh-sync` 同步强制版本门禁，合成测试覆盖 `0.1.7` 拒绝与 `0.2.0-rc.2` 接入。
+- **失败诊断**：此前另一台电脑 `agent-registration.txt` 只显示 DSH `exit=2`（原因为未记录、无法倒推）。新版本将失败详情写入安装根 `logs/dsh-sync-error.txt`，并摘录进 `agent-registration.txt`；保留所有已成功的 Codex / Claude Code 注册。
+- 当前编译日志：`build/dsh-sandbox/release-agent-preflight.log`；对应完整回归日志：`build/dsh-sandbox/full-suite-agent-preflight.log`。
+- 最新 Setup：`dist/HALCON-MCP-0.1.0-Setup.exe`（相对 D: 隔离工作树），23,120,790 bytes，SHA-256 `ca3373ae1be6eec201c52228195744e5ae0d6b7f30a97bd1af56ce7ee8a9d5ee`。
+- 新版已复制到 `D:\Halcon MCP\dist\HALCON-MCP-0.1.0-DSH-Preflight-Setup.exe`，`cmp` 与 SHA-256 一致，避免混用旧安装包。先前的 `-DSH-Setup.exe` 当前在主项目目录不存在，没有替用户恢复/覆盖。
+- 冻结工具再次完成隔离 DSH Host 端到端注册、调用和卸载：`build/dsh-host-e2e-agent-preflight/host-e2e-result.json` 返回 PASS（`Smoke=42`）。发行清单：`dist/release-manifest.json`。尚未执行真实 Setup.exe。
 - 真实 Setup 首装、升级、卸载及新会话指导词验收需要另行授权。合成测试和 Host E2E 的 PASS 不替代真实安装的验证；按新版 Spec #42 分别记录 PASS/FAIL/UNVERIFIED。

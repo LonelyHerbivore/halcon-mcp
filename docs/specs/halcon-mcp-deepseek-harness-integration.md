@@ -12,13 +12,13 @@
 ## 目标与用户体验
 
 1. 现有 Setup.exe 的 Agent 选择页新增 DSH，和 Codex/Claude Code 独立选择。未选中及静默安装未显式选择时不修改 DSH。
-2. 先检测目标 `DSH_HOME`、版本、Profile 及**官方 MCP Client 就绪状态**；官方 Client 已存在则复用，缺失时优先采用目标 DSH 版本受支持的官方插件安装流程。无法确认安全安装和激活时，明确失败并给出可执行处理步骤，不伪报成功。
+2. 在开始复制文件前检查已勾选的 Codex / Claude Code / DeepSeek Harness 是否仍在运行（含 Node.js 承载的 DSH）；检测到运行进程时阻止下一步并提示退出后重试。勾选 DSH 时提前校验 `dsh --version`，**最低要求 DSH 0.2.0 系列**（含已发布的 0.2.0-rc.*）。随后检测目标 `DSH_HOME`、Profile 及**官方 MCP Client 就绪状态**；已安装则复用，缺失时通过目标版本支持的官方插件流程安装，异常显示具体原因。
 3. 官方 Client 为连接组件；安装根 `dsh/halcon-mcp-bundle` 是**本项目受管的配置 Bundle**，使用官方 DSH CLI 挂载/移除，Bundle 内按官方 Client 格式添加两个 stdio 实例：
    - `halcon`：本安装根 `halcon-mcp.exe serve`。
    - `halcon-runtime`：本安装根 `halcon-mcp.exe runtime serve`；环境包含已验证的 `HALCON_MCP_RUNTIME_PYTHON`。
 4. 先验证注册，再将共用的 HALCON Development 指导词写入实际 `$DSH_HOME/AGENTS.md` 的成对 `halcon-mcp` 标记区块。升级覆盖旧完整区块，保留区块外文本、编码/BOM、换行和权限；损坏标记拒绝修改。
 5. 原用户其它 MCP、Bundle、凭据及 Profile 原样保留。**禁止重写用户 Profile 的整份 `cordis.patch.yml` 或覆盖现有 Server 列表**。外来同名服务及非本安装根归属的 Bundle 必须拒绝接管。
-6. 安装、重装、升级、卸载、失败重试均有阶段回执和可复核证据；只卸载本安装根记录且可验证的自有 Bundle 与指导词，不卸载 DSH 应用及官方 Client。
+6. 安装、重装、升级、卸载、失败重试均有阶段回执和可复核证据；`dsh-sync` 失败时在安装根 `logs/dsh-sync-error.txt` 写入具体错误，并摘录到 `agent-registration.txt`，以便区分 CLI 缺失、Profile 缺失、版本错误、冲突或插件安装失败。只卸载本安装根记录且可验证的自有 Bundle 与指导词，不卸载 DSH 应用及官方 Client。
 7. 先以 Web Profile 完成必测；TUI、Desktop、自定义 Profile 需分别确认其客户端与挂载机制。当前一个安装根仅管理一个 DSH Profile，避免多 Profile 共享 Bundle 引发误删。
 8. HALCON Knowledge/Runtime 隔离、stdio 纯协议、官方资料授权及 Codex/Claude Code 接入继续保持。
 
@@ -41,7 +41,8 @@
 - [x] 独立 DSH 选项、当前版本官方 CLI Bundle 注册及对外来同名的安全拒绝已实现。
 - [x] 在隔离 Web Host 中实际发现、调用 `mcp__halcon__get_operator`，成功返回 `threshold`。
 - [x] 合成测试覆盖 Client 缺失、包损坏、版本冲突、安装失败回执、已有同名 Server 预检；隔离真实 Host 在缺失 Client 路径下实际调用双 MCP 成功。
-- [ ] 真实 Setup.exe 的客户端缺失安装、原始用户身份、Profile 及失败回执仍待授权验收。
+- [x] 源码与冻结安装向导完成所选 Agent 的运行进程检测，PowerShell 实测识别 `codex.exe` 和 Node.js 托管的 DSH；DSH 版本预检 `0.2.2-rc.1` 通过，`0.1.x` 拒绝；失败时生成独立错误回执。
+- [ ] 真实 Setup.exe 在另一台目标电脑上的进程检测、最低版本、客户端缺失安装、原始用户身份、Profile 及失败回执仍待授权验收。
 
 ### #44：Runtime + 全局指导词
 

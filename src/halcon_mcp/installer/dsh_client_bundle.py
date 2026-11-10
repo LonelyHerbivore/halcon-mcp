@@ -31,7 +31,8 @@ from halcon_mcp.installer.lifecycle import (
 BUNDLE_NAME = "halcon-mcp-dsh-bundle"
 BUNDLE_RELATIVE = Path("dsh") / "halcon-mcp-bundle"
 NAME_PATTERN = re.compile(r"(?m)^\s*serverName:\s*['\"]?(halcon(?:-runtime)?)['\"]?\s*$")
-VERSION_PATTERN = re.compile(r"^0\.2\.(?:[2-9]|[1-9][0-9]+)(?:-|$)")
+VERSION_PATTERN = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:[-+][0-9A-Za-z.+-]+)?$")
+MIN_DSH_VERSION = (0, 2, 0)
 
 
 def _cli(command: str, home: Path, args: list[str], timeout: int = 120) -> str:
@@ -80,7 +81,7 @@ def _our_link(directory: Path, bundle: Path) -> bool:
 def _package_bytes() -> bytes:
     return (json.dumps({
         "name": BUNDLE_NAME, "version": "0.1.0", "private": True,
-        "type": "module", "engines": {"dsh": ">=0.2.2-rc.1 <0.3.0"},
+        "type": "module", "engines": {"dsh": ">=0.2.0-rc.1"},
         "dsh": {"bundle": {"patch": "./cordis.patch.yml"}},
     }, indent=2) + "\n").encode("utf-8")
 
@@ -181,8 +182,9 @@ def sync_dsh(
     if not command:
         raise LifecycleError("未找到 DSH CLI")
     version = _cli(command, home, ["--version"], timeout=10).strip()
-    if not VERSION_PATTERN.match(version):
-        raise LifecycleError(f"DSH 版本未通过兼容性门禁: {version}")
+    match = VERSION_PATTERN.fullmatch(version)
+    if match is None or tuple(int(match.group(i)) for i in (1, 2, 3)) < MIN_DSH_VERSION:
+        raise LifecycleError(f"DSH 版本过低或无效，要求 0.2.0 及以上；当前: {version}")
     exe = install / "halcon-mcp.exe"
     if not exe.is_file():
         raise LifecycleError(f"HALCON MCP 不存在: {exe}")

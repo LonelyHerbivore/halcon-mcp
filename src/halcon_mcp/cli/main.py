@@ -16,6 +16,7 @@ import shutil
 import sqlite3
 import sys
 from collections.abc import Sequence
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -2234,6 +2235,10 @@ def cmd_lifecycle(args: argparse.Namespace) -> int:
         _err("lifecycle 要求显式 --home 指向安装根目录")
         return 2
     home = args.home.resolve() if args.home is not None else Path.cwd()
+    failure_report = home / "logs" / "dsh-sync-error.txt"
+    if args.action == "dsh-sync":
+        with suppress(OSError):
+            failure_report.unlink(missing_ok=True)
     try:
         if args.action == "dsh-probe":
             from halcon_mcp.installer.dsh import encode_receipt, inspect_dsh, manual_receipt
@@ -2292,6 +2297,16 @@ def cmd_lifecycle(args: argparse.Namespace) -> int:
             raise LifecycleError(f"未知生命周期操作: {args.action}")
     except (LifecycleError, OSError, ValueError, json.JSONDecodeError) as exc:
         _err(f"lifecycle {args.action} failed: {exc}")
+        if args.action == "dsh-sync":
+            try:
+                failure_report.parent.mkdir(parents=True, exist_ok=True)
+                failure_report.write_text(
+                    f"DSH 注册失败: {exc}\n"
+                    "检查 DSH >=0.2.0、web Profile、DSH CLI 与原始用户环境。\n",
+                    encoding="utf-8",
+                )
+            except OSError:
+                pass
         return 2
     if args.json:
         print(json.dumps(payload, ensure_ascii=False))
