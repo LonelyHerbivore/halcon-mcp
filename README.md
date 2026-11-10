@@ -162,7 +162,7 @@ python -m halcon_mcp.cli.main runtime serve \
    从 PyPI 在目标机安装，Setup.exe 不随包分发。
 4. 仅在 Runtime 验收通过时注册 halcon-runtime。失败时保留知识 MCP 接入，
    并在 <安装根>\runtime\bootstrap-result.json 和 agent-registration.txt
-   报告原因。安装器仍按向导选中的 Codex / Claude Code 更新全局指导区块。
+   报告原因。安装器按向导选中的 Codex / Claude Code / DeepSeek Harness（DSH）分别注册受管 MCP，并更新相应全局指导区块。
 5. 安装器随后完成知识索引初始化，并生成 client-commands.txt。静默安装跳过
    自动注册和 Runtime 引导，可通过 CLI 手动执行。**新机器首次部署 Runtime
    需要网络；离线使用需准备兼容 Python 和匹配的 MVTec wheel。**
@@ -180,7 +180,7 @@ docs/specs/runtime-python-installer-bootstrap.md。Runtime 成功后的解释器
 ### 升级与卸载的数据处理
 - 升级保留 config、data、users、logs 及 runtime 环境；Runtime 引导会核对
   已安装绑定版本，健康时复用，版本发生变化时自动升级匹配绑定。
-- 卸载时先检查本安装根下的 `halcon-mcp.exe` 与 Runtime Python 进程；运行中要求关闭、重查或经确认后仅终止匹配的进程。默认清理已登记且启动路径属于本安装根的 Codex/Claude Code MCP 和指导区块；异项目同名配置保留。静默卸载如仍有活跃进程则中止，配置清理仍进行。卸载回执默认保留在 <安装根>\logs\uninstall-registration.txt；删除程序时清理安装期生成的 runtime 目录。知识库和日志按卸载向导选项决定是否保留。
+- 卸载时先检查本安装根下的 `halcon-mcp.exe` 与 Runtime Python 进程；运行中要求关闭、重查或经确认后仅终止匹配的进程。默认清理已登记且归属可核验的 Codex / Claude Code / DSH MCP 接入和指导区块；DSH 官方 MCP Client、其它用户插件及异项目同名配置保留。静默卸载如仍有活跃进程则中止，配置清理仍进行。卸载回执默认保留在 <安装根>\logs\uninstall-registration.txt；删除程序时清理安装期生成的 runtime 目录。知识库和日志按卸载向导选项决定是否保留。
 ### 接入命令示例
 
 假设安装于 F:\HALCON-MCP，并且 Runtime 验收通过：
@@ -194,6 +194,20 @@ Claude Code 同样使用安装根内的 Runtime Python；安装器会生成实�
 WebCodex 的 MCP 注册需要通过其界面单独配置。知识服务可独立使用。
 
 升级时安装器先核对同名 MCP 的可执行文件路径与参数：属于当前安装根的条目会自动迁移到 <安装根>\runtime\.venv\Scripts\python.exe；其他项目拥有的同名条目保留并报告冲突。注册归属信息保存在 <安装根>\config\installer-agent-owners.json；仅归属记录可验证的条目会在卸载时自动清理。默认安装到 Program Files 时使用已核对的管理员账户写入安装根；若提权账户与启动安装的用户不同，会跳过自动注册并报告。
+### DeepSeek Harness（DSH）官方 MCP Client 接入
+
+DSH 使用官方 `@deepseek-ai/dsh-mcp-client`，与 FastCtx 采用同样的 stdio MCP 接入机制。安装器的 DSH 选项将两个实例（`halcon`、`halcon-runtime`）写入本安装根生成的受管 Bundle，再通过官方 `dsh plugin --profile <profile> add <bundle>` 挂载；不会直接覆盖用户 Profile 中的 FastCtx 或其它 MCP 配置。**不需要安装 `dsh-mcp-manager`**。
+
+已配置的目标 Profile 可通过以下命令检查 DSH 组成配置；管理命令只作用于可证明归属的 HALCON Bundle。运行时使用实际 DSH Home 和已验证的 Runtime Python：
+
+```powershell
+"F:\HALCON-MCP\halcon-mcp.exe" --home "F:\HALCON-MCP" lifecycle dsh-sync --dsh-profile web --runtime-python "F:\HALCON-MCP\runtime\.venv\Scripts\python.exe" --json
+dsh --profile web --dump-config
+"F:\HALCON-MCP\halcon-mcp.exe" --home "F:\HALCON-MCP" lifecycle dsh-remove --json
+```
+
+**验收状态**：隔离 DSH Host 已实际调用 `get_operator`、`validate_hdevelop`、`run_hdevelop`；真实 Setup.exe 的首装、升级、卸载，以及官方 Client 缺失时的自动就绪流程仍需单独验收。详见 [DSH 接入规格](docs/specs/halcon-mcp-deepseek-harness-integration.md) 与 [实测记录](docs/runtime-acceptance/DSH-integration-2026-11-10.md)。
+
 ### 从源码构建安装包（开发机）
 ```bash
 # 需要 Inno Setup 6；编译器路径可用 HALCON_MCP_ISCC 覆盖

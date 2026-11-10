@@ -1,105 +1,68 @@
-# HALCON MCP — DeepSeek Harness 官方 MCP Manager 全局接入
+# HALCON MCP — DeepSeek Harness 官方 MCP Client 全局接入
 
-> 状态：to-spec 已拟定；目标：Windows Setup.exe 为第三类 Agent 宿主 DeepSeek Harness（DSH）接入 Knowledge MCP 与 Runtime MCP。实施前核对目标 DSH 版本支持的设置写入接口。本规格扩展既有安装器能力，不改变 HALCON Server 协议。
+> 状态：2026-11-10 需求修订（替代原“Manager 必需”的 #42 版本）；实现分支 `integration/deepseek-harness-42`。目标：Windows Setup.exe 将 Knowledge MCP 与 Runtime MCP 接入 DeepSeek Harness（DSH）。本规格以**已发布、已实测的官方 `@deepseek-ai/dsh-mcp-client`**为必要组件；MCP Manager 仅为未来可选的图形管理能力，**不作为安装、验收或关闭工单的前置条件**。
 
-## Problem Statement
+## 背景与已验证依据
 
-使用 DeepSeek Harness 的 HALCON 开发者现在需要自行确认 MCP 管理组件、添加两个 stdio Server，并编辑 DSH 的全局指导词。手工操作容易出现安装顺序错误、Profile 不一致、配置整体覆盖、重复 Server、旧安装路径残留，以及卸载后 MCP 失效配置未被清理。现有 Windows 安装器只提供 Codex 与 Claude Code 的自动接入，DSH 尚未纳入统一生命周期。
+- 幻16 DSH `0.2.2-rc.1` 的 Web 和 TUI Profile 均配置了官方 `@deepseek-ai/dsh-mcp-client`；现有 FastCtx 通过此插件的 stdio 配置接入，无需 Manager。
+- `@deepseek-ai/dsh-mcp-manager@0.2.2-rc.1` 在已检查的包源中返回 404，且当前 DSH CLI 无可用的独立 Manager Settings 写入命令。无需等待 Manager 才能实现 MCP 接入。
+- 本项目已通过官方 `dsh plugin --profile <profile> add <本地 Bundle>` 挂载两个官方 MCP Client 实例。隔离 DSH Web Host 内的 `get_operator('threshold')`、`validate_hdevelop`、`run_hdevelop` 实际调用均成功（`Smoke=42`），且官方 CLI 卸载验收成功。详见 `docs/runtime-acceptance/DSH-integration-2026-11-10.md`。
+- 用户明确决定采用此正式接入方案。原 Spec 中所有“必须先安装/激活 Manager”“必须使用 Settings 保存”的条款由本修订取代；历史设计及调查证据保留在验收文档和 Git 历史。
 
-## Solution
+## 目标与用户体验
 
-在现有安装向导的 Agent 多选页增加 DeepSeek Harness。用户勾选后，安装器严格按「官方 MCP Manager 就绪 → 注册 halcon 与 halcon-runtime → 写入全局 HALCON 指导区块 → 验证与回执」执行。对新版 DSH Web/Desktop 已自带的官方 Manager 复用现有实例；仅在确实缺失、且目标版本提供受支持的官方安装/启用方式时安装或激活。兼容条件不满足时标记该宿主接入失败，保留已安装的 HALCON MCP 程序和其他 Agent 配置，不擅自安装第三方替代 Manager。
+1. 现有 Setup.exe 的 Agent 选择页新增 DSH，和 Codex/Claude Code 独立选择。未选中及静默安装未显式选择时不修改 DSH。
+2. 先检测目标 `DSH_HOME`、版本、Profile 及**官方 MCP Client 就绪状态**；官方 Client 已存在则复用，缺失时优先采用目标 DSH 版本受支持的官方插件安装流程。无法确认安全安装和激活时，明确失败并给出可执行处理步骤，不伪报成功。
+3. 官方 Client 为连接组件；安装根 `dsh/halcon-mcp-bundle` 是**本项目受管的配置 Bundle**，使用官方 DSH CLI 挂载/移除，Bundle 内按官方 Client 格式添加两个 stdio 实例：
+   - `halcon`：本安装根 `halcon-mcp.exe serve`。
+   - `halcon-runtime`：本安装根 `halcon-mcp.exe runtime serve`；环境包含已验证的 `HALCON_MCP_RUNTIME_PYTHON`。
+4. 先验证注册，再将共用的 HALCON Development 指导词写入实际 `$DSH_HOME/AGENTS.md` 的成对 `halcon-mcp` 标记区块。升级覆盖旧完整区块，保留区块外文本、编码/BOM、换行和权限；损坏标记拒绝修改。
+5. 原用户其它 MCP、Bundle、凭据及 Profile 原样保留。**禁止重写用户 Profile 的整份 `cordis.patch.yml` 或覆盖现有 Server 列表**。外来同名服务及非本安装根归属的 Bundle 必须拒绝接管。
+6. 安装、重装、升级、卸载、失败重试均有阶段回执和可复核证据；只卸载本安装根记录且可验证的自有 Bundle 与指导词，不卸载 DSH 应用及官方 Client。
+7. 先以 Web Profile 完成必测；TUI、Desktop、自定义 Profile 需分别确认其客户端与挂载机制。当前一个安装根仅管理一个 DSH Profile，避免多 Profile 共享 Bundle 引发误删。
+8. HALCON Knowledge/Runtime 隔离、stdio 纯协议、官方资料授权及 Codex/Claude Code 接入继续保持。
 
-两个 Server 继续分别启动同一发行版可执行文件的 Knowledge 与 Runtime 入口。配置写入优先通过官方 Settings / ConfigEditor 的修订检查及局部变更能力，保留用户现有和继承的 MCP Server。写入成功后，在实际使用的 DSH Home 下管理 HALCON 指导标记区块。安装、升级、卸载和失败恢复复用现有生命周期归属记录及回执。
+## 设计与所有权决定
 
-## User Stories
+1. **组件顺序**：官方 `dsh-mcp-client` 就绪 → 官方 `dsh plugin` CLI 注册 HALCON Bundle → 检查组成配置 → 管理全局指导词 → 验证并写回执。检查 Manager 可作为诊断信息，但不能阻断 Client 路线。
+2. **官方 Client 缺失**：通过官方支持的安装/激活流程解决；本项目不提供自制/第三方客户端替代。若已安装的官方 Client 可用，不重装。卸载 HALCON 时保留官方 Client，即便其最初由安装流程添加。
+3. **受管 Bundle**：仅生成 `package.json`、`cordis.patch.yml` 并调用 DSH CLI `plugin add/remove`。不直接编辑目标用户 Profile 的 YAML 或 JSON；外部命令成功后必须检查 Profile 挂载及组合配置。静态配置检查仅证明“已配置”，实际工具调用由独立 Host 测试证明。
+4. **归属与变更**：记录安装根、目标 DSH Home/Profile、原始用户上下文、指导词路径、生成 Bundle 文件哈希及启动参数/Runtime 路径；升级前核验归属与文件内容。用户改写受管 Bundle、外来同名、Profile 替换均安全拒绝。重试不得删除新出现的外来 Bundle。
+5. **安装和升级**：原根升级可替换自己管理的 Bundle 并更新 Runtime Python 路径；重复执行幂等；插件添加失败时仅在能够证明清理安全时回滚。卸载失败保留可恢复的归属记录与必要源文件。
+6. **部分失败**：Runtime Python 未就绪时 Knowledge 仍可接入，回执标记 `bootstrap_missing`；全局指导词失败不撤销已成功的 MCP 注册；工具探测 `host_reload_required` 不宣称运行中 Host 已成功调用。
+7. **用户和路径**：遵守现有安装器的原始用户上下文门禁，自定义 `DSH_HOME`、中文/空格路径，禁止因管理员提权写到错误用户；不新增多用户 SID/ACL 门禁或系统变量。
+8. **与旧设计关系**：`dsh-probe` 的 Manager 只读探测保留为兼容性诊断；其结果不代表正式 Client 路线失败。未来有稳定 Manager 接口时可作为可选接入路径，须另立规格。
 
-1. 作为 DSH 用户，我希望在 HALCON MCP Setup 向导里看到 DeepSeek Harness 选项，以便一次性完成接入。
-2. 作为安装用户，我希望 DSH 与 Codex、Claude Code 可以独立勾选，以便只改动所选宿主。
-3. 作为 DSH Web 用户，我希望安装器识别已自带的官方 MCP Manager，以便避免重复安装和双挂载。
-4. 作为使用兼容但尚未启用 Manager 的用户，我希望安装器先通过官方受支持机制使其就绪，以便后续注册有正确宿主。
-5. 作为使用不兼容 DSH 版本的用户，我希望得到明确的阻断原因和手动处理指引，以便不因猜测配置格式损坏现有 Profile。
-6. 作为 DSH 用户，我希望全局注册 halcon Knowledge MCP，以便所有适用项目都能查询 HALCON 算子和范例。
-7. 作为 DSH 用户，我希望全局注册 halcon-runtime MCP，以便运行、验证和观察 HDevelop 程序。
-8. 作为开发者，我希望这两个 Server 启动同一安装根中的可执行文件，以便升级时只更新一套程序。
-9. 作为开发者，我希望 Runtime 使用安装器探测并验证过的 Python 绑定环境，以便避免找到系统中错误的 Python。
-10. 作为 DSH 用户，我希望新增两个 Server 后原有 MCP Server、凭据和启停状态保持不变，以便不中断已有工作。
-11. 作为多 Profile 用户，我希望安装器识别实际被选择的 DSH Profile，以便配置作用于我使用的宿主。
-12. 作为使用自定义 DSH_HOME 的用户，我希望指导词写到实际生效的全局路径，以便 DSH 新会话能够加载。
-13. 作为 DSH 用户，我希望全局指导词与 Codex/Claude Code 使用同一份 HALCON 开发规范，以便行为一致。
-14. 作为 DSH 用户，我希望已有完整 HALCON MCP 标记区块自动更新为最新版，以便不需要手工清理旧提示词。
-15. 作为 DSH 用户，我希望自己的 AGENTS.md 其它段落、编码和换行保持不变，以便保留既有偏好。
-16. 作为重复安装用户，我希望不会出现重复 Manager、重复 Server 或重复提示词，以便可以安全重试。
-17. 作为升级用户，我希望安装器只迁移属于当前安装根的 HALCON 条目，以便新启动路径生效且不覆盖第三方同名服务。
-18. 作为安装用户，我希望看到 Manager、每个 Server、指导词和最终探测各自的状态，以便定位部分失败。
-19. 作为故障恢复用户，我希望仅重试失败的阶段，以便保留已经成功的 HALCON Knowledge 配置。
-20. 作为卸载用户，我希望卸载前正确处理正在运行的本安装根进程，以便避免残留或文件占用。
-21. 作为卸载用户，我希望只删除当前安装器能够证明归属的两个 Server 和指导词区块，以便保护其他配置。
-22. 作为 DSH 用户，我希望卸载 HALCON MCP 时保留 DSH 官方 Manager，以便其他 MCP Server 继续使用。
-23. 作为静默安装用户，我希望不在缺少明确宿主选择的情况下修改 DSH，以便符合现有无人值守安装策略。
-24. 作为验收人员，我希望在隔离的 DSH Profile 里真实列举并调用两个 MCP 工具，以便区分配置成功与实际可用。
-25. 作为维护者，我希望 Codex/Claude Code 的现有接入、Knowledge/Runtime 分离、stdio 纯协议及 HALCON 许可边界不退化，以便此次改动是增量扩展。
+## 验收条件（#43 → #44 → #45）
 
-## Implementation Decisions
+### #43：官方 Client 就绪与 Knowledge 纵向接入
 
-1. **宿主边界**：新增 DeepSeek Harness 作为现有安装器的第三种 Agent 适配器，保持 Codex/Claude Code 的选择、安装回执、生命周期和静默行为。Agent 默认仍未勾选。
-2. **Manager 来源与顺序**：仅使用 DeepSeek 官方 @deepseek-ai/dsh-mcp-manager 及其配套 dsh-mcp-client。检测“包已存在”和“当前目标 Profile 已挂载且可用”两个不同状态。新版 Web/Desktop 内置时复用；缺失时执行该 DSH 版本官方支持的安装/激活流程；不能确认兼容性时停止 DSH 接入并报告，不安装第三方替代品。
-3. **Profile 支持范围**：首期以 DSH Web 为必测宿主，Desktop 在可识别并挂载官方 Manager 时支持；TUI 或自定义 Profile 只有确认同等 Manager 与 Settings 能力后才允许接入。注册范围为目标 Host/Profile 的全局配置，不向单独 Agent preset 或工作区注入副本。多 Profile 分别记录状态，不假定所有 Profile 共享 MCP 配置。
-4. **服务身份**：DSH Manager 配置两个启用的 stdio Server，名称分别为 halcon、halcon-runtime；入口语义分别为 Knowledge 的 serve、Runtime 的 runtime serve。两者使用同一安装根中的可执行文件；Runtime 传入经安装引导验证的 HALCON_MCP_RUNTIME_PYTHON。
-5. **官方持久化接口**：优先使用目标版本公开支持的 Settings / ConfigEditor 局部变更、修订检查与冲突重试；不直接重写整个 servers 映射、不用 Config Patch 整图覆盖，不编辑插件自身的注册条目。开发第一阶段需要用本机实际 DSH 版本验证外部 Setup 进程可用的持久化路径；没有稳定外部入口则给出明确的未接入回执与可操作的官方手动步骤，不能伪称自动注册完成。
-6. **配置所有权**：将本安装根、目标原始用户、DSH Home、Profile 身份、Server 名称、目标启动命令/参数、必要运行环境及指导词路径记入现有安装器归属记录。仅更新和删除可核验归属的条目；同名外来 Server、继承层 Server 或后来被用户更改为其他命令的条目一律保留并报告冲突。若删除 Profile 覆盖会暴露下层同名 Server，需按当前生效层判断与报告，不声称该名称已经彻底消失。
-7. **指导词**：复用当前版本化的 HALCON Development 指导内容和现有成对标记语义；在 DSH 实际 DSH_HOME 下写入用户级 AGENTS.md。完整旧标记区块直接按新版内容替换；标记缺失半边、重复、乱序或文件变更冲突时拒绝破坏性写入。文件不存在可创建；保留区块外文本、编码、BOM、换行及权限模式。只在 Manager 就绪且至少 Knowledge Server 成功注册后才注入，并把缺失的 Runtime 状态单独报告。
-8. **权限与作用域**：沿用现有原始用户上下文与安装根归属校验，不因提权把用户 DSH Profile 写进管理员账户。保持既有“不执行多用户/SID/ACL 自动化验收”的项目决策；不新增系统环境变量、Windows 服务或 C 盘项目构建产物。
-9. **失败与重试**：DSH Manager 阶段失败时不进入 Server/指导词写入；Knowledge 与 Runtime 分别记录成功/失败；提示词失败不回滚已成功的 MCP 注册；每步失败不回滚已安装 HALCON MCP 程序。升级、重复运行和重试必须幂等。写入冲突必须读取最新版本后重新校验归属，有限次数重试，不能以覆盖整个配置解决。
-10. **卸载**：沿用卸载前当前安装根进程探测与停止策略；只移除经过归属验证的 HALCON Server 及该安装器管理的提示词区块。官方 Manager/Client 及 DSH 应用不由 HALCON MCP 卸载。清理失败写入卸载回执，不删除无法证明归属的第三方配置。
-11. **可观察状态**：回执至少区分 DSH 未安装、Profile 不支持、Manager 未就绪、名称冲突、Settings 修订冲突、Knowledge 注册成功、Runtime 注册成功、指导词成功、工具探测成功及部分失败。记录 Profile、目标路径与阶段状态，不记录任何现有 DSH 凭据值。
-12. **架构延续**：不修改 Knowledge 七工具契约、Runtime Worker/执行权限、stdio stdout 纯净性、MVTec 资料授权和单安装根政策；本功能只新增宿主接入层。
-13. **现有决策协调**：此次新要求扩展 2026-10-27 的 Agent 选择范围和 2026-11-03 的全局指导规则。ADR-0001 以 Knowledge/Runtime 双服务隔离为不变边界，其中历史“手动接入”描述以之后已批准的安装器自动注册决策为准。
+- [ ] 识别支持的 DSH 版本、现存 Profile、DSH Home、官方 Client 安装/挂载状态；客户端缺失时走官方支持的安装流程或明确失败，不能伪报就绪。
+- [x] 独立 DSH 选项、当前版本官方 CLI Bundle 注册及对外来同名的安全拒绝已实现。
+- [x] 在隔离 Web Host 中实际发现、调用 `mcp__halcon__get_operator`，成功返回 `threshold`。
+- [ ] 缺失 Client、错误 Profile、原始用户不一致、安装失败回执及真实安装器选项仍需按规格验证。
 
-## Testing Decisions
+### #44：Runtime + 全局指导词
 
-测试优先选取**安装器全局注册/卸载这一条高层行为缝隙**，通过隔离 DSH Home 与 Profile、模拟官方 Settings 适配边界和检查客户端可见结果验证；避免分别绑定 Inno Pascal 或 Python 适配器内部函数的实现细节。沿用既有安装器生命周期、全局指导、客户端注册及真实 HALCON Runtime 的回归思路。
+- [x] 通过同一 Bundle 注册 `halcon` 和 `halcon-runtime`，Runtime Python 明确传入，并用官方 CLI 校验组成配置。
+- [x] 版本化 `AGENTS.md` 标记区块、幂等更新及非托管文字保护已有自动化测试。
+- [x] 隔离 DSH Host 实际调用 `validate_hdevelop` 与 `run_hdevelop`，输出 `Smoke=42`。
+- [ ] 从**新建 DSH 会话**核对指导词生效，以及真实安装器执行后的双 MCP 状态与用户身份。
 
-1. **选择与顺序**：不勾选 DSH 不写 DSH；勾选时必须先验证官方 Manager，后注册 Server，再写指导词；静默安装无显式宿主选择时保持 DSH 不变。
-2. **官方 Manager 状态矩阵**：已内置并挂载、安装但未挂载、兼容版本可激活、缺失且无受支持安装方式、目标 Profile 不存在或不支持；每项返回准确状态，不双挂载。
-3. **DSH Config 合并**：已有第三方 Server、不同启停状态、继承配置、加密凭据引用、同名冲突、用户同时更新；成功时只有所拥有的两项发生预期变化，失败时配置字节或语义不受损。
-4. **路径与用户**：自定义 DSH_HOME、DSH 安装根含空格/中文、不同 Profile、真实用户身份和管理员执行身份不一致的拒绝写入路径。测试使用合成 Home/Profile，不重新加入项目明确移除的跨账户 ACL 门禁。
-5. **注册幂等性**：初装、重复安装、升级及单阶段重试不得产生额外条目；Python Runtime 路径更新后归属记录与服务实际启动参数保持一致。
-6. **指导词回归**：新建、追加、更新、重复运行无变化、标记损坏、区块外中文内容保留，以及常见 BOM/CRLF/UTF-16 情况；移除后不破坏其它文本。
-7. **降级路径**：Runtime 初始化失败时 Knowledge 仍能可用并有明确部分失败回执；Manager 失败时不动 Server 与指导文件；Settings 写入失败与卸载清理失败都有可复核信息。
-8. **卸载归属**：自有两项清理、外来同名保留、用户事后修改的项保留、继承 Server 恢复的状态披露、官方 Manager 保留；已有程序占用时沿用当前安装器交互/静默停止政策。
-9. **真实 DSH 验收**：在经授权的测试 Profile 中安装官方 Manager（若需）、注册两个 Server，确认 DSH 工具列表有对应 MCP 工具；调用 Knowledge 算子查询，Runtime 在 HALCON 24.11 可用环境下执行最小 HDevelop 验证/运行，再启动新会话核对全局指导词加载。
-10. **发行门禁**：原有 Codex/Claude Code、CLI、MCP stdio、HALCON Runtime 与 Inno Setup 编译测试继续通过；真实安装/升级/卸载与 DSH Web 实测分别标记 PASS、FAIL 或 UNVERIFIED，不将静态配置存在等同连接成功。
+### #45：安装、升级、卸载与发行验收
 
-## Out of Scope
+- [x] 合成 Profile 覆盖重复注册、外来同名、受管 Bundle 修改拒绝、卸载恢复；官方 CLI 实测自动卸载通过。
+- [x] 冻结发行、真实 HALCON Worker、Inno Setup 编译通过；2026-11-10 自动化回归 `1198 passed, 20 skipped`（旧并发门禁自测另行处理）。
+- [ ] 真实 Setup.exe **首次安装 → 双工具调用 → 重装 → 升级 → 卸载**；确认其它 MCP 和官方 Client 均保留、指导词正确清理，失败路径有回执。实际现场执行需单独授权。
+- [ ] 完成最终代码审查及跨客户端回归，按真实证据分别标记 PASS/FAIL/UNVERIFIED；未完成不关闭对应 Issue。
 
-- 新增自制或第三方 DSH MCP 管理插件，替代官方 Manager。
-- 修改或升级用户整个 DSH 安装、覆盖其 Profile 所有 MCP 配置。
-- 为每个工作区或 Agent preset 复制全局 HALCON Server，或改变 DSH 的权限/认证机制。
-- 合并 Knowledge 与 Runtime 为一个 Server、修改 HALCON 运行协议或算法工具。
-- 改动 HALCON 24.11 安装、MVTec 商业文件、系统环境变量、Windows SID/ACL 机制。
-- 静默安装自动猜测 DSH Profile 并注册，或自动删除异项目同名 Server。
-- 未经额外授权在开发机直接运行 Setup.exe、修改实际 DSH 配置或重启正在运行的 DSH。
+## 明确不做
 
-## Further Notes
+- 不要求安装 `@deepseek-ai/dsh-mcp-manager`，不以 Manager/Settings 可用性阻断官方 MCP Client。
+- 不安装自制或第三方 MCP Client，不全量覆写用户 Profile，不删除外来同名 MCP。
+- 不自动升级 DSH 软件、不修改 HALCON 安装及版权资料、不新增系统服务/变量。
+- 未经授权不运行真实 Setup.exe、不改实际 Web/TUI Profile、不重启用户正在运行的 DSH。
 
-### 先行兼容核验
+## 交付顺序
 
-正式实施首任务为读取目标机已安装 DSH 的版本、活跃 Profile 与官方 Manager 装配状态，验证“外部 Windows 安装器如何通过受支持的 Settings 接口持久化两个 MCP 条目”。这是决定自动安装是否可交付的关键技术门禁。若最新 Web/Desktop 已自带 Manager，验收“先安装官方 MCP 插件”的等价行为是确认官方组件已安装且可用，不要求重复执行安装命令。
-
-### 官方参考
-
-- 官方 MCP Manager：https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/mcp/mcp-manager/README.md
-- 官方 MCP 总览：https://github.com/deepseek-ai/deepseek-harness/blob/master/docs/subsystems/mcp.md
-- 官方 Settings 实现：https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/settings/settings/src/index.ts
-- 官方全局指导词：https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/context/agent-instructions/README.md
-
-### 相关项目依据
-
-- 既有全局 Agent 注册规格、2026-10-27 和 2026-11-03 决策，已定义勾选注册与指导区块更新机制。
-- ADR-0001 固化 Knowledge/Runtime 分离；本规格仅扩展 DSH 宿主。
-- 所有真实机器接入动作属于后续实施及授权验收，不属于本次 to-spec。
-
-### 交付与排期
-
-该规格可直接进入 to-tickets；建议工单按“DSH 版本/Settings 验证及适配器 → 安装器与指导词 → 生命周期与回归”三个紧凑工作包划分。GitHub Issue 发布时使用 ready-for-agent 标签。
+#43 完成官方 Client 预检/缺失处理 → #44 完成双服务与指导词真实会话验证 → #45 完成安装器真实生命周期与发行验收。已通过的隔离 Host E2E 作为回归门禁复用。三票验收结束后再关闭总规格 #42。
