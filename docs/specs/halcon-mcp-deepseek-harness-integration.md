@@ -37,22 +37,24 @@
 
 ### #43：官方 Client 就绪与 Knowledge 纵向接入
 
-- [ ] 识别支持的 DSH 版本、现存 Profile、DSH Home、官方 Client 安装/挂载状态；客户端缺失时走官方支持的安装流程或明确失败，不能伪报就绪。
+- [x] 在 DSH `0.2.2-rc.1` 隔离 Profile 中核验版本、Home、Profile、官方 Client 依赖与实际包版本；缺失时按宿主版本通过官方 CLI 精确安装，失败安全报错，版本冲突拒绝覆盖。
 - [x] 独立 DSH 选项、当前版本官方 CLI Bundle 注册及对外来同名的安全拒绝已实现。
 - [x] 在隔离 Web Host 中实际发现、调用 `mcp__halcon__get_operator`，成功返回 `threshold`。
-- [ ] 缺失 Client、错误 Profile、原始用户不一致、安装失败回执及真实安装器选项仍需按规格验证。
+- [x] 合成测试覆盖 Client 缺失、包损坏、版本冲突、安装失败回执、已有同名 Server 预检；隔离真实 Host 在缺失 Client 路径下实际调用双 MCP 成功。
+- [ ] 真实 Setup.exe 的客户端缺失安装、原始用户身份、Profile 及失败回执仍待授权验收。
 
 ### #44：Runtime + 全局指导词
 
 - [x] 通过同一 Bundle 注册 `halcon` 和 `halcon-runtime`，Runtime Python 明确传入，并用官方 CLI 校验组成配置。
 - [x] 版本化 `AGENTS.md` 标记区块、幂等更新及非托管文字保护已有自动化测试。
 - [x] 隔离 DSH Host 实际调用 `validate_hdevelop` 与 `run_hdevelop`，输出 `Smoke=42`。
-- [ ] 从**新建 DSH 会话**核对指导词生效，以及真实安装器执行后的双 MCP 状态与用户身份。
+- [x] 在隔离 DSH Profile 中验证 `$DSH_HOME/AGENTS.md` 标记指导词和官方 `dsh-agent-instructions` 插件均已挂载。
+- [ ] 从**新建 DSH 会话**核对指导词实际进入模型上下文，以及真实安装器执行后的双 MCP 状态与用户身份。
 
 ### #45：安装、升级、卸载与发行验收
 
-- [x] 合成 Profile 覆盖重复注册、外来同名、受管 Bundle 修改拒绝、卸载恢复；官方 CLI 实测自动卸载通过。
-- [x] 冻结发行、真实 HALCON Worker、Inno Setup 编译通过；2026-11-10 自动化回归 `1198 passed, 20 skipped`（旧并发门禁自测另行处理）。
+- [x] 合成 Profile 覆盖重复注册、外来同名、受管 Bundle 修改拒绝、卸载恢复；官方 CLI 实测重复注册、Runtime Python 路径迁移/恢复和自动卸载通过。
+- [x] 冻结发行、真实 HALCON Worker、Inno Setup 编译通过；2026-11-10 自动化回归 `1205 passed, 20 skipped`（旧并发门禁自测另行处理）。
 - [ ] 真实 Setup.exe **首次安装 → 双工具调用 → 重装 → 升级 → 卸载**；确认其它 MCP 和官方 Client 均保留、指导词正确清理，失败路径有回执。实际现场执行需单独授权。
 - [ ] 完成最终代码审查及跨客户端回归，按真实证据分别标记 PASS/FAIL/UNVERIFIED；未完成不关闭对应 Issue。
 

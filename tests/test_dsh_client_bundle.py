@@ -29,9 +29,15 @@ def sandbox(
     (profile / "package.json").write_text(
         json.dumps({
             "name": "dsh-profile-web",
-            "dependencies": {"other-plugin": "0.1.0"},
+            "dependencies": {"other-plugin": "0.1.0", "@deepseek-ai/dsh-mcp-client": "0.2.2-rc.1"},
             "dsh": {"profile": {"bundles": ["@deepseek-ai/dsh-base"]}},
         }), encoding="utf-8",
+    )
+    client = profile / "node_modules" / "@deepseek-ai" / "dsh-mcp-client"
+    client.mkdir(parents=True)
+    (client / "package.json").write_text(
+        json.dumps({"name": "@deepseek-ai/dsh-mcp-client", "version": "0.2.2-rc.1"}),
+        encoding="utf-8",
     )
     (profile / "cordis.patch.yml").write_text(
         "- id: other\n  name: '@deepseek-ai/dsh-mcp-client'\n"
@@ -55,6 +61,7 @@ class FakeDsh:
         self.fail_add = False
         self.fail_add_after_register = False
         self.fail_remove = False
+        self.fail_client_add = False
 
     def run(self, argv: list[str], **kwargs: object) -> SimpleNamespace:
         assert kwargs["env"]["DSH_HOME"] == str(self.home)
@@ -65,6 +72,20 @@ class FakeDsh:
         if argv[1] == "plugin":
             assert argv[2:4] == ["--profile", "web"]
             command, value = argv[4:6]
+            if command == "add" and value.startswith("@deepseek-ai/dsh-mcp-client@"):
+                if self.fail_client_add:
+                    return SimpleNamespace(returncode=1, stdout="", stderr="unavailable")
+                version = value.rsplit("@", 1)[-1]
+                manifest = json.loads((path / "package.json").read_text(encoding="utf-8"))
+                manifest["dependencies"]["@deepseek-ai/dsh-mcp-client"] = version
+                (path / "package.json").write_text(json.dumps(manifest), encoding="utf-8")
+                package = path / "node_modules" / "@deepseek-ai" / "dsh-mcp-client"
+                package.mkdir(parents=True, exist_ok=True)
+                (package / "package.json").write_text(
+                    json.dumps({"name": "@deepseek-ai/dsh-mcp-client", "version": version}),
+                    encoding="utf-8",
+                )
+                return SimpleNamespace(returncode=0, stdout="Done\n", stderr="")
             if command == "add" and self.fail_add:
                 return SimpleNamespace(returncode=1, stdout="", stderr="failed")
             if command == "remove" and self.fail_remove:
@@ -115,6 +136,116 @@ def test_sync_is_idempotent_and_preserves_other_profile_entries(
     manifest = json.loads((home / "profiles" / "web" / "package.json").read_text())
     assert manifest["dsh"]["profile"]["bundles"].count(bridge.BUNDLE_NAME) == 1
     assert manifest["dependencies"]["other-plugin"] == "0.1.0"
+
+
+def test_missing_official_client_installs_exact_dsh_version_first(
+    sandbox: tuple[Path, Path, Path, FakeDsh],
+) -> None:
+    install, home, worker, fake = sandbox
+    profile = home / "profiles" / "web"
+    manifest_path = profile / "package.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    del manifest["dependencies"]["@deepseek-ai/dsh-mcp-client"]
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    (profile / "node_modules" / "@deepseek-ai" / "dsh-mcp-client" / "package.json").unlink()
+    outcome = bridge.sync_dsh(install, worker, dsh_home=home)
+    assert outcome["client"] == "installed"
+    adds = [call for call in fake.calls if "add" in call]
+    assert len(adds) == 2
+    assert adds[0][-1] == "@deepseek-ai/dsh-mcp-client@0.2.2-rc.1"
+    assert adds[1][-1].endswith("halcon-mcp-bundle")
+    assert bridge.sync_dsh(install, worker, dsh_home=home)["client"] == "reused"
+    assert bridge.remove_dsh(install)["status"] == "removed"
+    after = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert after["dependencies"]["@deepseek-ai/dsh-mcp-client"] == "0.2.2-rc.1"
+
+
+def test_broken_official_client_is_repaired_via_pinned_cli(
+    sandbox: tuple[Path, Path, Path, FakeDsh],
+) -> None:
+    install, home, worker, fake = sandbox
+    module = home / "profiles" / "web" / "node_modules" / "@deepseek-ai" / "dsh-mcp-client" / "package.json"
+    module.unlink()
+    outcome = bridge.sync_dsh(install, worker, dsh_home=home)
+    assert outcome["client"] == "installed"
+    adds = [call for call in fake.calls if "add" in call]
+    assert adds[0][-1] == "@deepseek-ai/dsh-mcp-client@0.2.2-rc.1"
+
+
+def test_foreign_incompatible_client_version_is_not_overwritten(
+    sandbox: tuple[Path, Path, Path, FakeDsh],
+) -> None:
+    install, home, worker, fake = sandbox
+    path = home / "profiles" / "web" / "package.json"
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    manifest["dependencies"]["@deepseek-ai/dsh-mcp-client"] = "0.1.0"
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    before = path.read_bytes()
+    with pytest.raises(LifecycleError, match="版本冲突"):
+        bridge.sync_dsh(install, worker, dsh_home=home)
+    assert path.read_bytes() == before
+    assert not any("add" in call for call in fake.calls)
+
+
+def test_invalid_client_package_metadata_refuses_registration(
+    sandbox: tuple[Path, Path, Path, FakeDsh],
+) -> None:
+    install, home, worker, _ = sandbox
+    package = home / "profiles" / "web" / "node_modules" / "@deepseek-ai" / "dsh-mcp-client" / "package.json"
+    package.write_text("[]", encoding="utf-8")
+    with pytest.raises(LifecycleError, match="版本冲突"):
+        bridge.sync_dsh(install, worker, dsh_home=home)
+    assert not (install / bridge.BUNDLE_RELATIVE).exists()
+
+
+def test_official_client_install_failure_keeps_bundle_and_guidance_absent(
+    sandbox: tuple[Path, Path, Path, FakeDsh],
+) -> None:
+    install, home, worker, fake = sandbox
+    path = home / "profiles" / "web" / "package.json"
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    del manifest["dependencies"]["@deepseek-ai/dsh-mcp-client"]
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    fake.fail_client_add = True
+    with pytest.raises(LifecycleError, match="官方 MCP Client"):
+        bridge.sync_dsh(install, worker, dsh_home=home)
+    assert not (install / bridge.BUNDLE_RELATIVE).exists()
+    assert (home / "AGENTS.md").read_bytes() == b"User instructions\r\n"
+
+
+def test_runtime_python_upgrade_updates_only_owned_bundle(
+    sandbox: tuple[Path, Path, Path, FakeDsh],
+) -> None:
+    install, home, worker, fake = sandbox
+    bridge.sync_dsh(install, worker, dsh_home=home)
+    original_foreign = (home / "profiles" / "web" / "cordis.patch.yml").read_bytes()
+    second = worker.parent / "python-new.exe"
+    second.write_bytes(b"second runtime")
+    upgraded = bridge.sync_dsh(install, second, dsh_home=home)
+    assert upgraded["status"] == "configured"
+    assert upgraded["client"] == "reused"
+    source = (install / bridge.BUNDLE_RELATIVE / "cordis.patch.yml").read_text(encoding="utf-8")
+    assert json.dumps(str(second)) in source
+    assert json.dumps(str(worker)) not in source
+    assert (home / "profiles" / "web" / "cordis.patch.yml").read_bytes() == original_foreign
+    assert len([call for call in fake.calls if "add" in call]) == 2
+    assert bridge.remove_dsh(install)["status"] == "removed"
+    assert (home / "profiles" / "web" / "cordis.patch.yml").read_bytes() == original_foreign
+
+
+def test_foreign_name_conflict_does_not_trigger_official_client_install(
+    sandbox: tuple[Path, Path, Path, FakeDsh],
+) -> None:
+    install, home, worker, fake = sandbox
+    profile = home / "profiles" / "web"
+    manifest_path = profile / "package.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    del manifest["dependencies"]["@deepseek-ai/dsh-mcp-client"]
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    (profile / "cordis.patch.yml").write_text("  serverName: halcon\n", encoding="utf-8")
+    with pytest.raises(LifecycleError, match="同名"):
+        bridge.sync_dsh(install, worker, dsh_home=home)
+    assert not any("add" in call for call in fake.calls)
 
 
 def test_uninstall_only_removes_our_bundle_and_guidance(

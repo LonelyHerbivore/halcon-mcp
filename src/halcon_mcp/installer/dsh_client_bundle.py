@@ -119,6 +119,58 @@ def _ownership_key(home: Path, profile: str) -> str:
     return f"dsh:{_norm(home)}:{profile.lower()}"
 
 
+
+
+CLIENT_PACKAGE = "@deepseek-ai/dsh-mcp-client"
+
+
+def _ensure_official_client(
+    command: str, home: Path, directory: Path, profile: str, version: str,
+) -> str:
+    """Install the exact host-version official client before linking a bundle.
+
+    DSH's npm dist-tag may lag the host; never rely on unpinned `latest`.
+    Keep the official dependency when HALCON's own bundle is removed.
+    """
+    dependency = _manifest(directory)["dependencies"].get(CLIENT_PACKAGE)
+    if dependency is not None and dependency != version:
+        raise LifecycleError(
+            f"DSH 官方 MCP Client 版本冲突: {dependency}，宿主版本为 {version}"
+        )
+    package_path = (
+        directory / "node_modules" / "@deepseek-ai" / "dsh-mcp-client" / "package.json"
+    )
+    package = _read_file(package_path)
+    if package is not None:
+        try:
+            installed = json.loads(package.decode("utf-8-sig"))
+        except (ValueError, UnicodeError) as exc:
+            raise LifecycleError("官方 MCP Client 安装元数据损坏，拒绝覆盖") from exc
+        if (not isinstance(installed, dict) or installed.get("name") != CLIENT_PACKAGE
+                or installed.get("version") != version):
+            raise LifecycleError("官方 MCP Client 已安装但版本冲突，拒绝覆盖")
+        if dependency == version:
+            return "reused"
+    try:
+        _cli(command, home, [
+            "plugin", "--profile", profile, "add", f"{CLIENT_PACKAGE}@{version}",
+        ])
+    except LifecycleError as exc:
+        raise LifecycleError(
+            f"官方 MCP Client 安装失败（版本 {version}）；"
+            "检查 DSH 的 npm 源/网络并重试"
+        ) from exc
+    dependency = _manifest(directory)["dependencies"].get(CLIENT_PACKAGE)
+    package = _read_file(package_path)
+    try:
+        actual = json.loads(package.decode("utf-8-sig")) if package else {}
+    except (ValueError, UnicodeError) as exc:
+        raise LifecycleError("官方 MCP Client 安装后元数据无效") from exc
+    if (dependency != version or not isinstance(actual, dict)
+            or actual.get("name") != CLIENT_PACKAGE or actual.get("version") != version):
+        raise LifecycleError("官方 MCP Client CLI 返回成功但版本未就绪")
+    return "installed"
+
 def sync_dsh(
     install: Path, runtime_python: Path | None, *,
     profile: str = "web", dsh_home: Path | None = None, dsh_command: str | None = None,
@@ -178,6 +230,7 @@ def sync_dsh(
     if installed and (before_names["halcon"] != 1 or before_names["halcon-runtime"] > 1):
         raise LifecycleError("DSH 已有的 MCP Server 与安装归属不符")
 
+    client_status = _ensure_official_client(command, home, directory, profile, version)
     servers = suggested_servers(exe, runtime_python)
     bundle_package = bundle / "package.json"
     bundle_patch = bundle / "cordis.patch.yml"
@@ -246,6 +299,7 @@ def sync_dsh(
     result: dict[str, Any] = {
         "status": "configured", "profile": profile, "version": version,
         "strategy": "official-dsh-mcp-client-bundle",
+        "client": client_status, "client_version": version,
         "knowledge": "configured",
         "runtime": "configured" if "halcon-runtime" in servers else "bootstrap_missing",
         "tool_probe": "host_reload_required", "bundle": str(bundle),

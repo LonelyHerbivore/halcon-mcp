@@ -19,18 +19,20 @@
 | Knowledge 调用 | PASS | `mcp__halcon__get_operator('threshold')` |
 | Runtime 调用 | PASS | `validate_hdevelop` 成功；`run_hdevelop` 输出 `Smoke=42` |
 | 官方 CLI 移除及清理 | PASS | `dsh-remove=removed`，重复为 `untracked` |
-| 定向测试、静态检查 | PASS | 81 passed；Ruff / mypy 通过 |
-| 完整回归（排除旧 Windows 并发门禁自测） | PASS | 1198 passed、20 skipped |
+| 定向测试、静态检查 | PASS | 88 passed；Ruff / mypy 通过 |
+| 完整回归（排除旧 Windows 并发门禁自测） | PASS | 1205 passed、20 skipped |
 | 冻结 Runtime Worker、PyInstaller/Inno 编译、许可审计 | PASS | 发行门禁通过 |
 | 真实 Setup.exe 首装/重装/升级/卸载 | UNVERIFIED | 未在真实安装环境执行 |
-| 新 DSH 会话加载指导词 | UNVERIFIED | 尚需宿主会话级验证 |
-| 官方 Client 缺失时的安装/就绪路径 | UNVERIFIED | 由 #43 补验 |
+| DSH 全局指导词前置条件 | PASS | 隔离 Profile 的 `AGENTS.md` 标记区块、官方 `dsh-agent-instructions` 挂载均通过 |
+| 新 DSH 会话实际加载指导词 | UNVERIFIED | 仍需真实新会话模型上下文核验 |
+| 官方 Client 缺失时的安装/就绪路径 | PASS（隔离 Profile） | 按 DSH 0.2.2-rc.1 精确版本安装；Host 工具调用与卸载均通过 |
+| 重复注册及 Runtime Python 升级/恢复 | PASS（隔离 Profile） | 使用官方 CLI 实测配置迁移并恢复真实 Runtime，之后 `Smoke=42` |
 
-隔离 Host 验收入口：`scripts/probe_dsh_host.py`，测试插件 `scripts/dsh_host_probe/`，回执 `build/dsh-host-e2e/host-e2e-result.json`。用 D: 工作树内临时 DSH Home 完成测试，未改动真实 Web/TUI Profile；冻结 Runtime 另验证 `observe` 图像检查。
+隔离 Host 验收入口：`scripts/probe_dsh_host.py`，测试插件 `scripts/dsh_host_probe/`。新版回执：`build/dsh-host-e2e-client-present/host-e2e-result.json` 与 `build/dsh-host-e2e-client-missing/host-e2e-result.json`，两项均为 PASS。后者执行 `--without-client --exercise-upgrade`，从目标 DSH 模板 Profile 缺失直接依赖开始，通过官方 `dsh plugin` 安装匹配版本 Client，再重复注册、模拟 Runtime 路径迁移与恢复，最终调用两个 MCP 并卸载受管 Bundle。卸载后复核官方 Client 依赖及其它第三方依赖、Profile 原补丁字节均保留（`official_client_preserved=true`、`third_party_profile_preserved=true`）；所有测试在 D: 工作树临时 DSH Home，未改正式 Web/TUI Profile；冻结 Runtime 另验证 `observe` 图像检查。
 
 ## 构建产物与状态
 
-- 最终日志：`build/dsh-sandbox/release-host-final.log`，完整回归日志：`build/dsh-sandbox/full-suite-host-final.log`。
-- Setup 路径：`dist/HALCON-MCP-0.1.0-Setup.exe`（相对 D: 集成工作树），大小 23,115,328 bytes，SHA-256 `a624cdd22277362576211524c845667ac787ce603347528dbca89792a3c11729`。
+- 最终日志：`build/dsh-sandbox/release-client-final.log`，完整回归日志：`build/dsh-sandbox/full-suite-client-final.log`。
+- Setup 路径：`dist/HALCON-MCP-0.1.0-Setup.exe`（相对 D: 集成工作树），大小 23,116,171 bytes，SHA-256 `2e73004cd1a97aa4f47d02d6137ca5247cf364e2fe6b62319af11ab9169ca94b`。
 - 发行清单：`dist/release-manifest.json`。尚未执行真实 Setup.exe。
 - 真实 Setup 首装、升级、卸载及新会话指导词验收需要另行授权。合成测试和 Host E2E 的 PASS 不替代真实安装的验证；按新版 Spec #42 分别记录 PASS/FAIL/UNVERIFIED。
