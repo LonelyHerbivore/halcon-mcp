@@ -91,6 +91,7 @@ Type: filesandordirs; Name: "{app}\runtime"
 ; 本安装根所拥有的客户端 MCP 由卸载期 lifecycle remove 安全清理；其它项目条目保留。
 Type: files; Name: "{app}\client-commands.txt"
 Type: files; Name: "{app}\agent-registration.txt"
+Type: files; Name: "{app}\dsh-manual-servers.json"
 Type: files; Name: "{app}\uninstall-registration.txt"
 Type: dirifempty; Name: "{app}\logs"
 Type: dirifempty; Name: "{app}"
@@ -252,12 +253,13 @@ begin
   AgentPage := CreateInputOptionPage(AgentAfterPage,
     '全局 MCP 注册',
     '选择要接入 HALCON MCP 的 Agent',
-    '安装完成后会把 halcon（知识服务）与 halcon-runtime（执行服务）注册到所选'
-    + ' Agent 的用户级全局配置，并自动更新该 Agent 的 HALCON MCP 指导区块。'
-    + '未选择的 Agent 保持不变；失败状态写入回执。静默安装不修改客户端配置。',
+    'Codex/Claude Code 按勾选注册双 MCP 与 HALCON MCP 指导区块；DeepSeek Harness 当前'
+    + '仅探测官方 Manager/Settings 兼容性并生成手动接入说明。'
+    + '未选择的 Agent 保持不变；失败或需手动处理的状态写入回执。静默安装不修改客户端配置。',
     True, False);
   AgentPage.Add('Codex');
   AgentPage.Add('Claude Code');
+  AgentPage.Add('DeepSeek Harness (Web；当前仅执行官方接口兼容性检测)');
   { 默认全部不勾选：用户必须显式选择才改动客户端配置（Story 8）。
     CreateInputOptionPage(..., False) 已保证默认未选中，这里不再赋值覆盖。 }
 end;
@@ -435,6 +437,8 @@ begin
     Lines.Add('# 指导文件重试命令（按选中的 Agent 执行）：');
     Lines.Add('"' + ExePath + '" guidance install --client codex');
     Lines.Add('"' + ExePath + '" guidance install --client claude');
+    Lines.Add('# DeepSeek Harness: 先在官方 Settings → MCP 中确认注册成功，再更新指导词。');
+    Lines.Add('"' + ExePath + '" guidance install --client dsh');
     Lines.SaveToFile(Path);
   finally
     Lines.Free;
@@ -574,6 +578,49 @@ begin
     Result := False;
   end;
 end;
+{ DSH 的官方 Settings/ConfigEditor 仅在已挂载的 Host 上公开，当前外部 CLI
+  未提供有修订检查的注册命令。此阶段仅生成精确的手动配置建议，不写用户 Profile。 }
+function ProbeSelectedDsh(Receipt: TStringList): Boolean;
+var
+  ResultCode: Integer;
+  CheckUser, CommandLine: String;
+  SameUser, Started: Boolean;
+begin
+  Result := False;
+  CheckUser := '--home "' + ExpandConstant('{app}')
+    + '" lifecycle same-user --profile "' + GetEnv('USERPROFILE') + '"';
+  ResultCode := -1;
+  try
+    SameUser := ExecAsOriginalUser(ExePath, CheckUser, '',
+      SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  except
+    SameUser := False;
+  end;
+  if not SameUser or (ResultCode <> 0) then
+  begin
+    Receipt.Add('[FAILED] DeepSeek Harness：原始用户与安装账户不一致，拒绝访问 DSH Profile。');
+    Exit;
+  end;
+  CommandLine := '--home "' + ExpandConstant('{app}')
+    + '" lifecycle dsh-probe --dsh-profile web --report';
+  if RuntimeSetupSucceeded and (DetectedRuntimePython <> '') then
+    CommandLine := CommandLine + ' --runtime-python "' + DetectedRuntimePython + '"';
+  ResultCode := -1;
+  try
+    Started := Exec(ExePath, CommandLine, ExpandConstant('{app}'),
+      SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  except
+    Started := False;
+  end;
+  if Started and (ResultCode = 0) then
+    Receipt.Add('[MANUAL REQUIRED] DeepSeek Harness：兼容性探测已完成；'
+      + '当前官方 CLI 无外部 Settings 写入接口。未修改 DSH MCP/指导文件。'
+      + '请查看 ' + ExpandConstant('{app}\dsh-manual-servers.json'))
+  else
+    Receipt.Add('[FAILED] DeepSeek Harness：兼容性探测失败 (exit='
+      + IntToStr(ResultCode) + ')；未修改用户 Profile。');
+end;
+
 procedure RegisterSelectedAgents;
 var
   Receipt: TStringList;
@@ -589,7 +636,8 @@ begin
     Receipt.Add('# 可执行文件: ' + ExePath);
     Receipt.Add('# Runtime 引导: ' + RuntimeBootstrapNote);
     Receipt.Add('# 选择: Codex=' + YesNo(AgentSelected(0))
-      + ' Claude Code=' + YesNo(AgentSelected(1)));
+      + ' Claude Code=' + YesNo(AgentSelected(1))
+      + ' DeepSeek Harness=' + YesNo(AgentSelected(2)));
     if WizardSilent then
       Receipt.Add('[SKIPPED] 静默安装：未选择 Agent，不注册任何客户端配置。')
     else
@@ -632,6 +680,13 @@ begin
       end
       else
         Receipt.Add('[SKIPPED] Claude Code：未勾选，配置保持不变。');
+      if AgentSelected(2) then
+      begin
+        if not ProbeSelectedDsh(Receipt) then
+          Failures := Failures + 1;
+      end
+      else
+        Receipt.Add('[SKIPPED] DeepSeek Harness：未勾选，配置保持不变。');
     end;
     Receipt.Add('');
     Receipt.Add('# 可重试命令（客户端命令缺失或注册失败时手动执行）：');
@@ -667,9 +722,9 @@ begin
       else
         Summary := '安装完成。' + #13#10#13#10;
       if RegistrationFailures > 0 then
-        Summary := Summary + '部分 Agent 接入未成功（共 '
-          + IntToStr(RegistrationFailures) + ' 条命令失败）。' + #13#10 +
-          '程序本身已安装完成，可按下列文件中的命令重试：' + #13#10 +
+        Summary := Summary + '部分 Agent 接入未完成（共 '
+          + IntToStr(RegistrationFailures) + ' 个失败或需手动处理项）。' + #13#10 +
+          '程序本身已安装完成，请查看回执与手动接入说明：' + #13#10 +
           RegistrationReceiptPath + #13#10#13#10;
       Summary := Summary + '接入命令已保存到：' + #13#10 +
         ExpandConstant('{app}\client-commands.txt') + #13#10 +
@@ -767,6 +822,8 @@ begin
   UninstallReceipt.Add('# 只清理由本安装根登记且启动路径可验证的客户端条目');
   RemoveTrackedClient('Codex', 'codex', UninstallReceipt);
   RemoveTrackedClient('Claude Code', 'claude', UninstallReceipt);
+  UninstallReceipt.Add('[SKIPPED] DeepSeek Harness：此版本仅生成手动接入建议，'
+    + '未托管任何 DSH Server；保留官方 Manager 与用户配置。');
   UninstallReceiptPath := AddBackslash(AppDir) + 'logs\uninstall-registration.txt';
   try
     { 卸载删除文件之前立即写回执，默认保留在安装根 logs 中。 }

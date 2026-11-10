@@ -90,15 +90,18 @@ def build_parser() -> argparse.ArgumentParser:
         "guidance", help="管理当前用户的 HALCON MCP 全局 Agent 指导区块"
     )
     guidance_parser.add_argument("action", choices=("install", "remove"))
-    guidance_parser.add_argument("--client", choices=("codex", "claude"), required=True)
+    guidance_parser.add_argument("--client", choices=("codex", "claude", "dsh"), required=True)
 
     lifecycle_parser = sub.add_parser("lifecycle", help="安装器的 Agent 注册和卸载进程管理")
     lifecycle_parser.add_argument(
-        "action", choices=("sync", "remove", "processes", "stop", "same-user")
+        "action", choices=("sync", "remove", "processes", "stop", "same-user", "dsh-probe")
     )
     lifecycle_parser.add_argument("--client", choices=("codex", "claude"))
     lifecycle_parser.add_argument("--runtime-python", type=Path)
     lifecycle_parser.add_argument("--profile", type=Path)
+    lifecycle_parser.add_argument("--dsh-profile", default="web")
+    lifecycle_parser.add_argument("--dsh-home", type=Path)
+    lifecycle_parser.add_argument("--report", action="store_true", help="将 DSH 兼容性与手动接入指引写入安装根")
     lifecycle_parser.add_argument("--force", action="store_true")
     lifecycle_parser.add_argument("--json", action="store_true")
 
@@ -2227,12 +2230,30 @@ def cmd_lifecycle(args: argparse.Namespace) -> int:
         sync_client,
     )
 
-    if args.home is None:
+    if args.home is None and args.action != "dsh-probe":
         _err("lifecycle 要求显式 --home 指向安装根目录")
         return 2
-    home = args.home.resolve()
+    home = args.home.resolve() if args.home is not None else Path.cwd()
     try:
-        if args.action == "sync":
+        if args.action == "dsh-probe":
+            from halcon_mcp.installer.dsh import encode_receipt, inspect_dsh, manual_receipt
+
+            if args.report and args.home is None:
+                raise LifecycleError("dsh-probe --report 必须提供安装根 --home")
+            if args.report and args.home is not None:
+                from halcon_mcp.installer.lifecycle import _read_file, _replace
+
+                payload = manual_receipt(
+                    home,
+                    args.runtime_python.resolve() if args.runtime_python is not None else None,
+                    profile=args.dsh_profile,
+                    dsh_home=args.dsh_home,
+                )
+                path = home / "dsh-manual-servers.json"
+                _replace(path, _read_file(path), encode_receipt(payload))
+            else:
+                payload = inspect_dsh(args.dsh_profile, home=args.dsh_home)
+        elif args.action == "sync":
             if args.client is None or args.runtime_python is None:
                 raise LifecycleError("sync 必须提供 --client 和 --runtime-python")
             payload = sync_client(args.client, home, args.runtime_python.resolve())
