@@ -1,0 +1,3 @@
+- insert:
+    - id: halcon-mcp-host-probe
+      name: halcon-mcp-host-probe

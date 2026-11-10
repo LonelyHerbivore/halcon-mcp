@@ -149,10 +149,21 @@ def sync_dsh(
     if other_profiles:
         raise LifecycleError("当前安装根仅支持单一 DSH Profile；请先清理旧接入")
     prior = owners["clients"].get(key)
+    if prior and prior.get("removal_pending"):
+        raise LifecycleError("DSH 卸载仍未完成，请先执行 dsh-remove 清理")
     if prior and (prior.get("bundle") != str(bundle)
                   or prior.get("profile") != profile
                   or prior.get("dsh_home") != str(home)):
         raise LifecycleError("DSH 既有归属与当前 Profile 不一致")
+    if prior:
+        # An installation owns only the exact bytes it installed. Never replace
+        # a user-modified linked bundle while its profile still references it.
+        source_patch = _read_file(bundle / "cordis.patch.yml")
+        source_package = _read_file(bundle / "package.json")
+        if (source_patch is None or source_package is None
+                or hashlib.sha256(source_patch).hexdigest() != prior.get("patch_sha256")
+                or hashlib.sha256(source_package).hexdigest() != prior.get("package_sha256")):
+            raise LifecycleError("受管 DSH Bundle 已被修改，拒绝升级覆盖")
     installed = _manifest(directory).get("dependencies", {}).get(BUNDLE_NAME)
     if installed and not _our_link(directory, bundle):
         raise LifecycleError("同名 Bundle 已被第三方占用")
@@ -206,12 +217,24 @@ def sync_dsh(
             owners, ensure_ascii=False, indent=2,
         ) + "\n").encode("utf-8"))
         owner_saved = True
-    except Exception:
-        # Undo a new DSH CLI registration only when it still points to our bundle.
+    except Exception as error:
+        # Do not remove the source of a still-linked Bundle after a partial
+        # pnpm failure. It is needed for DSH Host startup and manual recovery.
+        safe_to_restore = bool(installed)
+        if not owner_saved and not installed:
+            try:
+                if _our_link(directory, bundle):
+                    with suppress(LifecycleError):
+                        _cli(command, home, ["plugin", "--profile", profile, "remove", BUNDLE_NAME])
+                safe_to_restore = not _our_link(directory, bundle)
+            except (OSError, ValueError, KeyError):
+                safe_to_restore = False
         if not owner_saved:
-            if not installed and _our_link(directory, bundle):
-                with suppress(LifecycleError):
-                    _cli(command, home, ["plugin", "--profile", profile, "remove", BUNDLE_NAME])
+            if not safe_to_restore:
+                raise LifecycleError(
+                    "DSH 自动回滚未确认：受管 Bundle 仍被 Profile 引用；"
+                    "保留安装根中的源文件以供人工恢复"
+                ) from error
             for path, old in ((bundle_patch, old_patch), (bundle_package, old_package)):
                 if old is None:
                     path.unlink(missing_ok=True)
@@ -251,20 +274,40 @@ def remove_dsh(install: Path, *, dsh_command: str | None = None) -> dict[str, An
         home = Path(owner["dsh_home"])
         profile = owner["profile"]
         bundle = Path(owner["bundle"])
-        if not _our_link(_profile_dir(home, profile), bundle):
-            raise LifecycleError("Profile Bundle 链接已被替换，拒绝删除")
+        directory = _profile_dir(home, profile)
+        linked = _our_link(directory, bundle)
+        pending = owner.get("removal_pending") is True
+        if not linked:
+            if not pending:
+                raise LifecycleError("Profile Bundle 链接已被替换，拒绝删除")
+            # A retry after CLI removal is valid only if the bundle is absent.
+            # A foreign replacement must not be treated as successful removal.
+            manifest = _manifest(directory)
+            dependency = manifest.get("dependencies", {}).get(BUNDLE_NAME)
+            bundles = manifest.get("dsh", {}).get("profile", {}).get("bundles", [])
+            if dependency is not None or BUNDLE_NAME in bundles:
+                raise LifecycleError("DSH 卸载重试时 Bundle 被替换，拒绝清理")
         patch = _read_file(bundle / "cordis.patch.yml")
         package = _read_file(bundle / "package.json")
         if (patch is None or package is None
                 or hashlib.sha256(patch).hexdigest() != owner.get("patch_sha256")
                 or hashlib.sha256(package).hexdigest() != owner.get("package_sha256")):
             raise LifecycleError("受管 Bundle 已被修改，拒绝卸载")
-        _cli(command, home, ["plugin", "--profile", profile, "remove", BUNDLE_NAME])
-        if _our_link(_profile_dir(home, profile), bundle):
-            raise LifecycleError("DSH CLI 返回成功但 Bundle 未被移除")
+        owner_path = _owners_path(install)
+        if linked:
+            # Persist the intent before the external CLI mutation. If the CLI
+            # succeeds but guidance cleanup fails, retry can resume safely.
+            if not pending:
+                raw = _read_file(owner_path)
+                owner["removal_pending"] = True
+                _replace(owner_path, raw, (json.dumps(
+                    owners, ensure_ascii=False, indent=2,
+                ) + "\n").encode("utf-8"))
+            _cli(command, home, ["plugin", "--profile", profile, "remove", BUNDLE_NAME])
+            if _our_link(directory, bundle):
+                raise LifecycleError("DSH CLI 返回成功但 Bundle 未被移除")
         guidance = update_guidance(Path(owner["guidance"]), "remove")
         del owners["clients"][key]
-        owner_path = _owners_path(install)
         raw = _read_file(owner_path)
         _replace(owner_path, raw, (json.dumps(
             owners, ensure_ascii=False, indent=2,

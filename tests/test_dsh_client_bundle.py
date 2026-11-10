@@ -53,6 +53,8 @@ class FakeDsh:
         self.home = home
         self.calls: list[list[str]] = []
         self.fail_add = False
+        self.fail_add_after_register = False
+        self.fail_remove = False
 
     def run(self, argv: list[str], **kwargs: object) -> SimpleNamespace:
         assert kwargs["env"]["DSH_HOME"] == str(self.home)
@@ -64,6 +66,8 @@ class FakeDsh:
             assert argv[2:4] == ["--profile", "web"]
             command, value = argv[4:6]
             if command == "add" and self.fail_add:
+                return SimpleNamespace(returncode=1, stdout="", stderr="failed")
+            if command == "remove" and self.fail_remove:
                 return SimpleNamespace(returncode=1, stdout="", stderr="failed")
             manifest = json.loads((path / "package.json").read_text(encoding="utf-8"))
             if command == "add":
@@ -77,6 +81,8 @@ class FakeDsh:
             else:
                 raise AssertionError(argv)
             (path / "package.json").write_text(json.dumps(manifest), encoding="utf-8")
+            if command == "add" and self.fail_add_after_register:
+                return SimpleNamespace(returncode=1, stdout="", stderr="failed after link")
             return SimpleNamespace(returncode=0, stdout="Done\n", stderr="")
         assert argv[1:] == ["--profile", "web", "--dump-config"]
         manifest = json.loads((path / "package.json").read_text(encoding="utf-8"))
@@ -170,6 +176,21 @@ def test_bootstrap_missing_still_registers_knowledge(
     assert "serverName: halcon-runtime\n" not in patch
 
 
+def test_resync_rejects_user_modified_owned_bundle(
+    sandbox: tuple[Path, Path, Path, FakeDsh],
+) -> None:
+    install, home, worker, fake = sandbox
+    bridge.sync_dsh(install, worker, dsh_home=home)
+    managed = install / bridge.BUNDLE_RELATIVE / "cordis.patch.yml"
+    managed.write_bytes(managed.read_bytes() + b"# user change\n")
+    modified = managed.read_bytes()
+    add_calls = sum("add" in call for call in fake.calls)
+    with pytest.raises(LifecycleError, match="被修改"):
+        bridge.sync_dsh(install, worker, dsh_home=home)
+    assert managed.read_bytes() == modified
+    assert sum("add" in call for call in fake.calls) == add_calls
+
+
 def test_user_modified_bundle_is_preserved_on_uninstall(
     sandbox: tuple[Path, Path, Path, FakeDsh],
 ) -> None:
@@ -181,6 +202,59 @@ def test_user_modified_bundle_is_preserved_on_uninstall(
         bridge.remove_dsh(install)
     data = json.loads((home / "profiles" / "web" / "package.json").read_text())
     assert bridge.BUNDLE_NAME in data["dependencies"]
+
+
+def test_uninstall_recovers_after_guidance_cleanup_failure(
+    sandbox: tuple[Path, Path, Path, FakeDsh],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    install, home, worker, fake = sandbox
+    bridge.sync_dsh(install, worker, dsh_home=home)
+    original = bridge.update_guidance
+    fails = 0
+
+    def flaky(path: Path, action: str = "install") -> object:
+        nonlocal fails
+        if action == "remove" and fails == 0:
+            fails += 1
+            raise OSError("Guidance file is temporarily locked")
+        return original(path, action)
+
+    monkeypatch.setattr(bridge, "update_guidance", flaky)
+    with pytest.raises(OSError, match="locked"):
+        bridge.remove_dsh(install)
+    assert sum("remove" in call for call in fake.calls) == 1
+    result = bridge.remove_dsh(install)
+    assert result["status"] == "removed"
+    assert sum("remove" in call for call in fake.calls) == 1
+    assert bridge.remove_dsh(install)["status"] == "untracked"
+    assert b"halcon-mcp:begin" not in (home / "AGENTS.md").read_bytes()
+
+
+def test_uninstall_retry_refuses_foreign_replacement(
+    sandbox: tuple[Path, Path, Path, FakeDsh],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    install, home, worker, _ = sandbox
+    bridge.sync_dsh(install, worker, dsh_home=home)
+    original = bridge.update_guidance
+
+    def fail_once(path: Path, action: str = "install") -> object:
+        if action == "remove":
+            raise OSError("locked")
+        return original(path, action)
+
+    monkeypatch.setattr(bridge, "update_guidance", fail_once)
+    with pytest.raises(OSError, match="locked"):
+        bridge.remove_dsh(install)
+    manifest_path = home / "profiles" / "web" / "package.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["dependencies"][bridge.BUNDLE_NAME] = "link:D:/foreign/bundle"
+    manifest["dsh"]["profile"]["bundles"].append(bridge.BUNDLE_NAME)
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(LifecycleError, match="被替换"):
+        bridge.remove_dsh(install)
+    assert (install / bridge.BUNDLE_RELATIVE / "package.json").is_file()
 
 
 def test_user_modified_bundle_manifest_is_preserved_on_uninstall(
@@ -227,6 +301,21 @@ def test_multiple_profiles_must_not_share_bundle_source(
         bridge.sync_dsh(install, worker, profile="other", dsh_home=home)
     manifest = json.loads((home / "profiles" / "web" / "package.json").read_text())
     assert bridge.BUNDLE_NAME in manifest["dependencies"]
+
+
+def test_failed_rollback_retains_linked_bundle_source(
+    sandbox: tuple[Path, Path, Path, FakeDsh],
+) -> None:
+    install, home, worker, fake = sandbox
+    fake.fail_add_after_register = True
+    fake.fail_remove = True
+    with pytest.raises(LifecycleError, match="回滚"):
+        bridge.sync_dsh(install, worker, dsh_home=home)
+    # The plugin is still linked. Removing its source would corrupt DSH startup.
+    manifest = json.loads((home / "profiles" / "web" / "package.json").read_text())
+    assert bridge.BUNDLE_NAME in manifest["dependencies"]
+    assert (install / bridge.BUNDLE_RELATIVE / "package.json").is_file()
+    assert (install / bridge.BUNDLE_RELATIVE / "cordis.patch.yml").is_file()
 
 
 def test_failed_cli_install_does_not_leave_untracked_bundle(

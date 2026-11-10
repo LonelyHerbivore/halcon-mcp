@@ -22,15 +22,18 @@
 2. 使用本版本**已发布的官方 `@deepseek-ai/dsh-mcp-client`**：在 HALCON 安装根生成专用 `dsh/halcon-mcp-bundle`（`package.json` + `cordis.patch.yml`），由官方 `dsh plugin --profile web add <bundle>` 命令挂载。每个服务拥有不同的 `serverName` 与 `id`，无须直接重写用户 Profile 的 YAML/Settings。
 3. 在安装器勾选 DSH 后，执行 `lifecycle dsh-sync`：检查版本、Profile、已有同名服务和安装器归属，先注册 Knowledge，Runtime Python 就绪时同时注册 Runtime；验证组成配置中的插件，再向 `$DSH_HOME/AGENTS.md` 写入 HALCON 标记指导区块。重复安装幂等；同名外来条目拒绝覆盖。当前一个安装根仅支持一个目标 DSH Profile（Web 首期），避免不同 Profile 共享 Bundle 目录时误删。
 4. 卸载通过 `lifecycle dsh-remove` 使用官方 `dsh plugin ... remove`，仅移除记录中属于当前安装根的 Bundle，并检查被管理补丁的 SHA-256；官方 MCP Client、其它 Bundles 和原用户插件均保留。构建产物和真实用户的 DSH Profile 尚未被安装器执行/修改。
-5. 实测 D: 隔离 Home：官方 CLI 添加 Bundle 成功，`--dump-config` 展示 `halcon` + `halcon-runtime` 两个插件；`lifecycle dsh-sync` 返回 `configured`，HALCON 指导文件已写入；隔离 DSH Web Host 实际启动；补齐本地测试索引后，Knowledge 加载 2387 个算子、1002 个示例、1599 项指南，Runtime 同时启动。冻结 exe 通过官方 CLI 完成真实注册、卸载和重复卸载。仍需在 Host 内实际列举及调用 MCP 工具才能宣称 DSH 工具端到端通过。
+5. 实测 D: 隔离 Home：官方 CLI 添加 Bundle 成功，`--dump-config` 展示 `halcon` + `halcon-runtime` 两个插件；`lifecycle dsh-sync` 返回 `configured`，HALCON 指导文件已写入；隔离 DSH Web Host 实际启动；补齐本地测试索引后，Knowledge 加载 2387 个算子、1002 个示例、1599 项指南，Runtime 同时启动。冻结 exe 通过官方 CLI 完成真实注册、卸载和重复卸载。随后使用隔离测试插件调用 DSH Host 的 `ctx.tools.schemas()` 及 `ctx.tools.execute()`，实际发现并调用 `mcp__halcon__get_operator`（返回 `threshold`）、`mcp__halcon-runtime__validate_hdevelop`（成功）和 `mcp__halcon-runtime__run_hdevelop`（输出 `Smoke=42`）；`scripts/probe_dsh_host.py` 报告 `PASS`，并通过真实官方 CLI 卸载。该实测验证了官方 Client Bundle 方案的工具调用链路。
 
-**规格差异**：当前交付为官方 Client Bundle 接入，未满足 Spec #42 中“首先安装/激活官方 MCP Manager 并通过 Manager Settings 保存”的字面要求。待官方 Manager 兼容发布后，应迁移为 Manager 原生接口并增加独立工具调用验证。在此之前，禁止把 Bundle 注册成功等同于 Manager 接入验收。
+**规格差异**：当前交付为官方 Client Bundle 接入，未满足 Spec #42 中“首先安装/激活官方 MCP Manager 并通过 Manager Settings 保存”的字面要求。待官方 Manager 兼容发布后，应迁移为 Manager 原生接口，并对 Manager 路径重复同样的 Host 工具调用验证。在此之前，禁止把 Bundle 注册成功等同于 Manager 接入验收。
 ## 构建与测试证据
 
 - DSH 合成 Profile 回归：`tests/test_dsh_integration.py` 覆盖 Manager 兼容探测；新增 `tests/test_dsh_client_bundle.py` 覆盖官方 CLI 接入、幂等、外部同名冲突、缺失 Runtime、单 Profile 门禁、原用户配置保护、卸载及 Bundle 内容 SHA-256 校验。新功能定向回归 `105 passed`，Ruff 与 mypy 均通过。
-- 本轮最终完整独立测试集（排除旧并发门禁自测 `tests/test_check_gate.py`）：**`1193 passed, 20 skipped`**，日志 `build/dsh-sandbox/full-suite-final.log`；新增 DSH + Installer + Runtime Controller 定向回归：**`105 passed`**。跳过项主要是 `.venv` 无 HALCON 绑定、`uv` 缺失与部分夹具缺失。此前 `scripts/check.sh` 主测试集曾通过但门禁自测在 Windows 并发子进程环节超时，严格门禁尚不能标记整体 PASS。- 发行包复验：PyInstaller 冻结、产物/许可证审计、真实 HALCON 24.11.1 的冻结 Runtime Worker 验证（`validate_hdevelop`、`run_hdevelop`、图像 `observe`）及 Inno Setup 编译均通过。
-- 同时修复旧发行链路在 Python 3.13 冻结主程序 → Python 3.12 HALCON Worker 时错误继承 `_internal/_ctypes.pyd` 所在 `PYTHONPATH` 和 DLL 搜索目录的问题；Worker 源码隔离到 `_internal/worker_source`，并在创建外部 Python 进程时临时恢复 DLL 搜索目录。
-- 本轮发行日志：`build/dsh-sandbox/release-final.log`；最终产物：`dist/HALCON-MCP-0.1.0-Setup.exe`（23,113,693 bytes，SHA-256 `8f57ed5f02b6e6cec487ba7e6178f0ba840ef230702d2fbf6b254a976a9bde15`）；发行清单：`dist/release-manifest.json`（均位于本 D 盘独立工作树，未执行 Setup）。
+- 原接入回归基线为 `105 passed`；本次增补 DSH Host 实测及卸载重试保护后，最终定向测试 **`81 passed`**（DSH Bundle、DSH 探测、Host 断言、安装器和生命周期），Ruff 与 mypy 通过。- 最终完整独立测试集（排除 Windows 旧并发门禁自测 `tests/test_check_gate.py`）：**`1198 passed, 20 skipped`**，日志 `build/dsh-sandbox/full-suite-host-final.log`。跳过项涉及未安装的 HALCON Python 绑定、`uv` 和测试夹具。原严格 `scripts/check.sh` 并发门禁仍未全通过。发行包复验：PyInstaller、产物/许可证审计、真实 HALCON 24.11.1 冻结 Runtime Worker（`validate_hdevelop`、`run_hdevelop`、图像 `observe`）及 Inno Setup 编译均通过。- 本轮发行日志：`build/dsh-sandbox/release-final.log`；最终产物：`dist/HALCON-MCP-0.1.0-Setup.exe`（23,113,693 bytes，SHA-256 `8f57ed5f02b6e6cec487ba7e6178f0ba840ef230702d2fbf6b254a976a9bde15`）；发行清单：`dist/release-manifest.json`（均位于本 D 盘独立工作树，未执行 Setup）。
+- 最终发行日志：`build/dsh-sandbox/release-host-final.log`；安装包：`dist/HALCON-MCP-0.1.0-Setup.exe`（23,115,328 bytes，SHA-256 `a624cdd22277362576211524c845667ac787ce603347528dbca89792a3c11729`）；发行清单：`dist/release-manifest.json`。均位于 D 盘独立工作树，未执行 Setup。## DSH Host 实际工具调用验收
+
+- 验收入口：`scripts/probe_dsh_host.py`，隔离插件 `scripts/dsh_host_probe/`，断言 `tests/test_dsh_host_probe.py`。测试仅在项目 `build/dsh-host-e2e` 下创建临时 DSH Home 与安装根，不修改真实用户 Profile。
+- 冻结 `halcon-mcp.exe` 执行注册；DSH Host 在第二次探测发现全部三个工具，实际调用 Knowledge 算子查询和 Runtime 的验证/执行。`Smoke := 21 * 2` 的输出为 **42**，三次调用 `isError=false`，最终 `host_calls_passed=true`、`uninstall_passed=true`、`status=PASS`。
+- 结果文件：`build/dsh-host-e2e/host-e2e-result.json`。测试完成会终止隔离 Host 进程。此验证不涵盖真实 Setup.exe 安装体验或官方 Manager Settings 持久化路径。
 
 ## 当前部署与验收下一步
 
