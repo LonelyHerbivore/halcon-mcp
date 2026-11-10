@@ -254,6 +254,8 @@ def _read_owners(home: Path, exe: Path) -> dict[str, Any]:
     if raw is None:
         return {"schema": 1, "exe": str(exe), "clients": {}}
     data = json.loads(raw.decode("utf-8-sig"))
+    if not isinstance(data, dict):
+        raise LifecycleError("Agent 注册归属记录必须为 JSON 对象")
     if data.get("schema") != 1 or _norm(data.get("exe", "")) != _norm(exe):
         raise LifecycleError("Agent 注册归属记录与当前安装根不匹配")
     if not isinstance(data.get("clients"), dict):

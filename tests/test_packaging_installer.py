@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+import sys
 from pathlib import Path
 
 import pytest
@@ -541,22 +543,37 @@ def test_build_script_audits_before_compiling() -> None:
 def test_pyinstaller_spec_ships_external_python_runtime_worker() -> None:
     """独立 HALCON Python 通过 -m 启动，不能依赖 PyInstaller PYZ 内的模块。
 
-    发行包需要在 _internal/halcon_mcp/{__init__.py,runtime/*.py}
+    发行包需要在 _internal/worker_source/halcon_mcp/{__init__.py,runtime/*.py}
     保留可直接导入的项目源文件；官方 halcon 绑定仍不随包分发。
     """
     text = SPEC.read_text(encoding="utf-8")
     assert "WORKER_IMPORT_SOURCES" in text
     assert "datas=WORKER_IMPORT_SOURCES" in text
     assert 'filename.endswith(".py")' in text
-    assert '"halcon_mcp/runtime"' in text
+    assert '"worker_source/halcon_mcp/runtime"' in text
     assert 'os.path.join(SRC, "halcon_mcp", "__init__.py")' in text
     assert 'excludes=["pytest", "ruff", "mypy", "tests", "halcon"]' in text
+
+
+def test_frozen_worker_pythonpath_excludes_pyinstaller_extensions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The external HALCON Python must not see the frozen Python's _ctypes.pyd."""
+    from halcon_mcp.runtime.controller import dll_env
+
+    internal = tmp_path / "_internal"
+    internal.mkdir()
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "_MEIPASS", str(internal), raising=False)
+    env = dll_env({"PATH": "", "PYTHONPATH": ""})
+    assert env["PYTHONPATH"].split(os.pathsep)[0] == str(internal / "worker_source")
+    assert str(internal) not in env["PYTHONPATH"].split(os.pathsep)
 
 
 def test_audit_rejects_missing_external_runtime_worker(workdir: Path) -> None:
     """发行包主 exe 即使能展示 MCP 工具，缺独立 Worker 模块也须拒绝发布。"""
     staging = _staging(workdir / "frozen")
-    (staging / "_internal/halcon_mcp/runtime/worker.py").unlink()
+    (staging / "_internal/worker_source/halcon_mcp/runtime/worker.py").unlink()
     problems = packaging.audit_staging(staging)
     assert any("Worker" in problem and "worker.py" in problem for problem in problems)
 

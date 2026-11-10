@@ -24,14 +24,16 @@
 from __future__ import annotations
 
 import contextlib
+import ctypes
 import json
 import os
 import signal
 import subprocess
 import sys
+import threading
 import time
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC
 from pathlib import Path
@@ -140,26 +142,65 @@ def _env_python() -> Path | None:
     return Path(raw.strip())
 
 
+_EXTERNAL_PYTHON_SPAWN_LOCK = threading.RLock()
+
+
+@contextlib.contextmanager
+def _external_python_dll_path() -> Iterator[None]:
+    """Do not pass PyInstaller's embedded DLL directory to a system Python.
+
+    PyInstaller uses SetDllDirectoryW(_MEIPASS) for its own imports. Windows
+    inherits that setting on CreateProcess, so a Python 3.12 Worker can try
+    loading a bundled Python 3.13 DLL when importing ctypes. Restore the exact
+    previous directory after spawning the external interpreter.
+    """
+    if os.name != "nt" or not getattr(sys, "frozen", False):
+        yield
+        return
+
+    kernel32 = ctypes.windll.kernel32
+    directory = ctypes.create_unicode_buffer(32768)
+    with _EXTERNAL_PYTHON_SPAWN_LOCK:
+        size = kernel32.GetDllDirectoryW(len(directory), directory)
+        if size >= len(directory):
+            raise OSError("GetDllDirectoryW returned an oversized DLL search path")
+        previous = directory.value if size else None
+        if not kernel32.SetDllDirectoryW(None):
+            raise OSError("Could not reset the frozen application's DLL directory")
+        try:
+            yield
+        finally:
+            kernel32.SetDllDirectoryW(previous)
+
+
 def _has_binding(python: Path) -> bool:
     """真实探测：在候选解释器里 import halcon（1 s 级子进程，可缓存）。"""
     cached = _BINDING_CACHE.get(str(python))
     if cached is not None:
         return cached
     try:
-        proc = subprocess.run(
-            [str(python), "-c", "import halcon; print(halcon.meta.halcon_version)"],
-            capture_output=True,
-            timeout=60,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            check=False,
-            env=dll_env(),
-        )
-    except (OSError, subprocess.SubprocessError):
+        with _external_python_dll_path():
+            proc = subprocess.run(
+                [str(python), "-c", "import halcon; print(halcon.meta.halcon_version)"],
+                capture_output=True,
+                timeout=60,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                check=False,
+                env=dll_env(),
+            )
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"[halcon-runtime] Binding probe could not start: {exc}", file=sys.stderr)
         _BINDING_CACHE[str(python)] = False
         return False
     ok = proc.returncode == 0
+    if not ok:
+        print(
+            f"[halcon-runtime] HALCON binding probe failed: exe={python} "
+            f"exit={proc.returncode} stderr={proc.stderr[-800:]!r}",
+            file=sys.stderr,
+        )
     _BINDING_CACHE[str(python)] = ok
     return ok
 
@@ -200,7 +241,15 @@ def dll_env(base: dict[str, str] | None = None) -> dict[str, str]:
     env.setdefault("PYTHONUNBUFFERED", "1")
     # Runtime 解释器不一定装了本项目（`.venv-runtime` 只有第三方绑定），
     # 必须显式把本项目包所在目录加进子进程的 PYTHONPATH。
-    package_root = Path(__file__).resolve().parents[2]
+    if getattr(sys, "frozen", False):
+        # The PyInstaller _internal directory also has _ctypes.pyd, python313.dll,
+        # etc. Never add it to a differently-versioned external Python sys.path.
+        frozen_root = getattr(sys, "_MEIPASS", None)
+        if frozen_root is None:
+            raise RuntimeUnavailable("冻结进程缺少 PyInstaller _MEIPASS")
+        package_root = Path(str(frozen_root)) / "worker_source"
+    else:
+        package_root = Path(__file__).resolve().parents[2]
     existing_pythonpath = [part for part in env.get("PYTHONPATH", "").split(os.pathsep) if part]
     if str(package_root) not in existing_pythonpath:
         existing_pythonpath.insert(0, str(package_root))
@@ -371,16 +420,17 @@ class RuntimeController:
             kwargs["start_new_session"] = True
         handle = stderr_path.open("wb")
         try:
-            proc = subprocess.Popen(
-                [str(python), "-m", WORKER_MODULE],
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=handle,
-                cwd=str(work_dir),
-                env=dll_env(),
-                **creation,
-                **kwargs,
-            )
+            with _external_python_dll_path():
+                proc = subprocess.Popen(
+                    [str(python), "-m", WORKER_MODULE],
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=handle,
+                    cwd=str(work_dir),
+                    env=dll_env(),
+                    **creation,
+                    **kwargs,
+                )
         except OSError as exc:
             handle.close()
             raise WorkerStartError(f"无法启动 Worker 进程: {exc}") from exc

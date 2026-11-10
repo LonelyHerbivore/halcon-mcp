@@ -21,11 +21,13 @@ SRC = os.path.join(ROOT, "src")
 # 外部 HALCON Python 要通过 -m halcon_mcp.runtime.worker 启动独立子进程。
 # PyInstaller 的 PYZ 仅供冻结主进程 import：外部 Python 无法读取。
 # 随发行包显式携带本项目的纯 Python Worker 包，不打包官方 halcon 绑定。
+# Avoid putting the frozen Python 3.13 extension modules on the external
+# HALCON Python 3.12 PYTHONPATH. They live next to worker_source, not inside it.
 RUNTIME_SOURCE_DIR = os.path.join(SRC, "halcon_mcp", "runtime")
 WORKER_IMPORT_SOURCES = [
-    (os.path.join(SRC, "halcon_mcp", "__init__.py"), "halcon_mcp"),
+    (os.path.join(SRC, "halcon_mcp", "__init__.py"), "worker_source/halcon_mcp"),
     *[
-        (os.path.join(RUNTIME_SOURCE_DIR, filename), "halcon_mcp/runtime")
+        (os.path.join(RUNTIME_SOURCE_DIR, filename), "worker_source/halcon_mcp/runtime")
         for filename in sorted(os.listdir(RUNTIME_SOURCE_DIR))
         if filename.endswith(".py")
     ],

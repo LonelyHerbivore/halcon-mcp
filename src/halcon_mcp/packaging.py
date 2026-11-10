@@ -47,15 +47,15 @@ REQUIRED_ENTRIES = (EXECUTABLE_NAME, "_internal")
 # 冻结主程序通过独立 Runtime Python 启动 Worker；外部 Python 无法访问 PYZ。
 # 这些项目自身的 .py 必须在 _internal 内可读，且不包括官方 halcon 绑定。
 REQUIRED_WORKER_SOURCES = (
-    "_internal/halcon_mcp/__init__.py",
-    "_internal/halcon_mcp/runtime/__init__.py",
-    "_internal/halcon_mcp/runtime/worker.py",
-    "_internal/halcon_mcp/runtime/contract.py",
-    "_internal/halcon_mcp/runtime/inspector.py",
-    "_internal/halcon_mcp/runtime/viewport.py",
-    "_internal/halcon_mcp/runtime/viewport_contract.py",
-    "_internal/halcon_mcp/runtime/experiment.py",
-    "_internal/halcon_mcp/runtime/experiment_contract.py",
+    "_internal/worker_source/halcon_mcp/__init__.py",
+    "_internal/worker_source/halcon_mcp/runtime/__init__.py",
+    "_internal/worker_source/halcon_mcp/runtime/worker.py",
+    "_internal/worker_source/halcon_mcp/runtime/contract.py",
+    "_internal/worker_source/halcon_mcp/runtime/inspector.py",
+    "_internal/worker_source/halcon_mcp/runtime/viewport.py",
+    "_internal/worker_source/halcon_mcp/runtime/viewport_contract.py",
+    "_internal/worker_source/halcon_mcp/runtime/experiment.py",
+    "_internal/worker_source/halcon_mcp/runtime/experiment_contract.py",
 )
 # 运行期由安装器/初始化创建的可写目录，不得来自构建产物。
 DATA_DIRECTORIES = ("config", "data", "users", "logs")
