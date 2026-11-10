@@ -196,9 +196,9 @@ WebCodex 的 MCP 注册需要通过其界面单独配置。知识服务可独立
 升级时安装器先核对同名 MCP 的可执行文件路径与参数：属于当前安装根的条目会自动迁移到 <安装根>\runtime\.venv\Scripts\python.exe；其他项目拥有的同名条目保留并报告冲突。注册归属信息保存在 <安装根>\config\installer-agent-owners.json；仅归属记录可验证的条目会在卸载时自动清理。默认安装到 Program Files 时使用已核对的管理员账户写入安装根；若提权账户与启动安装的用户不同，会跳过自动注册并报告。
 ### DeepSeek Harness（DSH）官方 MCP Client 接入
 
-DSH 使用官方 `@deepseek-ai/dsh-mcp-client`，与 FastCtx 采用同样的 stdio MCP 接入机制。安装器的 DSH 选项将两个实例（`halcon`、`halcon-runtime`）写入本安装根生成的受管 Bundle，再通过官方 `dsh plugin --profile <profile> add <bundle>` 挂载；不会直接覆盖用户 Profile 中的 FastCtx 或其它 MCP 配置。**不需要安装 `dsh-mcp-manager`**。
+DSH 使用官方 `@deepseek-ai/dsh-mcp-client`，与 FastCtx 一样通过 stdio MCP 接入。安装器提供 `web`、`desktop`、`headless`、`dsh-tui` 四个 Profile 的独立复选框；每个所选且已初始化的 Profile 分别生成专属受管 Bundle，并使用 `dsh plugin --profile <Profile> add <Bundle>` 注册 `halcon` 与 `halcon-runtime`。只有一个 Profile 时自动勾选，有多个时需要明确选择。**无需安装 `dsh-mcp-manager`**。全局 `~/.dsh/AGENTS.md` 只更新一次，并在卸载最后一个受管 Profile 后清理 HALCON 标记区块。
 
-已配置的目标 Profile 可通过以下命令检查 DSH 组成配置；管理命令只作用于可证明归属的 HALCON Bundle。运行时使用实际 DSH Home 和已验证的 Runtime Python：
+下面以 Web 为例手动重试；将 `web` 改为 `headless` 或 `dsh-tui` 即可安装到相应已初始化的 Profile。Desktop 必须由桌面端内置的 `dsh.cmd` 管理，需先启动一次桌面应用初始化 Profile，再完全退出后安装；Desktop 配置不支持通过普通 CLI `--dump-config` 验证。运行时使用实际 DSH Home 和已验证的 Runtime Python：
 
 ```powershell
 "F:\HALCON-MCP\halcon-mcp.exe" --home "F:\HALCON-MCP" lifecycle dsh-sync --dsh-profile web --runtime-python "F:\HALCON-MCP\runtime\.venv\Scripts\python.exe" --json
@@ -206,7 +206,7 @@ dsh --profile web --dump-config
 "F:\HALCON-MCP\halcon-mcp.exe" --home "F:\HALCON-MCP" lifecycle dsh-remove --json
 ```
 
-**验收状态**：隔离 DSH Host 已实际调用 `get_operator`、`validate_hdevelop`、`run_hdevelop`；真实 Setup.exe 的首装、升级、卸载，以及官方 Client 缺失时的自动就绪流程仍需单独验收。详见 [DSH 接入规格](docs/specs/halcon-mcp-deepseek-harness-integration.md) 与 [实测记录](docs/runtime-acceptance/DSH-integration-2026-11-10.md)。
+**验收状态**：Web 隔离 DSH Host 已实际调用 `get_operator`、`validate_hdevelop`、`run_hdevelop`。四种 Profile 的独立归属与卸载可通过合成测试验证；Desktop、headless、dsh-tui 的真实 Host 工具调用及新机台 Setup.exe 生命周期仍需单独验收。详见 [DSH 接入规格](docs/specs/halcon-mcp-deepseek-harness-integration.md) 与 [实测记录](docs/runtime-acceptance/DSH-integration-2026-11-10.md)。
 
 ### 从源码构建安装包（开发机）
 ```bash

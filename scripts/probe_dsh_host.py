@@ -146,7 +146,7 @@ def _acceptance(
             "--dsh-profile", profile, "--dsh-home", str(home),
             "--runtime-python", str(upgraded_python), "--json",
         ], env))
-        patch = (install / "dsh" / "halcon-mcp-bundle" / "cordis.patch.yml").read_text(
+        patch = (Path(upgraded["bundle"]) / "cordis.patch.yml").read_text(
             encoding="utf-8"
         )
         if upgraded.get("status") != "configured" or json.dumps(str(upgraded_python)) not in patch:

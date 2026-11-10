@@ -327,7 +327,8 @@ def test_installer_registers_only_selected_agents() -> None:
     assert "AgentSelected(2)" in text
     assert "function ShouldRegisterDsh" in text
     assert "if ShouldRegisterDsh then" in text
-    assert "SyncSelectedDsh(Receipt)" in text
+    assert "SyncSelectedDsh(DshProfileName(ProfileIndex), Receipt)" in text
+    assert "for ProfileIndex := 0 to 3 do" in text
     # 注册不在 [Run] 段执行（那里拿不到退出码，无法记录成败）。
     run_section = text.split("[Run]", 1)[1].split("\n[", 1)[0]
     assert "codex" not in run_section.lower()
@@ -366,6 +367,38 @@ def test_installer_agent_checkboxes_default_to_unselected() -> None:
     assert "官方 MCP Client" in wizard
 
 
+def test_four_dsh_profiles_have_separate_selector_and_registration() -> None:
+    code = _iss_code()
+    wizard = code.split("procedure InitializeWizard", 1)[1].split(
+        "function RunningAgentMask", 1
+    )[0]
+    assert "DshProfilePage := CreateInputOptionPage(AgentPage.ID" in wizard
+    for name in ("web", "desktop", "headless", "dsh-tui"):
+        assert f"DshProfilePage.Add('{name}')" in wizard
+    assert "ExistingCount = 1" in wizard
+    assert "DshProfilePage.Values[OnlyIndex] := True" in wizard
+    assert "function ShouldSkipPage(PageID: Integer)" in code
+    assert "PageID = DshProfilePage.ID" in code
+    checks = code.split("function NextButtonClick", 1)[1].split(
+        "function TrimTrailingBackslash", 1
+    )[0]
+    assert "CurPageID = DshProfilePage.ID" in checks
+    assert "Selected = 0" in checks
+    assert "DSH Profile 未初始化" in checks
+    lifecycle = code.split("function SyncSelectedDsh", 1)[1].split(
+        "procedure RegisterSelectedAgents", 1
+    )[0]
+    assert "--dsh-profile ' + ProfileName" in lifecycle
+    assert "--dsh-home " in lifecycle
+    registration = code.split("procedure RegisterSelectedAgents", 1)[1].split(
+        "\nend;", 1
+    )[0]
+    assert "for ProfileIndex := 0 to 3 do" in registration
+    assert "DshProfilePage.Values[ProfileIndex]" in registration
+    assert "SyncSelectedDsh(DshProfileName(ProfileIndex), Receipt)" in registration
+    assert "# DSH Profile 选择:" in registration
+
+
 def test_installer_rejects_running_selected_agents_before_install() -> None:
     code = _iss_code()
     wizard = code.split("function RunningAgentMask", 1)[1].split(
@@ -375,6 +408,7 @@ def test_installer_rejects_running_selected_agents_before_install() -> None:
     assert "codex.exe" in wizard
     assert "claude.exe" in wizard
     assert "node.exe" in wizard and "bun.exe" in wizard
+    assert "deepseek harness.exe" in wizard
     assert "@deepseek-ai\\dsh\\" in wizard
     assert "@anthropic-ai\\claude-code\\" in wizard
     assert "WindowsPowerShell\\v1.0\\powershell.exe" in wizard

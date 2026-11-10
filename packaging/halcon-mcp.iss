@@ -104,6 +104,8 @@ const
 var
   HalconPage: TInputDirWizardPage;
   AgentPage: TInputOptionWizardPage;
+  DshProfilePage: TInputOptionWizardPage;
+  DshHomePath: String;
   DetectedHalconRoot: String;
   DetectedRuntimePython: String;
   RuntimeSetupSucceeded: Boolean;
@@ -232,9 +234,28 @@ end;
 
 { ---------- 向导页：HALCON 安装根 ---------- }
 
+function DshProfileName(Index: Integer): String;
+begin
+  case Index of
+    0: Result := 'web';
+    1: Result := 'desktop';
+    2: Result := 'headless';
+    3: Result := 'dsh-tui';
+  else
+    Result := '';
+  end;
+end;
+
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := (DshProfilePage <> nil) and (PageID = DshProfilePage.ID)
+    and (not AgentPage.Values[2]);
+end;
+
 procedure InitializeWizard;
 var
   AgentAfterPage: Integer;
+  ProfileIndex, ExistingCount, OnlyIndex: Integer;
 begin
   RegistrationFailures := 0;
   RegistrationReceiptPath := '';
@@ -266,6 +287,35 @@ begin
   AgentPage.Values[0] := False;
   AgentPage.Values[1] := False;
   AgentPage.Values[2] := False;
+
+  DshHomePath := Trim(GetEnv('DSH_HOME'));
+  if DshHomePath = '' then
+    DshHomePath := AddBackslash(GetEnv('USERPROFILE')) + '.dsh';
+  DshProfilePage := CreateInputOptionPage(AgentPage.ID,
+    'DeepSeek Harness Profile',
+    '选择要安装 HALCON MCP 的 DSH Profile',
+    '只向选中的现有 Profile 注册 MCP。四种 Profile 相互独立；'
+    + '全局 AGENTS.md 只写一次。若同时有多个 Profile，请按实际需要勾选。',
+    False, False);
+  DshProfilePage.Add('web');
+  DshProfilePage.Add('desktop');
+  DshProfilePage.Add('headless');
+  DshProfilePage.Add('dsh-tui');
+  ExistingCount := 0;
+  OnlyIndex := -1;
+  for ProfileIndex := 0 to 3 do
+  begin
+    DshProfilePage.Values[ProfileIndex] := False;
+    if FileExists(AddBackslash(DshHomePath) + 'profiles\'
+      + DshProfileName(ProfileIndex) + '\package.json') then
+    begin
+      ExistingCount := ExistingCount + 1;
+      OnlyIndex := ProfileIndex;
+    end;
+  end;
+  { 唯一已初始化 Profile 自动选择；多个 Profile 交由用户明确勾选。 }
+  if ExistingCount = 1 then
+    DshProfilePage.Values[OnlyIndex] := True;
 end;
 
 { Win32_Process 能区分 node.exe 启动的 DSH/Claude 与其它 Node 服务。
@@ -285,7 +335,8 @@ begin
     + '$js=($n -eq ''node.exe'' -or $n -eq ''bun.exe'');'
     + 'if($n -eq ''codex.exe'' -or ($js -and $c.Contains(''\@openai\codex\''))){$mask=$mask -bor 1};'
     + 'if($n -eq ''claude.exe'' -or ($js -and $c.Contains(''\@anthropic-ai\claude-code\''))){$mask=$mask -bor 2};'
-    + 'if($n -eq ''dsh.exe'' -or ($js -and $c.Contains(''\@deepseek-ai\dsh\''))){$mask=$mask -bor 4};'
+    + 'if($n -eq ''dsh.exe'' -or $n -eq ''deepseek harness.exe'' -or '
+    + '($js -and $c.Contains(''\@deepseek-ai\dsh\''))){$mask=$mask -bor 4};'
     + '};exit $mask}catch{exit 16}';
   Params := '-NoProfile -NonInteractive -Command "' + Script + '"';
   ExitCode := -1;
@@ -337,8 +388,8 @@ end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
 var
-  Value, RunningList: String;
-  Mask, DshCheck: Integer;
+  Value, RunningList, Name: String;
+  Mask, DshCheck, Index, Selected: Integer;
 begin
   Result := True;
   if CurPageID = HalconPage.ID then
@@ -398,6 +449,33 @@ begin
           Exit;
         end;
       end;
+    end;
+  end;
+  if (CurPageID = DshProfilePage.ID) and (not WizardSilent) then
+  begin
+    Selected := 0;
+    for Index := 0 to 3 do
+    begin
+      if DshProfilePage.Values[Index] then
+      begin
+        Selected := Selected + 1;
+        Name := DshProfileName(Index);
+        if not FileExists(AddBackslash(DshHomePath) + 'profiles\'
+          + Name + '\package.json') then
+        begin
+          MsgBox('DSH Profile 未初始化：' + Name + #13#10
+            + '请先启动该 DSH 环境并创建 Profile，然后重新选择。',
+            mbError, MB_OK);
+          Result := False;
+          Exit;
+        end;
+      end;
+    end;
+    if Selected = 0 then
+    begin
+      MsgBox('至少选择一个现有 DSH Profile。', mbError, MB_OK);
+      Result := False;
+      Exit;
     end;
   end;
 end;
@@ -562,10 +640,14 @@ begin
     Lines.Add('# 指导文件重试命令（按选中的 Agent 执行）：');
     Lines.Add('"' + ExePath + '" guidance install --client codex');
     Lines.Add('"' + ExePath + '" guidance install --client claude');
-    Lines.Add('# DSH 0.2.x: 官方 dsh-mcp-client Bundle 自动接入（DSH Host 重启后生效）。');
+    Lines.Add('# DSH >=0.2.0：按当前使用的 Profile 独立注册，确保对应 Host 已退出。');
+    Lines.Add('# 可选 Profile：web / desktop / headless / dsh-tui。');
     Lines.Add('"' + ExePath + '" --home "' + ExpandConstant('{app}')
-      + '" lifecycle dsh-sync --dsh-profile web --runtime-python "'
-      + DetectedRuntimePython + '"');
+      + '" lifecycle dsh-sync --dsh-profile <Profile>'
+      + ' --dsh-home "' + DshHomePath + '"');
+    if RuntimeSetupSucceeded and (DetectedRuntimePython <> '') then
+      Lines.Add('# Runtime 通过时，以上命令追加：--runtime-python "'
+        + DetectedRuntimePython + '"');
     Lines.Add('"' + ExePath + '" guidance install --client dsh');
     Lines.SaveToFile(Path);
   finally
@@ -708,7 +790,7 @@ begin
 end;
 { DSH 0.2.x 的官方 Manager 未发布到 npm；使用官方 dsh-mcp-client
   Bundle，通过 dsh plugin CLI 安装和持久挂载，不直接改用户 Profile。 }
-function SyncSelectedDsh(Receipt: TStringList): Boolean;
+function SyncSelectedDsh(ProfileName: String; Receipt: TStringList): Boolean;
 var
   ResultCode: Integer;
   CheckUser, CommandLine, DetailPath: String;
@@ -731,7 +813,8 @@ begin
     Exit;
   end;
   CommandLine := '--home "' + ExpandConstant('{app}')
-    + '" lifecycle dsh-sync --dsh-profile web';
+    + '" lifecycle dsh-sync --dsh-home "' + DshHomePath
+    + '" --dsh-profile ' + ProfileName;
   if RuntimeSetupSucceeded and (DetectedRuntimePython <> '') then
     CommandLine := CommandLine + ' --runtime-python "' + DetectedRuntimePython + '"';
   ResultCode := -1;
@@ -743,14 +826,15 @@ begin
   end;
   if Started and (ResultCode = 0) then
   begin
-    Receipt.Add('[OK] DeepSeek Harness：通过官方 CLI 安装 Bundle，'
-      + 'halcon 已持久配置；halcon-runtime 状态取决于 Runtime 引导。'
-      + '已写入全局提示词；重启 DSH Host 使插件生效。');
+    Receipt.Add('[OK] DeepSeek Harness/' + ProfileName
+      + '：通过官方 CLI 注册 halcon；halcon-runtime 取决于 Runtime 引导。'
+      + '已更新 DSH 全局指导词；重新启动对应 DSH Host 使插件生效。');
     Result := True;
   end
   else
   begin
-    Receipt.Add('[FAILED] DeepSeek Harness：官方 Bundle 接入失败 (exit='
+    Receipt.Add('[FAILED] DeepSeek Harness/' + ProfileName
+      + '：官方 Bundle 接入失败 (exit='
       + IntToStr(ResultCode) + ')。未覆盖原有同名服务。');
     DetailPath := ExpandConstant('{app}\logs\dsh-sync-error.txt');
     if FileExists(DetailPath) then
@@ -758,18 +842,18 @@ begin
       if LoadStringsFromFile(DetailPath, DetailLines) then
       begin
         if GetArrayLength(DetailLines) > 0 then
-          Receipt.Add('[DETAIL] DeepSeek Harness：' + DetailLines[0]);
+          Receipt.Add('[DETAIL] DeepSeek Harness/' + ProfileName + '：' + DetailLines[0]);
       end;
     end;
     Receipt.Add('诊断路径：' + DetailPath
-      + '；确认 DSH 0.2.0 及以上及 Web Profile 后重试。');
+      + '；确认 DSH 0.2.0 及以上及 ' + ProfileName + ' Profile 后重试。');
   end;
 end;
 procedure RegisterSelectedAgents;
 var
   Receipt: TStringList;
   Path: String;
-  Failures: Integer;
+  Failures, ProfileIndex: Integer;
 begin
   Receipt := TStringList.Create;
   Failures := 0;
@@ -782,6 +866,11 @@ begin
     Receipt.Add('# 选择: Codex=' + YesNo(AgentSelected(0))
       + ' Claude Code=' + YesNo(AgentSelected(1))
       + ' DeepSeek Harness=' + YesNo(AgentSelected(2)));
+    if AgentSelected(2) and not WizardSilent then
+      Receipt.Add('# DSH Profile 选择: web=' + YesNo(DshProfilePage.Values[0])
+        + ' desktop=' + YesNo(DshProfilePage.Values[1])
+        + ' headless=' + YesNo(DshProfilePage.Values[2])
+        + ' dsh-tui=' + YesNo(DshProfilePage.Values[3]));
     if WizardSilent then
       Receipt.Add('[SKIPPED] 静默安装：未选择 Agent，不注册任何客户端配置。')
     else
@@ -826,8 +915,10 @@ begin
         Receipt.Add('[SKIPPED] Claude Code：未勾选，配置保持不变。');
       if ShouldRegisterDsh then
       begin
-        if not SyncSelectedDsh(Receipt) then
-          Failures := Failures + 1;
+        for ProfileIndex := 0 to 3 do
+          if DshProfilePage.Values[ProfileIndex] then
+            if not SyncSelectedDsh(DshProfileName(ProfileIndex), Receipt) then
+              Failures := Failures + 1;
       end
       else
         Receipt.Add('[SKIPPED] DeepSeek Harness：未勾选，配置保持不变。');

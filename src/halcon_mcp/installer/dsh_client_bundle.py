@@ -30,6 +30,15 @@ from halcon_mcp.installer.lifecycle import (
 
 BUNDLE_NAME = "halcon-mcp-dsh-bundle"
 BUNDLE_RELATIVE = Path("dsh") / "halcon-mcp-bundle"
+def _bundle_for_profile(install: Path, profile: str) -> Path:
+    # Keep the old web bundle location compatible with existing installations.
+    return install / (BUNDLE_RELATIVE if profile == "web" else Path("dsh") / f"halcon-mcp-{profile}-bundle")
+
+
+def _desktop_cli(command: str) -> bool:
+    normalized = command.replace("\\", "/").lower()
+    return "/deepseek harness/resources/runtime/cli/bin/dsh" in normalized
+
 NAME_PATTERN = re.compile(r"(?m)^\s*serverName:\s*['\"]?(halcon(?:-runtime)?)['\"]?\s*$")
 VERSION_PATTERN = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:[-+][0-9A-Za-z.+-]+)?$")
 MIN_DSH_VERSION = (0, 2, 0)
@@ -172,13 +181,25 @@ def _ensure_official_client(
         raise LifecycleError("官方 MCP Client CLI 返回成功但版本未就绪")
     return "installed"
 
+def _find_desktop_cli() -> str | None:
+    local = os.environ.get("LOCALAPPDATA")
+    if not local:
+        return None
+    candidate = Path(local) / "Programs" / "DeepSeek Harness" / "resources" / "runtime" / "cli" / "bin" / "dsh.cmd"
+    return str(candidate) if candidate.is_file() else None
+
+
 def sync_dsh(
     install: Path, runtime_python: Path | None, *,
     profile: str = "web", dsh_home: Path | None = None, dsh_command: str | None = None,
 ) -> dict[str, Any]:
     home = dsh_home if dsh_home is not None else dsh_home_path()
     directory = _profile_dir(home, profile)
-    command = dsh_command if dsh_command is not None else shutil.which("dsh")
+    command = (dsh_command if dsh_command is not None else
+               (_find_desktop_cli() or shutil.which("dsh") if profile == "desktop"
+                else shutil.which("dsh") or _find_desktop_cli()))
+    if profile == "desktop" and (not command or not _desktop_cli(command)):
+        raise LifecycleError("Desktop Profile 必须由桌面端内置 dsh.cmd 管理")
     if not command:
         raise LifecycleError("未找到 DSH CLI")
     version = _cli(command, home, ["--version"], timeout=10).strip()
@@ -191,17 +212,9 @@ def sync_dsh(
     if runtime_python is not None and not runtime_python.is_file():
         raise LifecycleError(f"Runtime Python 未就绪: {runtime_python}")
 
-    bundle = install / BUNDLE_RELATIVE
+    bundle = _bundle_for_profile(install, profile)
     owners = _read_owners(install, exe)
     key = _ownership_key(home, profile)
-    # This release uses one shared bundle source per install root. Prevent a
-    # second Profile from sharing it until per-Profile bundles are implemented.
-    other_profiles = [
-        entry for entry in owners["clients"]
-        if entry.startswith("dsh:") and entry != key
-    ]
-    if other_profiles:
-        raise LifecycleError("当前安装根仅支持单一 DSH Profile；请先清理旧接入")
     prior = owners["clients"].get(key)
     if prior and prior.get("removal_pending"):
         raise LifecycleError("DSH 卸载仍未完成，请先执行 dsh-remove 清理")
@@ -224,13 +237,22 @@ def sync_dsh(
     if installed and not prior:
         raise LifecycleError("发现无安装归属的同名 Bundle，拒绝接管")
 
-    before_names = _names(_cli(command, home, [
-        "--profile", profile, "--dump-config",
-    ], timeout=25))
-    if not installed and any(before_names.values()):
-        raise LifecycleError(f"DSH 已有同名 MCP Server: {before_names}")
-    if installed and (before_names["halcon"] != 1 or before_names["halcon-runtime"] > 1):
-        raise LifecycleError("DSH 已有的 MCP Server 与安装归属不符")
+    if profile == "desktop":
+        # The Desktop dispatcher refuses config-dump. Check the user-owned
+        # profile and home patch before writing; the mounted bundle is checked
+        # against the official CLI-managed manifest afterwards.
+        external_patches = [home / "cordis.patch.yml", directory / "cordis.patch.yml"]
+        if not installed and any(any(_names((data or b"").decode("utf-8-sig")).values())
+                                 for data in (_read_file(path) for path in external_patches)):
+            raise LifecycleError("Desktop Profile 已有同名 MCP Server，拒绝接管")
+    else:
+        before_names = _names(_cli(command, home, [
+            "--profile", profile, "--dump-config",
+        ], timeout=25))
+        if not installed and any(before_names.values()):
+            raise LifecycleError(f"DSH 已有同名 MCP Server: {before_names}")
+        if installed and (before_names["halcon"] != 1 or before_names["halcon-runtime"] > 1):
+            raise LifecycleError("DSH 已有的 MCP Server 与安装归属不符")
 
     client_status = _ensure_official_client(command, home, directory, profile, version)
     servers = suggested_servers(exe, runtime_python)
@@ -249,14 +271,15 @@ def sync_dsh(
         _cli(command, home, ["plugin", "--profile", profile, "add", str(bundle)])
         if not _our_link(directory, bundle):
             raise LifecycleError("DSH CLI 未把 Bundle 挂载到目标 Profile")
-        dump = _cli(command, home, ["--profile", profile, "--dump-config"], timeout=25)
-        names = _names(dump)
-        if names != {name: int(name in servers) for name in names}:
-            raise LifecycleError(f"DSH 服务器配置验证失败: {names}")
-        if "halcon-mcp-knowledge" not in dump:
-            raise LifecycleError("知识 MCP 插件行未挂载")
-        if "halcon-runtime" in servers and "halcon-mcp-runtime" not in dump:
-            raise LifecycleError("Runtime MCP 插件行未挂载")
+        if profile != "desktop":
+            dump = _cli(command, home, ["--profile", profile, "--dump-config"], timeout=25)
+            names = _names(dump)
+            if names != {name: int(name in servers) for name in names}:
+                raise LifecycleError(f"DSH 服务器配置验证失败: {names}")
+            if "halcon-mcp-knowledge" not in dump:
+                raise LifecycleError("知识 MCP 插件行未挂载")
+            if "halcon-runtime" in servers and "halcon-mcp-runtime" not in dump:
+                raise LifecycleError("Runtime MCP 插件行未挂载")
 
         guide = guidance_path("dsh", env={"DSH_HOME": str(home)})
         owners["clients"][key] = {
@@ -304,7 +327,8 @@ def sync_dsh(
         "client": client_status, "client_version": version,
         "knowledge": "configured",
         "runtime": "configured" if "halcon-runtime" in servers else "bootstrap_missing",
-        "tool_probe": "host_reload_required", "bundle": str(bundle),
+        "tool_probe": "desktop_restart_required" if profile == "desktop" else "host_reload_required",
+        "bundle": str(bundle),
     }
     try:
         result["guidance"] = update_guidance(guide).status
@@ -319,9 +343,7 @@ def remove_dsh(install: Path, *, dsh_command: str | None = None) -> dict[str, An
     keys = [name for name in owners["clients"] if name.startswith("dsh:")]
     if not keys:
         return {"status": "untracked"}
-    if len(keys) > 1:
-        raise LifecycleError("发现多个 DSH Profile 共享 Bundle，拒绝部分卸载")
-    command = dsh_command if dsh_command is not None else shutil.which("dsh")
+    command = dsh_command if dsh_command is not None else shutil.which("dsh") or _find_desktop_cli()
     if not command:
         raise LifecycleError("未找到 DSH CLI，无法清理受管 Bundle")
     results: list[dict[str, str]] = []
@@ -329,6 +351,10 @@ def remove_dsh(install: Path, *, dsh_command: str | None = None) -> dict[str, An
         owner = owners["clients"][key]
         home = Path(owner["dsh_home"])
         profile = owner["profile"]
+        current_command = ((_find_desktop_cli() or command)
+                           if profile == "desktop" and dsh_command is None else command)
+        if not current_command or (profile == "desktop" and not _desktop_cli(current_command)):
+            raise LifecycleError(f"缺少 {profile} 可用的官方 DSH CLI")
         bundle = Path(owner["bundle"])
         directory = _profile_dir(home, profile)
         linked = _our_link(directory, bundle)
@@ -359,16 +385,24 @@ def remove_dsh(install: Path, *, dsh_command: str | None = None) -> dict[str, An
                 _replace(owner_path, raw, (json.dumps(
                     owners, ensure_ascii=False, indent=2,
                 ) + "\n").encode("utf-8"))
-            _cli(command, home, ["plugin", "--profile", profile, "remove", BUNDLE_NAME])
+            _cli(current_command, home, ["plugin", "--profile", profile, "remove", BUNDLE_NAME])
             if _our_link(directory, bundle):
                 raise LifecycleError("DSH CLI 返回成功但 Bundle 未被移除")
-        guidance = update_guidance(Path(owner["guidance"]), "remove")
+        # Guidance is shared across Profiles in the same DSH Home.
+        still_own_home = any(
+            other != key and other.startswith("dsh:") and
+            value.get("dsh_home") == str(home)
+            for other, value in owners["clients"].items()
+        )
+        guidance_status = "shared_preserved" if still_own_home else update_guidance(
+            Path(owner["guidance"]), "remove"
+        ).status
         del owners["clients"][key]
         raw = _read_file(owner_path)
         _replace(owner_path, raw, (json.dumps(
             owners, ensure_ascii=False, indent=2,
         ) + "\n").encode("utf-8"))
-        results.append({"profile": profile, "bundle": "removed", "guidance": guidance.status})
+        results.append({"profile": profile, "bundle": "removed", "guidance": guidance_status})
         # Only generated files are ours; preserve any user-added Bundle content.
         for leaf in ("cordis.patch.yml", "package.json"):
             (bundle / leaf).unlink(missing_ok=True)

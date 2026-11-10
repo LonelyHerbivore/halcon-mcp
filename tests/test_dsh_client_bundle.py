@@ -69,9 +69,10 @@ class FakeDsh:
         self.calls.append(argv)
         if argv[1:] == ["--version"]:
             return SimpleNamespace(returncode=0, stdout=self.version + "\n", stderr="")
-        path = self.home / "profiles" / "web"
+        profile_name = argv[3] if argv[1] == "plugin" else argv[2]
+        path = self.home / "profiles" / profile_name
         if argv[1] == "plugin":
-            assert argv[2:4] == ["--profile", "web"]
+            assert argv[2:4] == ["--profile", profile_name]
             command, value = argv[4:6]
             if command == "add" and value.startswith("@deepseek-ai/dsh-mcp-client@"):
                 if self.fail_client_add:
@@ -106,7 +107,7 @@ class FakeDsh:
             if command == "add" and self.fail_add_after_register:
                 return SimpleNamespace(returncode=1, stdout="", stderr="failed after link")
             return SimpleNamespace(returncode=0, stdout="Done\n", stderr="")
-        assert argv[1:] == ["--profile", "web", "--dump-config"]
+        assert argv[1:] == ["--profile", profile_name, "--dump-config"]
         manifest = json.loads((path / "package.json").read_text(encoding="utf-8"))
         layers = [(path / "cordis.patch.yml").read_text(encoding="utf-8")]
         if bridge.BUNDLE_NAME in manifest["dsh"]["profile"]["bundles"]:
@@ -114,6 +115,85 @@ class FakeDsh:
             bundle = Path(entry[5:].replace("/", "\\"))
             layers.append((bundle / "cordis.patch.yml").read_text(encoding="utf-8"))
         return SimpleNamespace(returncode=0, stdout="\n".join(layers), stderr="")
+
+
+def _clone_profile(home: Path, name: str) -> Path:
+    source = home / "profiles" / "web"
+    target = home / "profiles" / name
+    target.mkdir(parents=True)
+    (target / "package.json").write_bytes((source / "package.json").read_bytes())
+    (target / "cordis.patch.yml").write_bytes((source / "cordis.patch.yml").read_bytes())
+    source_client = source / "node_modules" / "@deepseek-ai" / "dsh-mcp-client" / "package.json"
+    target_client = target / "node_modules" / "@deepseek-ai" / "dsh-mcp-client" / "package.json"
+    target_client.parent.mkdir(parents=True)
+    target_client.write_bytes(source_client.read_bytes())
+    return target
+
+
+def test_four_profiles_preserve_shared_guidance_and_foreign_dependencies(
+    sandbox: tuple[Path, Path, Path, FakeDsh],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    install, home, worker, fake = sandbox
+    for name in ("desktop", "headless", "dsh-tui"):
+        _clone_profile(home, name)
+    cli = "C:/Users/Test/AppData/Local/Programs/DeepSeek Harness/resources/runtime/cli/bin/dsh.cmd"
+    monkeypatch.setattr(bridge, "_find_desktop_cli", lambda: cli)
+    profiles = ("web", "desktop", "headless", "dsh-tui")
+    original = {
+        name: (home / "profiles" / name / "cordis.patch.yml").read_bytes()
+        for name in profiles
+    }
+    for name in profiles:
+        result = bridge.sync_dsh(install, worker, profile=name, dsh_home=home)
+        assert result["status"] == "configured"
+        assert result["profile"] == name
+        assert result["guidance"] in ("updated", "unchanged")
+        assert (bridge._bundle_for_profile(install, name) / "package.json").exists()
+    assert len({bridge._bundle_for_profile(install, name) for name in profiles}) == 4
+    assert b"halcon-mcp:begin" in (home / "AGENTS.md").read_bytes()
+    result = bridge.remove_dsh(install)
+    assert result["status"] == "removed"
+    assert len(result["results"]) == 4
+    assert [entry["guidance"] for entry in result["results"]] == [
+        "shared_preserved", "shared_preserved", "shared_preserved", "removed",
+    ]
+    assert b"halcon-mcp:begin" not in (home / "AGENTS.md").read_bytes()
+    for name in profiles:
+        target = home / "profiles" / name
+        assert (target / "cordis.patch.yml").read_bytes() == original[name]
+        manifest = json.loads((target / "package.json").read_text(encoding="utf-8"))
+        assert bridge.BUNDLE_NAME not in manifest["dependencies"]
+        assert manifest["dependencies"]["other-plugin"] == "0.1.0"
+    assert bridge.remove_dsh(install)["status"] == "untracked"
+    assert all("add" in call or "remove" in call or "--dump-config" in call or "--version" in call for call in fake.calls)
+
+
+def test_failed_second_profile_does_not_remove_first_profile_or_guidance(
+    sandbox: tuple[Path, Path, Path, FakeDsh],
+) -> None:
+    install, home, worker, fake = sandbox
+    _clone_profile(home, "headless")
+    bridge.sync_dsh(install, worker, profile="web", dsh_home=home)
+    fake.fail_add = True
+    with pytest.raises(LifecycleError):
+        bridge.sync_dsh(install, worker, profile="headless", dsh_home=home)
+    assert b"halcon-mcp:begin" in (home / "AGENTS.md").read_bytes()
+    web_manifest = json.loads((home / "profiles" / "web" / "package.json").read_text())
+    assert bridge.BUNDLE_NAME in web_manifest["dependencies"]
+    fake.fail_add = False
+    assert bridge.remove_dsh(install)["status"] == "removed"
+    assert b"halcon-mcp:begin" not in (home / "AGENTS.md").read_bytes()
+
+
+def test_desktop_rejects_non_desktop_cli(
+    sandbox: tuple[Path, Path, Path, FakeDsh],
+) -> None:
+    install, home, worker, _ = sandbox
+    _clone_profile(home, "desktop")
+    with pytest.raises(LifecycleError, match="桌面端内置"):
+        bridge.sync_dsh(install, worker, profile="desktop", dsh_home=home, dsh_command="dsh.cmd")
+    assert not (bridge._bundle_for_profile(install, "desktop") / "package.json").exists()
 
 
 def test_sync_is_idempotent_and_preserves_other_profile_entries(
@@ -470,7 +550,7 @@ def test_cli_dispatch_and_preexisting_profile_requirement(
         bridge.sync_dsh(install, worker, profile="fresh", dsh_home=home)
 
 
-def test_multiple_profiles_must_not_share_bundle_source(
+def test_invalid_profile_path_is_rejected_without_touching_web(
     sandbox: tuple[Path, Path, Path, FakeDsh],
 ) -> None:
     install, home, worker, _ = sandbox
@@ -481,8 +561,8 @@ def test_multiple_profiles_must_not_share_bundle_source(
         "name": "dsh-profile-other", "dependencies": {},
         "dsh": {"profile": {"bundles": []}},
     }), encoding="utf-8")
-    with pytest.raises(LifecycleError, match="单一 DSH Profile"):
-        bridge.sync_dsh(install, worker, profile="other", dsh_home=home)
+    with pytest.raises(LifecycleError, match="DSH Home 或 Profile 非法"):
+        bridge.sync_dsh(install, worker, profile="../other", dsh_home=home)
     manifest = json.loads((home / "profiles" / "web" / "package.json").read_text())
     assert bridge.BUNDLE_NAME in manifest["dependencies"]
 
