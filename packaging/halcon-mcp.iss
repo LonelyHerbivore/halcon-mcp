@@ -437,7 +437,10 @@ begin
     Lines.Add('# 指导文件重试命令（按选中的 Agent 执行）：');
     Lines.Add('"' + ExePath + '" guidance install --client codex');
     Lines.Add('"' + ExePath + '" guidance install --client claude');
-    Lines.Add('# DeepSeek Harness: 先在官方 Settings → MCP 中确认注册成功，再更新指导词。');
+    Lines.Add('# DSH 0.2.x: 官方 dsh-mcp-client Bundle 自动接入（DSH Host 重启后生效）。');
+    Lines.Add('"' + ExePath + '" --home "' + ExpandConstant('{app}')
+      + '" lifecycle dsh-sync --dsh-profile web --runtime-python "'
+      + DetectedRuntimePython + '"');
     Lines.Add('"' + ExePath + '" guidance install --client dsh');
     Lines.SaveToFile(Path);
   finally
@@ -578,9 +581,9 @@ begin
     Result := False;
   end;
 end;
-{ DSH 的官方 Settings/ConfigEditor 仅在已挂载的 Host 上公开，当前外部 CLI
-  未提供有修订检查的注册命令。此阶段仅生成精确的手动配置建议，不写用户 Profile。 }
-function ProbeSelectedDsh(Receipt: TStringList): Boolean;
+{ DSH 0.2.x 的官方 Manager 未发布到 npm；使用官方 dsh-mcp-client
+  Bundle，通过 dsh plugin CLI 安装和持久挂载，不直接改用户 Profile。 }
+function SyncSelectedDsh(Receipt: TStringList): Boolean;
 var
   ResultCode: Integer;
   CheckUser, CommandLine: String;
@@ -598,11 +601,11 @@ begin
   end;
   if not SameUser or (ResultCode <> 0) then
   begin
-    Receipt.Add('[FAILED] DeepSeek Harness：原始用户与安装账户不一致，拒绝访问 DSH Profile。');
+    Receipt.Add('[FAILED] DeepSeek Harness：安装账户与原始用户不一致，拒绝修改 DSH Profile。');
     Exit;
   end;
   CommandLine := '--home "' + ExpandConstant('{app}')
-    + '" lifecycle dsh-probe --dsh-profile web --report';
+    + '" lifecycle dsh-sync --dsh-profile web';
   if RuntimeSetupSucceeded and (DetectedRuntimePython <> '') then
     CommandLine := CommandLine + ' --runtime-python "' + DetectedRuntimePython + '"';
   ResultCode := -1;
@@ -613,14 +616,17 @@ begin
     Started := False;
   end;
   if Started and (ResultCode = 0) then
-    Receipt.Add('[MANUAL REQUIRED] DeepSeek Harness：兼容性探测已完成；'
-      + '当前官方 CLI 无外部 Settings 写入接口。未修改 DSH MCP/指导文件。'
-      + '请查看 ' + ExpandConstant('{app}\dsh-manual-servers.json'))
+  begin
+    Receipt.Add('[OK] DeepSeek Harness：通过官方 CLI 安装 Bundle，'
+      + 'halcon 已持久配置；halcon-runtime 状态取决于 Runtime 引导。'
+      + '已写入全局提示词；重启 DSH Host 使插件生效。');
+    Result := True;
+  end
   else
-    Receipt.Add('[FAILED] DeepSeek Harness：兼容性探测失败 (exit='
-      + IntToStr(ResultCode) + ')；未修改用户 Profile。');
+    Receipt.Add('[FAILED] DeepSeek Harness：官方 Bundle 接入失败 (exit='
+      + IntToStr(ResultCode) + ')。未覆盖原有同名服务；'
+      + '可使用 halcon-mcp.exe lifecycle dsh-sync --json 排查。');
 end;
-
 procedure RegisterSelectedAgents;
 var
   Receipt: TStringList;
@@ -682,7 +688,7 @@ begin
         Receipt.Add('[SKIPPED] Claude Code：未勾选，配置保持不变。');
       if AgentSelected(2) then
       begin
-        if not ProbeSelectedDsh(Receipt) then
+        if not SyncSelectedDsh(Receipt) then
           Failures := Failures + 1;
       end
       else
@@ -815,6 +821,20 @@ begin
       + IntToStr(ResultCode) + ')；检查 config\installer-agent-owners.json。');
 end;
 
+procedure RemoveTrackedDsh(Receipt: TStringList);
+var
+  ResultCode: Integer;
+  Started: Boolean;
+begin
+  ResultCode := -1;
+  Started := RunLifecycleUninstall('dsh-remove', ResultCode);
+  if Started and (ResultCode = 0) then
+    Receipt.Add('[OK] DeepSeek Harness：官方 DSH CLI 已清理当前安装根托管的 Bundle 和指导词。')
+  else
+    Receipt.Add('[FAILED] DeepSeek Harness：受管 Bundle 清理失败 (exit='
+      + IntToStr(ResultCode) + ')；保留用户其它插件及官方 MCP Client。');
+end;
+
 procedure RemoveClientRegistrations(const AppDir: String);
 begin
   UninstallReceipt := TStringList.Create;
@@ -822,8 +842,7 @@ begin
   UninstallReceipt.Add('# 只清理由本安装根登记且启动路径可验证的客户端条目');
   RemoveTrackedClient('Codex', 'codex', UninstallReceipt);
   RemoveTrackedClient('Claude Code', 'claude', UninstallReceipt);
-  UninstallReceipt.Add('[SKIPPED] DeepSeek Harness：此版本仅生成手动接入建议，'
-    + '未托管任何 DSH Server；保留官方 Manager 与用户配置。');
+  RemoveTrackedDsh(UninstallReceipt);
   UninstallReceiptPath := AddBackslash(AppDir) + 'logs\uninstall-registration.txt';
   try
     { 卸载删除文件之前立即写回执，默认保留在安装根 logs 中。 }

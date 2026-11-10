@@ -1,0 +1,280 @@
+"""DSH 0.2.x integration through the published official MCP client.
+
+The upstream MCP Manager package is not published for DSH 0.2.2-rc.1.
+Use a standard DSH plugin bundle, installed and removed by the official CLI.
+Never write DSH's profile manifest or YAML directly.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+from contextlib import suppress
+from pathlib import Path
+from typing import Any
+
+from halcon_mcp.guidance import guidance_path, update_guidance
+from halcon_mcp.installer.dsh import PROFILE_NAME, dsh_home_path, suggested_servers
+from halcon_mcp.installer.lifecycle import (
+    LifecycleError,
+    _norm,
+    _owners_path,
+    _read_file,
+    _read_owners,
+    _replace,
+)
+
+BUNDLE_NAME = "halcon-mcp-dsh-bundle"
+BUNDLE_RELATIVE = Path("dsh") / "halcon-mcp-bundle"
+NAME_PATTERN = re.compile(r"(?m)^\s*serverName:\s*['\"]?(halcon(?:-runtime)?)['\"]?\s*$")
+VERSION_PATTERN = re.compile(r"^0\.2\.(?:[2-9]|[1-9][0-9]+)(?:-|$)")
+
+
+def _cli(command: str, home: Path, args: list[str], timeout: int = 120) -> str:
+    try:
+        completed = subprocess.run(
+            [command, *args], capture_output=True, text=True,
+            encoding="utf-8", errors="replace", check=False,
+            timeout=timeout, env={**os.environ, "DSH_HOME": str(home)},
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise LifecycleError(f"DSH CLI 执行失败: {type(exc).__name__}") from exc
+    if completed.returncode:
+        # Third-party plugin output may contain credentials; never save it.
+        raise LifecycleError(f"DSH CLI {args[0]} 退出码 {completed.returncode}")
+    return completed.stdout
+
+
+def _profile_dir(home: Path, profile: str) -> Path:
+    if not PROFILE_NAME.fullmatch(profile) or not home.is_absolute():
+        raise LifecycleError("DSH Home 或 Profile 非法")
+    directory = home / "profiles" / profile
+    if not (directory / "package.json").is_file():
+        raise LifecycleError(f"DSH Profile 不存在: {directory}")
+    return directory
+
+
+def _manifest(directory: Path) -> dict[str, Any]:
+    raw = _read_file(directory / "package.json")
+    result = json.loads(raw.decode("utf-8-sig")) if raw else None
+    if not isinstance(result, dict) or not isinstance(result.get("dependencies", {}), dict):
+        raise LifecycleError("DSH Profile package.json 无效")
+    return result
+
+
+def _our_link(directory: Path, bundle: Path) -> bool:
+    data = _manifest(directory)
+    linked = data.get("dependencies", {}).get(BUNDLE_NAME)
+    bundles = data.get("dsh", {}).get("profile", {}).get("bundles", [])
+    return (
+        isinstance(linked, str) and linked.startswith("link:")
+        and _norm(linked[5:]) == _norm(bundle)
+        and isinstance(bundles, list) and BUNDLE_NAME in bundles
+    )
+
+
+def _package_bytes() -> bytes:
+    return (json.dumps({
+        "name": BUNDLE_NAME, "version": "0.1.0", "private": True,
+        "type": "module", "engines": {"dsh": ">=0.2.2-rc.1 <0.3.0"},
+        "dsh": {"bundle": {"patch": "./cordis.patch.yml"}},
+    }, indent=2) + "\n").encode("utf-8")
+
+
+def _patch_bytes(servers: dict[str, dict[str, Any]]) -> bytes:
+    lines = ["- insert:"]
+    for name, row_id in (("halcon", "halcon-mcp-knowledge"),
+                         ("halcon-runtime", "halcon-mcp-runtime")):
+        if name not in servers:
+            continue
+        entry = servers[name]
+        lines.extend([
+            f"    - id: {row_id}",
+            "      name: '@deepseek-ai/dsh-mcp-client'",
+            "      config:",
+            f"        serverName: {name}",
+            "        transport: stdio",
+            "        command: " + json.dumps(entry["command"], ensure_ascii=False),
+            "        args: " + json.dumps(entry["args"]),
+        ])
+        if "env" in entry:
+            lines.extend([
+                "        env:",
+                "          HALCON_MCP_RUNTIME_PYTHON: "
+                + json.dumps(entry["env"]["HALCON_MCP_RUNTIME_PYTHON"], ensure_ascii=False),
+            ])
+    return ("\n".join(lines) + "\n").encode("utf-8")
+
+
+def _names(dump: str) -> dict[str, int]:
+    matched = NAME_PATTERN.findall(dump)
+    return {name: matched.count(name) for name in ("halcon", "halcon-runtime")}
+
+
+def _ownership_key(home: Path, profile: str) -> str:
+    return f"dsh:{_norm(home)}:{profile.lower()}"
+
+
+def sync_dsh(
+    install: Path, runtime_python: Path | None, *,
+    profile: str = "web", dsh_home: Path | None = None, dsh_command: str | None = None,
+) -> dict[str, Any]:
+    home = dsh_home if dsh_home is not None else dsh_home_path()
+    directory = _profile_dir(home, profile)
+    command = dsh_command if dsh_command is not None else shutil.which("dsh")
+    if not command:
+        raise LifecycleError("未找到 DSH CLI")
+    version = _cli(command, home, ["--version"], timeout=10).strip()
+    if not VERSION_PATTERN.match(version):
+        raise LifecycleError(f"DSH 版本未通过兼容性门禁: {version}")
+    exe = install / "halcon-mcp.exe"
+    if not exe.is_file():
+        raise LifecycleError(f"HALCON MCP 不存在: {exe}")
+    if runtime_python is not None and not runtime_python.is_file():
+        raise LifecycleError(f"Runtime Python 未就绪: {runtime_python}")
+
+    bundle = install / BUNDLE_RELATIVE
+    owners = _read_owners(install, exe)
+    key = _ownership_key(home, profile)
+    # This release uses one shared bundle source per install root. Prevent a
+    # second Profile from sharing it until per-Profile bundles are implemented.
+    other_profiles = [
+        entry for entry in owners["clients"]
+        if entry.startswith("dsh:") and entry != key
+    ]
+    if other_profiles:
+        raise LifecycleError("当前安装根仅支持单一 DSH Profile；请先清理旧接入")
+    prior = owners["clients"].get(key)
+    if prior and (prior.get("bundle") != str(bundle)
+                  or prior.get("profile") != profile
+                  or prior.get("dsh_home") != str(home)):
+        raise LifecycleError("DSH 既有归属与当前 Profile 不一致")
+    installed = _manifest(directory).get("dependencies", {}).get(BUNDLE_NAME)
+    if installed and not _our_link(directory, bundle):
+        raise LifecycleError("同名 Bundle 已被第三方占用")
+    if installed and not prior:
+        raise LifecycleError("发现无安装归属的同名 Bundle，拒绝接管")
+
+    before_names = _names(_cli(command, home, [
+        "--profile", profile, "--dump-config",
+    ], timeout=25))
+    if not installed and any(before_names.values()):
+        raise LifecycleError(f"DSH 已有同名 MCP Server: {before_names}")
+    if installed and (before_names["halcon"] != 1 or before_names["halcon-runtime"] > 1):
+        raise LifecycleError("DSH 已有的 MCP Server 与安装归属不符")
+
+    servers = suggested_servers(exe, runtime_python)
+    bundle_package = bundle / "package.json"
+    bundle_patch = bundle / "cordis.patch.yml"
+    if not prior and (bundle_package.exists() or bundle_patch.exists()):
+        raise LifecycleError("Bundle 文件已存在但没有归属记录")
+    bundle.mkdir(parents=True, exist_ok=True)
+    old_package = _read_file(bundle_package)
+    old_patch = _read_file(bundle_patch)
+    patch = _patch_bytes(servers)
+    owner_saved = False
+    try:
+        _replace(bundle_package, old_package, _package_bytes())
+        _replace(bundle_patch, old_patch, patch)
+        _cli(command, home, ["plugin", "--profile", profile, "add", str(bundle)])
+        if not _our_link(directory, bundle):
+            raise LifecycleError("DSH CLI 未把 Bundle 挂载到目标 Profile")
+        dump = _cli(command, home, ["--profile", profile, "--dump-config"], timeout=25)
+        names = _names(dump)
+        if names != {name: int(name in servers) for name in names}:
+            raise LifecycleError(f"DSH 服务器配置验证失败: {names}")
+        if "halcon-mcp-knowledge" not in dump:
+            raise LifecycleError("知识 MCP 插件行未挂载")
+        if "halcon-runtime" in servers and "halcon-mcp-runtime" not in dump:
+            raise LifecycleError("Runtime MCP 插件行未挂载")
+
+        guide = guidance_path("dsh", env={"DSH_HOME": str(home)})
+        owners["clients"][key] = {
+            "profile": profile, "dsh_home": str(home),
+            "bundle": str(bundle), "guidance": str(guide),
+            "patch_sha256": hashlib.sha256(patch).hexdigest(),
+            "package_sha256": hashlib.sha256(_package_bytes()).hexdigest(),
+            "strategy": "official-dsh-mcp-client-bundle",
+        }
+        owner_path = _owners_path(install)
+        raw = _read_file(owner_path)
+        _replace(owner_path, raw, (json.dumps(
+            owners, ensure_ascii=False, indent=2,
+        ) + "\n").encode("utf-8"))
+        owner_saved = True
+    except Exception:
+        # Undo a new DSH CLI registration only when it still points to our bundle.
+        if not owner_saved:
+            if not installed and _our_link(directory, bundle):
+                with suppress(LifecycleError):
+                    _cli(command, home, ["plugin", "--profile", profile, "remove", BUNDLE_NAME])
+            for path, old in ((bundle_patch, old_patch), (bundle_package, old_package)):
+                if old is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    _replace(path, _read_file(path), old)
+        raise
+
+    # Guidance is a separate phase: registration remains owned if guidance fails.
+    result: dict[str, Any] = {
+        "status": "configured", "profile": profile, "version": version,
+        "strategy": "official-dsh-mcp-client-bundle",
+        "knowledge": "configured",
+        "runtime": "configured" if "halcon-runtime" in servers else "bootstrap_missing",
+        "tool_probe": "host_reload_required", "bundle": str(bundle),
+    }
+    try:
+        result["guidance"] = update_guidance(guide).status
+    except (OSError, ValueError) as exc:
+        result["status"] = "guidance_failed"
+        result["guidance"] = type(exc).__name__
+    return result
+
+
+def remove_dsh(install: Path, *, dsh_command: str | None = None) -> dict[str, Any]:
+    owners = _read_owners(install, install / "halcon-mcp.exe")
+    keys = [name for name in owners["clients"] if name.startswith("dsh:")]
+    if not keys:
+        return {"status": "untracked"}
+    if len(keys) > 1:
+        raise LifecycleError("发现多个 DSH Profile 共享 Bundle，拒绝部分卸载")
+    command = dsh_command if dsh_command is not None else shutil.which("dsh")
+    if not command:
+        raise LifecycleError("未找到 DSH CLI，无法清理受管 Bundle")
+    results: list[dict[str, str]] = []
+    for key in keys:
+        owner = owners["clients"][key]
+        home = Path(owner["dsh_home"])
+        profile = owner["profile"]
+        bundle = Path(owner["bundle"])
+        if not _our_link(_profile_dir(home, profile), bundle):
+            raise LifecycleError("Profile Bundle 链接已被替换，拒绝删除")
+        patch = _read_file(bundle / "cordis.patch.yml")
+        package = _read_file(bundle / "package.json")
+        if (patch is None or package is None
+                or hashlib.sha256(patch).hexdigest() != owner.get("patch_sha256")
+                or hashlib.sha256(package).hexdigest() != owner.get("package_sha256")):
+            raise LifecycleError("受管 Bundle 已被修改，拒绝卸载")
+        _cli(command, home, ["plugin", "--profile", profile, "remove", BUNDLE_NAME])
+        if _our_link(_profile_dir(home, profile), bundle):
+            raise LifecycleError("DSH CLI 返回成功但 Bundle 未被移除")
+        guidance = update_guidance(Path(owner["guidance"]), "remove")
+        del owners["clients"][key]
+        owner_path = _owners_path(install)
+        raw = _read_file(owner_path)
+        _replace(owner_path, raw, (json.dumps(
+            owners, ensure_ascii=False, indent=2,
+        ) + "\n").encode("utf-8"))
+        results.append({"profile": profile, "bundle": "removed", "guidance": guidance.status})
+        # Only generated files are ours; preserve any user-added Bundle content.
+        for leaf in ("cordis.patch.yml", "package.json"):
+            (bundle / leaf).unlink(missing_ok=True)
+        with suppress(OSError):
+            bundle.rmdir()
+        with suppress(OSError):
+            bundle.parent.rmdir()
+    return {"status": "removed", "results": results}

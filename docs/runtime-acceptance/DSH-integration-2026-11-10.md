@@ -16,26 +16,22 @@
 - https://github.com/deepseek-ai/deepseek-harness/blob/master/apps/cli/reference/README.md
 - https://github.com/deepseek-ai/deepseek-harness/blob/master/packages/context/agent-instructions/README.md
 
-## 当前实现与验收边界
+## 本轮新增：DSH 0.2.2-rc.1 自动接入实现
 
-1. 安装向导增加 **DeepSeek Harness（Web）** 独立复选框，默认不勾选；静默安装保持不接触 DSH。
-2. 被选中时，先核对原始用户上下文；再读取已存在的 DSH Home/Profile 和 CLI 版本，在不启动 DSH Host 的情况下检查官方 Manager 是否挂载。
-3. 将版本、Profile、Manager/Settings 状态与 Knowledge/Runtime 目标 `stdio` 启动参数写入安装根 `dsh-manual-servers.json`。Runtime 仅在引导得到实际 Python 后列出。
-4. **接入状态明确标为 `manual_required` / `external_settings_unavailable`；安装器不写 DSH MCP 配置，不自动更新全局指导词。** 用户须先通过官方 Settings 实际注册并验证 Knowledge MCP，之后显式执行 `halcon-mcp guidance install --client dsh`。
-5. 卸载不删除用户手动注册的 DSH Server 或官方 Manager；现有 Codex/Claude Code 的归属清理不变，DSH 检测回执文件由安装器删除。
+1. 本地 npm registry 对 `@deepseek-ai/dsh-mcp-manager@0.2.2-rc.1` 返回 **404**；当前 Web Profile 的官方 Manager 未挂载，且 CLI 无外部 Settings 修订写入接口。当前版本不能声称已安装 Manager。
+2. 使用本版本**已发布的官方 `@deepseek-ai/dsh-mcp-client`**：在 HALCON 安装根生成专用 `dsh/halcon-mcp-bundle`（`package.json` + `cordis.patch.yml`），由官方 `dsh plugin --profile web add <bundle>` 命令挂载。每个服务拥有不同的 `serverName` 与 `id`，无须直接重写用户 Profile 的 YAML/Settings。
+3. 在安装器勾选 DSH 后，执行 `lifecycle dsh-sync`：检查版本、Profile、已有同名服务和安装器归属，先注册 Knowledge，Runtime Python 就绪时同时注册 Runtime；验证组成配置中的插件，再向 `$DSH_HOME/AGENTS.md` 写入 HALCON 标记指导区块。重复安装幂等；同名外来条目拒绝覆盖。当前一个安装根仅支持一个目标 DSH Profile（Web 首期），避免不同 Profile 共享 Bundle 目录时误删。
+4. 卸载通过 `lifecycle dsh-remove` 使用官方 `dsh plugin ... remove`，仅移除记录中属于当前安装根的 Bundle，并检查被管理补丁的 SHA-256；官方 MCP Client、其它 Bundles 和原用户插件均保留。构建产物和真实用户的 DSH Profile 尚未被安装器执行/修改。
+5. 实测 D: 隔离 Home：官方 CLI 添加 Bundle 成功，`--dump-config` 展示 `halcon` + `halcon-runtime` 两个插件；`lifecycle dsh-sync` 返回 `configured`，HALCON 指导文件已写入；隔离 DSH Web Host 实际启动；补齐本地测试索引后，Knowledge 加载 2387 个算子、1002 个示例、1599 项指南，Runtime 同时启动。冻结 exe 通过官方 CLI 完成真实注册、卸载和重复卸载。仍需在 Host 内实际列举及调用 MCP 工具才能宣称 DSH 工具端到端通过。
 
-以上是兼容性受限时的安全交付；**并未完成 Issue #43–#45 对自动注册、自动指导词、全生命周期自动清理、DSH 真实工具调用的验收条件**。这三张 Issue 保持 OPEN，不能将本次测试/安装器编译视为整体 Spec PASS。
-
+**规格差异**：当前交付为官方 Client Bundle 接入，未满足 Spec #42 中“首先安装/激活官方 MCP Manager 并通过 Manager Settings 保存”的字面要求。待官方 Manager 兼容发布后，应迁移为 Manager 原生接口并增加独立工具调用验证。在此之前，禁止把 Bundle 注册成功等同于 Manager 接入验收。
 ## 构建与测试证据
 
-- 新增 DSH 合成 Profile 回归：在当前分支的 `tests/test_dsh_integration.py` 中覆盖缺失 Manager、已安装但未挂载、不同 Profile、定制 DSH_HOME、兼容性回执及指导词可重复更新/清理。
-- 针对性回归（DSH / Installer / Runtime Controller）最终 `95 passed`；独立完整测试集（跳过门禁自测模块）最终 `1183 passed, 20 skipped`，记录于 `build/dsh-check/pytest-final.log`。先前 `scripts/check.sh` 的主测试集 `1190 passed, 12 skipped`，MCP stdio 与 CLI 通过；但并发子进程门禁自测超时，严格门禁整体为 FAIL。两组 skipped 有运行环境与 `uv` PATH 的差异，不能视为相同的覆盖范围。
-- 发行包复验：PyInstaller 冻结、产物/许可证审计、真实 HALCON 24.11.1 的冻结 Runtime Worker 验证（`validate_hdevelop`、`run_hdevelop`、图像 `observe`）及 Inno Setup 编译均通过。
+- DSH 合成 Profile 回归：`tests/test_dsh_integration.py` 覆盖 Manager 兼容探测；新增 `tests/test_dsh_client_bundle.py` 覆盖官方 CLI 接入、幂等、外部同名冲突、缺失 Runtime、单 Profile 门禁、原用户配置保护、卸载及 Bundle 内容 SHA-256 校验。新功能定向回归 `105 passed`，Ruff 与 mypy 均通过。
+- 本轮最终完整独立测试集（排除旧并发门禁自测 `tests/test_check_gate.py`）：**`1193 passed, 20 skipped`**，日志 `build/dsh-sandbox/full-suite-final.log`；新增 DSH + Installer + Runtime Controller 定向回归：**`105 passed`**。跳过项主要是 `.venv` 无 HALCON 绑定、`uv` 缺失与部分夹具缺失。此前 `scripts/check.sh` 主测试集曾通过但门禁自测在 Windows 并发子进程环节超时，严格门禁尚不能标记整体 PASS。- 发行包复验：PyInstaller 冻结、产物/许可证审计、真实 HALCON 24.11.1 的冻结 Runtime Worker 验证（`validate_hdevelop`、`run_hdevelop`、图像 `observe`）及 Inno Setup 编译均通过。
 - 同时修复旧发行链路在 Python 3.13 冻结主程序 → Python 3.12 HALCON Worker 时错误继承 `_internal/_ctypes.pyd` 所在 `PYTHONPATH` 和 DLL 搜索目录的问题；Worker 源码隔离到 `_internal/worker_source`，并在创建外部 Python 进程时临时恢复 DLL 搜索目录。
-- 编译日志：`build/dsh-check/build-isolated-worker.log` 和最终 Inno 重编译 `build/dsh-check/inno-final.log`；产物：`dist/HALCON-MCP-0.1.0-Setup.exe`（23,103,966 bytes，SHA-256 `b16f0aeabdcb8c77aba4dd4c1caac12c3914b5bfa7f34a81954d9ce1ee783d9c`）；发行清单：`dist/release-manifest.json`（均位于本 D 盘独立工作树，未执行安装）。
+- 本轮发行日志：`build/dsh-sandbox/release-final.log`；最终产物：`dist/HALCON-MCP-0.1.0-Setup.exe`（23,113,693 bytes，SHA-256 `8f57ed5f02b6e6cec487ba7e6178f0ba840ef230702d2fbf6b254a976a9bde15`）；发行清单：`dist/release-manifest.json`（均位于本 D 盘独立工作树，未执行 Setup）。
 
-## 后续解除门禁的条件
+## 当前部署与验收下一步
 
-需要有可从外部 Windows Setup 调用、官方支持、带 Settings 修订控制的入口，能对 Manager 的单个 `servers.<name>` 定向 set/unset，并能确认当前 Host/Profile 实际工具连接。获得接口后，先在隔离 DSH Web Profile 上验证真实 `get_operator` 及最小 HDevelop Runtime 调用，再接入 ownership 记录和安全卸载，最后进行 Inno Setup 发行回归。
-
-禁止直接把合成 Profile 单测或 `--dump-config` 结果解释为工具调用成功。
+旧 `dsh-probe --report` 保留为只读 Manager 兼容探测；新自动接入命令为 `lifecycle dsh-sync --dsh-profile web --runtime-python <已验证 Python>`，卸载为 `lifecycle dsh-remove`。运行时回执的 `tool_probe=host_reload_required` 表示插件已写入 DSH 组成配置，需由用户重新启动目标 Profile 验证工具列表。采用隔离 DSH Home 验收，以免改变现有 Web 用户的插件和设置。

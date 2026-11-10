@@ -94,7 +94,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     lifecycle_parser = sub.add_parser("lifecycle", help="安装器的 Agent 注册和卸载进程管理")
     lifecycle_parser.add_argument(
-        "action", choices=("sync", "remove", "processes", "stop", "same-user", "dsh-probe")
+        "action", choices=("sync", "remove", "processes", "stop", "same-user", "dsh-probe", "dsh-sync", "dsh-remove")
     )
     lifecycle_parser.add_argument("--client", choices=("codex", "claude"))
     lifecycle_parser.add_argument("--runtime-python", type=Path)
@@ -2253,6 +2253,19 @@ def cmd_lifecycle(args: argparse.Namespace) -> int:
                 _replace(path, _read_file(path), encode_receipt(payload))
             else:
                 payload = inspect_dsh(args.dsh_profile, home=args.dsh_home)
+        elif args.action == "dsh-sync":
+            from halcon_mcp.installer.dsh_client_bundle import sync_dsh
+
+            payload = sync_dsh(
+                home,
+                args.runtime_python.resolve() if args.runtime_python else None,
+                profile=args.dsh_profile,
+                dsh_home=args.dsh_home,
+            )
+        elif args.action == "dsh-remove":
+            from halcon_mcp.installer.dsh_client_bundle import remove_dsh
+
+            payload = remove_dsh(home)
         elif args.action == "sync":
             if args.client is None or args.runtime_python is None:
                 raise LifecycleError("sync 必须提供 --client 和 --runtime-python")
@@ -2284,6 +2297,8 @@ def cmd_lifecycle(args: argparse.Namespace) -> int:
         print(json.dumps(payload, ensure_ascii=False))
     else:
         _info(json.dumps(payload, ensure_ascii=False))
+    if args.action == "dsh-sync" and payload["status"] != "configured":
+        return 12
     if args.action == "processes" and payload["count"]:
         return 10
     if args.action == "stop" and not payload["ok"]:
