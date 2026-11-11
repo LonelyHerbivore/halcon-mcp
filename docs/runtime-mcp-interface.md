@@ -83,6 +83,33 @@ halcon-mcp hdev show saved.hdvp --json
 CLI 显式文件所在目录作为授权根，文本模式在 stderr 输出 SHA、续页和语义提示；
 `--json` 返回同一结构。CLI 支持同名的 `--start-line/--limit/--search/--expected-sha256` 选项。
 
+### `edit_hdevelop_code`（#41 / #48）
+
+同一工具提供显式创建与精准编辑，原位置参数顺序 `path, expected_sha256, edits, dry_run`
+保持兼容。省略 `mode` 使用 `edit`。
+
+| 输入 | 说明 |
+| --- | --- |
+| `mode` | `edit`（默认）或 `create` |
+| `path` | 授权工作根内 `.hdev/.hdvp`，最长 4096 字符 |
+| `expected_sha256` / `edits` | `edit` 必填；使用原快照 SHA 与 Procedure 内 1 起 body_line |
+| `code` | `create` 必填的纯 HDevelop body，每条语句独占物理行；源码与生成文件均限 4 MiB |
+| `procedure` | `create` 的 `.hdev` 默认 `main`；`.hdvp` 显式提供与文件主名一致的过程名 |
+| `parameters` | `.hdvp` 可选接口列表，每项 `name/base_type=ctrl|iconic/direction=in|out/dimension=0` |
+| `dry_run` | 默认 false；true 返回代码预览、预测 SHA 与结构校验范围，全程保持目标未提交 |
+
+创建示例：`edit_hdevelop_code(path="D:/work/new.hdev", mode="create", code="Count := 3")`。
+创建拒绝编辑字段，编辑拒绝创建字段。创建任何已有目标都返回 `target_exists`；提交使用
+同目录暂存文件和原子无覆盖硬链接发布，竞争或校验失败时清理自有临时文件。
+成功提交返回 `committed/created=true`、`file_sha256/new_file_sha256` 与 Procedure 接口摘要。
+随后通过 `read_hdevelop_code` 获取代码索引，再进行 SHA / expected_text 约束的多编辑。
+
+`validation.status`、`validation_level` 与 `executed=false` 披露验证范围：dry-run 或执行
+关闭时仅结构校验（`UNVERIFIED`），执行启用时提交前尝试 HDevEngine 非执行加载；
+`.hdvp` 标明 `scope=external_procedure_import_only/body_verified=false`。
+实际运行始终另行显式调用 `run_hdevelop`。不支持的多行或续行源码返回 `invalid_source`
+及位置；结构校验、加载校验、路径与文件写入分别返回结构化错误。
+
 ### 2.1 `validate_hdevelop`
 
 只加载、**不执行**：HALCON 在 `HDevProgram` 构造/`load_external` 阶段就会报格式与

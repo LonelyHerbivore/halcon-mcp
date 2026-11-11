@@ -44,7 +44,7 @@ def _within(root: Path, target: Path) -> bool:
 
 
 def validate_child_path(
-    roots: Path | Iterable[Path] | None, target: Path
+    roots: Path | Iterable[Path] | None, target: Path, *, require_file: bool = True
 ) -> Path:
     """确认 ``target`` 位于某个允许根之内且路径链上没有重解析点。
 
@@ -85,6 +85,14 @@ def validate_child_path(
         if is_reparse_point(current):
             raise UnsafePathError(f"路径链上存在重解析点: {current}")
 
-    if not target_abs.is_file():
+    if require_file and not target_abs.is_file():
         raise UnsafePathError(f"文件不存在或不是普通文件: {target_abs}")
+    if not require_file:
+        if ".." in target.parts:
+            raise UnsafePathError("创建路径含父目录穿越")
+        for current in (target_abs, *target_abs.parents):
+            if is_reparse_point(current):
+                raise UnsafePathError(f"创建路径祖先包含重解析点: {current}")
+        if target_abs.exists() and not target_abs.is_file():
+            raise UnsafePathError(f"目标已占用且非普通文件: {target_abs}")
     return target_abs

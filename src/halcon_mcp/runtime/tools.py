@@ -276,11 +276,15 @@ def read_hdevelop_code(
 def edit_hdevelop_code(
     ctx: RuntimeToolContext,
     path: str,
-    expected_sha256: str,
-    edits: list[dict[str, Any]],
+    expected_sha256: str | None = None,
+    edits: list[dict[str, Any]] | None = None,
     dry_run: bool = False,
+    mode: str = "edit",
+    code: str | None = None,
+    procedure: str | None = None,
+    parameters: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """按原始源码快照精准编辑；结构校验通过后才允许显式写入。
+    """显式创建或按原始源码快照精准编辑；保留旧参数位置。
 
     执行能力可用时，候选源码还会走一次 ``validate_hdevelop`` 的非执行加载；
     执行未启用或候选无变化时只做 XML 结构校验，并在 ``validation`` 里如实写明
@@ -288,7 +292,22 @@ def edit_hdevelop_code(
     """
     from halcon_mcp.readers.edit import edit_hdevelop_code as _edit
 
+    if mode not in ("edit", "create"):
+        return _error("invalid_argument", "mode 须为 edit 或 create")
     validator = _load_validator(ctx) if ctx.enabled else None
+    if mode == "create":
+        if expected_sha256 is not None or edits is not None:
+            return _error("invalid_argument", "create 模式请省略 expected_sha256 和 edits")
+        from halcon_mcp.writers.create import create_hdevelop_source
+
+        return create_hdevelop_source(
+            path, code, procedure=procedure, parameters=parameters, dry_run=dry_run,
+            allowed_roots=ctx.allowed_roots, validator=validator,
+        )
+    if code is not None or procedure is not None or parameters is not None:
+        return _error("invalid_argument", "edit 模式请省略 code、procedure 和 parameters")
+    if expected_sha256 is None or edits is None:
+        return _error("invalid_argument", "edit 模式须提供 expected_sha256 和 edits")
     return _edit(
         path,
         expected_sha256,

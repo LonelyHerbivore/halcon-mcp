@@ -311,7 +311,9 @@ def create_server(
 
     @tool(
         description=(
-            "按 Procedure 与 body_line 对已保存 .hdev/.hdvp 执行 insert/replace/delete 多编辑。"
+            'mode="create" 接收 path、纯 HDevelop code 创建新文件并拒绝覆盖；'
+            '.hdev 默认 main；.hdvp 须提供同文件主名的 procedure，可传 parameters 接口列表。'
+            'mode="edit"（默认）按 Procedure 与 body_line 对已保存 .hdev/.hdvp 执行 insert/replace/delete 多编辑。'
             "必须提供 read_hdevelop_code 返回的 expected_sha256；多编辑位置均针对同一原始快照。"
             "默认执行 dry_run=false 的原子写入，dry_run=true 只返回 HDevelop 风格 diff；"
             "expected_text、重叠/歧义目标、越界路径或语义不完整源码会拒绝且保持原文件。"
@@ -320,12 +322,17 @@ def create_server(
     )
     def edit_hdevelop_code(
         path: str,
-        expected_sha256: str,
-        edits: list[dict[str, Any]],
+        expected_sha256: str | None = None,
+        edits: list[dict[str, Any]] | None = None,
         dry_run: bool = False,
+        mode: str = "edit",
+        code: str | None = None,
+        procedure: str | None = None,
+        parameters: list[dict[str, Any]] | None = None,
     ) -> str:
         return runtime_tools.dumps_tool(runtime_tools.edit_hdevelop_code(
             context, path, expected_sha256, edits, dry_run=dry_run,
+            mode=mode, code=code, procedure=procedure, parameters=parameters,
         ))
 
     @tool_with_watch(

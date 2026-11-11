@@ -178,13 +178,24 @@ def _interface_lines(parameters: tuple[Parameter, ...], pad: str) -> list[str]:
     return lines
 
 
-def _body_lines(procedure: ProcedureSpec, pad: str) -> list[str]:
+def _body_lines(
+    procedure: ProcedureSpec, pad: str, *, preserve_source: bool = False,
+) -> list[str]:
     if not procedure.body:
         return [f"{pad}<body />"]
     lines = [f"{pad}<body>"]
     for index, item in enumerate(procedure.body, start=1):
         location = f"{procedure.name} 第 {index} 行"
-        if item.kind == "statement":
+        if preserve_source:
+            if "\n" in item.text or "\r" in item.text:
+                raise HDevelopWriteError("源码条目须为单个物理行", location=location)
+            if item.kind == "statement" and not item.text.strip():
+                raise HDevelopWriteError("语句不能为空", location=location)
+            if item.kind == "comment" and item.text.strip() and not item.text.lstrip().startswith("*"):
+                raise HDevelopWriteError("非空注释须以 * 开头", location=location)
+            tag = "l" if item.kind == "statement" else "c"
+            lines.append(f"{pad}{INDENT}<{tag}>{_escape_text(item.text)}</{tag}>")
+        elif item.kind == "statement":
             if "\n" in item.text or "\r" in item.text:
                 # HALCON 允许单条语句折行（换行当空白），但无法从字符串区分
                 # 「一条语句折行」与「两条语句写进同一 <l>」——后者会报
@@ -212,11 +223,11 @@ def _body_lines(procedure: ProcedureSpec, pad: str) -> list[str]:
     return lines
 
 
-def _procedure_lines(procedure: ProcedureSpec) -> list[str]:
+def _procedure_lines(procedure: ProcedureSpec, *, preserve_source: bool = False) -> list[str]:
     pad = INDENT
     lines = [f'{pad}<procedure name="{_escape_attr(procedure.name)}">']
     lines.extend(_interface_lines(procedure.parameters, pad + INDENT))
-    lines.extend(_body_lines(procedure, pad + INDENT))
+    lines.extend(_body_lines(procedure, pad + INDENT, preserve_source=preserve_source))
     lines.append(f"{pad}{INDENT}<docu id=\"{_escape_attr(procedure.name)}\">")
     if procedure.parameters:
         lines.append(f"{pad}{INDENT}{INDENT}<parameters>")
@@ -237,6 +248,7 @@ def render(
     *,
     halcon_version: str = DEFAULT_HALCON_VERSION,
     file_version: str = DEFAULT_FILE_VERSION,
+    preserve_source: bool = False,
 ) -> str:
     """把若个 procedure 渲染成完整的 .hdev/.hdvp 文本（末尾带换行）。"""
     if not procedures:
@@ -260,7 +272,7 @@ def render(
         f'halcon_version="{_escape_attr(halcon_version)}">'
     )
     for procedure in procedures:
-        lines.extend(_procedure_lines(procedure))
+        lines.extend(_procedure_lines(procedure, preserve_source=preserve_source))
     lines.append("</hdevelop>")
     return "\n".join(lines) + "\n"
 
