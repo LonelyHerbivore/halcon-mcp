@@ -20,6 +20,7 @@ import hashlib
 import importlib.metadata as metadata
 import json
 import platform
+import subprocess
 import sys
 from pathlib import Path
 
@@ -48,6 +49,8 @@ REQUIRED_ENTRIES = (EXECUTABLE_NAME, "_internal")
 # 这些项目自身的 .py 必须在 _internal 内可读，且不包括官方 halcon 绑定。
 REQUIRED_WORKER_SOURCES = (
     "_internal/worker_source/halcon_mcp/__init__.py",
+    "_internal/worker_source/halcon_mcp/readers/__init__.py",
+    "_internal/worker_source/halcon_mcp/readers/source.py",
     "_internal/worker_source/halcon_mcp/runtime/__init__.py",
     "_internal/worker_source/halcon_mcp/runtime/worker.py",
     "_internal/worker_source/halcon_mcp/runtime/contract.py",
@@ -77,7 +80,44 @@ def build_metadata(*, python_version: str | None = None) -> dict[str, object]:
     }
 
 
-def audit_staging(root: Path) -> list[str]:
+def audit_worker_imports(root: Path, runtime_python: Path) -> list[str]:
+    """用独立解释器验证发行 Worker 导入；隔离 site、PYTHONPATH 和开发 CWD。"""
+    source = (root / "_internal/worker_source").resolve()
+    modules = [
+        entry.split("worker_source/", 1)[1]
+        .removesuffix("/__init__.py").removesuffix(".py").replace("/", ".")
+        for entry in REQUIRED_WORKER_SOURCES
+    ]
+    code = """
+import importlib
+import json
+import sys
+from pathlib import Path
+source = Path(sys.argv[1]).resolve()
+sys.path.insert(0, str(source))
+loaded = []
+for name in json.loads(sys.argv[2]):
+    module = importlib.import_module(name)
+    Path(module.__file__).resolve().relative_to(source)
+    loaded.append(name)
+print(json.dumps(loaded))
+"""
+    try:
+        checked = subprocess.run(
+            [str(runtime_python.resolve()), "-I", "-S", "-B", "-c", code, str(source), json.dumps(modules)],
+            cwd=root.resolve(), capture_output=True, text=True, encoding="utf-8",
+            errors="replace", timeout=30, check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return [f"Worker 导入预检失败: {type(exc).__name__}: {str(exc)[:1000]}"]
+    if checked.returncode:
+        return [f"Worker 导入预检失败 ({checked.returncode}): {checked.stderr[-4000:]}"]
+    if checked.stdout.strip() != json.dumps(modules):
+        return ["Worker 导入预检未完成: 未取得全部必需模块的导入确认"]
+    return []
+
+
+def audit_staging(root: Path, *, runtime_python: Path | None = None) -> list[str]:
     """审计冻结产物目录，返回违规项（空列表表示通过）。
 
     拒绝：HALCON 示例/手册/受限文件、HALCON 运行库、构建期可写数据目录、
@@ -104,6 +144,8 @@ def audit_staging(root: Path) -> list[str]:
     for directory in DATA_DIRECTORIES:
         if (root / directory).exists():
             problems.append(f"构建产物不应包含运行期数据目录: {directory}/")
+    if runtime_python is not None:
+        problems.extend(audit_worker_imports(root, runtime_python))
     return problems
 
 
@@ -311,7 +353,8 @@ def _cmd_manifest(args: argparse.Namespace) -> int:
 
 
 def _cmd_audit(args: argparse.Namespace) -> int:
-    problems = audit_staging(Path(args.root))
+    runtime_python = Path(args.runtime_python) if args.runtime_python else None
+    problems = audit_staging(Path(args.root), runtime_python=runtime_python)
     if args.json:
         print(json.dumps({"ok": not problems, "problems": problems}, ensure_ascii=False, indent=2))
     else:
@@ -336,6 +379,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
     audit = sub.add_parser("audit", help="审计冻结产物目录")
     audit.add_argument("root", help="冻结产物根目录")
+    audit.add_argument("--runtime-python", help="用此独立 Python 验证 Worker 依赖可导入")
     audit.add_argument("--json", action="store_true")
     audit.set_defaults(func=_cmd_audit)
     # 注意：局部名不能叫 metadata —— 模块顶部 import 的就是标准库同名模块。

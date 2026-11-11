@@ -73,6 +73,7 @@ STATUS_EXIT_CODES = {
 # ---------------------------------------------------------------------------
 
 KIND_PACKAGE_MISSING = "package_missing"
+KIND_INTERNAL_DEPENDENCY_MISSING = "internal_dependency_missing"
 KIND_LIBRARY_MISSING = "library_missing"
 KIND_VERSION_MISMATCH = "version_mismatch"
 KIND_LICENSE = "license"
@@ -110,6 +111,7 @@ MAX_OUTPUT_NAMES = 64
 MAX_RETURNED_ITEMS = MAX_SAMPLE_LIMIT
 
 _ERROR_LINE = re.compile(r"in procedure: '([^']*)' line: (\d+)")
+_HALCON_ERROR_CODE = re.compile(r"\b(?:HALCON|HDevEngine) error #(\d+)\b")
 # Ticket #38：HDevEngine 既报单数 ``invalid program line: N``，也报复数
 # ``invalid program lines: 44, 42, 45, 43``。复数的行号按 HALCON 自己的顺序原样
 # 给出（**不得**排序：44,42,45,43 就是它报的顺序），去重后逐条映射。
@@ -121,6 +123,7 @@ _OPERATOR_NAME = re.compile(r"line: \d+, ([A-Za-z_][A-Za-z0-9_]*):")
 # 诊断数组与单条语句的长度上限：Agent 上下文预算有限，超限显式截断而不是静默丢弃。
 MAX_ERRORS = 16
 MAX_STATEMENT_CHARS = 200
+MAX_DIAGNOSTIC_CHARS = 500
 
 # 脚本里声明的输入文件（read_image 的第二参数是字符串字面量时才能静态发现）。
 _READ_IMAGE = re.compile(
@@ -151,6 +154,37 @@ def _text(exc: BaseException) -> str:
     return f"{type(exc).__module__}.{type(exc).__name__}: {exc}"
 
 
+def describe_diagnostic_error(exc: BaseException, *, stage: str) -> dict[str, Any]:
+    """附加诊断只记录限长、可序列化的原因，保留调用方的主异常。"""
+    try:
+        message = str(exc)
+    except Exception:
+        message = "异常消息不可读取"
+    payload: dict[str, Any] = {
+        "stage": stage,
+        "error_type": type(exc).__name__,
+        "message": message[:MAX_DIAGNOSTIC_CHARS],
+        "message_truncated": len(message) > MAX_DIAGNOSTIC_CHARS,
+    }
+    if isinstance(exc, ImportError) and isinstance(exc.name, str):
+        payload["module"] = exc.name[:MAX_DIAGNOSTIC_CHARS]
+    return payload
+
+
+def runtime_error_code(exc: BaseException) -> int | None:
+    """优先保留绑定的数值码，缺失时只采信 HALCON 明确标识的错误码。"""
+    code = _optional_int(getattr(exc, "error_code", None))
+    if code is not None:
+        return code
+    found = _HALCON_ERROR_CODE.search(str(exc))
+    if found:
+        try:
+            return int(found.group(1))
+        except ValueError:
+            pass
+    return None
+
+
 def classify_runtime_error(
     exc: BaseException,
     *,
@@ -167,10 +201,18 @@ def classify_runtime_error(
     """
     name = type(exc).__name__
     message = str(exc)
-    code = getattr(exc, "error_code", None)
+    code = runtime_error_code(exc)
 
-    if name == "ModuleNotFoundError" and "halcon" in message:
-        return KIND_PACKAGE_MISSING, "Runtime 环境没有安装官方绑定 mvtec-halcon"
+    if isinstance(exc, ModuleNotFoundError):
+        module = exc.name
+        if not module:
+            missing = re.fullmatch(r"No module named ['\"]([^'\"]+)['\"]", message)
+            module = missing.group(1) if missing else None
+        if module == "halcon":
+            return KIND_PACKAGE_MISSING, "Runtime 环境没有安装官方绑定 mvtec-halcon"
+        if module == "halcon_mcp" or (module and module.startswith("halcon_mcp.")):
+            return KIND_INTERNAL_DEPENDENCY_MISSING, f"Worker 发行包缺少内部依赖: {module}"
+        return KIND_UNKNOWN, f"Python 依赖缺失: {_text(exc)}"
     if name == "HError" and "Unable to find any HALCON library" in message:
         return KIND_LIBRARY_MISSING, "绑定已安装但 PATH 中没有 HALCON DLL"
     if "Incompatible HALCON library versions" in message:
@@ -216,7 +258,7 @@ def classify_runtime_error(
     # 必须独立归因，否则 Agent 分不清「脚本错」与「输入图路径错」（T9-1）。
     if code == 5200 or "File not found" in message:
         return KIND_INPUT_MISSING, "脚本要读的输入文件不存在（如 read_image 的图片路径）"
-    if isinstance(code, int) and 1200 <= code < 1400:
+    if isinstance(code, int) and (1200 <= code < 1400 or code == 3022):
         return KIND_OPERATOR_PARAM, "HALCON 算子参数类型/取值错误"
     return KIND_UNKNOWN, f"未归类的运行时异常: {_text(exc)}"
 
@@ -458,7 +500,12 @@ def map_error_locations(
     - 限额信息：``truncated`` / ``reported`` / ``kept`` / ``duplicates_removed``，
       截断一律显式披露，不静默丢弃。
     """
-    per_procedure = _procedure_location_index(script_text)
+    mapping_error: dict[str, Any] | None = None
+    try:
+        per_procedure = _procedure_location_index(script_text)
+    except Exception as exc:
+        per_procedure = {}
+        mapping_error = describe_diagnostic_error(exc, stage="source_mapping")
     # 位置真相源统一走 ``parse_error_locations``：它同时识别复数装载期错误
     # （``invalid program lines: 44, 42, 45, 43``）与具名运行错误
     # （``in procedure: 'main' line: N``）。#38 修前本函数只认复数形状，导致
@@ -470,6 +517,11 @@ def map_error_locations(
     errors: list[dict[str, Any]] = []
     for procedure, body_line in locations[:MAX_ERRORS]:
         item = _map_one_location(per_procedure, procedure, body_line)
+        if mapping_error is not None:
+            item["reason"] = "diagnostic_failed"
+            item["note"] = (
+                "源码位置诊断失败，无法把 body_line 映射到物理行；原因见 errors_meta.diagnostics"
+            )
         item["index"] = len(errors) + 1
         errors.append(item)
     limit: dict[str, Any] = {
@@ -490,6 +542,9 @@ def map_error_locations(
         limit["truncated"] = True
         limit["dropped"] = unique_total - MAX_ERRORS
         limit["note"] = f"HALCON 报了 {unique_total} 条，按上限 {MAX_ERRORS} 截断"
+    if mapping_error is not None:
+        limit["diagnostic_status"] = "degraded"
+        limit["diagnostics"] = [mapping_error]
     # 主错误 = 第一条（HALCON 报的第一个），形状与 errors[] 项一致；
     # 无任何位置时用 ``_map_one_location`` 的空结果，保持同一套字段。
     scalar = errors[0] if errors else _map_one_location(per_procedure, None, None)

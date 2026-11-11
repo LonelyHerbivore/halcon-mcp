@@ -62,7 +62,8 @@ fi
 
 step "audit (不含 HALCON 受限内容)"
 if [ -d "$STAGE" ]; then
-  if "$PY" -m halcon_mcp.packaging audit "$STAGE"; then
+  if "$PY" -m halcon_mcp.packaging audit "$STAGE" \
+      --runtime-python "${HALCON_MCP_RUNTIME_PYTHON:-$PY}"; then
     echo "[PASS] audit"
   else
     fail "产物审计未通过"
@@ -85,9 +86,9 @@ if [ "$MODE" = "full" ]; then
     fail "缺少真实 HALCON Runtime Python: $RUNTIME_PY（须验证发行版 Worker 才能编译 Setup.exe）"
   elif "$PY" "$PROJECT_ROOT/scripts/probe_frozen_runtime.py" \
       --exe "$STAGE/halcon-mcp.exe" --runtime-python "$RUNTIME_PY"; then
-    echo "[PASS] frozen Runtime Worker: validate + run_hdevelop + observe image"
+    echo "[PASS] frozen Runtime Worker: imports + validate + run/observe + HALCON #3022 负向回归"
   else
-    fail "冻结版真实 HDevelop/observe 链路失败，拒绝编译安装包"
+    fail "冻结版真实 HDevelop 正向/负向链路失败，拒绝编译安装包"
   fi
   if [ "$STATUS" -ne 0 ]; then
     echo "PACKAGING_BUILD: FAIL (release gate)"

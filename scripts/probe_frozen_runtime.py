@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import hashlib
 import json
 import os
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from mcp import ClientSession
@@ -55,36 +57,101 @@ def _payload(result: object) -> dict[str, object]:
     raise AssertionError("MCP 结果缺少有效 JSON payload")
 
 
-def _write_script(path: Path) -> None:
-    # 源码只用于构造一个无外部图片依赖的固定 HDevelop 测试案例，
-    # 执行环节只走独立冻结 EXE 与外部 Runtime Python。
-    from halcon_mcp.writers.hdevelop import render_program
+def _write_script(path: Path, *, size: int = 5, syntax_error: bool = False) -> None:
+    # 源码只负责用现有生成器构造固定案例；执行只走冻结 EXE 与外部 Runtime Python。
+    from halcon_mcp.writers.hdevelop import (
+        BodyItem,
+        ProcedureSpec,
+        render_procedure,
+        render_program,
+    )
 
     statements = (
         "gen_image_const (Image, 'byte', 128, 128)",
+        "Broken :=" if syntax_error else f"gauss_filter (Image, Smoothed, {size})",
         "gen_circle (SelectedRegions, 64.0, 64.0, 20.0)",
         "count_obj (SelectedRegions, Count)",
         "area_center (SelectedRegions, Area, Row, Column)",
     )
-    path.write_text(render_program(statements=statements), encoding="utf-8")
+    if path.suffix == ".hdvp":
+        source = render_procedure(ProcedureSpec(
+            name=path.stem, body=tuple(BodyItem("statement", line) for line in statements),
+        ))
+    else:
+        source = render_program(statements=statements)
+    path.write_text(source, encoding="utf-8")
+
+
+def _failure_receipt(result: dict[str, object], script: Path) -> dict[str, object]:
+    """公开 MCP 错误必须与落盘的原始 Worker 错误及脚本指纹一致。"""
+    assert result.get("ok") is False and result.get("status") == "failed", result
+    assert result.get("exit_status") == 1, result
+    digest = hashlib.sha256(script.read_bytes()).hexdigest()
+    assert result["script_sha256"] == digest, result
+    failure = result["failure"]
+    run_dir = Path(result["run_dir"])
+    record = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))
+    worker = json.loads((run_dir / "worker-result.json").read_text(encoding="utf-8"))
+    assert record["run_id"] == result["run_id"]
+    assert worker["job_id"] == result["run_id"]
+    for saved in (record, worker):
+        for key in ("message", "error_code", "operator", "procedure", "body_line", "physical_line"):
+            assert saved["failure"].get(key) == failure.get(key), (key, saved)
+    assert record["script_sha256"] == digest
+    return {"run_id": result["run_id"], "run_dir": str(run_dir), "failure": failure}
+
+
+def _operator_failure(result: dict[str, object], script: Path) -> dict[str, object]:
+    receipt = _failure_receipt(result, script)
+    failure = receipt["failure"]
+    assert failure["error_code"] == 3022, failure
+    assert failure["kind"] == "operator_param", failure
+    assert "Wrong size of filter for Gauss" in failure["message"], failure
+    assert failure["operator"] == "gauss_filter", failure
+    procedure = script.stem if script.suffix == ".hdvp" else "main"
+    assert failure["procedure"] == procedure, failure
+    source = script.read_text(encoding="utf-8")
+    body = ET.fromstring(source).find(f"procedure[@name='{procedure}']/body")
+    statement = "gauss_filter (Image, Smoothed, 2)"
+    body_line = next(i for i, node in enumerate(body, 1) if node.text == statement)
+    physical_line = next(i for i, line in enumerate(source.splitlines(), 1) if statement in line)
+    assert failure["body_line"] == body_line, failure
+    assert failure["physical_line"] == physical_line, failure
+    assert failure["statement"] == statement, failure
+    assert failure["errors"][0]["resolved"] is True, failure
+    assert result["source_unchanged"] is True, result
+    return receipt
 
 
 async def probe(exe: Path, runtime_python: Path, workspace: Path) -> dict[str, object]:
     assert exe.is_file(), f"冻结 EXE 缺失: {exe}"
     assert runtime_python.is_file(), f"Runtime Python 缺失: {runtime_python}"
+    from halcon_mcp.packaging import audit_staging
+
+    problems = audit_staging(exe.parent, runtime_python=runtime_python)
+    assert not problems, problems
     workspace.mkdir(parents=True, exist_ok=True)
     script = workspace / "release-runtime-smoke.hdev"
+    negative = workspace / "release-runtime-failure.hdev"
+    procedure = workspace / "release_filter_failure.hdvp"
+    syntax = workspace / "release-runtime-syntax.hdev"
     _write_script(script)
+    _write_script(negative, size=2)
+    _write_script(procedure, size=2)
+    _write_script(syntax, syntax_error=True)
     env = dict(os.environ)
-    env.pop("PYTHONPATH", None)  # 防止开发项目源码掩盖缺失的发行模块。
+    for name in ("PYTHONPATH", "PYTHONHOME"):
+        env.pop(name, None)  # 防止开发项目源码掩盖缺失的发行模块。
+    env["PYTHONNOUSERSITE"] = "1"
     env["HALCON_MCP_RUNTIME_PYTHON"] = str(runtime_python)
     env["TEMP"] = env["TMP"] = str(PROJECT_ROOT / "tmp")
     env["PYTHONPYCACHEPREFIX"] = str(PROJECT_ROOT / ".cache/pycache")
     env["PYTHONIOENCODING"] = "utf-8"
     params = StdioServerParameters(
         command=str(exe),
-        args=["--home", str(workspace / "home"), "runtime", "serve"],
+        args=["--home", str(workspace / "home"), "runtime", "serve", "--allow-root", str(workspace)],
         env=env,
+        cwd=str(workspace),
     )
     async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
         await session.initialize()
@@ -128,6 +195,47 @@ async def probe(exe: Path, runtime_python: Path, workspace: Path) -> dict[str, o
         display = result["observation"]["results"]["preview"]["display"]
         assert Path(display["path"]).is_file(), display
         assert display["width"] == 128 and display["height"] == 128
+
+        negative_validate = _payload(await session.call_tool(
+            "validate_hdevelop", {"path": str(negative)},
+        ))
+        assert negative_validate.get("ok") is True, negative_validate
+        observation = {
+            "image": "Image", "regions": "SelectedRegions", "preview": True,
+            "metrics": ["count", "area", "center"],
+        }
+        negative_runs = []
+        for mode, options in (
+            ("plain", {}),
+            ("capture", {"capture_iconic": ["Image", "Smoothed", "SelectedRegions"]}),
+            ("observe", {"observe": observation}),
+            ("capture_observe", {"capture_iconic": ["Image", "Smoothed"], "observe": observation}),
+        ):
+            failed = _payload(await session.call_tool(
+                "run_hdevelop", {"path": str(negative), **options},
+            ))
+            negative_runs.append({"mode": mode, **_operator_failure(failed, negative)})
+
+        procedure_validate = _payload(await session.call_tool(
+            "validate_hdevelop", {"path": str(procedure)},
+        ))
+        assert procedure_validate.get("ok") is True, procedure_validate
+        procedure_failed = _payload(await session.call_tool("run_hdevelop", {"path": str(procedure)}))
+        procedure_receipt = _operator_failure(procedure_failed, procedure)
+        syntax_failed = _payload(await session.call_tool("validate_hdevelop", {"path": str(syntax)}))
+        syntax_receipt = _failure_receipt(syntax_failed, syntax)
+        assert syntax_receipt["failure"]["kind"] == "program_syntax", syntax_receipt
+
+        recovered = _payload(await session.call_tool(
+            "run_hdevelop", {"path": str(script), "outputs": ["Count"]},
+        ))
+        assert recovered.get("ok") is True and recovered["variables"]["Count"]["items"] == [1], recovered
+        assert "observation" not in recovered, recovered
+        assert recovered["source_unchanged"] is True, recovered
+        variables = _payload(await session.call_tool(
+            "get_run_variables", {"run_id": recovered["run_id"], "names": ["Count"]},
+        ))
+        assert variables["variables"]["Count"]["items"] == [1], variables
         return {
             "exe": str(exe),
             "runtime_python": str(runtime_python),
@@ -140,6 +248,16 @@ async def probe(exe: Path, runtime_python: Path, workspace: Path) -> dict[str, o
             "count": result["variables"]["Count"]["items"],
             "image_content": True,
             "preview_path": display["path"],
+            "halcon_version": result["halcon_version"],
+            "exe_sha256": hashlib.sha256(exe.read_bytes()).hexdigest(),
+            "worker_source_root": str(exe.parent / "_internal/worker_source"),
+            "worker_import_audit": True,
+            "server_cwd": str(workspace),
+            "negative_validated": True,
+            "negative_runs": negative_runs,
+            "procedure_failure": procedure_receipt,
+            "syntax_failure": syntax_receipt,
+            "recovered_run_id": recovered["run_id"],
         }
 
 
@@ -149,8 +267,11 @@ def main() -> int:
     parser.add_argument("--runtime-python", type=Path, default=DEFAULT_PYTHON)
     parser.add_argument("--workspace", type=Path, default=DEFAULT_TEST)
     args = parser.parse_args()
-    report = asyncio.run(probe(args.exe.resolve(), args.runtime_python.resolve(), args.workspace.resolve()))
-    print(json.dumps(report, ensure_ascii=False, indent=2))
+    workspace = args.workspace.resolve()
+    report = asyncio.run(probe(args.exe.resolve(), args.runtime_python.resolve(), workspace))
+    text = json.dumps(report, ensure_ascii=False, indent=2)
+    (workspace / "report.json").write_text(text + "\n", encoding="utf-8")
+    print(text)
     print("FROZEN_RUNTIME_E2E: PASS")
     return 0
 

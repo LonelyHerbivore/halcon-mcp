@@ -48,9 +48,12 @@ from halcon_mcp.runtime.contract import (  # noqa: E402
     STATUS_FAILED,
     STATUS_OK,
     classify_runtime_error,
+    describe_diagnostic_error,
     describe_value,
     map_error_locations,
+    parse_error_location,
     parse_operator_name,
+    runtime_error_code,
 )
 
 DONE_MARKER = "WORKER_DONE"
@@ -253,30 +256,61 @@ def _failure_from_exception(
     cwd_before: str,
     location_source: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    kind, detail = classify_runtime_error(
-        exc,
-        relative_path_used=relative_path_used,
-        cwd_changed=os.getcwd() != cwd_before,
-    )
+    # 先保存主错误，各项附加诊断独立降级，避免再次抛错覆盖 HDevEngine 原因。
     message = str(exc)
-    errors, scalar, errors_meta = map_error_locations(script_text, message)
-    return {
-        "kind": kind,
+    failure: dict[str, Any] = {
+        "kind": KIND_UNKNOWN,
         "message": message,
-        "detail": detail,
-        "error_code": getattr(exc, "error_code", None),
+        "detail": "原始运行时异常；附加归因未完成",
+        "error_code": None,
         "error_type": type(exc).__name__,
-        "operator": parse_operator_name(message),
-        "procedure": scalar["procedure"],
-        "body_line": scalar["body_line"],
-        "physical_line": scalar["physical_line"],
-        "statement": scalar["statement"],
+        "operator": None,
+        "procedure": None,
+        "body_line": None,
+        "physical_line": None,
+        "statement": None,
         "process_alive": True,
-        # Ticket #38：全部错误位置 + 归属。
-        "errors": errors,
-        "errors_meta": errors_meta,
+        "errors": [],
+        "errors_meta": {},
         "location_source": dict(location_source or {}),
     }
+    diagnostics = []
+    try:
+        failure["error_code"] = runtime_error_code(exc)
+    except Exception as diagnostic:
+        diagnostics.append(describe_diagnostic_error(diagnostic, stage="error_code"))
+    try:
+        failure["kind"], failure["detail"] = classify_runtime_error(
+            exc,
+            relative_path_used=relative_path_used,
+            cwd_changed=os.getcwd() != cwd_before,
+        )
+    except Exception as diagnostic:
+        diagnostics.append(describe_diagnostic_error(diagnostic, stage="classification"))
+    try:
+        failure["operator"] = parse_operator_name(message)
+    except Exception as diagnostic:
+        diagnostics.append(describe_diagnostic_error(diagnostic, stage="operator_name"))
+    try:
+        failure["procedure"], failure["body_line"] = parse_error_location(message)
+    except Exception as diagnostic:
+        diagnostics.append(describe_diagnostic_error(diagnostic, stage="error_location"))
+    try:
+        errors, scalar, meta = map_error_locations(script_text, message)
+        failure.update(
+            errors=errors,
+            errors_meta=meta,
+            procedure=scalar["procedure"],
+            body_line=scalar["body_line"],
+            physical_line=scalar["physical_line"],
+            statement=scalar["statement"],
+        )
+    except Exception as diagnostic:
+        diagnostics.append(describe_diagnostic_error(diagnostic, stage="source_mapping"))
+    if diagnostics:
+        failure["errors_meta"]["diagnostic_status"] = "degraded"
+        failure["errors_meta"].setdefault("diagnostics", []).extend(diagnostics)
+    return failure
 
 
 def _read_control_vars(
@@ -821,9 +855,25 @@ def execute_job(
                 "detail": detail,
                 "error_type": type(exc).__name__,
                 "error_code": getattr(exc, "error_code", None),
-                "traceback": traceback.format_exc()[-2000:],
+                "traceback": traceback.format_exc(),
             },
         }
+    # 在各项诊断使用完整原消息后统一限长；普通错误不增加字段或改变消息。
+    failure = result.get("failure")
+    if isinstance(failure, dict):
+        text_limits = {}
+        for field_name, limit in (("message", 4000), ("detail", 4000), ("traceback", 2000)):
+            text = failure.get(field_name)
+            if isinstance(text, str) and len(text) > limit:
+                failure[field_name] = text[-limit:] if field_name == "traceback" else text[:limit]
+                text_limits[field_name] = {
+                    "truncated": True,
+                    "original_chars": len(text),
+                    "kept_chars": limit,
+                    "limit": limit,
+                }
+        if text_limits:
+            failure.setdefault("errors_meta", {})["text_limits"] = text_limits
     payload.update(result)
     payload["worker_started_at"] = started_at
     payload["cwd_after"] = os.getcwd()

@@ -1141,7 +1141,8 @@ region_stats_ms, preview_ms, observation_ms}`。统计/绘图耗时与算法执�
 
 | kind | 触发（本机实测） | 结构化字段 |
 | --- | --- | --- |
-| `package_missing` | 没有 `mvtec-halcon` | — |
+| `package_missing` | 官方顶层 `halcon` 绑定缺失 | — |
+| `internal_dependency_missing` | 本项目 `halcon_mcp` 或其子模块缺失 | `detail` 标明内部依赖 |
 | `library_missing` | PATH 无 HALCON DLL | — |
 | `version_mismatch` | 绑定与库版本不匹配 | — |
 | `license` | 授权失败 / 错误码 2106 | `error_code` |
@@ -1153,7 +1154,7 @@ region_stats_ms, preview_ms, observation_ms}`。统计/绘图耗时与算法执�
 | `input_not_initialized` | iconic 输入未赋值 | `error_code=21060` |
 | `variable_not_found` | 按名/按序号读不到变量 | `error_code=4` |
 | `param_not_found` | Procedure 没有该输入/输出参数 | `error_code=4` |
-| `operator_param` | 算子参数类型/取值错 | `error_code` 1200–1399 |
+| `operator_param` | 算子参数类型/取值错 | `error_code` 1200–1399 或 3022（Gauss 核尺寸非法） |
 | `dev_operator` | `dev_*` 替代实现失败（`#5`） | `error_code=5` |
 | `native_crash` | 失败后读 iconic 触发访问违例 | — |
 | `timeout` / `cancelled` | 见 §3 | `process_alive=false` |
@@ -1182,7 +1183,7 @@ HDevEngine 可能一次报出多个坏行（复数形态），例如 #36 实物�
 | `statement` | 解码 XML 转义后的 HDevelop 语句（上限 200 字符） |
 | `statement_truncated` | 语句是否被截断 |
 | `resolved` | 是否已准确映射到某个节点 |
-| `reason` | `resolved=false` 时的原因：`no_line_in_message` / `xml_unparsable` / `procedure_ambiguous` / `procedure_not_found` / `line_out_of_range` |
+| `reason` | `resolved=false` 时的原因：`no_line_in_message` / `xml_unparsable` / `procedure_ambiguous` / `procedure_not_found` / `line_out_of_range` / `diagnostic_failed` |
 | `candidate_procedures` | `procedure_ambiguous` 时的候选 Procedure 名 |
 
 `failure.errors_meta` 披露限额与去重：`reported` / `kept` / `truncated` / `dropped` /
@@ -1197,6 +1198,20 @@ HDevEngine 可能一次报出多个坏行（复数形态），例如 #36 实物�
 
 `validate_hdevelop` 与 `run_hdevelop` 输出**同一套** `errors[]`；`sweep_parameters`
 的 `failure_detail` 同步带上 `errors` / `errors_meta` / `location_source`。
+
+#### 主错误保全与诊断降级（Issue #46）
+
+HALCON 主异常优先写入 `failure.message/error_type/error_code`，可确认的算子、
+Procedure 与 body 行号分别保留。源码导入或位置诊断本身抛出异常时，位置标为
+`resolved=false`；`errors_meta.diagnostic_status="degraded"` 和
+`errors_meta.diagnostics[]` 记录二级异常的 `stage/error_type/message`，导入失败时
+另附 `module`。诊断消息上限 500 字符，并用 `message_truncated` 披露截断。
+普通 `gauss_filter` 非法核尺寸仍返回 HALCON #3022 及其原文，附加诊断失败不覆盖
+主异常。归因、算子提取和位置诊断分别降级，全程保持单次执行。
+
+超长主错误 `message/detail` 各限 4000 字符，内部失败的 traceback 限 2000 字符；
+截断写入 `errors_meta.text_limits`，逐字段提供 `truncated/original_chars/kept_chars/limit`。
+错误码与位置先从完整原消息提取，再限制返回文本；普通错误保留原有字段形状。
 
 ### 4.1 M10 新增的拒绝/失效归因
 

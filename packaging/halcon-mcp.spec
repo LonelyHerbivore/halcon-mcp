@@ -27,6 +27,10 @@ RUNTIME_SOURCE_DIR = os.path.join(SRC, "halcon_mcp", "runtime")
 WORKER_IMPORT_SOURCES = [
     (os.path.join(SRC, "halcon_mcp", "__init__.py"), "worker_source/halcon_mcp"),
     *[
+        (os.path.join(SRC, "halcon_mcp", "readers", filename), "worker_source/halcon_mcp/readers")
+        for filename in ("__init__.py", "source.py")
+    ],
+    *[
         (os.path.join(RUNTIME_SOURCE_DIR, filename), "worker_source/halcon_mcp/runtime")
         for filename in sorted(os.listdir(RUNTIME_SOURCE_DIR))
         if filename.endswith(".py")

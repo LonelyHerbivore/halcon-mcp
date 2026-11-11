@@ -677,3 +677,45 @@ def test_build_requires_frozen_runtime_e2e_before_compiling() -> None:
     assert script.index("probe_frozen_runtime.py") < script.index('step "compile (Inno Setup)"')
     assert 'if [ "$STATUS" -ne 0 ]; then' in script
     assert "PACKAGING_BUILD: FAIL (release gate)" in script
+
+
+def test_spec_worker_sources_are_importable_without_checkout(workdir: Path) -> None:
+    """按真实 spec 数据清单装配源码，外部 Python 只从发行目录导入。"""
+    import shutil
+
+    namespace: dict[str, object] = {"SPECPATH": str(SPEC.parent)}
+    source = SPEC.read_text(encoding="utf-8").split("\na = Analysis(", 1)[0]
+    exec(compile(source, str(SPEC), "exec"), namespace)
+    staging = workdir / "frozen"
+    staging.mkdir()
+    (staging / "halcon-mcp.exe").write_bytes(b"MZ fake")
+    for origin, destination in namespace["WORKER_IMPORT_SOURCES"]:
+        target = staging / "_internal" / destination / Path(origin).name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(origin, target)
+    assert packaging.audit_staging(staging, runtime_python=Path(sys.executable)) == []
+
+
+@pytest.mark.parametrize("damage", ["missing", "invalid_python", "missing_dependency", "early_exit"])
+def test_external_worker_audit_rejects_unusable_parser(workdir: Path, damage: str) -> None:
+    """文件齐全仍需用隔离的外部 Python 验证诊断依赖能实际导入。"""
+    staging = _staging(workdir / "frozen")
+    parser = staging / "_internal/worker_source/halcon_mcp/readers/source.py"
+    parser.parent.mkdir(parents=True, exist_ok=True)
+    if damage == "missing":
+        parser.unlink(missing_ok=True)
+    else:
+        parser.write_text(
+            {
+                "invalid_python": "def broken(:",
+                "missing_dependency": "import missing_worker_dependency",
+                "early_exit": "raise SystemExit(0)",
+            }[damage],
+            encoding="utf-8",
+        )
+    problems = packaging.audit_staging(staging, runtime_python=Path(sys.executable))
+    assert problems
+    if damage == "early_exit":
+        assert any("未完成" in problem for problem in problems)
+    else:
+        assert any("source.py" in problem or "readers.source" in problem for problem in problems)

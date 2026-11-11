@@ -20,6 +20,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from halcon_mcp.runtime.contract import classify_runtime_error, runtime_error_code
+
 # 四种结论必须严格区分：SKIP 是「本机没有条件验证」，UNVERIFIED 是
 # 「验证方法存在但本次未取得证据」，二者都不能计为通过。
 PASS = "PASS"
@@ -86,10 +88,10 @@ def classify_failure(exc: BaseException) -> tuple[str, str]:
     """
     name = type(exc).__name__
     message = str(exc)
-    code = getattr(exc, "error_code", None)
+    code = runtime_error_code(exc)
 
-    if name == "ModuleNotFoundError" and "halcon" in message:
-        return KIND_PACKAGE_MISSING, "Python 环境没有安装官方绑定 mvtec-halcon"
+    if isinstance(exc, ModuleNotFoundError):
+        return classify_runtime_error(exc)
     if name == "HError" and "Unable to find any HALCON library" in message:
         return KIND_LIBRARY_MISSING, "绑定已安装但 PATH 中没有 HALCON DLL"
     if "Incompatible HALCON library versions" in message:
@@ -122,7 +124,7 @@ def classify_failure(exc: BaseException) -> tuple[str, str]:
         return KIND_VARIABLE_NOT_FOUND, "按序号读取超出实际变量个数"
     if "User defined error during execution" in message and "dev_" in message:
         return KIND_DEV_OPERATOR, "dev_* 在 HDevEngine 下的替代实现失败"
-    if isinstance(code, int) and 1200 <= code < 1400:
+    if isinstance(code, int) and (1200 <= code < 1400 or code == 3022):
         return KIND_OPERATOR_PARAM, "HALCON 算子参数类型/取值错误"
     return KIND_UNKNOWN, f"未归类的 HDevEngine 异常: {_text(exc)}"
 

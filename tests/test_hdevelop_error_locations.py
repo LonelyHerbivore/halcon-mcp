@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from halcon_mcp.runtime import contract
 from halcon_mcp.writers.hdevelop import render_program
 
@@ -249,6 +251,46 @@ def test_malformed_xml_degrades_without_losing_the_message() -> None:
     assert scalar["resolved"] is False
     # 原消息不在映射层改写，仍由调用方原样保留。
     assert "invalid program lines" in COIN_MESSAGE
+
+
+def test_parser_failure_keeps_multiline_order_limits_and_serializable_diagnostics(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#46：附加解析失败只降级物理定位，#38 的原始行号和预算仍保留。"""
+    from halcon_mcp.readers import source
+
+    def broken_parser(_text: str) -> None:
+        raise RuntimeError("parser failure " + "x" * 5000)
+
+    monkeypatch.setattr(source, "parse_source", broken_parser)
+    message = (
+        "HDevEngine error #4: Error(s) in procedure 'main':\n"
+        "there are invalid program lines: 2, 1, 2, "
+        + ", ".join(str(line) for line in range(3, 21))
+    )
+    errors, scalar, meta = contract.map_error_locations("<hdevelop />", message)
+    assert [item["body_line"] for item in errors] == [2, 1, *range(3, 17)]
+    assert all(item["procedure"] == "main" for item in errors)
+    assert all(item["resolved"] is False for item in errors)
+    assert all(item["reason"] == "diagnostic_failed" for item in errors)
+    assert all(item["physical_line"] is None for item in errors)
+    assert scalar["body_line"] == 2
+    assert meta["reported"] == 20
+    assert meta["kept"] == 16
+    assert meta["raw_entries"] == 21
+    assert meta["dropped"] == 4
+    assert meta["truncated"] is True
+    diagnostic = meta["diagnostics"][0]
+    assert diagnostic["stage"] == "source_mapping"
+    assert diagnostic["error_type"] == "RuntimeError"
+    assert len(diagnostic["message"]) <= 500
+    assert diagnostic["message_truncated"] is True
+    failure = contract.RuntimeFailure(
+        kind="program_syntax", message=message, errors=tuple(errors), errors_meta=meta
+    )
+    restored = contract.RuntimeFailure.from_dict(json.loads(contract.dumps(failure.as_dict())))
+    assert restored.errors_meta == meta
+    assert restored.errors == tuple(errors)
 
 
 # ---------------------------------------------------------------------------

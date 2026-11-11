@@ -14,7 +14,9 @@ from __future__ import annotations
 
 import io
 import json
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -151,19 +153,235 @@ def test_execute_job_reports_unreadable_script_without_raising(tmp_path: Path) -
     assert payload["failure"]["kind"] in {"unknown", "invalid_request"}
 
 
+@pytest.mark.parametrize(
+    ("missing", "expected_kind"),
+    [
+        (ModuleNotFoundError("No module named 'halcon'"), "package_missing"),
+        (ModuleNotFoundError("官方绑定", name="halcon"), "package_missing"),
+        (
+            ModuleNotFoundError("No module named 'halcon_mcp.readers'"),
+            "internal_dependency_missing",
+        ),
+        (
+            ModuleNotFoundError("内部模块", name="halcon_mcp.runtime.inspector"),
+            "internal_dependency_missing",
+        ),
+        (ModuleNotFoundError("No module named 'halcon_mcp'"), "internal_dependency_missing"),
+        (ModuleNotFoundError("No module named 'my_halcon_helper'"), "unknown"),
+        (ModuleNotFoundError("No module named 'halcon_mcp_extra'"), "unknown"),
+        (ModuleNotFoundError("diagnostic mentions halcon"), "unknown"),
+        (ModuleNotFoundError("No module named 'halcon'", name="other_dependency"), "unknown"),
+    ],
+)
 def test_execute_job_handles_missing_binding_as_structured_failure(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    missing: ModuleNotFoundError, expected_kind: str,
 ) -> None:
     script = tmp_path / "a.hdev"
     script.write_text("<hdevelop />", encoding="utf-8")
 
     def boom() -> object:
-        raise ModuleNotFoundError("No module named 'halcon'")
+        raise missing
 
     monkeypatch.setattr(worker, "_halcon", boom)
     payload = worker.execute_job({"job_id": "j2", "script": str(script)})
     assert payload["status"] == "failed"
-    assert payload["failure"]["kind"] == "package_missing"
+    assert payload["failure"]["kind"] == expected_kind
+    from halcon_mcp.runtime.probes import classify_failure
+
+    kind, detail = classify_failure(missing)
+    assert kind == expected_kind
+    if expected_kind != "package_missing":
+        assert "mvtec-halcon" not in detail
+
+
+def _halcon_failure_job(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, entry: str = "run",
+    code: object = 3022, message: str | None = None,
+) -> tuple[dict[str, object], list[str]]:
+    """在官方绑定边界注入已知 HDevEngine 原错，走真实 Worker 作业分发。"""
+    class HDevEngineError(Exception):
+        error_code = code
+
+    if message is None:
+        message = (
+            "HALCON error #3022: HALCON operator error  "
+            "in procedure: 'main' line: 2, gauss_filter: \nWrong size of filter for Gauss"
+        )
+    events: list[str] = []
+
+    class Call:
+        def execute(self) -> None:
+            events.append("execute")
+            raise HDevEngineError(message)
+
+        def get_control_var_by_name(self, _name: str) -> list[int]:
+            events.append("control")
+            return [7]
+
+        def get_iconic_var_by_name(self, _name: str) -> object:
+            events.append("iconic")
+            raise AssertionError("失败后读取 iconic")
+
+        get_output_iconic_param_by_name = get_iconic_var_by_name
+
+    def load(_path: str) -> SimpleNamespace:
+        if entry == "validate":
+            raise HDevEngineError(message)
+        return SimpleNamespace()
+
+    fake = SimpleNamespace(
+        get_system_s=lambda _name: "24.11.1.0",
+        HDevEngine=lambda: SimpleNamespace(
+            set_hdev_operator_impl=lambda _impl: None,
+            unset_hdev_operator_impl=lambda: None,
+            set_procedure_path=lambda _path: None,
+        ),
+        HDevProgram=load,
+        HDevProgramCall=lambda _program: Call(),
+        HDevProcedure=SimpleNamespace(load_external=load),
+        HDevProcedureCall=lambda _procedure: Call(),
+    )
+    monkeypatch.setitem(sys.modules, "halcon", fake)
+    monkeypatch.setitem(
+        sys.modules, "halcon.hdev_operator", SimpleNamespace(HDevOperatorBase=object)
+    )
+    suffix = ".hdvp" if entry == "procedure" else ".hdev"
+    script = tmp_path / f"main{suffix}"
+    script.write_text(
+        '<hdevelop>\n<procedure name="main">\n<body>\n'
+        '<c>* 计入 body_line</c>\n<l>gauss_filter (Image, Smoothed, 2)</l>\n'
+        '</body>\n</procedure>\n</hdevelop>\n',
+        encoding="utf-8",
+    )
+    return {"job_id": "primary-error", "kind": entry, "script": str(script)}, events
+
+
+@pytest.mark.parametrize("entry", ["run", "procedure", "validate"])
+@pytest.mark.parametrize("capture", [False, True])
+def test_execute_job_keeps_halcon_failure_when_source_dependency_is_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, entry: str, capture: bool
+) -> None:
+    job, events = _halcon_failure_job(tmp_path, monkeypatch, entry=entry)
+    if capture:
+        job.update(iconic=["Image"], capture={"iconic": ["Image"]}, observe={"image": "Image"})
+    monkeypatch.setitem(sys.modules, "halcon_mcp.readers.source", None)
+    payload = worker.execute_job(job)
+    failure = payload["failure"]
+    assert failure["error_type"] == "HDevEngineError"
+    assert failure["kind"] == "operator_param"
+    assert failure["error_code"] == 3022
+    assert "Wrong size of filter for Gauss" in failure["message"]
+    assert failure["operator"] == "gauss_filter"
+    assert (failure["procedure"], failure["body_line"]) == ("main", 2)
+    assert failure["physical_line"] is None
+    assert failure["errors"][0]["resolved"] is False
+    assert failure["errors"][0]["note"] == (
+        "源码位置诊断失败，无法把 body_line 映射到物理行；原因见 errors_meta.diagnostics"
+    )
+    assert failure["errors_meta"]["diagnostic_status"] == "degraded"
+    assert events == ([] if entry == "validate" else ["execute"])
+    json.dumps(payload, allow_nan=False)
+
+
+@pytest.mark.parametrize("code", [None, object(), True])
+def test_execute_job_preserves_confirmed_numeric_code_from_halcon_message(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: object
+) -> None:
+    job, _events = _halcon_failure_job(tmp_path, monkeypatch, code=code)
+    failure = worker.execute_job(job)["failure"]
+    assert failure["error_code"] == 3022
+    assert failure["kind"] == "operator_param"
+    assert failure["error_type"] == "HDevEngineError"
+    assert failure["physical_line"] == 5
+    assert "text_limits" not in failure["errors_meta"]
+    assert failure["message"].endswith("Wrong size of filter for Gauss")
+    json.dumps(failure, allow_nan=False)
+
+
+@pytest.mark.parametrize("code", [3022, 9999])
+def test_execute_job_bounds_primary_text_after_extracting_original_location(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int
+) -> None:
+    from halcon_mcp.runtime.contract import RuntimeFailure
+
+    message = (
+        f"HALCON error #{code}: " + "错误详情" * 5000
+        + " in procedure: 'main' line: 2, gauss_filter: Wrong size of filter for Gauss"
+    )
+    job, _events = _halcon_failure_job(tmp_path, monkeypatch, code=code, message=message)
+    failure = worker.execute_job(job)["failure"]
+    assert failure["message"] == message[:4000]
+    assert len(failure["detail"]) <= 4000
+    assert failure["error_code"] == code
+    assert failure["error_type"] == "HDevEngineError"
+    assert failure["operator"] == "gauss_filter"
+    assert (failure["procedure"], failure["body_line"], failure["physical_line"]) == ("main", 2, 5)
+    limits = failure["errors_meta"]["text_limits"]
+    assert limits["message"] == {
+        "truncated": True, "original_chars": len(message), "kept_chars": 4000, "limit": 4000,
+    }
+    if code == 9999:
+        assert limits["detail"]["original_chars"] > 4000
+    restored = RuntimeFailure.from_dict(json.loads(json.dumps(failure, allow_nan=False)))
+    assert restored.errors_meta["text_limits"] == limits
+
+
+def test_execute_job_bounds_traceback_and_reports_truncation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = tmp_path / "early_failure.hdev"
+    script.write_text("<hdevelop />", encoding="utf-8")
+
+    def boom() -> object:
+        raise RuntimeError("worker setup failure: " + "x" * 10000)
+
+    monkeypatch.setattr(worker, "_halcon", boom)
+    failure = worker.execute_job({"script": str(script)})["failure"]
+    assert failure["error_type"] == "RuntimeError"
+    assert len(failure["message"]) == 4000
+    assert len(failure["traceback"]) == 2000
+    assert failure["traceback"].endswith("x" * 100 + "\n")
+    limit = failure["errors_meta"]["text_limits"]["traceback"]
+    assert limit["truncated"] is True
+    assert limit["original_chars"] > 10000
+    assert limit["kept_chars"] == limit["limit"] == 2000
+    json.dumps(failure, allow_nan=False)
+
+
+@pytest.mark.parametrize(
+    ("diagnostic", "stage"),
+    [
+        ("classify_runtime_error", "classification"),
+        ("parse_operator_name", "operator_name"),
+        ("map_error_locations", "source_mapping"),
+    ],
+)
+def test_execute_job_retains_primary_error_when_diagnostic_helper_raises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, diagnostic: str, stage: str
+) -> None:
+    job, events = _halcon_failure_job(tmp_path, monkeypatch)
+
+    def broken(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("diagnostic failed " + "x" * 5000)
+
+    monkeypatch.setattr(worker, diagnostic, broken)
+    failure = worker.execute_job(job)["failure"]
+    assert failure["error_type"] == "HDevEngineError"
+    assert failure["error_code"] == 3022
+    assert "Wrong size of filter for Gauss" in failure["message"]
+    assert (failure["procedure"], failure["body_line"]) == ("main", 2)
+    if diagnostic != "parse_operator_name":
+        assert failure["operator"] == "gauss_filter"
+    meta = failure["errors_meta"]
+    assert meta["diagnostic_status"] == "degraded"
+    secondary = meta["diagnostics"][0]
+    assert secondary["stage"] == stage
+    assert secondary["error_type"] == "RuntimeError"
+    assert len(secondary["message"]) <= 500
+    assert secondary["message_truncated"] is True
+    assert events == ["execute"]
+    json.dumps(failure, allow_nan=False)
 
 
 def test_serve_writes_result_and_done_marker(tmp_path: Path) -> None:
