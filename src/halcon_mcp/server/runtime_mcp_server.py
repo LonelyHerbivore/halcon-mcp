@@ -149,9 +149,15 @@ INSTRUCTIONS = (
     "重新读取首屏；incomplete_semantic_view 表示存在尚未可靠解释的内容。读取无需 Worker。\n"
     "**典型流程**：1) 用知识 MCP 的 get_operator(batch=[...], detail=\"compact\") 一次核对"
     "本任务真正要用的算子；需要参数细节时只对那一个算子查 detail=\"full\"；写多个对象的"
-    "操作时优先用控制元组与原生批量算子。2) 用 `halcon-mcp hdev new` 或 "
-    "halcon_usage_guide(topic=\"generating\") 生成合法的 HDevelop XML 骨架，必要时用 "
-    "validate_hdevelop 校验一次。3) 先做数值试探：用 outputs 指定变量名，读取返回 variables "
+    "操作时优先用控制元组与原生批量算子。2) 新建程序优先用 "
+    'edit_hdevelop_code(mode="create", path=..., code=...) 提交纯 HDevelop body；'
+    '.hdev 默认 main，.hdvp 须提供同文件主名的 procedure，可用 parameters 声明四类接口。'
+    '先 dry_run=true 检查 preview、predicted_sha256 和 validation，再 dry_run=false 创建；'
+    '已有目标返回 target_exists。已有文件先 read_hdevelop_code，再用 mode="edit"、'
+    'expected_sha256、edits 精准编辑；创建字段与编辑字段按模式分别提供。'
+    '用 validate_hdevelop 做非执行加载，run_hdevelop 单独显式运行。'
+    '详情见 halcon_usage_guide(topic="generating")；`halcon-mcp hdev new` 作为备选。'
+    "3) 先做数值试探：用 outputs 指定变量名，读取返回 variables "
     "中的 count/area 等数据判断方向，纯数值问题不必开预览。4) 首次拿到有效的 Image/Region/XLD 后，如果任务需要判断"
     "实际形状或视觉效果，默认在同一次 run_hdevelop 里给 "
     "observe={image:'Image', regions:'SelectedRegions', metrics:['count','area','center'], "
@@ -314,8 +320,11 @@ def create_server(
             'mode="create" 接收 path、纯 HDevelop code 创建新文件并拒绝覆盖；'
             '.hdev 默认 main；.hdvp 须提供同文件主名的 procedure，可传 parameters 接口列表。'
             'mode="edit"（默认）按 Procedure 与 body_line 对已保存 .hdev/.hdvp 执行 insert/replace/delete 多编辑。'
-            "必须提供 read_hdevelop_code 返回的 expected_sha256；多编辑位置均针对同一原始快照。"
-            "默认执行 dry_run=false 的原子写入，dry_run=true 只返回 HDevelop 风格 diff；"
+            'parameters 每项含 name、base_type=ctrl|iconic、direction=in|out、dimension=0。'
+            'create 请省略 expected_sha256/edits；edit 请省略 code/procedure/parameters。'
+            "edit 必须提供 read_hdevelop_code 返回的 expected_sha256；多编辑位置均针对同一原始快照。"
+            "先 dry_run=true 检查 create 的 preview/预测 SHA 或 edit 的 HDevelop 风格 diff，"
+            "再 dry_run=false 提交；create 独占写入，edit 原子替换。"
             "expected_text、重叠/歧义目标、越界路径或语义不完整源码会拒绝且保持原文件。"
             "此工具只做结构校验和可选非执行加载验证，绝不隐式运行编辑后的用户代码。"
         )

@@ -56,7 +56,7 @@ USAGE_GUIDE: dict[str, dict[str, str]] = {
             "- read_example：按示例 ID + 行号读取原始 HDevelop 片段；\n"
             "- get_guide_links：按主题找官方指南与章节/页码；\n"
             "- read_guide_section：读取指南章节或 PDF 页文本；\n"
-            "- halcon_usage_guide：本说明（topic=generating 提供 .hdev XML 模板）。\n\n"
+            "- halcon_usage_guide：本说明（topic=generating 提供纯 HDevelop 创建流程）。\n\n"
             "所有结果都带 halcon_version 与来源路径；查不到时返回 unavailable，"
             "不要凭记忆补全签名。\n"
             "**典型用法**：先用 get_operator(batch=[...], detail=\"compact\") 一次核对本次"
@@ -87,8 +87,9 @@ USAGE_GUIDE: dict[str, dict[str, str]] = {
             "5. 回答用户时附上 citation（本地路径或官方链接）与 halcon_version；"
             "compact 结果里的 source 就是可核验的官方帮助页路径。\n"
             "6. 不要声称已运行过这些代码——本服务从不执行 .hdev。\n"
-            "7. 要落地脚本时先读 topic=generating：用 XML 模板或 `halcon-mcp hdev new` "
-            "生成骨架，用 `hrun.exe -b -P` 确认能加载，再扩展算法。顺序上**先出可加载"
+            '7. 要落地脚本时优先用独立 Runtime MCP 的 edit_hdevelop_code(mode="create") '
+            "提交纯 HDevelop code；详情见 topic=generating，`halcon-mcp hdev new` 为备选。"
+            "再用 validate_hdevelop 确认加载，并显式 run_hdevelop 验证变量。顺序上**先出可加载"
             "初稿再回头补细节**，不要先把整份文档读完。\n"
             "8. **错误处理要据实归因**：算子名查不到时按返回的 kind 与 next_steps 处理，"
             "不要臆造签名；真实执行报错时保留工具回执里的错误位置与 failure.kind，"
@@ -119,14 +120,35 @@ USAGE_GUIDE: dict[str, dict[str, str]] = {
             "<l> / <c> 节点里取出的纯文本行，可以直接阅读和引用，但不能把这段纯文本"
             "改名保存成 .hdev —— HALCON 24.11 的 .hdev 是 XML 文档，纯文本会被拒绝"
             "加载（'The file is not a valid XML file'）。要生成可加载脚本，请用 "
-            "halcon_usage_guide(topic=\"generating\") 里的模板或 `halcon-mcp hdev new`。"
+            '独立 Runtime MCP 的 edit_hdevelop_code(mode="create") 提交纯代码；'
+            'halcon_usage_guide(topic="generating") 提供流程，`halcon-mcp hdev new` 为备选。'
         ),
     },
     "generating": {
-        "title": "生成可加载的 .hdev（M7）",
+        "title": "用纯 HDevelop 源码创建、读取、编辑和验证程序",
         "body": (
-            "HALCON 24.11 的 .hdev / .hdvp 是 **UTF-8 XML**，结构如下"
-            "（本机 24.11.1.0 用 `hrun -b -P` 实测可加载，退出码 0）：\n\n"
+            "**新建首选：独立 Runtime MCP 的 edit_hdevelop_code(mode=\"create\")。**\n"
+            "将纯 HDevelop body 作为 code 提交；共享生成器负责原生文件格式。示例：\n"
+            '  edit_hdevelop_code(path="D:/work/new.hdev", mode="create", '
+            'code="* 示例\\nCount := 3", dry_run=true)\n'
+            "检查 preview、predicted_sha256 与 validation；再以相同输入 dry_run=false 创建。"
+            "创建只允许授权工作根内的新文件，目标已存在返回 target_exists。"
+            "每条语句占一个物理行，注释、空行、缩进、中文和字符串按源码保留；"
+            "多行或续行结构请先合并为完整单行。\n"
+            ".hdev 默认无接口 main；.hdvp 显式提供与文件主名一致的 procedure，"
+            "可传 parameters 列表：每项含 name、base_type=ctrl|iconic、direction=in|out、dimension=0。"
+            "create 省略 expected_sha256/edits；默认 mode=\"edit\" 仍要求它们。\n"
+            "**已有文件：read → edit。** read_hdevelop_code 返回 file_sha256 与 Procedure 内"
+            "1 起 body_line；将该 SHA 作为 expected_sha256，使用 edits 做精准修改，"
+            "先 dry_run=true 看 diff，再 dry_run=false 提交。\n"
+            "**验证：** 创建或修改后重新读取，调用 validate_hdevelop 做非执行加载；"
+            "随后单独显式 run_hdevelop 并核对实际变量。dry-run 与无 Worker 创建仅结构校验，"
+            "validation.status=UNVERIFIED；.hdvp import-only 加载保留 body_verified=false，"
+            "需由 driver 或 Procedure 真实调用验证 body。知识 MCP 本身保持只读。\n\n"
+            "**备选：** 创建 MCP 未提供时，用 `halcon-mcp hdev new` 生成骨架；"
+            "下方保留 CLI 验证命令和文件格式参考，供故障诊断按需查阅。\n\n"
+            "格式参考：HALCON 24.11 的 .hdev / .hdvp 是 **UTF-8 XML**，由生成器序列化。"
+            "以下为生成文件示例（本机 24.11.1.0 用 `hrun -b -P` 实测可加载，退出码 0）：\n\n"
             "<?xml version='1.0' encoding='utf-8'?>\n"
             '<hdevelop file_version="1.2" halcon_version="24.11.1.0">\n'
             '  <procedure name="main">\n'
@@ -161,9 +183,7 @@ USAGE_GUIDE: dict[str, dict[str, str]] = {
             "  halcon-mcp hdev new lib.hdvp --procedure lib  # procedure 骨架\n"
             "  halcon-mcp hdev new lib.hdvp --procedure lib --verify-driver\n"
             "                                     # 同时生成 lib_verify.hdev\n"
-            "  Python: halcon_mcp.writers.hdevelop.render_program(...) /\n"
-            "          render_verification_driver(...)\n\n"
-            "**真实验证命令**（必须先跑，再改算法）：\n"
+            "\nCLI 真实验证命令（备选；Runtime MCP 可直接 validate/run）：\n"
             '  hrun.exe -b -P "out.hdev"        # 退出码 0 = 严格加载通过\n'
             '  hrun.exe -b -P --dump=CoinCount "out.hdev"   # 需要变量值就加 --dump\n'
             "  # .hdvp 不能直接运行；用 --verify-driver 产出的 driver 验证：\n"
@@ -172,7 +192,8 @@ USAGE_GUIDE: dict[str, dict[str, str]] = {
             "--dump=<变量名>。\n\n"
             "**未真实运行不得称 PASS**：结构检查（halcon-mcp hdev check）只证明 XML "
             "与节点结构没问题，不证明算子调用合法、更不证明算法结果正确。"
-            "没有 hrun 退出码 0 与变量输出，就如实说“未在 HALCON 运行过”。\n\n"
+            "以 run_hdevelop 或 hrun 的真实退出码与变量输出留证；尚未执行时"
+            "如实说“未在 HALCON 运行过”。\n\n"
             "**用 Runtime MCP 执行（可选）**：若已启用独立的 HALCON Runtime MCP，"
             "可直接把生成好的 .hdev 交给它执行，不必先装 hrun：validate_hdevelop 校验加载，"
             "run_hdevelop 真实执行并返回控制变量、错误位置与耗时。脚本必须位于该服务"
@@ -673,7 +694,8 @@ def read_example(
                 "lines[] 是解析后的纯文本代码行，不是可直接保存的源文件。"
                 "原始文件是 XML（<l> 语句 / <c> 注释，非空注释文本以 * 开头），"
                 "位于 source 给出的路径。要生成新的可加载脚本，请用 "
-                'halcon_usage_guide(topic="generating") 的模板或 `halcon-mcp hdev new`，'
+                '独立 Runtime MCP 的 edit_hdevelop_code(mode="create") 提交纯代码，'
+                '详情见 halcon_usage_guide(topic="generating")；`halcon-mcp hdev new` 为备选，'
                 "不要把这些代码行直接改名成 .hdev。"
             ),
             "line_scheme": "procedure_body_flattened",
