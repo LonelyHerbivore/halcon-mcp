@@ -28,9 +28,9 @@ def _error(code: str, message: str, **extra: Any) -> dict[str, Any]:
     return {"ok": False, "error": {"code": code, "kind": code, "message": message}, **extra}
 
 
-def _guard(allowed_roots: tuple[Path, ...], path: Path) -> Path:
+def _guard(allowed_roots: tuple[Path, ...], path: Path, home: Path | None) -> Path:
     target = validate_child_path(allowed_roots, path, require_file=False)
-    configured = load_config()
+    configured = load_config(home)
     protected = [configured.halcon_root, configured.examples_root]
     protected.extend(Path(value) for key in ("HALCONROOT", "HALCONEXAMPLES", "HALCONIMAGES")
                      if (value := os.environ.get(key)))
@@ -104,6 +104,7 @@ def create_hdevelop_source(
     dry_run: bool = False,
     allowed_roots: tuple[Path, ...] = (),
     validator: Any = None,
+    home: Path | None = None,
 ) -> dict[str, Any]:
     """先校验候选，再以硬链接原子发布；已有目标始终保留。"""
     if (not isinstance(path, str) or not path.strip() or len(path) > 4096
@@ -112,7 +113,7 @@ def create_hdevelop_source(
     try:
         if len(code.encode("utf-8")) > MAX_SOURCE_BYTES:
             return _error("source_too_large", "源码超过 4 MiB 写入限额")
-        target = _guard(allowed_roots, Path(path).expanduser())
+        target = _guard(allowed_roots, Path(path).expanduser(), home)
     except (OSError, ValueError, UnsafePathError):
         return _error("path_not_allowed", "路径须位于授权工作目录内，且没有重解析点")
     if target.suffix.lower() not in (".hdev", ".hdvp"):
@@ -146,12 +147,12 @@ def create_hdevelop_source(
     }
     if dry_run:
         return result
-    return _commit(target, candidate, result, allowed_roots, validator)
+    return _commit(target, candidate, result, allowed_roots, validator, home)
 
 
 def _commit(
     target: Path, candidate: bytes, result: dict[str, Any],
-    allowed_roots: tuple[Path, ...], validator: Any,
+    allowed_roots: tuple[Path, ...], validator: Any, home: Path | None,
 ) -> dict[str, Any]:
     temporary: Path | None = None
     created_parents: list[Path] = []
@@ -163,13 +164,13 @@ def _commit(
             missing.append(parent)
             parent = parent.parent
         for parent in reversed(missing):
-            _guard(allowed_roots, target)
+            _guard(allowed_roots, target, home)
             try:
                 parent.mkdir()
                 created_parents.append(parent)
             except FileExistsError:
                 pass
-        _guard(allowed_roots, target)
+        _guard(allowed_roots, target, home)
         temporary = Path(tempfile.mkdtemp(prefix=".hdevelop-create-", dir=target.parent))
         staged = temporary / target.name
         with staged.open("xb") as handle:
@@ -188,7 +189,7 @@ def _commit(
             if failure is not None or not validation.get("ok", False):
                 return _error("validation_failed", failure or "候选源码未通过非执行加载校验",
                               validation=validation, new_file_sha256=result["new_file_sha256"])
-        _guard(allowed_roots, target)
+        _guard(allowed_roots, target, home)
         # 同卷硬链接一次性发布完整文件；目标若被并发创建，link 原子失败并保留原文件。
         os.link(staged, target)
         committed = True

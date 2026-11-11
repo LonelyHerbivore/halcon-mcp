@@ -219,6 +219,7 @@ class RuntimeToolContext:
     disabled_reason: str | None = None
     lock: threading.Lock = field(default_factory=threading.Lock)
     allowed_roots: tuple[Path, ...] = ()
+    home: Path | None = None
 
     def space_policy(self) -> Any:
         """本次调用使用的空间策略（Ticket #10）：环境变量覆盖默认 256 MiB。"""
@@ -302,7 +303,7 @@ def edit_hdevelop_code(
 
         return create_hdevelop_source(
             path, code, procedure=procedure, parameters=parameters, dry_run=dry_run,
-            allowed_roots=ctx.allowed_roots, validator=validator,
+            allowed_roots=ctx.allowed_roots, validator=validator, home=ctx.home,
         )
     if code is not None or procedure is not None or parameters is not None:
         return _error("invalid_argument", "edit 模式请省略 code、procedure 和 parameters")

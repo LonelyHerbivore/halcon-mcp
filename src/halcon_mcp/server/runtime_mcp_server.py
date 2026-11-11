@@ -246,7 +246,7 @@ def build_context(
             controller = RuntimeController(cfg)
     return runtime_tools.RuntimeToolContext(
         controller=controller, runs_dir=runs_dir, disabled_reason=reason,
-        allowed_roots=cfg.allowed_roots,
+        allowed_roots=cfg.allowed_roots, home=cfg.home,
     )
 
 
