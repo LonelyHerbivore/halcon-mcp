@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
+import json
 import os
 import shutil
 from pathlib import Path
@@ -117,7 +119,7 @@ def test_worker_cwd_restore_failure_keeps_load_diagnostic(
 
 
 @pytest.mark.parametrize("mode", ["create", "edit"])
-@pytest.mark.parametrize("stage", ["prepare", "load", "validator", "publish", "race"])
+@pytest.mark.parametrize("stage", ["prepare", "load", "validator", "publish", "race", "timeout", "cancelled"])
 @pytest.mark.parametrize("cleanup_denied", [False, True])
 def test_failed_operation_cleans_only_owned_candidates(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
@@ -143,6 +145,10 @@ def test_failed_operation_cleans_only_owned_candidates(
                 raise RuntimeError("PROBE_validator")
             if stage == "load":
                 return {"ok": False, "failure": {"kind": "PROBE_load"}}
+            if stage in ("timeout", "cancelled"):
+                assert Path(request.script).is_file()
+                return {"ok": False, "status": stage,
+                        "failure": {"kind": stage, "message": f"PROBE_{stage}"}}
             if stage == "race":
                 target.write_bytes(b"concurrent writer")
             return {"ok": True}
@@ -164,8 +170,11 @@ def test_failed_operation_cleans_only_owned_candidates(
     assert result["ok"] is False
     expected = {"prepare": "validation_failed" if mode == "edit" else "write_failed",
                 "load": "validation_failed", "validator": "validation_failed",
-                "publish": "write_failed", "race": "file_changed" if mode == "edit" else "target_exists"}
+                "publish": "write_failed", "race": "file_changed" if mode == "edit" else "target_exists",
+                "timeout": "validation_failed", "cancelled": "validation_failed"}
     assert result["error"]["code"] == expected[stage]
+    if stage in ("timeout", "cancelled"):
+        assert result["validation"]["failure"] == {"kind": stage, "message": f"PROBE_{stage}"}
     if stage == "race":
         assert target.read_bytes() == b"concurrent writer"
     else:
@@ -289,3 +298,52 @@ def test_source_validation_retains_primary_and_cwd_restore_failures(tmp_path: Pa
     assert result["error"]["code"] == "validation_failed"
     assert result["validation"]["failure"] == failure
     assert result["validation"]["cwd_restore"] == restore
+
+
+@pytest.mark.parametrize("mode", ["create", "edit"])
+@pytest.mark.parametrize("cleanup_denied", [False, True])
+def test_propagated_cancellation_cleans_owned_candidate_and_retains_cleanup_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, cleanup_denied: bool,
+) -> None:
+    target = tmp_path / "program.hdev"
+    if mode == "edit":
+        assert invoke(tmp_path, "create")["ok"]
+    before = target.read_bytes() if target.exists() else None
+    foreign = tmp_path / ".hdevelop-edit-other-operation"
+    foreign.mkdir()
+    (foreign / "keep.txt").write_bytes(b"foreign")
+    candidate_paths: list[Path] = []
+    cancelled = asyncio.CancelledError("PROBE_cancelled")
+
+    class CancelledController:
+        def validate(self, request: Any) -> dict[str, Any]:
+            candidate = Path(request.script)
+            assert candidate.is_file()
+            candidate_paths.append(candidate.parent)
+            raise cancelled
+
+    def denied(path: Any, *args: Any, **kwargs: Any) -> None:
+        raise PermissionError(13, "PROBE_cleanup_denied", str(path))
+
+    with monkeypatch.context() as patch:
+        if cleanup_denied:
+            patch.setattr(shutil, "rmtree", denied)
+        with pytest.raises(asyncio.CancelledError, match="PROBE_cancelled") as raised:
+            invoke(tmp_path, mode, CancelledController())
+    assert raised.value is cancelled
+    assert (target.read_bytes() if target.exists() else None) == before
+    assert (foreign / "keep.txt").read_bytes() == b"foreign"
+    assert len(candidate_paths) == 1
+    candidate = candidate_paths[0]
+    if cleanup_denied:
+        note = next(note for note in cancelled.__notes__ if note.startswith("cleanup: "))
+        diagnostic = json.loads(note.removeprefix("cleanup: "))
+        assert diagnostic["status"] == "failed"
+        failure = diagnostic["failures"][0]
+        assert Path(failure["path"]) == candidate
+        assert failure["error"]["errno"] == 13
+        assert "PROBE_cleanup_denied" in failure["error"]["message"]
+        shutil.rmtree(candidate)
+    else:
+        assert not candidate.exists()
+    assert sorted(p.name for p in tmp_path.glob(".hdevelop-*")) == [foreign.name]
