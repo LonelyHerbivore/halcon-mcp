@@ -271,3 +271,21 @@ def test_failed_create_removes_only_empty_parents_it_created(tmp_path: Path) -> 
     assert result["error"]["code"] == "validation_failed"
     assert existing.is_dir()
     assert list(existing.iterdir()) == []
+
+
+@pytest.mark.parametrize("mode", ["create", "edit"])
+def test_source_validation_retains_primary_and_cwd_restore_failures(tmp_path: Path, mode: str) -> None:
+    if mode == "edit":
+        assert invoke(tmp_path, "create")["ok"]
+    failure = {"kind": "program_syntax", "message": "PROBE_primary_load_error"}
+    restore = {"status": "failed", "path": str(tmp_path),
+               "error": {"type": "PermissionError", "errno": 13, "winerror": 5}}
+
+    class RestoreFailedController:
+        def validate(self, request: Any) -> dict[str, Any]:
+            return {"ok": False, "failure": failure, "cwd_restore": restore}
+
+    result = invoke(tmp_path, mode, RestoreFailedController())
+    assert result["error"]["code"] == "validation_failed"
+    assert result["validation"]["failure"] == failure
+    assert result["validation"]["cwd_restore"] == restore

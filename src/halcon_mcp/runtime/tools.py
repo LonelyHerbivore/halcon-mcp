@@ -349,6 +349,7 @@ def _load_validator(ctx: RuntimeToolContext) -> Any:
             "halcon_version": result.get("halcon_version"),
             "loaded": result.get("loaded"),
             "failure": result.get("failure"),
+            **({"cwd_restore": result["cwd_restore"]} if "cwd_restore" in result else {}),
             "note": (
                 "HDevEngine 非执行加载：只确认格式与语句语法可解析，"
                 "未执行任何语句；外部 Procedure 的 body 可能不被 import 阶段解析。"
