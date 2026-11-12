@@ -6,7 +6,7 @@
 - 目标环境：Windows、HALCON 24.11.x、独立 Runtime MCP
 - 代码基线：`main` / `599d8d1`（已实现 Windows 当前用户权限默认访问）
 - 关联：#47（创建纯 HDevelop 源码规格）、#48（创建能力实现）、#49（Agent 使用指导）、#39～#41（源码读写）、ADR-0001（Knowledge/Runtime 分离）
-- 交付阶段：本次 `to-spec` 只定义验收与实现边界；`to-tickets`、开发、Reviewer、构建安装包分别由后续指令触发
+- 交付阶段：规格与工单已发布；启动开发由后续实施指令触发。Developer 完成实现后可自行启用独立 teammate 执行 Review/Test；构建安装包依后续任务安排。
 
 ## Problem Statement
 
@@ -65,6 +65,7 @@ HALCON 开发者希望 Agent 通过现有 `edit_hdevelop_code(mode="create")` �
 8. **现有提交语义不变。** 创建时独占发布且拒绝覆盖现有目标；编辑时保留原文件非目标字节、重检 SHA256、原子替换。校验失败不能污染目标，dry-run 不应产生临时磁盘产物。
 9. **运行服务边界不变。** 继续保持 Knowledge/Runtime 独立、Runtime Worker 子进程隔离、可取消执行、stdout 纯 JSON-RPC、日志到 stderr。没有新的权限模式；默认遵循 Windows 当前用户文件访问权限。
 10. **真实证据优先。** 所有修复结论需要引用真实调用响应、实际文件内容与 SHA256、临时目录清单。无法复现的清理假设保留为待验证，不凭推测宣布已根治。
+11. **Developer 自主 Review/Test。** Developer 完成实现并形成代码检查点后，可以自行启动一名职责独立的 Claude Code teammate，统一执行 Review 与 Test，不再因 Review 阶段而等待用户逐次下令。同类任务在同一有效团队/会话内优先复用既有 Review/Test teammate，避免重复启动和重复加载上下文；若上下文失效或独立性不成立，再重建 teammate。该 teammate 不参与其所审查代码的实现，须返回可核对的测试输出、问题清单及明确 PASS/FAIL；修复交回 Developer，必要时交同一 teammate 复审。
 
 ## Testing Decisions
 
@@ -81,6 +82,7 @@ HALCON 开发者希望 Agent 通过现有 `edit_hdevelop_code(mode="create")` �
 9. **权限默认值回归。** 不传 `--allow-root` 时可在当前 Windows 用户可访问的 D 盘工作目录执行上述链路；不改变既有用户权限语义。
 10. **协议与静态门禁。** Knowledge MCP 七工具、Runtime MCP 十四工具，既有 JSON Schema、成功回执、错误位置、`read/edit/create` 回归及 Ruff/Mypy 通过；编译安装包及发布在后续实施阶段。
 11. **审查证据。** Developer 提供复现脚本、前后对比、Windows 残留目录实际检查和自动化测试结果；独立 Reviewer 核对原子提交、错误回执以及清理所有权后明确 PASS/FAIL。
+12. **统一 Review/Test teammate。** 验收由 Developer 自主启动的独立 teammate 负责；优先复用同一 teammate 覆盖相同类型的 Review 和 Test，验证结果与具体源码 SHA 对齐。不得由 Developer 自评替代独立审核。
 
 ## Out of Scope
 

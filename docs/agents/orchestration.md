@@ -6,11 +6,12 @@
 ## 开始与派单
 
 - 首次编排操作前加载官方指南，恢复时核对 Run、Task、Dispatch、运行环境及 Git 基线。
-- 产品修改交本票全新 Claude Code Worker，按当前默认模型配置启动并执行 `/implement`。
-  内置 `/code-review` 保留 Standards、Spec 两个并行审查子代理。
+- 产品修改交本票 Claude Code Developer Worker，按当前默认模型配置启动并执行 `/implement`。
+  Developer 完成代码检查点后，允许自行启动一名独立 Claude Code teammate，统一承担 Review 与 Test；按 Standards 与 Spec 两个维度进行独立审查并出具 PASS/FAIL。
 - 派单固定 base_sha，写清需求、修改权限、兼容约束、失败路径和可观察验收证据。
 - 独立票可并行；全量检查、真实 HALCON 与完整 stdio 验证共享单一重负载槽，
   由协调者授权和交还。Worker 自主完成授权范围内的实现、测试、审查与修复。
+- **Review/Test teammate 复用**：同一活跃团队或会话内，后续同类 Review/Test 优先交由原 teammate，尽量避免反复拉起新 teammate、重复加载仓库上下文。独立性优先：实现者不能审查自己写的代码；teammate 专注审查与测试，发现问题交回 Developer 修复，再由同一 teammate 验证。跨独立会话无法保留原 teammate 时，使用短证据交接恢复角色，不为复用强行维持空闲进程。
 
 ## 低频监督
 
@@ -33,8 +34,8 @@
 - 原始命令、日志、失败材料与真实 HALCON 证据留在项目树中；
   后续读取优先提交差异、追加段落和争议部分。
 - 固定提交的同一证据核验一次；提交变化或出现反证时，复核受影响部分。
-- 先形成本地检查点提交，再让内置双轴审查覆盖本票完整 diff。
-  Worker 修复发现项、提交并复验；协调者重点核需求覆盖、关键实证及剩余风险。
+- 先形成本地检查点提交，Developer 再自行委派独立 Review/Test teammate 覆盖本票完整 diff、Standards、Spec 及相关测试。
+  Developer 修复发现项、提交后由该 teammate 复验；协调者重点核需求覆盖、关键实证及剩余风险。
 - 正式完成报告包含中文总结、本地提交、命令结果、证据路径及
   PASS/FAIL/UNVERIFIED。人工门禁等待用户审核。
 - 持续履行官方闭环：worker-start → check --wait → 核对有效 worker_done →
