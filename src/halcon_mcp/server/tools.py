@@ -43,6 +43,18 @@ DEFAULT_GUIDE_CHARS = guide_reader.DEFAULT_MAX_CHARS
 # 客户端。这里按契约截断并显式披露，完整正文仍可按 help_path 打开原文。
 MAX_OPERATOR_DESCRIPTION_CHARS = 4000
 
+SOLUTION_DISCOVERY_GUIDANCE = (
+    "方案发现：开放式或复杂定位、匹配、测量、标定、配准、缺陷检测及难以解释的鲁棒性问题，"
+    "先明确目标、约束和图像变化因素，在选择算法前优先用 get_guide_links 或 "
+    'search_knowledge(kind="guide") 检索官方方案，按需用 read_guide_section 读取少量相关页，'
+    "并用 search_examples / read_example 核对官方实现。kind=\"all\" 保持算子、示例、指南的顺序；"
+    "方案发现使用指南专用入口。\n"
+    "简单阈值、形态学、已指定算子或明确修改任务可直接查算子和示例。"
+    "无相关条目或页面不可读时，记录实际状态，转向示例、算子与实测；"
+    "保留 HALCON 版本、官方来源及页码。指南命中提供候选依据，选择少量可验证路线，"
+    "再用独立 Runtime MCP 核实实际检测质量；同因失败反复出现时，依据新的官方证据重新考虑路线。\n"
+)
+
 USAGE_GUIDE: dict[str, dict[str, str]] = {
     "overview": {
         "title": "HALCON Knowledge MCP 使用总览",
@@ -59,7 +71,8 @@ USAGE_GUIDE: dict[str, dict[str, str]] = {
             "- halcon_usage_guide：本说明（topic=generating 提供纯 HDevelop 创建流程）。\n\n"
             "所有结果都带 halcon_version 与来源路径；查不到时返回 unavailable，"
             "不要凭记忆补全签名。\n"
-            "**典型用法**：先用 get_operator(batch=[...], detail=\"compact\") 一次核对本次"
+            + SOLUTION_DISCOVERY_GUIDANCE
+            + "**典型用法**：用 get_operator(batch=[...], detail=\"compact\") 一次核对本次"
             "真正要用的算子；需要参数细节时只对那一个算子查 detail=\"full\"。"
             "编写多个对象的操作时优先考虑控制元组与原生批量算子；有顺序依赖、条件分支或"
             "语义不等价时用 for。\n"
@@ -71,7 +84,8 @@ USAGE_GUIDE: dict[str, dict[str, str]] = {
     "workflow": {
         "title": "推荐的查询流程",
         "body": (
-            "1. 先列出**这次真正要用的**算子（通常 5–10 个），用 "
+            SOLUTION_DISCOVERY_GUIDANCE
+            + "1. 列出**这次真正要用的**算子（通常 5–10 个），用 "
             "get_operator(batch=[...], detail=\"compact\") 一次核对签名与来源。\n"
             "   逐名称单查会把每次 3–7 KB 的 description/params 全部塞进上下文；"
             "compact 只返回 name/kind/status/signature/one_liner/version/source。\n"
@@ -82,8 +96,7 @@ USAGE_GUIDE: dict[str, dict[str, str]] = {
             "search_knowledge(kind=\"operator\") 找正确名称。\n"
             "3. 方案涉及多个算子时，用 search_examples(operator=...) 找官方示例，"
             "再用 read_example 按行段读取真实代码。\n"
-            "4. 涉及标定、匹配、测量、深度学习等流程时，用 get_guide_links 找到官方指南，"
-            "必要时 read_guide_section 读取章节。\n"
+            "4. 若需补充方案依据，沿用前述方案发现路径，按页读取相关指南。\n"
             "5. 回答用户时附上 citation（本地路径或官方链接）与 halcon_version；"
             "compact 结果里的 source 就是可核验的官方帮助页路径。\n"
             "6. 不要声称已运行过这些代码——本服务从不执行 .hdev。\n"

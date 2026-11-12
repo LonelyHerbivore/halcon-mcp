@@ -22,9 +22,9 @@ SERVER_NAME = "halcon-knowledge"
 
 INSTRUCTIONS = (
     "本服务提供 HALCON 24.11（HDevelop）的本机官方知识，只读、离线优先。\n"
-    "编写 HALCON 代码前：用 get_operator 核对目标算子的当前签名；"
-    "涉及多个算子时用 search_examples 找官方示例并用 read_example 读取；"
-    "涉及标定/匹配/测量/深度学习流程时用 get_guide_links 与 read_guide_section。\n"
+    + tools.SOLUTION_DISCOVERY_GUIDANCE
+    + "编写 HALCON 代码前：用 get_operator 核对目标算子的当前签名；"
+    "涉及多个算子时用 search_examples 找官方示例并用 read_example 读取。\n"
     "所有结果都带 halcon_version 与来源路径，引用时请一并给出；"
     "查询失败会返回 status=unavailable 的结构化说明，不要据此臆测签名。\n"
     "本服务不执行 .hdev、不调试代码、不做图像推理。"
@@ -77,7 +77,9 @@ def create_server(ctx: tools.ToolContext | None = None) -> MCPServer:
     @server.tool(
         description=(
             "统一检索 HALCON 24.11 官方知识（算子/示例/指南）。"
-            "写代码前可先用它确认存在哪些相关条目；精确签名请再用 get_operator 核对。"
+            '复杂视觉任务选择算法前，用 kind="guide" 发现官方方案；'
+            "kind=all 保持算子/示例/指南顺序。简单阈值、形态学或已指定算子可直查算子与示例；"
+            "精确签名请再用 get_operator 核对。"
         )
     )
     def search_knowledge(
@@ -140,7 +142,10 @@ def create_server(ctx: tools.ToolContext | None = None) -> MCPServer:
     @server.tool(
         description=(
             "按主题查找 HALCON 官方技术指南（Solution Guide、用户指南等）的章节与页码，"
-            "返回本地 PDF/HTML 路径与可读性标记。总条数由 total 给出；"
+            "开放式或复杂视觉任务选择算法前优先使用，按目标、约束和图像变化选关键词。"
+            "简单阈值、形态学或已指定算子可直查算子与示例；无相关条目时转向 search_examples / get_operator。"
+            "返回本地 PDF/HTML 路径与可读性标记；保留来源、版本、页码，命中后按需用 read_guide_section 阅读。"
+            "候选路线需经独立 Runtime 实测检测质量。总条数由 total 给出；"
             "has_more 为 true 时用 next_offset 继续翻页。"
         )
     )
@@ -152,7 +157,9 @@ def create_server(ctx: tools.ToolContext | None = None) -> MCPServer:
     @server.tool(
         description=(
             "读取指南的具体章节（HTML）或页（PDF）文本，长度受限。"
-            "图表/公式可能无法提取，此时会返回 extraction_note 提示查阅原始页面。"
+            "方案发现时按需读取少量相关页，保留版本、来源及页码；页面不可读时记录实际状态，"
+            "转向官方示例、算子与实测。图表/公式可能无法提取，"
+            "此时会返回 extraction_note 提示查阅原始页面。"
         )
     )
     def read_guide_section(
@@ -166,7 +173,8 @@ def create_server(ctx: tools.ToolContext | None = None) -> MCPServer:
 
     @server.tool(
         description=(
-            "返回本 MCP 的使用说明：何时查签名、如何批量核对算子、如何组合示例、"
+            "返回本 MCP 的使用说明：复杂视觉任务的条件化官方方案发现、简单任务直查、"
+            "何时查签名、如何批量核对算子、如何组合示例、"
             "如何引用来源与据实归因执行错误，以及如何生成可被 HALCON 加载的 .hdev"
             '（优先用独立 Runtime MCP 的 edit_hdevelop_code(mode="create") 提交纯代码，'
             "含读取/编辑/验证流程与 CLI 备选方式）。"

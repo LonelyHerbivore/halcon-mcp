@@ -22,6 +22,10 @@ END = "<!-- halcon-mcp:end -->"
 GUIDANCE_TEXT = """## HALCON Development
 For HALCON/HDevelop image-processing tasks, prefer the `halcon` and `halcon-runtime` MCP tools when available. Use native HALCON operators and HDevelop for algorithm development, testing, and debugging.
 These preferences apply to HALCON vision algorithms. For general software development, installers, MCP server implementation, and other tasks, use the tools and languages appropriate to those tasks.
+### Solution discovery
+For open-ended or complex localization, matching, measurement, calibration, registration, defect detection, or unexplained robustness failures, first identify the goal, constraints, and image variations. Before choosing an algorithm, prefer `get_guide_links` or `search_knowledge(kind="guide")` to discover official solutions; read a few relevant pages with `read_guide_section` and inspect official examples with `search_examples` / `read_example` as needed.
+For simple thresholding, morphology, or tasks with specified operators or a clear edit, go directly to operators and examples. Guide discovery uses the guide-specific tools; `kind="all"` keeps its operator/example/guide ordering.
+If no relevant guide is found or a page is unreadable, record the actual result and continue with examples, operators, and experiments. Preserve HALCON version, source, and page references. Treat guide hits as candidate evidence; choose a small set of testable approaches and verify actual detection quality with Runtime. After repeated same-cause failures, reconsider the approach using new official evidence.
 ### Operator knowledge
 Prefer `get_operator`, `search_examples`, and `halcon_usage_guide` over guessing HALCON operator signatures, parameters, or behavior.
 Batch related `get_operator` queries (up to 10 names). Start with `detail="compact"` and request `detail="full"` when needed.
