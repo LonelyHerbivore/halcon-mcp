@@ -28,7 +28,6 @@
 
 # 2) 启动 Runtime MCP（用装了 mcp SDK 的解释器启动服务，Worker 另用 Runtime 解释器）
 .venv/Scripts/python.exe -m halcon_mcp.cli.main runtime serve \
-    --allow-root "D:/Halcon MCP" \
     --runtime-python "D:/Halcon MCP/.venv-runtime/Scripts/python.exe"
 ```
 
@@ -37,9 +36,9 @@
 | 传输 | stdio；stdout **只**承载 MCP JSON-RPC，诊断一律 stderr |
 | 解释器 | 服务进程需要 `mcp`；Worker 子进程需要 `mvtec-halcon`（可同可不同） |
 | 解释器发现 | `--runtime-python` → `HALCON_MCP_RUNTIME_PYTHON` → 项目内 `.venv-runtime` → 当前解释器；**显式指定但不可用时报错，不静默回退** |
-| 工作目录边界 | `--allow-root` 可重复；脚本必须位于其中之一。CLI 子命令不设根（本机显式操作） |
+| 文件访问 | 默认直接使用启动 Runtime MCP 的 Windows 当前用户权限，无需配置 `--allow-root`；保留旧参数兼容已有调用 |
 | 运行记录 | `<home>/users/runtime/runs/<run_id>/`（`run.json` / `job.json` / `worker-result.json`），可用 `--runs-dir` 覆盖 |
-| 执行未启用 | 执行类工具返回 `ok=false` + `error.code="runtime_disabled"`；`read_hdevelop_code` 仍可读取授权目录内的保存文件 |
+| 执行未启用 | 执行类工具返回 `ok=false` + `error.code="runtime_disabled"`；`read_hdevelop_code` 仍可读取当前 Windows 用户可访问的保存文件 |
 | 退出清理 | `serve()` 用 `try/finally` 关闭 `RuntimeController`（M9 验收 D2） |
 
 ## 2. 十四个工具
@@ -51,7 +50,7 @@
 
 | 输入 | 类型 | 说明 |
 | --- | --- | --- |
-| `path` | str（必填） | 授权工作根内的普通 `.hdev/.hdvp` 文件；最长 4096 字符 |
+| `path` | str（必填） | 当前 Windows 用户可读取的普通 `.hdev/.hdvp` 文件；最长 4096 字符 |
 | `procedure` | str? | 精确选择唯一 Procedure；省略时选择第一个；最长 256 字符 |
 | `start_line` | int | Procedure 内 1 起代码索引；默认 1，注释与空注释占位 |
 | `limit` | int | 默认 100，范围 1–500 |
@@ -91,7 +90,7 @@ CLI 显式文件所在目录作为授权根，文本模式在 stderr 输出 SHA�
 | 输入 | 说明 |
 | --- | --- |
 | `mode` | `edit`（默认）或 `create` |
-| `path` | 授权工作根内 `.hdev/.hdvp`，最长 4096 字符 |
+| `path` | 当前 Windows 用户可访问的 `.hdev/.hdvp` 文件，最长 4096 字符 |
 | `expected_sha256` / `edits` | `edit` 必填；使用原快照 SHA 与 Procedure 内 1 起 body_line |
 | `code` | `create` 必填的纯 HDevelop body，每条语句独占物理行；源码与生成文件均限 4 MiB |
 | `procedure` | `create` 的 `.hdev` 默认 `main`；`.hdvp` 显式提供与文件主名一致的过程名 |
@@ -726,7 +725,7 @@ HALCON 可能正常跑完，只是评价输入不成立：
 
 | 输入 | 类型 | 默认 | 说明 |
 |---|---|---|---|
-| `script` | str | — | 待执行的 `.hdev`/`.hdvp`（受 `--allow-root` 约束） |
+| `script` | str | — | 待执行的 `.hdev`/`.hdvp`（默认继承当前 Windows 用户文件权限） |
 | `grid` | object | — | `{参数: {values:[...]}}` 或 `{参数: {start,stop,step,integer}}`；笛卡尔积 ≤256 |
 | `base_constants` | object | `{}` | 每个候选都套用的公共常量（隔离副本改写，原脚本不变） |
 | `output_mapping` | object | 硬币案例配置 | **Ticket #5**：四个评价角色 → 程序里的变量名，见下 |
@@ -1162,7 +1161,7 @@ region_stats_ms, preview_ms, observation_ms}`。统计/绘图耗时与算法执�
 | `timeout` | 124 | 超过 `timeout_seconds`，Worker 进程树被强制结束 |
 | `cancelled` | 130 | 调用方取消（`cancel_event`），Worker 进程树被强制结束 |
 | `worker_crashed` | -1 | Worker 未给出完成标记就退出，或结果文件缺失/损坏 |
-| `rejected` | 1 | 启动前被拒绝（找不到解释器/授权目录外） |
+| `rejected` | 1 | 启动前被拒绝（如找不到解释器或文件不可访问） |
 
 ## 4. 失败归因 `failure.kind`
 
@@ -1529,7 +1528,7 @@ halcon-mcp runtime view capture --image "halcon test/test img.png" \
     --region-overlay run_x:SelectedRegions --mode both --json
 ```
 
-> `runtime view` 的 `--image` 也受 `--allow-root` 约束（图像文件必须位于授权目录内）；
+> `runtime view` 的 `--image` 默认继承当前 Windows 用户文件权限；
 > 相对路径按**调用方 CWD** 绝对化后再送进 Worker（Worker 的 CWD 是 `work/`，
 > 若按 Worker CWD 解析，同一路径会变成「文件不存在」）。
 

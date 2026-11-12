@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 from pathlib import Path
 from typing import Any
@@ -23,7 +24,7 @@ def read_code(
     limit: int = 100,
     search: str | None = None,
     expected_sha256: str | None = None,
-    allowed_roots: tuple[Path, ...],
+    allowed_roots: tuple[Path, ...] = (),
 ) -> dict[str, Any]:
     from halcon_mcp.security.paths import UnsafePathError, validate_child_path
 
@@ -36,9 +37,13 @@ def read_code(
                 or re.fullmatch(r"[0-9a-f]{64}", expected_sha256) is None))):
         return error("invalid_argument", "读取参数超出支持范围")
     try:
-        target = validate_child_path(allowed_roots, Path(path).expanduser())
+        source = Path(path).expanduser()
+        target = (validate_child_path(allowed_roots, source) if allowed_roots
+                  else Path(os.path.abspath(source)))
     except (OSError, ValueError, UnsafePathError):
-        return error("path_not_allowed", "路径须为授权工作目录内的普通源码文件")
+        return error("path_not_allowed", "无法解析 HDevelop 源码路径")
+    if not target.is_file():
+        return error("source_unavailable", "HDevelop 源文件不存在或不是普通文件")
     if target.suffix.lower() not in (".hdev", ".hdvp"):
         return error("invalid_argument", "请选择 .hdev 或 .hdvp 文件")
     if start_line > 1 and expected_sha256 is None:

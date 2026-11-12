@@ -88,8 +88,8 @@ def test_authorized_paths_and_request_budgets(tmp_path: Path) -> None:
                    {"search": "x" * 1025}, {"expected_sha256": "invalid"}):
         result = tools.read_hdevelop_code(ctx, str(inside), **kwargs)
         assert result["error"]["code"] == "invalid_argument"
-    denied = tools.RuntimeToolContext(None, tmp_path / "runs")
-    assert tools.read_hdevelop_code(denied, str(inside))["error"]["code"] == "path_not_allowed"
+    unrestricted = tools.RuntimeToolContext(None, tmp_path / "runs")
+    assert tools.read_hdevelop_code(unrestricted, str(inside))["ok"] is True
     inside.write_bytes(b"x" * (4 * 1024 * 1024 + 1))
     assert tools.read_hdevelop_code(ctx, str(inside))["error"]["code"] == "source_too_large"
 

@@ -6,7 +6,7 @@
 |---|---|---|
 | 工具 | 七个知识查询工具 | ``validate_hdevelop`` / ``run_hdevelop`` / ``get_run_variables`` |
 | 进程 | 不导入 ``halcon``，只读 | 启动独立 Worker 子进程执行 HDevEngine |
-| 权限 | 只读官方资料 | 在授权工作目录内执行用户脚本 |
+| 权限 | 只读官方资料 | 继承当前 Windows 用户文件权限执行脚本 |
 | stdout | 仅 MCP 协议 | 仅 MCP 协议（HALCON/Worker 日志一律走 stderr） |
 
 两者**必须分开启动**：知识 MCP 绝不因为安装了本模块而获得执行能力，这既是
@@ -184,7 +184,7 @@ INSTRUCTIONS = (
     "**审核状态严格校验**：Golden 的 verified 只接受布尔值；标了 true 但缺审核证据"
     "（reviewer / reviewed_at / method / annotation_sha256）时结论为 UNVERIFIED，"
     "机制测试用途只验证判定逻辑，不构成人工精度验收。\n"
-    "脚本必须位于授权工作目录内；执行有超时上限，超时/取消会强制结束 Worker 进程树。"
+    "Runtime 文件访问继承当前 Windows 用户权限；执行有超时上限，超时/取消会强制结束 Worker 进程树。"
     "MCP 客户端取消（notifications/cancelled）会停止当前执行、结束整棵 Worker 进程树"
     "并保留已完成结果；客户端断连会停止本连接发起的实验并留证（只清理本连接）。"
     "get_experiment_status 可查本连接实验的归属、Worker PID、终态与中断原因。"
@@ -298,7 +298,7 @@ def create_server(
         description=(
             "读取已保存 .hdev/.hdvp 的纯 HDevelop 代码、Procedure 清单和四类接口。"
             "按 Procedure 内 1 起 body_line 定位，保留注释、空行与缩进；无需启动 Worker。"
-            "使用授权工作目录；后续分页须传 expected_sha256，文件变化返回 file_changed。"
+            "直接使用当前 Windows 用户可读取的源码文件；后续分页须传 expected_sha256，文件变化返回 file_changed。"
             "search 为大小写敏感字面搜索；未可靠表达的语义标记 incomplete_semantic_view。"
         )
     )
@@ -325,7 +325,7 @@ def create_server(
             "edit 必须提供 read_hdevelop_code 返回的 expected_sha256；多编辑位置均针对同一原始快照。"
             "先 dry_run=true 检查 create 的 preview/预测 SHA 或 edit 的 HDevelop 风格 diff，"
             "再 dry_run=false 提交；create 独占写入，edit 原子替换。"
-            "expected_text、重叠/歧义目标、越界路径或语义不完整源码会拒绝且保持原文件。"
+            "文件操作继承运行进程的 Windows 用户权限；expected_text、重叠/歧义目标或语义不完整源码会拒绝且保持原文件。"
             "此工具只做结构校验和可选非执行加载验证，绝不隐式运行编辑后的用户代码。"
         )
     )

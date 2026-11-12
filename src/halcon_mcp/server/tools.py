@@ -132,7 +132,7 @@ USAGE_GUIDE: dict[str, dict[str, str]] = {
             '  edit_hdevelop_code(path="D:/work/new.hdev", mode="create", '
             'code="* 示例\\nCount := 3", dry_run=true)\n'
             "检查 preview、predicted_sha256 与 validation；再以相同输入 dry_run=false 创建。"
-            "创建只允许授权工作根内的新文件，目标已存在返回 target_exists。"
+            "文件操作继承运行 MCP 进程的 Windows 用户权限；不要求 --allow-root，目标已存在返回 target_exists。"
             "每条语句占一个物理行，注释、空行、缩进、中文和字符串按源码保留；"
             "多行或续行结构请先合并为完整单行。\n"
             ".hdev 默认无接口 main；.hdvp 显式提供与文件主名一致的 procedure，"

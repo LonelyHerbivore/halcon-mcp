@@ -24,6 +24,49 @@ def _write(root: Path) -> Path:
     return path
 
 
+
+
+def test_runtime_default_uses_current_user_permissions(tmp_path: Path) -> None:
+    """没有 --allow-root 时也能对当前账户可访问的目录完成创建、读取和编辑。"""
+    workspace = tmp_path / "arbitrary-project" / "nested"
+    ctx = runtime_tools.RuntimeToolContext(controller=None, runs_dir=tmp_path / "runs")
+    path = workspace / "generated.hdev"
+    original = "Value := 1"
+
+    preview = runtime_tools.edit_hdevelop_code(
+        ctx, str(path), mode="create", code=original, dry_run=True,
+    )
+    assert preview["ok"] is True
+    assert not path.exists()
+
+    created = runtime_tools.edit_hdevelop_code(ctx, str(path), mode="create", code=original)
+    assert created["ok"] is True
+    assert path.is_file()
+    assert created["file_sha256"] == preview["predicted_sha256"]
+
+    readback = runtime_tools.read_hdevelop_code(ctx, str(path))
+    assert readback["ok"] is True
+    assert readback["lines"][0]["text"] == original
+    edited = runtime_tools.edit_hdevelop_code(
+        ctx, str(path), readback["file_sha256"],
+        [{"procedure": "main", "operation": "replace", "start_line": 1,
+          "expected_text": original, "new_text": "Value := 2"}],
+    )
+    assert edited["ok"] is True
+    assert runtime_tools.read_hdevelop_code(ctx, str(path))["lines"][0]["text"] == "Value := 2"
+    refused = runtime_tools.edit_hdevelop_code(ctx, str(path), mode="create", code=original)
+    assert refused["error"]["code"] == "target_exists"
+
+    procedure = workspace / "sample_procedure.hdvp"
+    lib = runtime_tools.edit_hdevelop_code(
+        ctx, str(procedure), mode="create", code="OutValue := InValue + 1",
+        procedure="sample_procedure",
+        parameters=[{"name": "InValue", "base_type": "ctrl", "direction": "in"},
+                    {"name": "OutValue", "base_type": "ctrl", "direction": "out"}],
+    )
+    assert lib["ok"] is True
+    assert runtime_tools.read_hdevelop_code(ctx, str(procedure))["ok"] is True
+
 def test_edit_dry_run_reports_diff_without_writing(workdir: Path) -> None:
     path = _write(workdir)
     before = path.read_bytes()

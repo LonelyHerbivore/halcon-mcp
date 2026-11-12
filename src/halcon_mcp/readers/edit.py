@@ -444,9 +444,13 @@ def edit_hdevelop_code(
             or type(dry_run) is not bool):
         return _error("invalid_argument", "编辑参数超出支持范围")
     try:
-        target = validate_child_path(allowed_roots, Path(path).expanduser())
+        source = Path(path).expanduser()
+        target = (validate_child_path(allowed_roots, source) if allowed_roots
+                  else Path(os.path.abspath(source)))
     except (OSError, ValueError, UnsafePathError):
-        return _error("path_not_allowed", "路径须为授权工作目录内的普通 HDevelop 文件")
+        return _error("path_not_allowed", "无法解析 HDevelop 源码路径")
+    if not target.is_file():
+        return _error("source_unavailable", "HDevelop 源文件不存在或不是普通文件")
     if target.suffix.lower() not in (".hdev", ".hdvp"):
         return _error("invalid_argument", "请选择 .hdev 或 .hdvp 文件")
     try:
@@ -542,7 +546,8 @@ def edit_hdevelop_code(
             current = target.read_bytes()
             if hashlib.sha256(current).hexdigest() != expected_sha256:
                 return _error("file_changed", "写入前源文件已变化，原文件保持不变")
-            validate_child_path(allowed_roots, target)
+            if allowed_roots:
+                validate_child_path(allowed_roots, target)
             mode = stat.S_IMODE(target.stat().st_mode)
             if temp_path is None:
                 fd, temp_name = tempfile.mkstemp(prefix=".hdevelop-edit-", suffix=target.suffix,

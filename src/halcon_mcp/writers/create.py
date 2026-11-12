@@ -29,6 +29,10 @@ def _error(code: str, message: str, **extra: Any) -> dict[str, Any]:
 
 
 def _guard(allowed_roots: tuple[Path, ...], path: Path, home: Path | None) -> Path:
+    # 全局 Runtime MCP 不配置白名单时，直接由当前 Windows 用户权限决定访问能力。
+    # 显式传入旧版 allow-root 的调用方仍保留原有兼容行为。
+    if not allowed_roots:
+        return Path(os.path.abspath(path))
     target = validate_child_path(allowed_roots, path, require_file=False)
     configured = load_config(home)
     protected = [configured.halcon_root, configured.examples_root]
@@ -115,7 +119,7 @@ def create_hdevelop_source(
             return _error("source_too_large", "源码超过 4 MiB 写入限额")
         target = _guard(allowed_roots, Path(path).expanduser(), home)
     except (OSError, ValueError, UnsafePathError):
-        return _error("path_not_allowed", "路径须位于授权工作目录内，且没有重解析点")
+        return _error("path_not_allowed", "无法访问目标路径；请检查当前 Windows 用户权限")
     if target.suffix.lower() not in (".hdev", ".hdvp"):
         return _error("invalid_argument", "请选择 .hdev 或 .hdvp 文件")
     if target.exists():
