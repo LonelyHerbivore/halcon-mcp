@@ -67,7 +67,8 @@ def _body(code: str) -> tuple[BodyItem, ...]:
                 brackets.append(char)
             elif char in ")]" and (not brackets or brackets.pop() != {")": "(", "]": "["}[char]):
                 raise HDevelopWriteError("括号未配对", location=location)
-        if quote or brackets or escaped or line.rstrip().endswith((":=", ",", "\\", "+", "-", "*", "/", "=", "<", ">", "|", "&")):
+        # |Tuple| 可在行尾闭合长度表达式；其语义留给 HDevEngine 加载验证。
+        if quote or brackets or escaped or line.rstrip().endswith((":=", ",", "\\", "+", "-", "*", "/", "=", "<", ">", "&")):
             raise HDevelopWriteError("请将完整语句写在同一物理行；多行或续行结构暂未支持", location=location)
         if line.lstrip().startswith("<") or re.match(r"\s*(?:procedure|endproc)\b", line):
             raise HDevelopWriteError("code 只接受单个 Procedure 的纯 HDevelop body", location=location)
