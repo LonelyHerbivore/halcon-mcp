@@ -513,6 +513,7 @@ class RuntimeController:
             "entry_procedure",
             "input_control_params",
             "output_control_params",
+            "cwd_restore",
         ):
             if key in payload:
                 result[key] = payload[key]

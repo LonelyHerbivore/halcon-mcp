@@ -2,16 +2,15 @@
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import os
 import re
-import shutil
 import tempfile
 from pathlib import Path
 from typing import Any
 
 from halcon_mcp.config import load_config
+from halcon_mcp.readers.cleanup import cleanup_source_paths
 from halcon_mcp.readers.edit import MAX_SOURCE_BYTES, _run_validator
 from halcon_mcp.readers.source import SourceError, parse_source
 from halcon_mcp.security.paths import UnsafePathError, validate_child_path
@@ -191,8 +190,9 @@ def _commit(
                 validation["body_verified"] = False
             result["validation"] = validation
             if failure is not None or not validation.get("ok", False):
-                return _error("validation_failed", failure or "候选源码未通过非执行加载校验",
-                              validation=validation, new_file_sha256=result["new_file_sha256"])
+                result = _error("validation_failed", failure or "候选源码未通过非执行加载校验",
+                                validation=validation, new_file_sha256=result["new_file_sha256"])
+                return result
         _guard(allowed_roots, target, home)
         # 同卷硬链接一次性发布完整文件；目标若被并发创建，link 原子失败并保留原文件。
         os.link(staged, target)
@@ -200,15 +200,16 @@ def _commit(
         result.update(committed=True, created=True, file_sha256=result["new_file_sha256"])
         return result
     except FileExistsError:
-        return _error("target_exists", "目标已被其他创建者写入，请重新读取")
+        result = _error("target_exists", "目标已被其他创建者写入，请重新读取")
+        return result
     except (UnsafePathError, ValueError) as exc:
-        return _error("path_not_allowed", str(exc))
+        result = _error("path_not_allowed", str(exc))
+        return result
     except OSError as exc:
-        return _error("write_failed", f"创建失败，目标未覆盖: {type(exc).__name__}: {exc}")
+        result = _error("write_failed", f"创建失败，目标未覆盖: {type(exc).__name__}: {exc}")
+        return result
     finally:
-        if temporary is not None:
-            shutil.rmtree(temporary, ignore_errors=True)
+        paths = [(temporary, "tree")] if temporary is not None else []
         if not committed:
-            for parent in reversed(created_parents):
-                with contextlib.suppress(OSError):
-                    parent.rmdir()
+            paths.extend((parent, "directory") for parent in reversed(created_parents))
+        cleanup_source_paths(paths, result, committed=committed)

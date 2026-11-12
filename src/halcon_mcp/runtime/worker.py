@@ -675,6 +675,11 @@ def _validate(job: dict[str, Any], script: Path, script_text: str) -> dict[str, 
                 payload["control_var_names"] = list(getattr(program, "control_var_names", []) or [])
             with contextlib.suppress(Exception):
                 payload["used_procedures"] = list(program.get_used_procedure_names() or [])
+        payload.update(
+            status=STATUS_OK,
+            duration_ms=round((time.perf_counter() - started) * 1000, 2),
+            loaded=True,
+        )
     except Exception as exc:
         payload.update(
             status=STATUS_FAILED,
@@ -687,12 +692,21 @@ def _validate(job: dict[str, Any], script: Path, script_text: str) -> dict[str, 
                 location_source=job.get("location_source"),
             ),
         )
-        return payload
-    payload.update(
-        status=STATUS_OK,
-        duration_ms=round((time.perf_counter() - started) * 1000, 2),
-        loaded=True,
-    )
+    finally:
+        # HDevEngine 加载会改变进程 CWD；Windows 会占用该目录直到恢复或退出。
+        try:
+            os.chdir(cwd_before)
+        except OSError as exc:
+            payload["cwd_restore"] = {
+                "status": "failed", "path": cwd_before,
+                "error": {"type": type(exc).__name__, "message": str(exc),
+                          "errno": exc.errno, "winerror": getattr(exc, "winerror", None)},
+            }
+            payload["status"] = STATUS_FAILED
+            payload.setdefault("failure", {
+                "kind": "cwd_restore_failed", "message": str(exc),
+                "error_type": type(exc).__name__,
+            })
     return payload
 
 

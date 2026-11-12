@@ -8,7 +8,6 @@ import difflib
 import hashlib
 import os
 import re
-import shutil
 import stat
 import tempfile
 from dataclasses import dataclass
@@ -17,6 +16,7 @@ from typing import Any
 from xml.parsers import expat
 from xml.sax.saxutils import escape
 
+from halcon_mcp.readers.cleanup import cleanup_source_paths
 from halcon_mcp.readers.source import SourceError, parse_source
 from halcon_mcp.security.paths import UnsafePathError, validate_child_path
 
@@ -501,6 +501,7 @@ def edit_hdevelop_code(
     }
     temp_dir: Path | None = None
     temp_path: Path | None = None
+    committed = False
     try:
         if dry_run:
             # dry_run 是「先看 diff」的只读路径：不启动 Worker、不落临时文件。
@@ -524,28 +525,31 @@ def edit_hdevelop_code(
                     },
                     "candidate_sha256": candidate_sha,
                 }
-                return _error(
+                result = _error(
                     "validation_failed",
                     f"非执行加载校验的候选准备失败（{type(exc).__name__}），原文件保持不变",
                     validation=validation, new_file_sha256=candidate_sha,
                 )
+                return result
             validation, failure = _run_validator(validator, temp_path)
             validation.setdefault("validation_level", "hdevengine_load")
             validation.setdefault("executed", False)
             validation["candidate_sha256"] = candidate_sha
             if failure is not None or not validation.get("ok", False):
-                return _error(
+                result = _error(
                     "validation_failed",
                     failure or "候选源码未通过非执行加载校验",
                     validation=validation, new_file_sha256=candidate_sha,
                 )
+                return result
             result["validation"] = validation
         if not changed:
             return result
         try:
             current = target.read_bytes()
             if hashlib.sha256(current).hexdigest() != expected_sha256:
-                return _error("file_changed", "写入前源文件已变化，原文件保持不变")
+                result = _error("file_changed", "写入前源文件已变化，原文件保持不变")
+                return result
             if allowed_roots:
                 validate_child_path(allowed_roots, target)
             mode = stat.S_IMODE(target.stat().st_mode)
@@ -567,15 +571,14 @@ def edit_hdevelop_code(
                 handle.flush()
                 os.fsync(handle.fileno())
             os.replace(temp_path, target)
+            committed = True
             temp_path = None
         except UnsafePathError as exc:
-            return _error("path_not_allowed", f"写入目标路径校验失败，原文件保持不变: {exc}")
+            result = _error("path_not_allowed", f"写入目标路径校验失败，原文件保持不变: {exc}")
         except OSError as exc:
-            return _error("write_failed", f"原子替换失败，原文件保持不变: {exc}")
+            result = _error("write_failed", f"原子替换失败，原文件保持不变: {exc}")
         return result
     finally:
-        if temp_dir is not None:
-            shutil.rmtree(temp_dir, ignore_errors=True)
-        elif temp_path is not None:
-            with contextlib.suppress(OSError):
-                temp_path.unlink()
+        paths = ([(temp_dir, "tree")] if temp_dir is not None else
+                 [(temp_path, "file")] if temp_path is not None else [])
+        cleanup_source_paths(paths, result, committed=committed)
