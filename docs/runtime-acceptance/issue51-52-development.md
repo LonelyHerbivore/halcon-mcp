@@ -56,4 +56,42 @@ Ruff 与 Mypy（56 个源文件）通过，见 `issue52-{ruff,mypy}.txt`。
 - 两票完整差异由同一 `review-test` teammate 统一复审和测试。
 - 真实验收使用现有 Runtime Python，通过源码启动的 Runtime MCP stdio；创建与编辑各一轮，
   无 `--allow-root`，随后读取、非执行加载验证及显式执行。
-- 真实回执、最终测试结果与明确 Review/Test 结论在本检查点完成后追加。
+
+## 最终独立验证
+
+受验检查点：`2d98c89bdc7b80e8db00aea828bc5a511fd4fab7`，执行前工作树干净。
+
+| 项目 | 实际结果 | 原始证据（证据根目录下） |
+| --- | --- | --- |
+| 相关自动化回归 | 402 passed / 1 skipped，42.47 s | `review-test-final-pytest.log` |
+| Ruff | PASS | `review-test-final-ruff.log` |
+| Mypy | PASS，56 个源文件 | `review-test-final-mypy.log` |
+| 真实 Runtime MCP stdio | PASS，创建/编辑各一次 | `real-runtime-stdio.json`、`review-test-final-stdio.log` |
+| 工具完整 Schema | Knowledge 7 / Runtime 14，与基线一致 | `tool-contract.json`、`review-test-final-schema.log` |
+
+唯一跳过项是开发解释器中的 `test_runtime_worker.py:139`，原因是该解释器未安装 `halcon`。
+真实 stdio 使用既有 `.venv-runtime/Scripts/python.exe`，实际 HALCON 版本为 **24.11.1.0**。
+验收覆盖 `create(dry-run) → create → read → edit(dry-run) → edit → validate → run`，
+未传 `--allow-root`，默认继承当前 Windows 用户权限。
+
+- 实际执行输出：`NumRuns=[4]`、`Nested=[6]`、`IsThree=[0]`、`Text=['中文 <&> 引号']`。
+- 创建前、创建后、编辑后、执行后临时目录清单均为 `[]`；检查发生在同一 Worker 存活期间。
+- 创建及编辑候选均非执行加载成功；真正执行仅由最后的 `run_hdevelop` 显式触发。
+- `run_id=run_20261112T092134716512_d5af0369`。
+- 显式 validate：`run_20261112T092134654010_0012dc2a`。
+- 创建候选 validate：`run_20261112T092133202887_506ea1d2`。
+- 编辑候选 validate：`run_20261112T092134589711_7edc45a3`。
+- 最终实际文件 SHA256：`4680721b9a9e1d98618cb590cea5146583daf5bcb93dbab0c8889499745dda10`。
+  预测值、编辑回执、磁盘复核及执行后 SHA 一致。
+- 同一 Worker PID `23596`，重启次数 `0`；连接结束回执 `close=ok/tree_stopped=true`。
+
+实际文件 UTF-8 内容及字节数保存于 `final-source-snapshot.json`。
+18 份原始 Runtime JSON / 日志归档至 `runtime-records/`，清单为 `archive-manifest.json`。
+`review-test-final-receipt-check.log` 记录原始调用路径、run_id、SHA 和各阶段目录清单。
+验收后已清理本轮三个临时脚本和测试工作目录，永久回归测试及原始证据保留。
+清理前再次确认 `.hdevelop-create-*` / `.hdevelop-edit-*` 残留为零，见 `artifact-cleanup.json`。
+
+独立审查的精确测试命令、Standards / Spec 两轴结论及 Test 判定由同一 `review-test` teammate
+记录于证据根下 `review-test-final-report.md`，并绑定最终交付提交。
+受验检查点之后仅追加本验收文档；最终核对 `src` 与 `tests` 树指纹相同，复用该轮真实执行证据。
+`main` / `origin/main` 保持基线，GitHub #51 / #52 保持 OPEN。
