@@ -13,7 +13,7 @@
 | 场景 | 官方主题与位置 |
 | --- | --- |
 | 图像拉直 | RectificationMethod#1，3D Vision p79；RectifyImage#0 p80 |
-| 透视矫正 | TwoDProjectiveTransformation#0，2D Measuring p32；ComputeTwoDProjectiveMatrixFromRansacPointMatching#0 p213 |
+| 透视矫正 | TwoDProjectiveTransformation#0，Matching p32；ComputeTwoDProjectiveMatrixFromRansacPointMatching#0 p213 |
 | 圆形/Mark点定位 | MeasureTwoDRadiusOfCircle#0，2D Measuring p52；TwoDMetrology#1 p21；圆形几何路线作为候选，具体Mark外形仍需图像核验 |
 | 配准/拼接 | calibrated/uncalibrated mosaicking主题及2D transformation，按对应图像和约束进一步选择 |
 | 缺陷检测/分析 | SurfaceInspection#0 p17、TextureInspection#1 p18；属于通用检测候选入口，业务缺陷仍需样本与真值 |
@@ -38,7 +38,8 @@
 
 - 已有合成资源树 `test_knowledge_index.py` 与真实stdio `test_mcp_stdio_server.py`：35 passed，日志 `issue55-tests.log`。
 - 新增临时验收覆盖最长短语、独立ASCII、去重和上限、真实圆形中文检索→可读官方PDF页、页码/来源/版本、稳定分页、精确topic多页、未知词、all顺序与算子检索。验收后删除临时测试文件。
-- `capture_contract.py C` 记录真实stdio七工具和32原查询，输出 `baseline/contract-C.json`，供冻结C与后续兼容核对。
+- `capture_contract.py C` 记录真实stdio七工具和32原查询，输出 `baseline/contract-C.json`，供冻结C与后续兼容核对；七工具input_schema一致，13条纯英文原查询的完整响应逐项一致。
+- `Mark 点`及多个空白形式归一后复用已登记短语，保持场景可发现；补充完整自测40 passed，日志 `issue55-tests-final2.log`。
 - `ruff check query.py` 与 `git diff --check` 通过。
 
 独立 Reviewer/Tester 将复核最终代码、映射证据、预标注语料与必要回归；main集成及最终测试结论另附回执。
