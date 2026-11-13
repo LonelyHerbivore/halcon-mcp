@@ -103,7 +103,18 @@ def _query_terms(text: str) -> tuple[list[str], list[str], list[str]]:
     remaining: list[str] = []
     position = 0
     while position < len(lowered):
-        phrase = next((p for p in phrases if lowered.startswith(p, position)), None)
+        phrase = next(
+            (
+                p for p in phrases
+                if lowered.startswith(p, position)
+                and not (
+                    p[0].isascii()
+                    and position > 0
+                    and _ASCII_TOKEN.fullmatch(lowered[position - 1])
+                )
+            ),
+            None,
+        )
         if phrase is None:
             remaining.append(lowered[position])
             position += 1
@@ -298,7 +309,9 @@ class KnowledgeBase:
         ranking_params: list[object] = []
         if preferred:
             # 英文查询沿用原排序；混合查询先完整原词，再高置信映射，最后同义扩展。
-            groups = ([original] if original else []) + [preferred]
+            generic = {"image", "images", "region", "features", "center", "gray"}
+            professional = [term for term in original if term not in generic]
+            groups = ([professional] if professional else []) + [preferred]
             clauses = []
             for rank, terms in enumerate(groups):
                 expression = " AND ".join(_quote(term) for term in terms)

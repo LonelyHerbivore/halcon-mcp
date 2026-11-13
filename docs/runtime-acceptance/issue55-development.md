@@ -42,4 +42,4 @@
 - `Mark 点`及多个空白形式归一后复用已登记短语，保持场景可发现；补充完整自测40 passed，日志 `issue55-tests-final2.log`。
 - `ruff check query.py` 与 `git diff --check` 通过。
 
-独立 Reviewer/Tester 将复核最终代码、映射证据、预标注语料与必要回归；main集成及最终测试结论另附回执。
+独立 Reviewer/Tester 已用新增边缘测试复现两项问题：landmark/watermark/bookmark/_mark等英文词内的mark被误消费；泛词image在混合查询中压过圆形定位映射。Developer加入ASCII词首边界，并在存在可信映射时将泛词保留在召回层、专业词用于最高排序层。整改后独立边缘用例及全部受影响测试共51 passed，日志 `issue55-remediation.log`；原36条评测命中与字节数保持一致，最终单轮查询总耗时32.01ms。由原Reviewer复验最终提交，main集成及正式结论另附回执。
