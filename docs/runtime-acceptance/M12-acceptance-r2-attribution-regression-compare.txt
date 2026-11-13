@@ -1,2 +1,0 @@
-400 随机场景：golden 归因缺口 旧(21d732c)=0 新(5769f97)=29
-新代码出现 attribution_note 的场景=91；新 error_count 小于旧的场景=100

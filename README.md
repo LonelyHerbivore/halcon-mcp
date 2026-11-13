@@ -2,7 +2,9 @@
 
 面向 HALCON 开发者的本地知识型 MCP 服务，帮助 AI 按需查阅 MVTec HALCON 24.11 的 HDevelop 算子、官方范例、官方技术指南。
 
-> **项目状态（2026-10-23）：M1–M6 已实现**——资源发现、算子签名解析、SQLite FTS5 索引、官方示例/指南读取、七个 MCP 工具的 stdio 服务、索引的版本化发布/并发读取/失败回滚/幂等更新，以及 **Setup.exe 安装、升级、卸载与安装后自动初始化**（无需预装 Python）。M6 完成了真实 HALCON 24.11.1 的七工具回归、许可证审计与发行清单（见 [`docs/release-checklist.md`](docs/release-checklist.md)）；**清洁机实际安装/升级/卸载、数字签名、杀软行为与客户端 UI 接入仍为 UNVERIFIED**，不得视为已验证。
+> 公开仓库仅包含程序源码和构建工具；设计文档、测试套件、现场数据和本地 Agent 指导文件由维护者单独保存。
+
+> **项目状态（2026-10-23）：M1–M6 已实现**——资源发现、算子签名解析、SQLite FTS5 索引、官方示例/指南读取、七个 MCP 工具的 stdio 服务、索引的版本化发布/并发读取/失败回滚/幂等更新，以及 **Setup.exe 安装、升级、卸载与安装后自动初始化**（无需预装 Python）。M6 完成了真实 HALCON 24.11.1 的七工具回归、许可证审计与发行清单（发行核对记录保存在维护者本地）；**清洁机实际安装/升级/卸载、数字签名、杀软行为与客户端 UI 接入仍为 UNVERIFIED**，不得视为已验证。
 >
 > **安全范围说明**：项目已按用户决策**永久移除** Windows 多用户 / SID / ACL 测试及其门禁。下述安全能力均标注 **UNVERIFIED**，不得视为已验证：多用户隔离、安装目录 ACL 保护、跨用户数据防护。程序自身保证的是：官方资源根边界、拒绝路径穿越与重解析点、只读官方源目录、请求限额、stdio stdout 纯协议。
 
@@ -125,11 +127,11 @@ python -m halcon_mcp.cli.main runtime inspect --script "halcon test/detect_coins
 # 4) 启动 Runtime MCP（M10 起五工具：validate_hdevelop / run_hdevelop /
 #    get_run_variables / inspect_runtime / release_runtime_objects）
 python -m halcon_mcp.cli.main runtime serve \
-    --allow-root "D:/Halcon MCP" \
-    --runtime-python "D:/Halcon MCP/.venv-runtime/Scripts/python.exe"
+    --allow-root "<脚本目录>" \
+    --runtime-python "<Runtime Python 路径>"
 ```
 
-要点（完整契约见 [`docs/runtime-mcp-interface.md`](docs/runtime-mcp-interface.md)）：
+Runtime 执行与检查要点：
 
 - 返回 `run_id`、`exit_status`、HALCON 版本、脚本/输入 SHA-256、错误位置
   （`body_line` = body 节点序号、`physical_line` = 文件行）、耗时和变量数值摘要；
@@ -170,11 +172,10 @@ python -m halcon_mcp.cli.main runtime serve \
 Runtime 引导手动重试示例（程序位置按实际安装根修改）：
 
 ```powershell
-"F:\HALCON-MCP\halcon-mcp.exe" runtime bootstrap --halcon-root "<HALCON 安装根>" --json
+"D:\Tools\HALCON-MCP\halcon-mcp.exe" runtime bootstrap --halcon-root "<HALCON 安装根>" --json
 ```
 
-离线安装可追加 --python、--wheel-dir 和 --no-download 参数，详细契约见
-docs/specs/runtime-python-installer-bootstrap.md。Runtime 成功后的解释器统一位于
+离线安装可追加 --python、--wheel-dir 和 --no-download 参数。Runtime 成功后的解释器统一位于
 <安装根>\runtime\.venv\Scripts\python.exe。
 
 ### 升级与卸载的数据处理
@@ -183,11 +184,11 @@ docs/specs/runtime-python-installer-bootstrap.md。Runtime 成功后的解释器
 - 卸载时先检查本安装根下的 `halcon-mcp.exe` 与 Runtime Python 进程；运行中要求关闭、重查或经确认后仅终止匹配的进程。默认清理已登记且归属可核验的 Codex / Claude Code / DSH MCP 接入和指导区块；DSH 官方 MCP Client、其它用户插件及异项目同名配置保留。静默卸载如仍有活跃进程则中止，配置清理仍进行。卸载回执默认保留在 <安装根>\logs\uninstall-registration.txt；删除程序时清理安装期生成的 runtime 目录。知识库和日志按卸载向导选项决定是否保留。
 ### 接入命令示例
 
-假设安装于 F:\HALCON-MCP，并且 Runtime 验收通过：
+假设安装于 D:\Tools\HALCON-MCP，并且 Runtime 验收通过：
 
 ```powershell
-codex mcp add halcon -- "F:\HALCON-MCP\halcon-mcp.exe" serve
-codex mcp add halcon-runtime --env "HALCON_MCP_RUNTIME_PYTHON=F:\HALCON-MCP\runtime\.venv\Scripts\python.exe" -- "F:\HALCON-MCP\halcon-mcp.exe" runtime serve
+codex mcp add halcon -- "D:\Tools\HALCON-MCP\halcon-mcp.exe" serve
+codex mcp add halcon-runtime --env "HALCON_MCP_RUNTIME_PYTHON=D:\Tools\HALCON-MCP\runtime\.venv\Scripts\python.exe" -- "D:\Tools\HALCON-MCP\halcon-mcp.exe" runtime serve
 ```
 
 Claude Code 同样使用安装根内的 Runtime Python；安装器会生成实际注册命令，
@@ -201,12 +202,12 @@ DSH 使用官方 `@deepseek-ai/dsh-mcp-client`，与 FastCtx 一样通过 stdio 
 下面以 Web 为例手动重试；将 `web` 改为 `headless` 或 `dsh-tui` 即可安装到相应已初始化的 Profile。Desktop 必须由桌面端内置的 `dsh.cmd` 管理，需先启动一次桌面应用初始化 Profile，再完全退出后安装；Desktop 配置不支持通过普通 CLI `--dump-config` 验证。运行时使用实际 DSH Home 和已验证的 Runtime Python：
 
 ```powershell
-"F:\HALCON-MCP\halcon-mcp.exe" --home "F:\HALCON-MCP" lifecycle dsh-sync --dsh-profile web --runtime-python "F:\HALCON-MCP\runtime\.venv\Scripts\python.exe" --json
+"D:\Tools\HALCON-MCP\halcon-mcp.exe" --home "D:\Tools\HALCON-MCP" lifecycle dsh-sync --dsh-profile web --runtime-python "D:\Tools\HALCON-MCP\runtime\.venv\Scripts\python.exe" --json
 dsh --profile web --dump-config
-"F:\HALCON-MCP\halcon-mcp.exe" --home "F:\HALCON-MCP" lifecycle dsh-remove --json
+"D:\Tools\HALCON-MCP\halcon-mcp.exe" --home "D:\Tools\HALCON-MCP" lifecycle dsh-remove --json
 ```
 
-**验收状态**：Web 隔离 DSH Host 已实际调用 `get_operator`、`validate_hdevelop`、`run_hdevelop`。四种 Profile 的独立归属与卸载可通过合成测试验证；Desktop、headless、dsh-tui 的真实 Host 工具调用及新机台 Setup.exe 生命周期仍需单独验收。详见 [DSH 接入规格](docs/specs/halcon-mcp-deepseek-harness-integration.md) 与 [实测记录](docs/runtime-acceptance/DSH-integration-2026-11-10.md)。
+**验收状态**：Web 隔离 DSH Host 已实际调用 `get_operator`、`validate_hdevelop`、`run_hdevelop`。四种 Profile 的独立归属与卸载可通过合成测试验证；Desktop、headless、dsh-tui 的真实 Host 工具调用及新机台 Setup.exe 生命周期仍需单独验收。详细接入规格和实测记录保存在维护者本地。
 
 ### 从源码构建安装包（开发机）
 ```bash
@@ -228,12 +229,9 @@ python -m halcon_mcp.packaging manifest \
   --installer dist/HALCON-MCP-0.1.0-Setup.exe \
   --out dist/release-manifest.json
 ```
-完整发布前核对项与 UNVERIFIED 清单见 [`docs/release-checklist.md`](docs/release-checklist.md)。
+发布前还需完成目标机安装、升级、卸载和客户端接入验证。
 
 ## 开发与资料
-- 开发机工作目录：`D:\Halcon MCP`
-- Inno Setup：`F:\Inno Setup 6\ISCC.exe`
-- 开发阶段、里程碑与验收门禁：[`docs/implementation-plan.md`](docs/implementation-plan.md)。
-- 发布清单：[`docs/release-checklist.md`](docs/release-checklist.md)。
-- 开发约束和架构细节详见 `AGENTS.md` 和 `docs/`。
+- 项目源码和构建脚本在本仓库；完整测试套件、内部文档和开发 Agent 指导仅在维护者本地提供。
+- 构建 Windows 安装包需要 Inno Setup 6；通过 `HALCON_MCP_ISCC` 指定编译器位置。
 - 原始 HALCON 文档、示例等属于 MVTec 官方资源，不预装或重新分发。

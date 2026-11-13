@@ -1,8 +1,0 @@
-[PASS] 资源发现 — version=24.11.1.0 operators=F:\Halcon24\MVTec\HALCON-24.11-Progress-Steady\doc\html\reference\operators examples=F:\Halcon24\MVTec\AppData\HALCON-24.11-Progress-Steady\examples guides=3
-[PASS] 建索引 — operators=2387 examples=1002 guides=1599 params=10052 reused=0 parsed=3389 failed=1 elapsed=26.3s db=22749184 bytes sha256=8c5f90c842ab removed_versions=0 locked_versions=0 failed=['hdevelop/Image/Acquisition/file_sequence.hdev: 索引条目指向的示例文件缺失']
-[PASS] 版本发布与并发更新 — db_file=knowledge-20261024T230325-8c5f90c8.db versions=1 second_update_new_version=False reader_operators=2387->2387
-[PASS] 知识查询 — threshold.signature=threshold(Image : Region : MinGray, MaxGray : ); signature_params_missing=0; examples_for_threshold=252; examples_both_filters=20; cn_query_hits=['bin_threshold', 'dyn_threshold', 'dual_threshold', 'watersheds_threshold', 'threshold']; guide_total=8 page=1; pdf_guide=AccessExternalImages#0@p24
-[halcon-mcp] HALCON 24.11.1.0 索引已加载 (operators=2387, examples=1002, guides=1599)
-[PASS] stdio 七工具 — tools=7; op=ok:threshold(Image : Region : MinGray, MaxG; big_op=8312B:trunc=True; html_section=List of Operators:654chars; read=3d_coordinates:3lines; guides=1/40; usage=504chars; search=385
-REAL_HALCON_E2E: PASS
-EXIT=0

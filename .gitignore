@@ -58,6 +58,25 @@ fixtures/private/
 tests/_artifacts/
 tests/.tmp/
 
+# ---- 仅保存在本地的开发材料（不公开推送）----
+/docs/
+/halcon test/
+/tests/
+/AGENTS.md
+/scripts/e2e_ticket08_cancellation.py
+/scripts/e2e_ticket09_deadline.py
+/scripts/probe_frozen_install.py
+
+# ---- 本地凭据与会话附件 ----
+.env
+.env.*
+*.pem
+*.p12
+*.pfx
+*.key
+*.lic
+*.jsonl
+
 # ---- 编辑器 / 系统 ----
 .vscode/
 .idea/

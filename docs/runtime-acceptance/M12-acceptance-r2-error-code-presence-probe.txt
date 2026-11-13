@@ -1,8 +1,0 @@
-inspect 不存在的对象: ok=False keys=['kind', 'message'] code=None kind='object_not_found' same=False
-inspect 不存在的 run: ok=False keys=['code', 'kind', 'message'] code='invalid_request' kind='invalid_request' same=True
-inspect region 缺 image_ref: ok=False keys=['code', 'kind', 'message'] code='image_required' kind='image_required' same=True
-inspect 对象过期/跨 run 前缀: ok=False keys=['kind', 'message'] code=None kind='cross_run_reference' same=False
-open_view 不存在的引用: ok=False keys=['kind', 'message'] code=None kind='view_expired' same=False
-update_view 不存在的 view: ok=False keys=['kind', 'message'] code=None kind='view_not_found' same=False
-capture_view 不存在的 view: ok=False keys=['kind', 'message'] code=None kind='view_not_found' same=False
-run_hdevelop 不存在的脚本: ok=False keys=['code', 'kind', 'message'] code='invalid_argument' kind='invalid_argument' same=True

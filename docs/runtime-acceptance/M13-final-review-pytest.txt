@@ -1,9 +1,0 @@
-[env] HEAD=6809496c40cc0e22d2a5d81688418a1d1384d63b
-[env] baseline=7b08b98 (integration/issue-16)
-[env] python=Python 3.12.10
-[env] halcon=['24.11']
-[env] mcp=2.3.0
-
-[cmd] pytest tests/test_runtime_observe.py tests/test_runtime_observe_halcon.py -q
-......................................                                   [100%]
-38 passed in 4.87s

@@ -1,8 +1,0 @@
-run1 ok {'length': 1, 'element_types': ['int'], 'contains_float': False, 'mode': 'summary', 'limit': 16, 'returned': 1, 'items': [5], 'truncated': False, 'next_offset': None} run_20261024T162838406446_92d52d41
-run2 ok {'length': 1, 'element_types': ['int'], 'contains_float': False, 'mode': 'summary', 'limit': 16, 'returned': 1, 'items': [16], 'truncated': False, 'next_offset': None} run_20261024T162840899957_797bcb08
-compare ok= True
-summary= {"runs": 2, "missing_runs": 0, "passing": 0, "geometry_failed": 0, "not_evaluated": 2, "selection_basis": "exploration"}
-count_only_trap entries= 0
-count_mismatches= [{"label": "run1", "run_id": "run_20261024T162838406446_92d52d41", "count": 5, "golden_count": 16, "count_delta": -11, "verdict": "not_evaluated", "note": "仅披露数量差异；Golden 未审核时判定不升级为 geometry_failed"}]
-  run1 count 5 golden_count 16 delta -11 verdict not_evaluated basis exploration
-  run2 count 16 golden_count 16 delta 0 verdict not_evaluated basis exploration

@@ -25,26 +25,36 @@ run() {
 }
 
 run "deps"        bash "$PROJECT_ROOT/scripts/check_deps.sh"
-run "ruff"        "$BIN/ruff.exe" check src tests scripts packaging
-run "mypy"        "$BIN/mypy.exe"
-# 门禁自测：验证「缺 uv 时本脚本必定失败」。它会端到端调用 check.sh，因此内部
-# 那次运行带 HALCON_MCP_GATE_INNER=1，用来截断递归（见 tests/conftest.py）。
-if [ "${HALCON_MCP_GATE_INNER:-0}" = "1" ]; then
-  echo
-  echo "=== gate-self-test ==="
-  echo "[info] 门禁内部运行，跳过门禁自测（防止递归）"
+if [ -d "$PROJECT_ROOT/tests" ]; then
+  run "ruff" "$BIN/ruff.exe" check src tests scripts packaging
 else
-  run "gate-self-test" "$PY" -m pytest -q tests/test_check_gate.py
+  run "ruff" "$BIN/ruff.exe" check src scripts packaging
 fi
-# 关键模块（锁同步/环境隔离）的 skip 视为 FAIL，避免「少装了 uv 或 bash」被
-# pytest 的 0 退出码掩盖成通过；-rs 让被跳过的用例在输出中逐条可见。
-export HALCON_MCP_STRICT_SKIPS=1
-export HALCON_MCP_GATE_INNER=1
-run "pytest"      "$PY" -m pytest -q -rs
-unset HALCON_MCP_STRICT_SKIPS HALCON_MCP_GATE_INNER
+run "mypy"        "$BIN/mypy.exe"
+# 完整测试套件仅保存在维护者本地；公开仓库不随附 tests/。
+if [ -d "$PROJECT_ROOT/tests" ]; then
+  # 门禁自测会再调用 check.sh，HALCON_MCP_GATE_INNER 防止递归。
+  if [ "${HALCON_MCP_GATE_INNER:-0}" = "1" ]; then
+    echo "[SKIP] gate-self-test: nested check"
+  else
+    run "gate-self-test" "$PY" -m pytest -q tests/test_check_gate.py
+  fi
+  export HALCON_MCP_STRICT_SKIPS=1
+  export HALCON_MCP_GATE_INNER=1
+  run "pytest" "$PY" -m pytest -q -rs
+  unset HALCON_MCP_STRICT_SKIPS HALCON_MCP_GATE_INNER
+else
+  echo "[SKIP] local-only tests/ not present; full test gate was not run"
+fi
 run "mcp-sdk"     "$PY" scripts/probe_mcp_sdk.py
 run "cli"         "$PY" -m halcon_mcp.cli.main --version
 
 echo
-if [ "$STATUS" -eq 0 ]; then echo "ALL CHECKS PASSED"; else echo "CHECKS FAILED"; fi
+if [ "$STATUS" -ne 0 ]; then
+  echo "CHECKS FAILED"
+elif [ -d "$PROJECT_ROOT/tests" ]; then
+  echo "ALL CHECKS PASSED"
+else
+  echo "SOURCE CHECKS PASSED (full tests unavailable in public checkout)"
+fi
 exit "$STATUS"

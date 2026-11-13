@@ -1,5 +1,0 @@
-[PASS] keep  手臂（只记录）: delta=252832 KB
-[PASS] close 手臂（真关）  : delta=40 KB closed=51
-[PASS] handle 手臂          : HOperatorError: HALCON error #2454: HALCON handle was already cleared
-
-[summary] N1 PASS

@@ -1,7 +1,0 @@
-[env] HEAD=6809496c40cc0e22d2a5d81688418a1d1384d63b
-
-=== ruff check src tests ===
-All checks passed!
-
-=== mypy src (strict) ===
-Success: no issues found in 45 source files
