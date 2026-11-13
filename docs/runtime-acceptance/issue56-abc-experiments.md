@@ -1,6 +1,6 @@
 # Issue #56：Vision Solution Discovery A/B/C 实测
 
-状态：全部采集与Developer汇总完成，等待最终提交的独立Reviewer/Tester验收。主实验目录25条记录，其中旧A配准首轮按访问协议偏差排除，保留24个有效计划样本；另有未加载指导的无效试点独立归档。24样本中21轮完整结束、3轮超时；后续10轮隔离、完整指导加载及hook回执配对检查通过。main集成尚未完成，所有数字以原始轨迹及Runtime回执为依据。
+状态：全部采集、整改及独立测试完成。最终文档审核SHA与本地main集成回执见文末。主实验目录25条记录，其中旧A配准首轮按访问协议偏差排除，保留24个有效计划样本；另有未加载指导的无效试点独立归档。24样本中21轮完整结束、3轮超时；后续10轮原路径策略、完整指导加载及hook回执配对检查通过；新增ISO-6模块遮蔽接缝及v2修复另列。main最终状态以独立集成回执为准，所有数字以原始轨迹及Runtime回执为依据。
 
 ## 实验边界
 
@@ -52,7 +52,7 @@ A为旧指导/旧检索（aec503b），B为新指导/旧检索（dcf4817），C�
 - 配准首轮B：27工具、3指南、2次成功执行，完整会话420.24秒触及硬超时，最终中文交付未完成。首版8案例中3个内部检查失败；读官方Matching指南第39页后修正半像素坐标转换，最终源码匹配回执`run_20261113T031030091937_5579225b`，8案例内部检查全1，中心最大差0.03289px、探针最大差0.03810px。保留超时状态和前次失败结果；最终客户端usage/费用缺失，成本汇总列为缺失，已执行产物与完整任务交付分别评价。
 
 - A配准合规重采r3：22工具、2指南、2次执行调用，客户端329.803秒；7组合成测试仅4组匹配，±45°与90°未匹配。成功案例控制点RMSE为0.002218～0.023715px，失败原因未定。22个钩子回执配对、完整A指导、输入SHA及执行快照检查通过。该结果取代被排除r1参与描述，跨隔离阶段保留条件差异。
-- 缺陷A：23工具、0指南、2次执行调用，客户端339.370秒。Agent报告最终3候选含2处纤维覆盖候选、1处天线误检，中央覆盖物漏检；部分轮廓夹带正常结构。受限策略拒绝了trans_from_rgb/select_gray，记录为实验执行子集对路线的额外限制，正式质量由后续独立审计核对。
+- 缺陷A：23工具、0指南、2次执行调用，客户端339.370秒。Agent报告最终3候选含2处纤维覆盖候选、1处天线误检，中央覆盖物漏检；部分轮廓夹带正常结构。受限策略因trans_from_rgb/select_gray产生2个拒绝回执，B/C同任务各0个；A因此调整颜色/灰度筛选路线。策略拒绝与HALCON加载/执行错误分别统计，并记录为实验执行子集对路线的额外限制，正式质量由独立审计核对。
 - 缺陷B：19工具、2指南、2次执行调用，客户端295.281秒。最终4候选，Agent诊断为3处纤维覆盖及1处屏蔽罩字样误报，面积36189/37885/8453/7656px²；轮廓夹带相邻元件。查阅Variation Model官方第111页后说明正常参考及训练数据缺失，以局部纹理/亮度/形态学探索交付。缺独立审核mask，精度UNVERIFIED。
 
 - 缺陷C：17工具、2指南、1次执行，客户端184.846秒；3处候选面积33833/27436/6579px²。Agent报告位置对应三处纤维覆盖，同时保留中央区域空缺、边缘漏分及邻近元件混入；独立边界精度UNVERIFIED。三组缺陷均使用相同受限策略，B/C查阅参考模型说明后如实解释缺正常样本；具体差异仍受路线、参数与生成随机性影响。
@@ -73,9 +73,12 @@ Developer受影响模块回归：`test_knowledge_index.py test_mcp_stdio_server.
 - 后续CLI采用`--restricted`、精确工具授权、当前run的PreToolUse路径校验，以及Edit/Write双规则保护配置、输入与原始记录。Runtime采用默认拒绝算子/表达式子集、显式路径参数检查、文件I/O绝对字面量限制与受保护执行快照，创建/编辑的自动加载也纳入检查。具体实现与正反回执见`isolation-change56.md`及`issue56-runtime-isolation-review.json`。
 - 隔离试点`A-registration-r2`发现restricted未自动加载原用户指导，已停止并完整保留在`invalid56/A-registration-r2-no-guidance/`。后续改为`--append-system-prompt-file`显式传入该组冻结指导，真实小探针证实其进入`prompt_snapshot.systemPrompt`；每轮在首钩子及结束时按完整正文核验。有效重采使用`A-registration-r3`。
 - 新隔离及指导注入方式构成额外实验条件，后续阶段与前15轮分层报告。组别产品源码、模型、输入、任务与预算继续冻结，新增策略拒绝与钩子开销单独披露。
-- #56与父#53保持打开，正式review_passed/tests_passed及main集成门禁待完成。
+- 最终独立审查确认ISO-6（Knowledge模块遮蔽）：服务initialize后，当前路径策略允许写run内`pypdf.py`；随后读取VariationModel#1第111页触发延迟导入，无害marker真实生成。证据`isolation-validation/reviewer-shadow-results.json`及`issue56-reviewer-shadow-knowledge.log`。Runtime绑定探针为静态风险假设，首次Agent写入后黑盒未复现：服务启动时预探测并缓存解释器，Worker启动/重启cwd为受保护work。两条结论分别记录。
+- Reviewer只读追溯25轮交付树（排除可信config/temp/runs/work）及全部普通Write事件，未发现.py/.pyc/.pyd模块产出，支持“未观察到实际触发”，保留既有样本。旧阶段隔离存在该实测接缝，原有路径/指导审计结果与导入完整性分别披露。
+- Developer修复仅作用于后续实验服务引导：受保护`serve56.py`在导入后端前切换cwd，设置PYTHONSAFEPATH，四模块副本及可信cwd入metadata。v2源码指纹见`isolation-v2-source-sha.json`；原0ac25启动器归档为`run_task56-pre-trusted-imports.py`，旧轮配置、各轮harness及原measurement-final56保持原样。真实stdio自测通过七Knowledge工具、PDF第225页读取和HALCON Count=11/总面积16057，三类同名无害模块均未触发；证据`isolation-validation/trusted-imports-developer-results.json`，临时测试源和遮蔽模块已删除。同一Reviewer五类同名模块（pypdf/halcon/guard_runtime56/halcon_mcp/sitecustomize）独立复验通过，真实PDF第111页读取与HALCON Count=1成功、全部marker未触发；证据`isolation-validation/reviewer-trusted-imports-results.json`及`issue56-reviewer-trusted-imports.log`。新增修复的通过结论按v2范围记录。
+- 独立正式测试已通过，最终报告审核与main集成回执分别记录；#56与父#53在全部门禁通过后关闭。
 
-## 初步结论与发布口径
+## 结论与发布口径
 
 条件化指导支持复杂任务查阅方案、简单阈值直接实施；独立中文查询语料支持候选章节召回改善。现有图像实验同时呈现Mark误检/漏检、扰动失败、配准未匹配和缺陷边界不足，算法普遍提效尚缺证据。正式报告以同阶段、同任务、同轮次三组齐全的matched_tasks比较工具与墙钟；费用和Token另用三组共同有最终usage的matched_cost_complete子集，并披露完整覆盖率。配准因A重采阶段/轮次变化而单列；B配准、A/B-Mark重复轮共3轮缺失费用保持null。Mark重复轮三组整体移出共同完整费用子集，保留C该轮较高费用及未完整交付的A/B作为单独事实。
 
@@ -115,7 +118,7 @@ Developer受影响模块回归：`test_knowledge_index.py test_mcp_stdio_server.
 
 24个有效样本每组8轮，A/B/C完整结束分别7/6/8轮，超时1/2/0轮；已知费用覆盖7/6/8轮。后续10轮完整指导、hook配对及隔离检查均通过，旧阶段14个保留样本按历史访问轨迹审计。无效A-registration-r2保存在`invalid56/`，单列为采集试点失败。
 
-同阶段/任务/轮次三组齐全的`matched_tasks`共有21样本、每组7轮，包含Mark重复轮的超时及计时异常，仅作描述统计：
+同阶段/任务/轮次三组齐全的`matched_tasks`共有21样本、每组7轮；逐三联交叉断言runner SHA、policy/harness SHA及guidance注入方式均一致。阶段内的不同policy版本仍按每轮metadata保留。包含Mark重复轮的超时及计时异常，仅作描述统计：
 
 |组|工具总数|指南尝试|完整结束/超时|墙钟总秒|墙钟中位秒|
 |---|---:|---:|---|---:|---:|
@@ -139,8 +142,15 @@ Developer受影响模块回归：`test_knowledge_index.py test_mcp_stdio_server.
 
 Developer回归命令：`.venv/Scripts/python.exe -m pytest tests/test_knowledge_index.py tests/test_mcp_stdio_server.py tests/test_guidance.py tests/test_agent_guidance.py`，65 passed；安装指导接缝`tests/test_packaging_installer.py -k guidance`，2 passed / 50 deselected。受控配置更新与真实独立会话指导加载见#54报告、`isolation-validation/`及每轮prompt_snapshot，真实用户全局配置保持原样。
 
-辅助汇总依次运行`summarize56.py`、`collect_runtime56.py`、`inspect_guides56.py`、`aggregate56.py`、`audit56.py`、`candidate56.py`，已全部执行；样本数、3轮超时、21个匹配样本、18个共同费用样本及简单任务0指南的交叉断言通过。测量脚本最终指纹另存`measurement-final56.json`，保留原计划中的历史冻结指纹。
+辅助汇总依次运行`summarize56.py`、`collect_runtime56.py`、`inspect_guides56.py`、`aggregate56.py`、`audit56.py`、`candidate56.py`，已全部执行；样本数、3轮超时、21个匹配样本、18个共同费用样本及简单任务0指南的交叉断言通过。原实验测量脚本指纹另存`measurement-final56.json`，其中`run_task56.py`的原0ac25指纹现通过归档路径`run_task56-pre-trusted-imports.py`验证；其余9个测量模块及5个结果快照保持原指纹。当前v2的runner为3d6bfa330f1d7bfd107b635a52afca836c56268873dc70c5205803181ed30428，serve56为c3b0a0effd38605ad36c10a488038053bd5db7b310a17bd786989eb27bbfacef，单列`isolation-v2-source-sha.json`；原计划及各轮历史身份保持原样。
 
 独立Reviewer已完成追加10轮只读批审：实际systemPrompt完整指导、输入/指导/settings/harness/归档SHA、hook_id唯一配对及成功回执、每次程序执行的受保护快照与SHA均通过。真实会话派生数据导出曾被自动审批拒绝，Reviewer改用只读断言并保留工具回执，临时测试源码已删除。B-Mark时间线经独立核对，最后一次validate在起后378.188秒完成，未观察到420秒后继续工具活动；配置超时与实测814.426秒总墙钟同时保留，额外耗时原因未证实。
 
-最终提交的独立review_passed/tests_passed、正式回归/Runtime复算和本地main集成复验待追加。Reviewer于2026-11-13T06:25:48Z遭遇API 403（Marketplace balance is insufficient for the selected channels），正式验收尚未完成；#56及父#53在全部门禁通过后关闭。
+Reviewer曾遭遇API 403，恢复后完成以下正式验收，当前无未修技术阻塞：
+
+- 核心65项通过（8.46秒），安装指导2项通过/50未选（0.12秒），日志`issue56-reviewer-tests.log`及`issue56-reviewer-installer-tests.log`。
+- 七工具schema、Server Instructions及32条冻结查询响应真实stdio一致，证据`issue56-reviewer-stdio.json`及`issue56-reviewer-stdio-fixed.log`。首次探针SDK字段拼写问题修复后通过，原失败日志保留。
+- 六个simple逐区域数量、面积与中心复算按绝对容差1e-9一致：阈值110为11区/总面积16057，128为10区/总面积13271。另独立复算A/B/C缺陷与C-Mark重复四例，数量3/4/3/8及图像反例与报告一致。证据`issue56-reviewer-recompute.json`、`issue56-reviewer-counterexamples.json`及`reviewer56-recompute/`。验收副本仅重定位绝对路径，逆替换字节严格还原，保存原/新SHA；这些运行单列验收用途，B-Mark重复仍为0次实际执行。
+- 收紧策略的164个获准算子均在冻结官方目录登记，20份强化阶段成功执行快照全部通过该策略；指导、统计、候选完整性、先前隔离整改及ISO-6独立复验均通过。
+
+正式review_passed/tests_passed、最终审核SHA和全部原始证据索引：`issue56-final-review.json`。本地main最终SHA、ff-only集成、主分支复验和is-ancestor结果：`issue56-main-integration.json`，该回执在集成执行后生成；GitHub #56/#53在这些门禁通过后结案。远端推送、Setup运行及真实用户配置部署留待另行授权。
