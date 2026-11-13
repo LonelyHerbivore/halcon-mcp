@@ -1,6 +1,6 @@
 # Issue #55：中文场景检索与指南相关度
 
-状态：Developer 自测阶段；独立 Review/Test 与 main 集成待完成。
+状态：Developer 自测与独立 Review/Test PASS；main 集成复验见最终交接。
 
 ## 基线与实现范围
 
@@ -42,4 +42,4 @@
 - `Mark 点`及多个空白形式归一后复用已登记短语，保持场景可发现；补充完整自测40 passed，日志 `issue55-tests-final2.log`。
 - `ruff check query.py` 与 `git diff --check` 通过。
 
-独立 Reviewer/Tester 已用新增边缘测试复现两项问题：landmark/watermark/bookmark/_mark等英文词内的mark被误消费；泛词image在混合查询中压过圆形定位映射。Developer加入ASCII词首边界，并在存在可信映射时将泛词保留在召回层、专业词用于最高排序层。整改后独立边缘用例及全部受影响测试共51 passed，日志 `issue55-remediation.log`；原36条评测命中与字节数保持一致，最终单轮查询总耗时32.01ms。由原Reviewer复验最终提交，main集成及正式结论另附回执。
+独立 Reviewer/Tester 已用新增边缘测试复现两项问题：landmark/watermark/bookmark/_mark等英文词内的mark被误消费；泛词image在混合查询中压过圆形定位映射。Developer加入ASCII词首边界，并在存在可信映射时将泛词保留在召回层、专业词用于最高排序层。整改后独立边缘用例及全部受影响测试共50 passed，日志 `issue55-remediation.log`；原36条评测命中与字节数保持一致，最终单轮查询总耗时32.01ms。原Reviewer对a6591b8最终完整差异复审，review_passed=true、tests_passed=true；独立51 passed（35既有、5 Developer、11 Reviewer），300组英文×类别×分页对比一致，36评测响应可复现，有效词预算与索引SHA核验通过。最终真实stdio记录保存在 `baseline/reviewer-contract-C-fixed.json`，回执 `issue55-review.json`；原始阻塞与整改证据均保留。验收后临时测试源删除，main集成复验另见阶段交接。
