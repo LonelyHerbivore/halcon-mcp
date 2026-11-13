@@ -21,7 +21,8 @@ MAX_LIMIT = 30
 DEFAULT_LIMIT = 10
 
 _OP_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
-_TOKEN = re.compile(r"[\w一-鿿]+", re.UNICODE)
+_ASCII_TOKEN = re.compile(r"[a-z0-9_]+", re.IGNORECASE)
+MAX_QUERY_TERMS = 32
 
 # 中文技术词 → 官方英文术语。人工维护的小表（docs/acceptance.md 验收项 6）：
 # FTS5 的 unicode61 不会做中文分词，也不做语义映射，必须有这一层。
@@ -68,6 +69,21 @@ CN_TERMS: dict[str, tuple[str, ...]] = {
     "点云": ("point_cloud", "xyz"),
     "立体视觉": ("stereo", "binocular_disparity"),
     "手眼标定": ("hand_eye", "calibrate_hand_eye"),
+    # HALCON 24.11 index_manuals_en.xml 中的官方主题：rectification、
+    # 2D projective transformation、circle、mosaicking、surface inspection。
+    "图像拉直": ("rectification", "rectify"),
+    "透视矫正": ("projective transformation", "rectification"),
+    "透视校正": ("projective transformation", "rectification"),
+    "圆形标记点": ("circle", "metrology"),
+    "圆形定位": ("circle", "metrology"),
+    "圆形": ("circle", "ellipse"),
+    "mark点": ("circle", "metrology"),
+    "图像配准": ("mosaicking", "transformation"),
+    "配准": ("mosaicking", "transformation"),
+    "图像拼接": ("mosaicking",),
+    "缺陷检测": ("surface inspection", "texture inspection"),
+    "缺陷分析": ("surface inspection", "texture inspection"),
+    "表面缺陷": ("surface inspection", "texture inspection"),
 }
 
 # 中文查询若在映射表里没有命中，直接把这些词也塞进 FTS 只会把结果变成噪音，
@@ -78,32 +94,44 @@ def _quote(token: str) -> str:
     return '"' + token.replace('"', '""') + '"'
 
 
-def build_match_query(text: str) -> str:
-    """把用户输入转成安全的 FTS5 MATCH 表达式（OR 连接各词元）。"""
-    tokens = [t.lower() for t in _TOKEN.findall(text)]
-    expanded: list[str] = []
-    for token in tokens:
-        if token in CN_TERMS:
-            expanded.extend(CN_TERMS[token])
-        elif re.fullmatch(r"[a-z0-9_]+", token):
-            expanded.append(token)
+def _query_terms(text: str) -> tuple[list[str], list[str], list[str]]:
+    """按最长登记短语消费文本，分别保留原词、可信首义及其他扩展。"""
+    lowered = text.lower()
+    phrases = sorted(CN_TERMS, key=lambda phrase: (-len(phrase), phrase))
+    matched: list[str] = []
+    remaining: list[str] = []
+    position = 0
+    while position < len(lowered):
+        phrase = next((p for p in phrases if lowered.startswith(p, position)), None)
+        if phrase is None:
+            remaining.append(lowered[position])
+            position += 1
         else:
-            # 未登记的中文词不做逐字拆分：unicode61 不切分中文，
-            # 硬拆成单字只会制造误命中。
-            continue
-    seen: dict[str, None] = {}
-    for token in expanded:
-        seen.setdefault(token, None)
-    return " OR ".join(_quote(token) for token in seen)
+            matched.append(phrase)
+            remaining.append(" ")
+            position += len(phrase)
+    # 场景专业词已命中时，通用词只会稀释相关度；单独查询仍可用。
+    generic = {"图像", "区域", "特征", "中心", "形状", "变换", "灰度"}
+    if any(p not in generic for p in matched):
+        matched = [p for p in matched if p not in generic]
+    original = list(dict.fromkeys(_ASCII_TOKEN.findall("".join(remaining))))[:MAX_QUERY_TERMS]
+    preferred = list(dict.fromkeys(CN_TERMS[p][0] for p in matched))
+    expanded = list(dict.fromkeys(term for p in matched for term in CN_TERMS[p]))
+    return original, preferred, expanded
+
+
+def build_match_query(text: str) -> str:
+    """将原始专业词及有界映射转成安全的 FTS5 OR 表达式。"""
+    original, preferred, expanded = _query_terms(text)
+    terms = list(dict.fromkeys([*original, *preferred, *expanded]))[:MAX_QUERY_TERMS]
+    return " OR ".join(_quote(term) for term in terms)
 
 
 def expand_terms(text: str) -> tuple[list[str], list[str]]:
-    """返回 (保留的 ASCII 词元, 命中的中文映射英文词)。"""
-    ascii_terms = [t.lower() for t in _TOKEN.findall(text) if re.fullmatch(r"[a-z0-9_]+", t)]
-    mapped: list[str] = []
-    for token in _TOKEN.findall(text):
-        mapped.extend(CN_TERMS.get(token, ()))
-    return ascii_terms, mapped
+    """返回有界的 (保留 ASCII 词元, 中文映射英文词)。"""
+    original, preferred, expanded = _query_terms(text)
+    mapped = list(dict.fromkeys([*preferred, *expanded]))[: MAX_QUERY_TERMS - len(original)]
+    return original, mapped
 
 
 @dataclass(frozen=True)
@@ -194,7 +222,7 @@ class KnowledgeBase:
             hits, total = self._search_examples(match, limit, offset)
             return hits, total
         if kind == "guide":
-            hits, total = self._search_guides(match, limit, offset)
+            hits, total = self._search_guides(match, limit, offset, query=query)
             return hits, total
         if kind != "all":
             raise KnowledgeError(f"未知的检索类别: {kind}")
@@ -203,7 +231,7 @@ class KnowledgeBase:
         want = offset + limit
         operators, op_total = self._search_operators(match, want, 0)
         examples, ex_total = self._search_examples(match, want, 0)
-        guides, gd_total = self._search_guides(match, want, 0)
+        guides, gd_total = self._search_guides(match, want, 0, query=query)
         merged = [*operators, *examples, *guides]
         return merged[offset : offset + limit], op_total + ex_total + gd_total
 
@@ -262,8 +290,23 @@ class KnowledgeBase:
         ], int(total)
 
     def _search_guides(
-        self, match: str, limit: int, offset: int
+        self, match: str, limit: int, offset: int, *, query: str = ""
     ) -> tuple[list[SearchHit], int]:
+        original, preferred, _ = _query_terms(query)
+        ranking = ""
+        ranking_params: list[object] = []
+        if preferred:
+            # 英文查询沿用原排序；混合查询先完整原词，再高置信映射，最后同义扩展。
+            groups = ([original] if original else []) + [preferred]
+            clauses = []
+            for rank, terms in enumerate(groups):
+                expression = " AND ".join(_quote(term) for term in terms)
+                clauses.append(
+                    "WHEN f.guide_key IN (SELECT guide_key FROM guide_fts "
+                    f"WHERE guide_fts MATCH ?) THEN {rank} "
+                )
+                ranking_params.append(expression)
+            ranking = "CASE " + "".join(clauses) + f"ELSE {len(groups)} END, "
         total = self._rows(
             "SELECT count(*) AS c FROM guide_fts WHERE guide_fts MATCH ?", (match,)
         )[0]["c"]
@@ -272,8 +315,8 @@ class KnowledgeBase:
             " g.halcon_version, bm25(guide_fts) AS score"
             " FROM guide_fts f JOIN guides g ON g.id = f.guide_key"
             " WHERE guide_fts MATCH ?"
-            " ORDER BY score, f.guide_key LIMIT ? OFFSET ?",
-            (match, limit, offset),
+            f" ORDER BY {ranking}score, f.guide_key LIMIT ? OFFSET ?",
+            (match, *ranking_params, limit, offset),
         )
         return [
             SearchHit(
