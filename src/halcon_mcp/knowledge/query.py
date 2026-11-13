@@ -127,8 +127,9 @@ def _query_terms(text: str) -> tuple[list[str], list[str], list[str]]:
     if any(p not in generic for p in matched):
         matched = [p for p in matched if p not in generic]
     original = list(dict.fromkeys(_ASCII_TOKEN.findall("".join(remaining))))[:MAX_QUERY_TERMS]
-    preferred = list(dict.fromkeys(CN_TERMS[p][0] for p in matched))
-    expanded = list(dict.fromkeys(term for p in matched for term in CN_TERMS[p]))
+    budget = MAX_QUERY_TERMS - len(original)
+    preferred = list(dict.fromkeys(CN_TERMS[p][0] for p in matched))[:budget]
+    expanded = list(dict.fromkeys([*preferred, *(term for p in matched for term in CN_TERMS[p])]))[:budget]
     return original, preferred, expanded
 
 
