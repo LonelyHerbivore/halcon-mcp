@@ -21,7 +21,7 @@ MAX_LIMIT = 30
 DEFAULT_LIMIT = 10
 
 _OP_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
-_ASCII_TOKEN = re.compile(r"[a-z0-9_]+", re.IGNORECASE)
+_ASCII_TOKEN = re.compile(r"[a-z0-9_]+", re.IGNORECASE | re.ASCII)
 MAX_QUERY_TERMS = 32
 
 # 中文技术词 → 官方英文术语。人工维护的小表（docs/acceptance.md 验收项 6）：
@@ -78,6 +78,7 @@ CN_TERMS: dict[str, tuple[str, ...]] = {
     "圆形定位": ("circle", "metrology"),
     "圆形": ("circle", "ellipse"),
     "mark点": ("circle", "metrology"),
+    "mark 点": ("circle", "metrology"),
     "图像配准": ("mosaicking", "transformation"),
     "配准": ("mosaicking", "transformation"),
     "图像拼接": ("mosaicking",),
@@ -96,7 +97,7 @@ def _quote(token: str) -> str:
 
 def _query_terms(text: str) -> tuple[list[str], list[str], list[str]]:
     """按最长登记短语消费文本，分别保留原词、可信首义及其他扩展。"""
-    lowered = text.lower()
+    lowered = re.sub(r"\s+", " ", text.lower())
     phrases = sorted(CN_TERMS, key=lambda phrase: (-len(phrase), phrase))
     matched: list[str] = []
     remaining: list[str] = []
