@@ -429,6 +429,9 @@ def test_dsh_installer_surfaces_failure_reason_and_minimum_version() -> None:
         "function TrimTrailingBackslash", 1
     )[0]
     assert "Get-Command dsh.cmd" in wizard
+    assert "DeepSeekHarness" in wizard
+    assert "InstallLocation" in wizard and "DisplayIcon" in wizard
+    assert "Test-Path -LiteralPath $candidate" in wizard
     assert "--version" in wizard
     assert "ExecAsOriginalUser(" in wizard
     assert "DshCheck := DshVersionPreflightCode" in wizard

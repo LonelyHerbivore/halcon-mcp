@@ -352,8 +352,9 @@ begin
     Result := 16;
 end;
 
-{ 在用户自己的 PATH 下检查 DSH CLI 的版本；18=未找到，19=启动失败，
-  20=输出非法，21=版本低于 0.2.0。仅校验版本，不启动 DSH Host。 }
+{ 在用户环境中从 PATH、Desktop 默认目录或卸载注册信息发现 DSH CLI；
+  18=未找到，19=启动失败，20=输出非法，21=版本低于 0.2.0。
+  仅校验版本，不启动 DSH Host，不修改系统 PATH。 }
 function DshVersionPreflightCode: Integer;
 var
   Script, Params: String;
@@ -364,6 +365,26 @@ begin
     + '$d=Get-Command dsh.cmd -ErrorAction SilentlyContinue;'
     + 'if(-not $d){$d=Get-Command dsh.exe -ErrorAction SilentlyContinue};'
     + 'if(-not $d){$d=Get-Command dsh -ErrorAction SilentlyContinue};'
+    + 'if(-not $d){'
+    + '$roots=@();'
+    + 'if($env:LOCALAPPDATA){'
+    + '$roots+=(Join-Path $env:LOCALAPPDATA ''Programs\DeepSeek Harness'');'
+    + '$roots+=(Join-Path $env:LOCALAPPDATA ''Programs\DeepSeekHarness'')};'
+    + '$regPaths=@(''HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*'','
+    + '''HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*'','
+    + '''HKLM:\Software\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*'');'
+    + 'foreach($reg in $regPaths){'
+    + 'foreach($item in @(Get-ItemProperty -Path $reg -ErrorAction SilentlyContinue)){'
+    + '$name=([string]$item.DisplayName -replace '' '','''');'
+    + 'if($name -match ''(?i)^deepseekharness''){'
+    + 'if($item.InstallLocation){$roots+=([string]$item.InstallLocation).Trim([char]34)};'
+    + 'if($item.DisplayIcon){'
+    + '$icon=([string]$item.DisplayIcon).Split('','')[0].Trim([char]34);'
+    + 'if($icon){$roots+=(Split-Path -Path $icon -Parent)}}}}};'
+    + 'foreach($root in $roots){'
+    + '$candidate=Join-Path $root ''resources\runtime\cli\bin\dsh.cmd'';'
+    + 'if(Test-Path -LiteralPath $candidate -PathType Leaf){'
+    + '$d=[pscustomobject]@{Source=$candidate};break}}};'
     + 'if(-not $d){exit 18};'
     + 'try{$v=& $d.Source --version}catch{exit 19};'
     + 'if($LASTEXITCODE -ne 0){exit 19};'
@@ -438,7 +459,7 @@ begin
         if DshCheck <> 0 then
         begin
           case DshCheck of
-            18: Value := '未找到 dsh 命令。请先安装 DeepSeek Harness 并检查用户 PATH。';
+            18: Value := '未找到 dsh 命令。请确认 DeepSeek Harness Desktop 已安装，或通过桌面端将 CLI 加入 PATH。';
             21: Value := 'DSH 版本低于 0.2.0，请升级 DeepSeek Harness 后重试。';
           else
             Value := '无法检查 DSH 版本（诊断码 '

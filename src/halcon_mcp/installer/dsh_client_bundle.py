@@ -36,8 +36,15 @@ def _bundle_for_profile(install: Path, profile: str) -> Path:
 
 
 def _desktop_cli(command: str) -> bool:
-    normalized = command.replace("\\", "/").lower()
-    return "/deepseek harness/resources/runtime/cli/bin/dsh" in normalized
+    # Desktop installations may use either "DeepSeek Harness" or
+    # "DeepSeekHarness" under any drive and parent directory.
+    from pathlib import PureWindowsPath
+
+    path = PureWindowsPath(command)
+    parts = [piece.casefold().replace(" ", "") for piece in path.parts]
+    return path.is_absolute() and parts[-6:] == [
+        "deepseekharness", "resources", "runtime", "cli", "bin", "dsh.cmd",
+    ]
 
 NAME_PATTERN = re.compile(r"(?m)^\s*serverName:\s*['\"]?(halcon(?:-runtime)?)['\"]?\s*$")
 VERSION_PATTERN = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:[-+][0-9A-Za-z.+-]+)?$")
@@ -181,12 +188,61 @@ def _ensure_official_client(
         raise LifecycleError("官方 MCP Client CLI 返回成功但版本未就绪")
     return "installed"
 
+def _desktop_registry_roots() -> list[Path]:
+    """Discover per-user or machine-wide Desktop installation directories."""
+    if os.name != "nt":
+        return []
+    import winreg
+
+    roots: list[Path] = []
+    uninstall = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall"
+    for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        for view in (winreg.KEY_WOW64_64KEY, winreg.KEY_WOW64_32KEY):
+            try:
+                with winreg.OpenKey(hive, uninstall, 0, winreg.KEY_READ | view) as parent:
+                    index = 0
+                    while True:
+                        try:
+                            name = winreg.EnumKey(parent, index)
+                        except OSError:
+                            break
+                        index += 1
+                        try:
+                            with winreg.OpenKey(parent, name) as entry:
+                                display = str(winreg.QueryValueEx(entry, "DisplayName")[0])
+                                if not display.casefold().replace(" ", "").startswith("deepseekharness"):
+                                    continue
+                                for field in ("InstallLocation", "DisplayIcon"):
+                                    try:
+                                        value = str(winreg.QueryValueEx(entry, field)[0]).strip()
+                                    except OSError:
+                                        continue
+                                    if field == "DisplayIcon":
+                                        value = value.rsplit(",", 1)[0].strip('"')
+                                        roots.append(Path(value).parent)
+                                    else:
+                                        roots.append(Path(value.strip('"')))
+                        except OSError:
+                            continue
+            except OSError:
+                continue
+    return roots
+
+
 def _find_desktop_cli() -> str | None:
+    roots: list[Path] = []
     local = os.environ.get("LOCALAPPDATA")
-    if not local:
-        return None
-    candidate = Path(local) / "Programs" / "DeepSeek Harness" / "resources" / "runtime" / "cli" / "bin" / "dsh.cmd"
-    return str(candidate) if candidate.is_file() else None
+    if local:
+        roots.extend([
+            Path(local) / "Programs" / name
+            for name in ("DeepSeek Harness", "DeepSeekHarness")
+        ])
+    roots.extend(_desktop_registry_roots())
+    for root in roots:
+        candidate = root / "resources" / "runtime" / "cli" / "bin" / "dsh.cmd"
+        if candidate.is_file() and _desktop_cli(str(candidate)):
+            return str(candidate)
+    return None
 
 
 def sync_dsh(

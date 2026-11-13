@@ -186,6 +186,38 @@ def test_failed_second_profile_does_not_remove_first_profile_or_guidance(
     assert b"halcon-mcp:begin" not in (home / "AGENTS.md").read_bytes()
 
 
+@pytest.mark.parametrize(
+    "installation_folder",
+    ["DeepSeek Harness", "DeepSeekHarness"],
+)
+def test_desktop_cli_accepts_both_official_directory_names(installation_folder: str) -> None:
+    cli = f"D:/程序/{installation_folder}/resources/runtime/cli/bin/dsh.cmd"
+    assert bridge._desktop_cli(cli)
+    assert not bridge._desktop_cli("dsh.cmd")
+    assert not bridge._desktop_cli(f"D:/程序/{installation_folder}/other/dsh.cmd")
+
+
+def test_desktop_custom_drive_without_path_registers_via_installer_lookup(
+    sandbox: tuple[Path, Path, Path, FakeDsh],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    install, home, worker, fake = sandbox
+    _clone_profile(home, "desktop")
+    custom_root = home / "DeepSeekHarness"
+    bundled_cli = custom_root / "resources" / "runtime" / "cli" / "bin" / "dsh.cmd"
+    bundled_cli.parent.mkdir(parents=True)
+    bundled_cli.write_text("@echo off", encoding="utf-8")
+    monkeypatch.setenv("LOCALAPPDATA", str(home / "no-default-install"))
+    monkeypatch.setattr(bridge.shutil, "which", lambda _: None)
+    monkeypatch.setattr(bridge, "_desktop_registry_roots", lambda: [custom_root])
+    assert bridge._find_desktop_cli() == str(bundled_cli)
+
+    result = bridge.sync_dsh(install, worker, profile="desktop", dsh_home=home)
+    assert result["status"] == "configured"
+    assert result["profile"] == "desktop"
+    assert fake.calls[0][0] == str(bundled_cli)
+
+
 def test_desktop_rejects_non_desktop_cli(
     sandbox: tuple[Path, Path, Path, FakeDsh],
 ) -> None:
