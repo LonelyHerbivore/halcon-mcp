@@ -5,7 +5,19 @@ from __future__ import annotations
 import hashlib
 import os
 import subprocess
+import sys
 from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(PROJECT_ROOT / 'src'))
+
+from halcon_mcp.writers.hdevelop import (  # noqa: E402
+    BodyItem,
+    Parameter,
+    ProcedureSpec,
+    render,
+    render_program,
+)
 
 
 def sha(path: Path) -> str:
@@ -25,11 +37,6 @@ def isolated_env(work: Path) -> tuple[dict[str, str], dict[str, str]]:
 
 
 def verify_hrun(hrun: Path, source: Path, work: Path, *, private: bool = False) -> dict:
-    import sys
-
-    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'src'))
-    from halcon_mcp.writers.hdevelop import render_program
-
     if source.suffix == '.hdev':
         driver = source
     else:
@@ -70,51 +77,60 @@ def convert(command: list[str], source: Path, output: Path, work: Path, * ,
     if mode:
         args.append(f'-{mode}:{password}')
     args.extend(['-convert', str(source), str(output), '-no_msg_box'])
-    timed_out = False
-    proc = subprocess.Popen(args, cwd=source.parent, env=env,
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    timed_out, ok = False, False
+    proc = None
     kill_status = None
-    try:
-        stdout, stderr = proc.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        timed_out = True
-        killed = subprocess.run(['taskkill.exe', '/PID', str(proc.pid), '/T', '/F'],
-                                capture_output=True, env=env, timeout=15, check=False)
-        kill_status = killed.returncode
-        proc.kill() if proc.poll() is None else None
-        stdout, stderr = proc.communicate(timeout=15)
-    unchanged = sha(source) == before
-    produced = output.is_file() and output.stat().st_size > 0
-    ok = proc.returncode == 0 and not timed_out and unchanged and produced
-    output_sha = sha(output) if output.is_file() else None
-    if not ok:
-        output.unlink(missing_ok=True)
+
+    def stop_process() -> int | None:
+        status = None
+        try:
+            if proc.poll() is None:
+                killed = subprocess.run(['taskkill.exe', '/PID', str(proc.pid), '/T', '/F'],
+                                        capture_output=True, env=env, timeout=15, check=False)
+                status = killed.returncode
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+            proc.wait(timeout=15)
+        return status
+
     def redact(text: str) -> str:
         return text.replace(password, '[REDACTED]') if password else text
-    return {'ok': ok, 'pid': proc.pid, 'returncode': proc.returncode,
-            'timed_out': timed_out, 'taskkill_returncode': kill_status,
-            'argv': [redact(arg) for arg in args], 'test_password_used': bool(password),
-            'source': str(source), 'output': str(output), 'source_sha256': before,
-            'source_unchanged': unchanged, 'produced': produced,
-            'output_sha256': output_sha, 'candidate_retained': output.exists(),
-            'stdout': redact(stdout.decode('utf-8', errors='replace')),
-            'stderr': redact(stderr.decode('utf-8', errors='replace')),
-            'child_environment_paths': {name: env[name] for name in names}}
+
+    try:
+        proc = subprocess.Popen(args, cwd=source.parent, env=env,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            stdout, stderr = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            kill_status = stop_process()
+            stdout, stderr = proc.communicate(timeout=15)
+        unchanged = sha(source) == before
+        produced = output.is_file() and output.stat().st_size > 0
+        output_sha = sha(output) if output.is_file() else None
+        ok = proc.returncode == 0 and not timed_out and unchanged and produced
+        return {'ok': ok, 'pid': proc.pid, 'returncode': proc.returncode,
+                'timed_out': timed_out, 'taskkill_returncode': kill_status,
+                'argv': [redact(arg) for arg in args], 'test_password_used': bool(password),
+                'source': str(source), 'output': str(output), 'source_sha256': before,
+                'source_unchanged': unchanged, 'produced': produced,
+                'output_sha256': output_sha, 'candidate_retained': ok and output.exists(),
+                'stdout': redact(stdout.decode('utf-8', errors='replace')),
+                'stderr': redact(stderr.decode('utf-8', errors='replace')),
+                'child_environment_paths': {name: env[name] for name in names}}
+    finally:
+        try:
+            if proc is not None and proc.poll() is None:
+                stop_process()
+        finally:
+            if not ok:
+                output.unlink(missing_ok=True)
 
 
 def make_samples(work: Path) -> dict[str, Path]:
     """用已有生成器建明文种子；HALCON 转换后的文件才作为真实保存样本。"""
-    import sys
     import xml.etree.ElementTree as ET
-
-    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'src'))
-    from halcon_mcp.writers.hdevelop import (
-        BodyItem,
-        Parameter,
-        ProcedureSpec,
-        render,
-        render_program,
-    )
 
     def proc(name: str, statements: tuple[str, ...], iconic: bool = False) -> ProcedureSpec:
         parameters = ((Parameter('Image', 'iconic', 'in'),
