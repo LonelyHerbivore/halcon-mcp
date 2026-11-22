@@ -191,6 +191,8 @@ def main() -> int:
     hrun = args.halcon_root / 'bin/x64-win64/hrun.exe'
     manifest = {'started_at': datetime.now(UTC).isoformat(),
                 'halcon_version': version, 'workdir': str(work),
+                'probe_script_sha256': sha(Path(__file__)),
+                'baseline_status': 'RUNNING',
                 'password_operations': 'UNVERIFIED: 等待用户正式处理调用权限',
                 'conversions': [], 'executions': [], 'samples': []}
 
@@ -232,6 +234,9 @@ def main() -> int:
             save()
             if not private['expected_private_rejection']:
                 return 1
+    manifest['baseline_status'] = 'PASS'
+    manifest['finished_at'] = datetime.now(UTC).isoformat()
+    save()
     print(json.dumps({'status': 'PASS', 'scope': 'unprotected_baseline_only',
                       'manifest': str(work / 'manifest.json')}))
     return 0
