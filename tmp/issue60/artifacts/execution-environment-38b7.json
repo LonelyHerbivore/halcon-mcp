@@ -3,6 +3,8 @@
   "python": "D:\\Halcon MCP\\.venv\\Scripts\\python.exe",
   "python_version": "3.12.10 (tags/v3.12.10:0cc8128, Apr  8 2025, 12:21:36) [MSC v.1943 64 bit (AMD64)]",
   "head": "38b7c7a05ffca67a1784ec9190369f0406078415",
+  "product_commit": "38b7c7a05ffca67a1784ec9190369f0406078415",
+  "evidence_package_commit": "65ca82a94d32cfb6adb3a9eccf3eb12fced42245",
   "base": "52cbff4f7dd48d563ad0db9f801807212b437793",
   "modules": {
     "halcon_mcp": {
@@ -292,7 +294,7 @@
       "sha256": "652ace79a2ad670502fcb74b4ac4f78856c3d357b2f8615058c11d6cdf7bbca6"
     }
   ],
-  "evidence_commit": "38b7c7a05ffca67a1784ec9190369f0406078415",
+  "evidence_commit": "65ca82a94d32cfb6adb3a9eccf3eb12fced42245",
   "source_files": {
     "README.md": "eae2afbb73729b71b6132532a3d1bc87dd55367877dd857bc66ef1f644eba49e",
     "src/halcon_mcp/__init__.py": "aeae62ca141eaf0af3e824d064f4f0c3fbc01b1546ad8ac693f5a1a2ca91ea03",
