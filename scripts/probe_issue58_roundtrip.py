@@ -6,6 +6,7 @@ import argparse
 import copy
 import hashlib
 import json
+import os
 import secrets
 import xml.etree.ElementTree as ET
 from datetime import UTC, datetime
@@ -79,6 +80,11 @@ def main() -> int:
         if not result['source_unchanged']:
             manifest['failure'] = {'kind': 'source_integrity'}
             raise RuntimeError('转换期间源文件身份变化')
+        if result.get('cancelled'):
+            raise KeyboardInterrupt
+        if result['timed_out']:
+            manifest['failure'] = {'kind': 'timeout'}
+            raise TimeoutError('官方转换超时，保护能力待验证')
         if required and not result['ok']:
             raise RuntimeError('官方转换失败，详见脱敏回执')
         return target
@@ -207,37 +213,75 @@ def main() -> int:
         manifest['scope'] = 'matrix_experiment_complete; consult_each_case_status'
     except KeyboardInterrupt:
         manifest['status'] = 'CANCELLED'
-        return 130
+        manifest.setdefault('failure', {'kind': 'cancelled'})
     except Exception as exc:
         manifest['status'] = 'FAIL'
         manifest.setdefault('failure', {'kind': type(exc).__name__})
-        return 1
     finally:
         import shutil
 
-        shutil.rmtree(transient, ignore_errors=True)
+        errors = []
+
+        def record_error(operation, path, exc):
+            message = str(exc)
+            for password in passwords:
+                if isinstance(password, str):
+                    message = message.replace(password, '[REDACTED]')
+            errors.append({'operation': operation, 'path': str(path),
+                'kind': type(exc).__name__, 'message': message,
+                'errno': getattr(exc, 'errno', None), 'winerror': getattr(exc, 'winerror', None)})
+
+        try:
+            if transient.exists():
+                shutil.rmtree(transient)
+        except OSError as exc:
+            record_error('remove_transient', transient, exc)
         manifest['transient_removed'] = not transient.exists()
-        manifest['literal_password_found_on_disk'] = any(
-            password.encode() in path.read_bytes()
-            for path in work.rglob('*') if path.is_file() for password in passwords)
-        if not manifest['transient_removed'] or manifest['literal_password_found_on_disk']:
+        residual = [str(transient)] if not manifest['transient_removed'] else []
+        found, scan_complete = False, True
+
+        def walk_error(exc):
+            nonlocal scan_complete
+            scan_complete = False
+            record_error('scan_directory', exc.filename, exc)
+
+        for directory, _, names in os.walk(work, onerror=walk_error):
+            for name in names:
+                path = Path(directory) / name
+                if path.is_relative_to(transient):
+                    residual.append(str(path))
+                try:
+                    data = path.read_bytes()
+                    found |= any(password.encode() in data for password in passwords)
+                except OSError as exc:
+                    scan_complete = False
+                    record_error('scan_file', path, exc)
+        manifest['residual_paths'] = residual
+        manifest['literal_password_found_on_disk'] = True if found else False if scan_complete else None
+        manifest['password_scan_complete'] = scan_complete
+        if errors or not manifest['transient_removed'] or found:
             manifest['status'] = 'FAIL'
-            manifest['failure'] = {'kind': 'cleanup_or_password_persistence'}
+            manifest.setdefault('failure', {'kind': 'cleanup_or_password_persistence'})
         for case in manifest['cases']:
             source = Path(case['source'])
-            unchanged = source.is_file() and sha(source) == case['source_sha256']
-            case['source_unchanged'] = case.get('source_unchanged', True) and unchanged
-            if not case['source_unchanged']:
+            try:
+                unchanged = source.is_file() and sha(source) == case['source_sha256']
+            except OSError as exc:
+                record_error('source_identity', source, exc)
+                unchanged = None
+            case['source_unchanged'] = (case.get('source_unchanged', True) and unchanged)
+            if case['source_unchanged'] is not True:
                 case['status'] = 'FAIL'
-                case['reason'] = '源文件 SHA 身份检查失败'
+                case['reason'] = '源文件 SHA 身份检查失败或受阻'
                 manifest['status'] = 'FAIL'
-                manifest['failure'] = {'kind': 'source_integrity'}
+                manifest.setdefault('failure', {'kind': 'source_integrity'})
             elif case['status'] == 'RUNNING':
                 case['status'] = manifest['status']
+        manifest['cleanup_errors'] = errors
         manifest['finished_at'] = datetime.now(UTC).isoformat()
         save()
     print(json.dumps({'status': manifest['status'], 'manifest': str(work / 'manifest.json')}))
-    return 0 if manifest['status'] == 'PASS' else 1
+    return 130 if manifest['status'] == 'CANCELLED' else 0 if manifest['status'] == 'PASS' else 1
 
 
 if __name__ == '__main__':

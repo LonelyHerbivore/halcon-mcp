@@ -2,10 +2,13 @@
 """#58：官方 HDevelop 转换 PoC；仅操作本票自行制作的 D 盘样本。"""
 from __future__ import annotations
 
+import ctypes
 import hashlib
 import os
 import subprocess
 import sys
+import time
+from ctypes import wintypes
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -36,18 +39,146 @@ def isolated_env(work: Path) -> tuple[dict[str, str], dict[str, str]]:
     return env, names
 
 
-def stop_process_tree(proc: subprocess.Popen, env: dict[str, str]) -> int | None:
-    status = None
-    try:
-        if proc.poll() is None:
-            killed = subprocess.run(['taskkill.exe', '/PID', str(proc.pid), '/T', '/F'],
-                                    capture_output=True, env=env, timeout=15, check=False)
-            status = killed.returncode
-    finally:
-        if proc.poll() is None:
-            proc.kill()
-        proc.wait(timeout=15)
-    return status
+class _JobLimits(ctypes.Structure):
+    _fields_ = [('user_time', ctypes.c_longlong), ('job_time', ctypes.c_longlong),
+                ('flags', wintypes.DWORD), ('min_working_set', ctypes.c_size_t),
+                ('max_working_set', ctypes.c_size_t), ('active_limit', wintypes.DWORD),
+                ('affinity', ctypes.c_size_t), ('priority', wintypes.DWORD),
+                ('scheduling', wintypes.DWORD)]
+
+
+class _ExtendedLimits(ctypes.Structure):
+    _fields_ = [('basic', _JobLimits), ('io_counters', ctypes.c_ulonglong * 6),
+                ('memory_limits', ctypes.c_size_t * 4)]
+
+
+class _Accounting(ctypes.Structure):
+    _fields_ = [('times', ctypes.c_longlong * 4), ('page_faults', wintypes.DWORD),
+                ('total', wintypes.DWORD), ('active', wintypes.DWORD),
+                ('terminated', wintypes.DWORD)]
+
+
+class _ThreadEntry(ctypes.Structure):
+    _fields_ = [('size', wintypes.DWORD), ('usage', wintypes.DWORD),
+                ('tid', wintypes.DWORD), ('pid', wintypes.DWORD),
+                ('base_priority', wintypes.LONG), ('delta_priority', wintypes.LONG),
+                ('flags', wintypes.DWORD)]
+
+
+_KERNEL = ctypes.WinDLL('kernel32', use_last_error=True)
+for _name, _args, _result in (
+    ('CreateJobObjectW', [ctypes.c_void_p, wintypes.LPCWSTR], wintypes.HANDLE),
+    ('SetInformationJobObject', [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p,
+                                 wintypes.DWORD], wintypes.BOOL),
+    ('QueryInformationJobObject', [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p,
+                                   wintypes.DWORD, ctypes.c_void_p], wintypes.BOOL),
+    ('AssignProcessToJobObject', [wintypes.HANDLE, wintypes.HANDLE], wintypes.BOOL),
+    ('TerminateJobObject', [wintypes.HANDLE, wintypes.UINT], wintypes.BOOL),
+    ('CreateToolhelp32Snapshot', [wintypes.DWORD, wintypes.DWORD], wintypes.HANDLE),
+    ('Thread32First', [wintypes.HANDLE, ctypes.POINTER(_ThreadEntry)], wintypes.BOOL),
+    ('Thread32Next', [wintypes.HANDLE, ctypes.POINTER(_ThreadEntry)], wintypes.BOOL),
+    ('OpenThread', [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD], wintypes.HANDLE),
+    ('GetProcessIdOfThread', [wintypes.HANDLE], wintypes.DWORD),
+    ('ResumeThread', [wintypes.HANDLE], wintypes.DWORD),
+    ('CloseHandle', [wintypes.HANDLE], wintypes.BOOL),
+):
+    getattr(_KERNEL, _name).argtypes = _args
+    getattr(_KERNEL, _name).restype = _result
+
+
+def _checked(value):
+    if not value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    return value
+
+
+class ProcessTree:
+    """Windows 专属 Job；先挂起创建并归属，再恢复唯一主线程。"""
+
+    def __init__(self, args, **kwargs):
+        self.job = _checked(_KERNEL.CreateJobObjectW(None, None))
+        self.proc, self.cleanup = None, None
+        assigned = False
+        try:
+            limits = _ExtendedLimits()
+            limits.basic.flags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE，禁止 breakaway。
+            _checked(_KERNEL.SetInformationJobObject(
+                self.job, 9, ctypes.byref(limits), ctypes.sizeof(limits)))
+            self.proc = subprocess.Popen(args, creationflags=0x4,  # CREATE_SUSPENDED
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kwargs)
+            _checked(_KERNEL.AssignProcessToJobObject(self.job, int(self.proc._handle)))
+            assigned = True
+            self._resume()
+        except BaseException:
+            try:
+                if assigned:
+                    self.stop()
+                elif self.proc is not None:
+                    self.proc.kill()
+                    self.proc.wait(timeout=15)
+            finally:
+                self.close()
+            raise
+
+    def _resume(self):
+        snapshot = _KERNEL.CreateToolhelp32Snapshot(4, 0)  # TH32CS_SNAPTHREAD
+        if snapshot == wintypes.HANDLE(-1).value:
+            raise ctypes.WinError(ctypes.get_last_error())
+        threads = []
+        try:
+            entry = _ThreadEntry()
+            entry.size = ctypes.sizeof(entry)
+            present = _KERNEL.Thread32First(snapshot, ctypes.byref(entry))
+            while present:
+                if entry.pid == self.proc.pid:
+                    threads.append(entry.tid)
+                present = _KERNEL.Thread32Next(snapshot, ctypes.byref(entry))
+            if ctypes.get_last_error() != 18:  # ERROR_NO_MORE_FILES
+                raise ctypes.WinError(ctypes.get_last_error())
+        finally:
+            _KERNEL.CloseHandle(snapshot)
+        if len(threads) != 1:
+            raise RuntimeError('挂起子进程的主线程身份不明确')
+        thread = _checked(_KERNEL.OpenThread(0x802, False, threads[0]))
+        try:
+            if _KERNEL.GetProcessIdOfThread(thread) != self.proc.pid:
+                raise RuntimeError('主线程进程身份不匹配')
+            if _KERNEL.ResumeThread(thread) != 1:
+                raise RuntimeError('恢复主线程失败')
+        finally:
+            _KERNEL.CloseHandle(thread)
+
+    def accounting(self):
+        info = _Accounting()
+        _checked(_KERNEL.QueryInformationJobObject(
+            self.job, 1, ctypes.byref(info), ctypes.sizeof(info), None))
+        return info
+
+    def stop(self):
+        if self.cleanup is not None:
+            return self.cleanup
+        info = self.accounting()
+        active_before = info.active
+        if active_before:
+            _checked(_KERNEL.TerminateJobObject(self.job, 1))
+        deadline = time.monotonic() + 15
+        while info.active:
+            if time.monotonic() >= deadline:
+                raise TimeoutError('Job 后代进程回收超时')
+            time.sleep(0.01)
+            info = self.accounting()
+        self.proc.wait(timeout=15)
+        self.cleanup = {'method': 'windows_job', 'root_pid': self.proc.pid,
+            'active_before': active_before, 'active_after': info.active,
+            'total_processes': info.total, 'root_returncode': self.proc.returncode}
+        return self.cleanup
+
+    def close(self):
+        _KERNEL.CloseHandle(self.job)
+        if self.proc is not None:
+            for pipe in (self.proc.stdout, self.proc.stderr):
+                if pipe is not None:
+                    pipe.close()
 
 
 def verify_hrun(hrun: Path, source: Path, work: Path, *, private: bool = False,
@@ -69,27 +200,30 @@ def verify_hrun(hrun: Path, source: Path, work: Path, *, private: bool = False,
     checks = ['--check=Check', '--dump=Result', '--dump=Other'] if check_controls else []
     args = [str(hrun), '-b', '-P', *checks, str(driver)]
     env, _ = isolated_env(work)
-    proc = subprocess.Popen(args, cwd=work, env=env,
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    timed_out, cancelled, kill_status = False, False, None
+    tree = ProcessTree(args, cwd=work, env=env)
+    proc = tree.proc
+    timed_out, cancelled = False, False
     try:
         try:
             stdout, stderr = proc.communicate(timeout=timeout)
         except (subprocess.TimeoutExpired, KeyboardInterrupt) as exc:
             timed_out = isinstance(exc, subprocess.TimeoutExpired)
             cancelled = isinstance(exc, KeyboardInterrupt)
-            kill_status = stop_process_tree(proc, env)
+            tree.stop()
             stdout, stderr = proc.communicate(timeout=15)
+        cleanup = tree.stop()
         return {'argv': args, 'pid': proc.pid, 'returncode': proc.returncode,
                 'control_checks_requested': check_controls,
                 'timed_out': timed_out, 'cancelled': cancelled,
-                'taskkill_returncode': kill_status,
+                'taskkill_returncode': None, 'process_tree': cleanup,
                 'source_sha256': before, 'source_unchanged': sha(source) == before,
                 'stdout': stdout.decode('utf-8', errors='replace'),
                 'stderr': stderr.decode('utf-8', errors='replace')}
     finally:
-        if proc.poll() is None:
-            stop_process_tree(proc, env)
+        try:
+            tree.stop()
+        finally:
+            tree.close()
 
 
 def convert(command: list[str], source: Path, output: Path, work: Path, * ,
@@ -111,27 +245,27 @@ def convert(command: list[str], source: Path, output: Path, work: Path, * ,
         args.append(f'-{mode}:{password}')
     args.extend(['-convert', str(source), str(output), '-no_msg_box'])
     timed_out, ok = False, False
-    proc = None
-    kill_status = None
+    tree = None
 
     def redact(text: str) -> str:
         return text.replace(password, '[REDACTED]') if password else text
 
     try:
-        proc = subprocess.Popen(args, cwd=source.parent, env=env,
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        tree = ProcessTree(args, cwd=source.parent, env=env)
+        proc = tree.proc
         try:
             stdout, stderr = proc.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
             timed_out = True
-            kill_status = stop_process_tree(proc, env)
+            tree.stop()
             stdout, stderr = proc.communicate(timeout=15)
+        cleanup = tree.stop()
         unchanged = sha(source) == before
         produced = output.is_file() and output.stat().st_size > 0
         output_sha = sha(output) if output.is_file() else None
         ok = proc.returncode == 0 and not timed_out and unchanged and produced
         return {'ok': ok, 'pid': proc.pid, 'returncode': proc.returncode,
-                'timed_out': timed_out, 'taskkill_returncode': kill_status,
+                'timed_out': timed_out, 'taskkill_returncode': None, 'process_tree': cleanup,
                 'argv': [redact(arg) for arg in args], 'test_password_used': bool(password),
                 'source': str(source), 'output': str(output), 'source_sha256': before,
                 'source_unchanged': unchanged, 'produced': produced,
@@ -141,8 +275,11 @@ def convert(command: list[str], source: Path, output: Path, work: Path, * ,
                 'child_environment_paths': {name: env[name] for name in names}}
     finally:
         try:
-            if proc is not None and proc.poll() is None:
-                stop_process_tree(proc, env)
+            if tree is not None:
+                try:
+                    tree.stop()
+                finally:
+                    tree.close()
         finally:
             if not ok:
                 output.unlink(missing_ok=True)
