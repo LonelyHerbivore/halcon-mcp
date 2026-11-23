@@ -704,7 +704,10 @@ def _validate(job: dict[str, Any], script: Path, script_text: str) -> dict[str, 
                 identities = [validation["target"], *validation["dependencies"]]
                 for name in payload["used_procedures"]:
                     candidates = [{"source_file": item["source_file"], "file_sha256": item["file_sha256"]}
-                                  for item in identities if any(p["name"] == name for p in item["procedures"])]
+                                  for item in identities if any(
+                                      p["name"] == name
+                                      for p in item.get("candidate_procedures", item["procedures"])
+                                  )]
                     bindings.append({"procedure": name, "candidate_sources": candidates,
                                      "status": "PASS" if len(candidates) == 1 else "UNVERIFIED",
                                      "basis": "native_used_names_and_scoped_import_snapshots"})

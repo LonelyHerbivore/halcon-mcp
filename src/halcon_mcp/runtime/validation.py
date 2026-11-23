@@ -45,22 +45,47 @@ def _import_path(text: str, parent: Path) -> Path:
                             details={"dependency_source": str(parent / path)}) from exc
 
 
+def _called_names(procedure: SourceProcedure) -> set[str]:
+    """提取可用于候选筛选的过程调用名；最终绑定仍由 HDevEngine 证明。"""
+    control_words = {"if", "else", "elseif", "for", "while", "repeat", "switch", "try"}
+    names: set[str] = set()
+    for line in procedure.lines:
+        names.update(
+            name for name in re.findall(r"(?<![A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)\s*\(", line.text)
+            if name.casefold() not in control_words
+        )
+    return names
+
+
+def _candidate_files(imported: Path) -> list[Path]:
+    if imported.is_dir():
+        files = []
+        for count, item in enumerate(imported.iterdir(), 1):
+            if count > 4096:
+                raise ContractError("import 目录超过 4096 个目录项", kind="source_limit")
+            if item.suffix.lower() in (".hdvp", ".hdpl") and item.is_file():
+                files.append(item.resolve(strict=True))
+                if len(files) > MAX_DEPENDENCY_FILES:
+                    raise ContractError("import 目录超过文件限额", kind="source_limit")
+        return sorted(files)
+    return [imported] if imported.is_file() else []
+
+
 def snapshot_sources(script: Path, folder: Path, check_allowed: Callable[[Path], None],
                      cancel_event: Any, deadline: float, *,
-                     resolve_imports: bool = True) -> tuple[dict[Path, Any], list[dict[str, Any]]]:
-    """冻结显式 import 闭包；HALCON 自己处理声明顺序、过程作用域及实际调用。"""
+                     root_procedure: str | None = None,
+                     resolve_imports: bool = True) -> tuple[dict[Path, Any], list[dict[str, Any]], dict[Path, set[str]]]:
+    """冻结目标过程可达的 import 闭包，避免无关过程污染验证结果。"""
     documents: dict[Path, Any] = {}
     edges: list[dict[str, Any]] = []
-    pending = [script]
+    selected: dict[Path, set[str]] = {}
+    pending: list[tuple[Path, set[str]]] = [(script, {root_procedure} if root_procedure else set())]
     total = 0
-    while pending:
-        if cancel_event is not None and cancel_event.is_set():
-            raise ContractError("验证准备已取消", kind="cancelled")
-        if time.monotonic() >= deadline:
-            raise ContractError("验证准备超过截止", kind="timeout")
-        source = pending.pop()
+
+    def read_document(source: Path, *, strict: bool = True) -> tuple[Any, bytes] | None:
+        nonlocal total
         if source in documents:
-            continue
+            return documents[source], documents[source].raw
         check_allowed(source)
         if len(documents) >= MAX_DEPENDENCY_FILES:
             raise ContractError("源码快照超过 128 个文件", kind="source_limit")
@@ -72,12 +97,33 @@ def snapshot_sources(script: Path, folder: Path, check_allowed: Callable[[Path],
         if total > MAX_SNAPSHOT_BYTES:
             raise ContractError("源码快照超过 32 MiB", kind="source_limit")
         try:
-            documents[source] = document = parse_source(raw)
+            document = parse_source(raw)
         except SourceError as exc:
+            if not strict:
+                return None
             raise ContractError(f"来源格式无法解析: {source}", kind="program_format",
                                 details={"source_file": str(source)}) from exc
+        documents[source] = document
         if sum(len(doc.procedures) for doc in documents.values()) > 1024:
             raise ContractError("快照超过 1024 个过程", kind="source_limit")
+        return document, raw
+
+    while pending:
+        if cancel_event is not None and cancel_event.is_set():
+            raise ContractError("验证准备已取消", kind="cancelled")
+        if time.monotonic() >= deadline:
+            raise ContractError("验证准备超过截止", kind="timeout")
+        source, requested = pending.pop()
+        loaded = read_document(source)
+        if loaded is None:
+            continue
+        document, raw = loaded
+        names = [proc.name for proc in document.procedures]
+        wanted = (set(names) if not requested else set(requested)) & set(names)
+        fresh = wanted - selected.setdefault(source, set())
+        if not fresh:
+            continue
+        selected[source].update(fresh)
         if not resolve_imports:
             continue
         try:
@@ -85,46 +131,80 @@ def snapshot_sources(script: Path, folder: Path, check_allowed: Callable[[Path],
         except UnicodeDecodeError as exc:
             raise ContractError("非 UTF-8 源码的 HALCON 验证尚未支持", kind="source_encoding_unsupported",
                                 details={"source_file": str(source)}) from exc
-        if any(proc.locked for proc in document.procedures):
+        selected_procedures = [proc for proc in document.procedures if proc.name in fresh]
+        if any(proc.locked for proc in selected_procedures):
             raise ContractError("受保护来源的依赖与正文验证尚未核实", kind="protected_source",
                                 details={"source_file": str(source), "capability_status": "UNSUPPORTED"})
-        names = [proc.name for proc in document.procedures]
-        if len(names) != len(set(names)):
-            raise ContractError("来源含同名 Procedure", kind="procedure_ambiguous",
-                                details={"source_file": str(source), "procedure_names": names})
-        if document.semantic_warnings:
-            raise ContractError("来源包含未可靠解释的语义", kind="semantic_unsupported",
-                                details={"source_file": str(source),
-                                         "semantic_warnings": list(document.semantic_warnings)})
-        for proc in document.procedures:
+        selected_names = [proc.name for proc in selected_procedures]
+        if len(selected_names) != len(set(selected_names)):
+            raise ContractError("来源含同名目标 Procedure", kind="procedure_ambiguous",
+                                details={"source_file": str(source), "procedure_names": selected_names})
+        for proc in selected_procedures:
+            if proc.semantic_warnings:
+                raise ContractError("目标 Procedure 包含未可靠解释的语义", kind="semantic_unsupported",
+                                    details={"source_file": str(source),
+                                             "procedure": proc.name,
+                                             "semantic_warnings": list(proc.semantic_warnings)})
+            for local_name in _called_names(proc) & set(names):
+                if local_name not in selected[source]:
+                    pending.append((source, {local_name}))
             for line in proc.lines:
                 found = re.fullmatch(r"\s*import\s+(.+?)\s*", line.text, re.DOTALL) if line.kind == "statement" else None
                 if not found:
                     continue
                 imported = _import_path(found[1], source.parent)
                 check_allowed(imported)
-                if imported.is_dir():
-                    files = []
-                    for count, item in enumerate(imported.iterdir(), 1):
-                        if count > 4096:
-                            raise ContractError("import 目录超过 4096 个目录项", kind="source_limit")
-                        if item.suffix.lower() in (".hdvp", ".hdpl") and item.is_file():
-                            files.append(item.resolve(strict=True))
-                            if len(files) > MAX_DEPENDENCY_FILES:
-                                raise ContractError("import 目录超过文件限额", kind="source_limit")
-                else:
-                    files = [imported] if imported.is_file() else []
+                files = _candidate_files(imported)
+                if len(edges) >= 256:
+                    raise ContractError("快照超过 256 个 import 声明", kind="source_limit")
+                edge = {"source_file": str(source), "procedure": proc.name,
+                        "body_line": line.body_line, "import_path": str(imported),
+                        "directory": imported.is_dir(), "import_expression": found[1],
+                        "status": "PASS" if files else "UNVERIFIED",
+                        "reason": "snapshot_candidates" if files else "missing_or_empty_import_declaration",
+                        "candidate_sources": [str(p) for p in files],
+                        "scope": "reachable", "resolved": True,
+                        "rebase": Path(found[1].strip("'\"")).is_absolute() or "%" in found[1]}
+                edges.append(edge)
+                calls = _called_names(proc)
+                for candidate in files:
+                    loaded_candidate = read_document(candidate, strict=False)
+                    if loaded_candidate is None:
+                        continue
+                    candidate_doc, _ = loaded_candidate
+                    candidate_names = {item.name for item in candidate_doc.procedures}
+                    requested_names = calls & candidate_names
+                    if not requested_names and candidate.stem in calls and candidate.stem in candidate_names:
+                        requested_names = {candidate.stem}
+                    if requested_names:
+                        pending.append((candidate, requested_names))
+        for proc in document.procedures:
+            if proc.name in selected[source]:
+                continue
+            for line in proc.lines:
+                found = (re.fullmatch(r"\s*import\s+(.+?)\s*", line.text, re.DOTALL)
+                         if line.kind == "statement" else None)
+                if not found:
+                    continue
+                resolved_path: Path | None
+                resolution_error: str | None = None
+                try:
+                    resolved_path = _import_path(found[1], source.parent)
+                except ContractError as exc:
+                    resolved_path = None
+                    resolution_error = exc.kind
                 if len(edges) >= 256:
                     raise ContractError("快照超过 256 个 import 声明", kind="source_limit")
                 edges.append({"source_file": str(source), "procedure": proc.name,
-                              "body_line": line.body_line, "import_path": str(imported),
-                              "directory": imported.is_dir(), "import_expression": found[1],
-                              "status": "PASS" if files else "UNVERIFIED",
-                              "reason": "snapshot_candidates" if files else "missing_or_empty_import_declaration",
-                              "candidate_sources": [str(p) for p in sorted(files)],
-                              "rebase": Path(found[1].strip("'\"")).is_absolute() or "%" in found[1]})
-                pending.extend(files)
-    return documents, edges
+                              "body_line": line.body_line,
+                              "import_path": str(resolved_path) if resolved_path else None,
+                              "directory": bool(resolved_path and resolved_path.is_dir()),
+                              "import_expression": found[1], "status": "UNVERIFIED",
+                              "reason": "unselected_procedure_declaration",
+                              "resolution_error": resolution_error,
+                              "candidate_sources": [], "scope": "unselected_procedure",
+                              "resolved": resolved_path is not None, "rebase": False})
+    return documents, edges, selected
 
 
 def coverage(level: str) -> dict[str, Any]:
@@ -134,14 +214,24 @@ def coverage(level: str) -> dict[str, Any]:
 
 
 def _write_snapshot(documents: dict[Path, Any], edges: list[dict[str, Any]],
-                    folder: Path) -> list[dict[str, Any]]:
+                    selected: dict[Path, set[str]], folder: Path) -> list[dict[str, Any]]:
     identities = []
-    paths = [*documents, *(Path(edge["import_path"]) for edge in edges)]
+    reachable = [source for source in documents if selected.get(source)]
+    active_edges = [edge for edge in edges if edge.get("scope", "reachable") == "reachable"]
+    paths = [*reachable, *(Path(edge["import_path"]) for edge in active_edges)]
     roots = {drive: Path(os.path.commonpath([str(p.parent) for p in paths if p.drive.casefold() == drive]))
              for drive in {p.drive.casefold() for p in paths}}
-    for source, document in documents.items():
+    for source in reachable:
+        document = documents[source]
         patches = []
-        for edge in (e for e in edges if e["source_file"] == str(source)):
+        for element in document.root.findall("procedure"):
+            if element.get("name") in selected[source]:
+                continue
+            span = document.element_spans.get(id(element))
+            if span is None:
+                raise ContractError("Procedure 编码暂未支持裁剪", kind="semantic_unsupported")
+            patches.append((span[0], span[3], b""))
+        for edge in (e for e in active_edges if e["source_file"] == str(source)):
             relative = edge["import_expression"].strip("'\"")
             mapped = _snapshot_path(folder, Path(edge["import_path"]), roots)
             if not edge["rebase"] and (_snapshot_path(folder, source, roots).parent / relative).resolve() == mapped:
@@ -168,7 +258,11 @@ def _write_snapshot(documents: dict[Path, Any], edges: list[dict[str, Any]],
                            "candidate_file": str(candidate), "candidate_sha256": file_sha256(candidate),
                            "procedures": [{"name": p.name, "visibility": p.visibility, "locked": p.locked}
                                           for p in document.procedures],
-                           "role": "explicit_import_snapshot_candidate"})
+                           "candidate_procedures": [{"name": p.name, "visibility": p.visibility,
+                                                     "locked": p.locked}
+                                                    for p in document.procedures
+                                                    if p.name in selected[source]],
+                           "role": "reachable_import_snapshot"})
     return identities
 
 
@@ -184,6 +278,8 @@ def changed_sources(identities: list[dict[str, Any]],
             changed.append({"source_file": identity["source_file"],
                             "expected_sha256": identity["file_sha256"], "actual_sha256": actual})
     for edge in imports or []:
+        if edge.get("scope", "reachable") != "reachable" or not edge.get("import_path"):
+            continue
         path = Path(edge["import_path"])
         if edge.get("status") == "UNVERIFIED" and not edge.get("directory") and path.exists():
             changed.append({"source_file": str(path), "reason": "previously_missing_import_appeared"})
@@ -205,17 +301,21 @@ def prepare_validation(script: Path, folder: Path, procedure: str | None,
                        check_allowed: Callable[[Path], None], cancel_event: Any,
                        deadline: float) -> dict[str, Any]:
     """先锁定文件与过程，再生成独占候选；原件始终只读。"""
-    documents, edges = snapshot_sources(script, folder, check_allowed, cancel_event, deadline,
-                                        resolve_imports=level != "structure")
+    name = procedure or ("main" if script.suffix.lower() == ".hdev" else script.stem)
+    documents, edges, selected_names = snapshot_sources(
+        script, folder, check_allowed, cancel_event, deadline,
+        root_procedure=name, resolve_imports=level != "structure")
     document = documents[script]
     if expected_sha256 is not None and expected_sha256 != document.file_sha256:
         raise ContractError("目标文件版本已变化", kind="stale_source")
-    name = procedure or ("main" if script.suffix.lower() == ".hdev" else script.stem)
     selected = [p for p in document.procedures if p.name == name]
     if len(selected) != 1:
         raise ContractError("目标 Procedure 缺失或重复", kind=(
             "procedure_not_found" if not selected else "procedure_ambiguous"))
     target = selected[0]
+    procedure_warnings = {warning for item in document.procedures for warning in item.semantic_warnings}
+    semantic_warnings = [warning for warning in document.semantic_warnings
+                         if warning in target.semantic_warnings or warning not in procedure_warnings]
     if target.locked and level != "structure":
         raise ContractError("目标正文受保护，验证范围尚未核实", kind="protected_source",
                             details={"capability_status": "UNSUPPORTED"})
@@ -223,14 +323,14 @@ def prepare_validation(script: Path, folder: Path, procedure: str | None,
         raise ContractError("目标 Procedure 对外部 driver 不可见", kind="procedure_not_visible")
     if script.suffix.lower() == ".hdvp" and name != script.stem:
         raise ContractError("hdvp 文件主名与目标名称不一致", kind="procedure_identity_mismatch")
-    identities = _write_snapshot(documents, edges, folder)
+    identities = _write_snapshot(documents, edges, selected_names, folder)
     target_identity = next(item for item in identities if item["source_file"] == str(script))
     candidate = Path(target_identity["candidate_file"])
     result: dict[str, Any] = {"target": {**target_identity, "procedure": name, "role": "requested_target",
                                         "interface": target.interface, "parameters": list(target.parameters),
                                         "visibility": target.visibility, "locked": target.locked},
               "dependencies": [item for item in identities if item is not target_identity],
-              "imports": edges, "dependency_inventory_scope": "all_explicit_imports_in_snapshot_files",
+              "imports": edges, "dependency_inventory_scope": "target_and_reachable_procedure_imports",
               "coverage": coverage(level),
               "validation_level": level, "body_verified": False, "executed": False,
               "candidate": str(candidate), "engine_file": str(candidate),
@@ -241,9 +341,9 @@ def prepare_validation(script: Path, folder: Path, procedure: str | None,
     except UnicodeDecodeError:
         encoding_supported = False
     result["coverage"]["structure"] = {
-        "status": "UNVERIFIED" if document.semantic_warnings or not encoding_supported else "PASS",
+        "status": "UNVERIFIED" if semantic_warnings or not encoding_supported else "PASS",
         "evidence": "shared_source_model", "xml_parsed": True,
-        "semantic_warnings": list(document.semantic_warnings),
+        "semantic_warnings": semantic_warnings,
         "halcon_validation_encoding_supported": encoding_supported}
     if script.suffix.lower() != ".hdev":
         driver = folder / "__validate_target__.hdev"
