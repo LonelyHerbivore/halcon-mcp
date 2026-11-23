@@ -187,8 +187,10 @@ CLI 对应 `runtime validate library.hdpl --procedure Probe --validation-level b
 每次 HALCON 验证使用独占新 Worker，结束即回收，既有运行 Worker 的对象引用保持原生命周期。
 目标与显式 import 闭包复制到保留相对布局的独立快照；绝对路径和环境变量 import 定点重定位到该快照。
 回执包含原文件/候选文件 SHA、import 来源、原生 used names 和实际 HALCON/Python 环境；
-依赖条目明确为快照候选，重名作用域的来源候选与尚未证实的绑定单独披露。
-仅支持可可靠解释的常量路径 import；缺失来源、目录重名、不可见目标、未知表达式和保护限制返回结构化结果。
+依赖条目明确为快照候选；原生 used name 有多个文件候选时返回 `dependency_ambiguous`，保留候选且停止通过判定。
+仅支持可可靠解释的常量路径 import 与 UTF-8 源码；不可见目标、未知表达式、未知行为语义和保护限制返回结构化结果。
+缺失或空 import 声明保留 `UNVERIFIED`，原生目标调用确实依赖该缺失来源时返回 `dependency_missing`。
+库的 driver 使用同接口局部 wrapper，支持 iconic/control 输入输出与向量接口，加载过程始终保持零执行。
 原件及依赖在准备后、验证后复核；变更返回 `stale_source`。此入口只验证已保存文件。
 
 ## v1 范围

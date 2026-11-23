@@ -416,7 +416,7 @@ def validate_hdevelop(
 
             layers = coverage(validation_level)
             layers["structure"] = {"status": "FAIL" if exc.kind == "program_format" else "UNVERIFIED"}
-            if exc.kind in ("protected_source", "dependency_unresolved"):
+            if exc.kind in ("protected_source", "dependency_unresolved", "semantic_unsupported", "source_encoding_unsupported"):
                 layers["body_parse"] = {"status": "UNSUPPORTED", "reason": str(exc)}
             status = exc.kind if exc.kind in ("cancelled", "timeout") else "rejected"
             return _error("invalid_argument" if exc.kind == "invalid_request" else exc.kind,

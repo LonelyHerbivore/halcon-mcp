@@ -10,7 +10,7 @@ from typing import Any
 
 from halcon_mcp.readers.source import SourceError, SourceProcedure, parse_source
 from halcon_mcp.runtime.contract import ContractError, file_sha256
-from halcon_mcp.writers.hdevelop import render_program
+from halcon_mcp.writers.hdevelop import procedure_from_code, render_program
 
 MAX_SOURCE_BYTES = 8 * 1024 * 1024
 MAX_DEPENDENCY_FILES = 128
@@ -39,9 +39,9 @@ def _import_path(text: str, parent: Path) -> Path:
     value = re.sub(r"%([^%]+)%", expand, value)
     path = Path(value)
     try:
-        return (path if path.is_absolute() else parent / path).resolve(strict=True)
+        return (path if path.is_absolute() else parent / path).resolve(strict=False)
     except (OSError, RuntimeError) as exc:
-        raise ContractError(f"import 来源缺失: {parent / path}", kind="dependency_missing",
+        raise ContractError(f"import 路径无法可靠解析: {parent / path}", kind="dependency_unresolved",
                             details={"dependency_source": str(parent / path)}) from exc
 
 
@@ -80,9 +80,22 @@ def snapshot_sources(script: Path, folder: Path, check_allowed: Callable[[Path],
             raise ContractError("快照超过 1024 个过程", kind="source_limit")
         if not resolve_imports:
             continue
+        try:
+            raw.decode("utf-8-sig")
+        except UnicodeDecodeError as exc:
+            raise ContractError("非 UTF-8 源码的 HALCON 验证尚未支持", kind="source_encoding_unsupported",
+                                details={"source_file": str(source)}) from exc
         if any(proc.locked for proc in document.procedures):
             raise ContractError("受保护来源的依赖与正文验证尚未核实", kind="protected_source",
                                 details={"source_file": str(source), "capability_status": "UNSUPPORTED"})
+        names = [proc.name for proc in document.procedures]
+        if len(names) != len(set(names)):
+            raise ContractError("来源含同名 Procedure", kind="procedure_ambiguous",
+                                details={"source_file": str(source), "procedure_names": names})
+        if document.semantic_warnings:
+            raise ContractError("来源包含未可靠解释的语义", kind="semantic_unsupported",
+                                details={"source_file": str(source),
+                                         "semantic_warnings": list(document.semantic_warnings)})
         for proc in document.procedures:
             for line in proc.lines:
                 found = re.fullmatch(r"\s*import\s+(.+?)\s*", line.text, re.DOTALL) if line.kind == "statement" else None
@@ -100,14 +113,14 @@ def snapshot_sources(script: Path, folder: Path, check_allowed: Callable[[Path],
                             if len(files) > MAX_DEPENDENCY_FILES:
                                 raise ContractError("import 目录超过文件限额", kind="source_limit")
                 else:
-                    files = [imported]
-                if not files:
-                    raise ContractError(f"import 来源没有过程: {imported}", kind="dependency_missing")
+                    files = [imported] if imported.is_file() else []
                 if len(edges) >= 256:
                     raise ContractError("快照超过 256 个 import 声明", kind="source_limit")
                 edges.append({"source_file": str(source), "procedure": proc.name,
                               "body_line": line.body_line, "import_path": str(imported),
                               "directory": imported.is_dir(), "import_expression": found[1],
+                              "status": "PASS" if files else "UNVERIFIED",
+                              "reason": "snapshot_candidates" if files else "missing_or_empty_import_declaration",
                               "candidate_sources": [str(p) for p in sorted(files)],
                               "rebase": Path(found[1].strip("'\"")).is_absolute() or "%" in found[1]})
                 pending.extend(files)
@@ -123,8 +136,9 @@ def coverage(level: str) -> dict[str, Any]:
 def _write_snapshot(documents: dict[Path, Any], edges: list[dict[str, Any]],
                     folder: Path) -> list[dict[str, Any]]:
     identities = []
-    roots = {drive: Path(os.path.commonpath([str(p.parent) for p in documents if p.drive.casefold() == drive]))
-             for drive in {p.drive.casefold() for p in documents}}
+    paths = [*documents, *(Path(edge["import_path"]) for edge in edges)]
+    roots = {drive: Path(os.path.commonpath([str(p.parent) for p in paths if p.drive.casefold() == drive]))
+             for drive in {p.drive.casefold() for p in paths}}
     for source, document in documents.items():
         patches = []
         for edge in (e for e in edges if e["source_file"] == str(source)):
@@ -171,6 +185,8 @@ def changed_sources(identities: list[dict[str, Any]],
                             "expected_sha256": identity["file_sha256"], "actual_sha256": actual})
     for edge in imports or []:
         path = Path(edge["import_path"])
+        if edge.get("status") == "UNVERIFIED" and not edge.get("directory") and path.exists():
+            changed.append({"source_file": str(path), "reason": "previously_missing_import_appeared"})
         if not edge.get("directory"):
             continue
         try:
@@ -207,16 +223,6 @@ def prepare_validation(script: Path, folder: Path, procedure: str | None,
         raise ContractError("目标 Procedure 对外部 driver 不可见", kind="procedure_not_visible")
     if script.suffix.lower() == ".hdvp" and name != script.stem:
         raise ContractError("hdvp 文件主名与目标名称不一致", kind="procedure_identity_mismatch")
-    for edge in edges:
-        names: dict[str, list[str]] = {}
-        for filename in edge["candidate_sources"]:
-            for proc in documents[Path(filename)].procedures:
-                if proc.visibility == "public":
-                    names.setdefault(proc.name, []).append(filename)
-        if any(len(paths) > 1 for paths in names.values()):
-            raise ContractError(f"import 目录含重名过程: {edge['import_path']}", kind="dependency_ambiguous",
-                                details={"candidate_sources": edge["candidate_sources"],
-                                         "conflicting_procedures": {n: p for n, p in names.items() if len(p) > 1}})
     identities = _write_snapshot(documents, edges, folder)
     target_identity = next(item for item in identities if item["source_file"] == str(script))
     candidate = Path(target_identity["candidate_file"])
@@ -232,8 +238,19 @@ def prepare_validation(script: Path, folder: Path, procedure: str | None,
     if script.suffix.lower() != ".hdev":
         driver = folder / "__validate_target__.hdev"
         statement = f"import '{candidate.as_posix()}'"
-        statements = (statement,) if level == "load" else (statement, procedure_call(target))
-        driver.write_text(render_program(statements=statements), encoding="utf-8")
+        if level == "load":
+            text = render_program(statements=(statement,))
+        else:
+            # 接口输入在局部过程内原生已声明；无需执行占位赋值或初始化用户算法输入。
+            wrapper_name = "__runtime_validation_entry"
+            while wrapper_name in result["procedures"]:
+                wrapper_name += "_"
+            parameters = [{key: item[key] for key in ("name", "base_type", "direction", "dimension")}
+                          for item in target.parameters]
+            wrapper = procedure_from_code(wrapper_name, statement + "\n" + procedure_call(target), parameters)
+            text = render_program(extra_procedures=(wrapper,))
+            result["driver_procedure"] = wrapper_name
+        driver.write_text(text, encoding="utf-8")
         result["engine_file"] = str(driver)
     result["engine_sha256"] = file_sha256(Path(result["engine_file"]))
     return result
@@ -272,8 +289,6 @@ def format_failure_candidate(script: Path, folder: Path, level: str,
 
 def procedure_call(procedure: SourceProcedure) -> str:
     """仅供解析的调用语句；参数值与正文均不执行。"""
-    arguments = [f"V{group}_{i}"
-                 for group, key in enumerate(("iconic_inputs", "iconic_outputs",
-                                              "control_inputs", "control_outputs"))
-                 for i, _ in enumerate(procedure.interface[key])]
+    arguments = [name for key in ("iconic_inputs", "iconic_outputs", "control_inputs", "control_outputs")
+                 for name in procedure.interface[key]]
     return f"{procedure.name} ({', '.join(arguments)})"

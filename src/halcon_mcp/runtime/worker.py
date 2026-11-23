@@ -677,14 +677,20 @@ def _validate(job: dict[str, Any], script: Path, script_text: str) -> dict[str, 
                 program = _load_program(ha, Path(validation["engine_file"]))
                 if validation.get("structural_failure"):
                     raise ContractError("共享源码结构校验失败；HALCON 加载回执仅作诊断", kind="program_format")
-                if script.suffix.lower() == ".hdev" and job["procedure"] != "main":
-                    ha.HDevProcedure.load_local(program, job["procedure"])
+                if validation.get("driver_procedure"):
+                    wrapper = ha.HDevProcedure.load_local(program, validation["driver_procedure"])
+                    native_used = list(wrapper.get_used_procedure_names() or [])
+                else:
+                    if script.suffix.lower() == ".hdev" and job["procedure"] != "main":
+                        ha.HDevProcedure.load_local(program, job["procedure"])
+                    native_used = list(program.get_used_procedure_names() or [])
                 import_only = level == "load" and script.suffix.lower() != ".hdev"
                 payload["coverage"]["target_load"] = {
                     "status": "UNVERIFIED" if import_only else "PASS",
                     "evidence": "import_statement_load_only" if import_only else "HDevProgram.load",
                     "scope": "driver_import_declaration" if import_only else "requested_target"}
-                payload["used_procedures"] = list(program.get_used_procedure_names() or [])
+                payload["used_procedures"] = [name for name in native_used
+                                              if name != validation.get("driver_procedure")]
                 payload["local_procedures"] = list(program.get_local_procedure_names() or [])
                 payload["control_var_names"] = list(program.control_var_names or [])
                 payload["entry_procedure"] = job["procedure"]
@@ -700,12 +706,17 @@ def _validate(job: dict[str, Any], script: Path, script_text: str) -> dict[str, 
                     bindings.append({"procedure": name, "candidate_sources": candidates,
                                      "status": "PASS" if len(candidates) == 1 else "UNVERIFIED",
                                      "basis": "native_used_names_and_scoped_import_snapshots"})
-                    if not candidates:
-                        raise ContractError(f"HALCON 使用了快照外来源: {name}", kind="dependency_unresolved")
                 payload["dependency_bindings"] = bindings
+                unresolved = [item for item in bindings if item["status"] != "PASS"]
+                if unresolved:
+                    payload["candidate_sources"] = [source for item in unresolved for source in item["candidate_sources"]]
+                    payload["coverage"]["dependencies"] = {"status": "FAIL", "reason": "实际来源尚未唯一证实"}
+                    raise ContractError("HALCON 已解析调用，但原生 API 的名称列表尚未唯一证明文件绑定",
+                                        kind="dependency_ambiguous" if any(item["candidate_sources"] for item in unresolved)
+                                        else "dependency_unresolved")
                 payload["coverage"]["dependencies"] = {
-                    "status": "PASS", "scope": "explicit_import_snapshot_closure",
-                    "binding_details": "dependency_bindings；重名来源保留候选，作用域由 HALCON 原生处理"}
+                    "status": "PASS", "scope": "native_used_procedures_in_explicit_import_snapshot",
+                    "binding_details": "每个原生 used name 均对应唯一已哈希源码文件"}
                 if level == "body":
                     payload["body_verified"] = True
                     payload["coverage"]["body_parse"] = {
@@ -762,6 +773,16 @@ def _validate(job: dict[str, Any], script: Path, script_text: str) -> dict[str, 
         )
         if hasattr(exc, "kind"):
             payload["failure"]["kind"] = exc.kind
+        if job.get("validation"):
+            native_procedure = getattr(exc, "procedure_name", None) or payload["failure"].get("procedure")
+            missing = [edge for edge in job["validation"]["imports"]
+                       if edge.get("status") == "UNVERIFIED" and edge["procedure"] == native_procedure]
+            if missing and any(token in str(exc) for token in ("unresolved procedure call", "No external procedure")):
+                payload["failure"]["kind"] = "dependency_missing"
+                payload["coverage"]["dependencies"] = {"status": "FAIL", "reason": "原生调用无法解析，所在过程有缺失 import"}
+            if job["validation"]["dependencies"]:
+                payload["failure"]["location_source"]["resolved"] = False
+                payload["failure"]["location_source"]["reason"] = "cross_file_mapping_deferred"
     finally:
         # HDevEngine 加载会改变进程 CWD；Windows 会占用该目录直到恢复或退出。
         try:
