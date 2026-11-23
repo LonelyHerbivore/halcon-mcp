@@ -389,7 +389,7 @@ def _document_markup(name: str, value: Any) -> str:
             raise ValueError("文档参数须提供唯一 name 及 fields")
         seen.add(parameter["name"])
         fields(ET.SubElement(container, "parameter", {"id": parameter["name"]}), parameter.get("fields", []))
-    return ET.tostring(root, encoding="unicode")
+    return ET.tostring(root, encoding="unicode").replace("\r", "&#13;")
 
 
 def _procedure_patches(
