@@ -36,7 +36,23 @@ def isolated_env(work: Path) -> tuple[dict[str, str], dict[str, str]]:
     return env, names
 
 
-def verify_hrun(hrun: Path, source: Path, work: Path, *, private: bool = False) -> dict:
+def stop_process_tree(proc: subprocess.Popen, env: dict[str, str]) -> int | None:
+    status = None
+    try:
+        if proc.poll() is None:
+            killed = subprocess.run(['taskkill.exe', '/PID', str(proc.pid), '/T', '/F'],
+                                    capture_output=True, env=env, timeout=15, check=False)
+            status = killed.returncode
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait(timeout=15)
+    return status
+
+
+def verify_hrun(hrun: Path, source: Path, work: Path, *, private: bool = False,
+                timeout: float = 60, expected_result: int = 11,
+                check_controls: bool = True) -> dict:
     if source.suffix == '.hdev':
         driver = source
     else:
@@ -47,16 +63,33 @@ def verify_hrun(hrun: Path, source: Path, work: Path, *, private: bool = False) 
         driver = work / ('private-driver.hdev' if private else 'driver.hdev')
         statements = (f"import '{source.as_posix()}'",
                       "gen_image_const (Image, 'byte', 1, 1)", call, other,
-                      'Check := Result == 11 and Other == 12')
+                      f'Check := Result == {expected_result} and Other == 12')
         driver.write_text(render_program(statements=statements), encoding='utf-8')
     before = sha(source)
-    args = [str(hrun), '-b', '-P', '--check=Check', '--dump=Result', '--dump=Other', str(driver)]
-    result = subprocess.run(args, cwd=work, env=isolated_env(work)[0],
-                            capture_output=True, timeout=60, check=False)
-    return {'argv': args, 'returncode': result.returncode, 'source_sha256': before,
-            'source_unchanged': sha(source) == before,
-            'stdout': result.stdout.decode('utf-8', errors='replace'),
-            'stderr': result.stderr.decode('utf-8', errors='replace')}
+    checks = ['--check=Check', '--dump=Result', '--dump=Other'] if check_controls else []
+    args = [str(hrun), '-b', '-P', *checks, str(driver)]
+    env, _ = isolated_env(work)
+    proc = subprocess.Popen(args, cwd=work, env=env,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    timed_out, cancelled, kill_status = False, False, None
+    try:
+        try:
+            stdout, stderr = proc.communicate(timeout=timeout)
+        except (subprocess.TimeoutExpired, KeyboardInterrupt) as exc:
+            timed_out = isinstance(exc, subprocess.TimeoutExpired)
+            cancelled = isinstance(exc, KeyboardInterrupt)
+            kill_status = stop_process_tree(proc, env)
+            stdout, stderr = proc.communicate(timeout=15)
+        return {'argv': args, 'pid': proc.pid, 'returncode': proc.returncode,
+                'control_checks_requested': check_controls,
+                'timed_out': timed_out, 'cancelled': cancelled,
+                'taskkill_returncode': kill_status,
+                'source_sha256': before, 'source_unchanged': sha(source) == before,
+                'stdout': stdout.decode('utf-8', errors='replace'),
+                'stderr': stderr.decode('utf-8', errors='replace')}
+    finally:
+        if proc.poll() is None:
+            stop_process_tree(proc, env)
 
 
 def convert(command: list[str], source: Path, output: Path, work: Path, * ,
@@ -81,19 +114,6 @@ def convert(command: list[str], source: Path, output: Path, work: Path, * ,
     proc = None
     kill_status = None
 
-    def stop_process() -> int | None:
-        status = None
-        try:
-            if proc.poll() is None:
-                killed = subprocess.run(['taskkill.exe', '/PID', str(proc.pid), '/T', '/F'],
-                                        capture_output=True, env=env, timeout=15, check=False)
-                status = killed.returncode
-        finally:
-            if proc.poll() is None:
-                proc.kill()
-            proc.wait(timeout=15)
-        return status
-
     def redact(text: str) -> str:
         return text.replace(password, '[REDACTED]') if password else text
 
@@ -104,7 +124,7 @@ def convert(command: list[str], source: Path, output: Path, work: Path, * ,
             stdout, stderr = proc.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
             timed_out = True
-            kill_status = stop_process()
+            kill_status = stop_process_tree(proc, env)
             stdout, stderr = proc.communicate(timeout=15)
         unchanged = sha(source) == before
         produced = output.is_file() and output.stat().st_size > 0
@@ -122,7 +142,7 @@ def convert(command: list[str], source: Path, output: Path, work: Path, * ,
     finally:
         try:
             if proc is not None and proc.poll() is None:
-                stop_process()
+                stop_process_tree(proc, env)
         finally:
             if not ok:
                 output.unlink(missing_ok=True)
@@ -201,45 +221,72 @@ def main() -> int:
             json.dumps(manifest, indent=2, ensure_ascii=False), encoding='utf-8')
 
     save()
-    for name, source in make_samples(work).items():
-        target = work / 'saved' / name
-        outcome = convert([str(converter)], source, target, work)
-        manifest['conversions'].append(outcome)
-        save()
-        if not outcome['ok']:
-            print(json.dumps({'status': 'FAIL', 'stage': 'convert', 'sample': name}))
-            return 1
-        sample = ET.parse(target).getroot()
-        manifest['samples'].append({'path': str(target), 'sha256': sha(target),
-            'root': sample.tag, 'attributes': sample.attrib,
-            'library': sample.find('library') is not None,
-            'procedures': [{'attributes': p.attrib,
-                            'interface': ET.tostring(p.find('interface'), encoding='unicode'),
-                            'documentation': ET.tostring(p.find('docu'), encoding='unicode')}
-                           for p in sample.findall('procedure')]})
-        case_dir = work / 'verification' / target.stem
-        case_dir.mkdir(parents=True)
-        execution = verify_hrun(hrun, target, case_dir)
-        manifest['executions'].append(execution)
-        save()
-        if execution['returncode'] != 0 or not execution['source_unchanged']:
-            print(json.dumps({'status': 'FAIL', 'stage': 'hrun', 'sample': name}))
-            return 1
-        if target.suffix == '.hdpl':
-            private = verify_hrun(hrun, target, case_dir, private=True)
-            private['expected_private_rejection'] = (private['returncode'] != 0 and
-                'unresolved procedure call' in private['stdout'] and
-                'issue58_private' in private['stdout'] and private['source_unchanged'])
-            manifest['executions'].append(private)
+    stage = 'seed_generation'
+    try:
+        for name, source in make_samples(work).items():
+            target = work / 'saved' / name
+            stage = 'convert'
+            outcome = convert([str(converter)], source, target, work)
+            manifest['conversions'].append(outcome)
             save()
-            if not private['expected_private_rejection']:
+            if not outcome['ok']:
+                manifest['failure'] = {'stage': stage, 'kind': 'conversion_failed'}
+                print(json.dumps({'status': 'FAIL', 'stage': stage, 'sample': name}))
                 return 1
-    manifest['baseline_status'] = 'PASS'
-    manifest['finished_at'] = datetime.now(UTC).isoformat()
-    save()
-    print(json.dumps({'status': 'PASS', 'scope': 'unprotected_baseline_only',
-                      'manifest': str(work / 'manifest.json')}))
-    return 0
+            stage = 'parse'
+            sample = ET.parse(target).getroot()
+            manifest['samples'].append({'path': str(target), 'sha256': sha(target),
+                'root': sample.tag, 'attributes': sample.attrib,
+                'library': sample.find('library') is not None,
+                'procedures': [{'attributes': p.attrib,
+                                'interface': ET.tostring(p.find('interface'), encoding='unicode'),
+                                'documentation': ET.tostring(p.find('docu'), encoding='unicode')}
+                               for p in sample.findall('procedure')]})
+            case_dir = work / 'verification' / target.stem
+            case_dir.mkdir(parents=True)
+            stage = 'hrun'
+            execution = verify_hrun(hrun, target, case_dir)
+            manifest['executions'].append(execution)
+            save()
+            if execution['cancelled']:
+                raise KeyboardInterrupt
+            if (execution['timed_out'] or execution['returncode'] != 0
+                    or not execution['source_unchanged']):
+                manifest['failure'] = {'stage': stage,
+                    'kind': 'timeout' if execution['timed_out'] else 'execution_failed'}
+                print(json.dumps({'status': 'FAIL', 'stage': stage, 'sample': name}))
+                return 1
+            if target.suffix == '.hdpl':
+                stage = 'private_scope'
+                private = verify_hrun(hrun, target, case_dir, private=True)
+                private['expected_private_rejection'] = (not private['timed_out'] and
+                    not private['cancelled'] and private['returncode'] != 0 and
+                    'unresolved procedure call' in private['stdout'] and
+                    'issue58_private' in private['stdout'] and private['source_unchanged'])
+                manifest['executions'].append(private)
+                save()
+                if private['cancelled']:
+                    raise KeyboardInterrupt
+                if not private['expected_private_rejection']:
+                    manifest['failure'] = {'stage': stage, 'kind': 'unexpected_private_access'}
+                    return 1
+        manifest['baseline_status'] = 'PASS'
+        print(json.dumps({'status': 'PASS', 'scope': 'unprotected_baseline_only',
+                          'manifest': str(work / 'manifest.json')}))
+        return 0
+    except KeyboardInterrupt:
+        manifest['baseline_status'] = 'CANCELLED'
+        manifest['failure'] = {'stage': stage, 'kind': 'cancelled'}
+        return 130
+    except Exception as exc:
+        manifest['failure'] = {'stage': stage, 'kind': type(exc).__name__}
+        print(json.dumps({'status': 'FAIL', 'stage': stage, 'kind': type(exc).__name__}))
+        return 1
+    finally:
+        if manifest['baseline_status'] == 'RUNNING':
+            manifest['baseline_status'] = 'FAIL'
+        manifest['finished_at'] = datetime.now(UTC).isoformat()
+        save()
 
 
 if __name__ == '__main__':
