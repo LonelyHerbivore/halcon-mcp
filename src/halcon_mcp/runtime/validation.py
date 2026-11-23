@@ -234,7 +234,16 @@ def prepare_validation(script: Path, folder: Path, procedure: str | None,
               "validation_level": level, "body_verified": False, "executed": False,
               "candidate": str(candidate), "engine_file": str(candidate),
               "procedures": [p.name for p in document.procedures]}
-    result["coverage"]["structure"] = {"status": "PASS", "evidence": "shared_source_model"}
+    try:
+        document.raw.decode("utf-8-sig")
+        encoding_supported = True
+    except UnicodeDecodeError:
+        encoding_supported = False
+    result["coverage"]["structure"] = {
+        "status": "UNVERIFIED" if document.semantic_warnings or not encoding_supported else "PASS",
+        "evidence": "shared_source_model", "xml_parsed": True,
+        "semantic_warnings": list(document.semantic_warnings),
+        "halcon_validation_encoding_supported": encoding_supported}
     if script.suffix.lower() != ".hdev":
         driver = folder / "__validate_target__.hdev"
         statement = f"import '{candidate.as_posix()}'"

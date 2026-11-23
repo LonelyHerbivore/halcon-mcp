@@ -715,8 +715,10 @@ def _validate(job: dict[str, Any], script: Path, script_text: str) -> dict[str, 
                                         kind="dependency_ambiguous" if any(item["candidate_sources"] for item in unresolved)
                                         else "dependency_unresolved")
                 payload["coverage"]["dependencies"] = {
-                    "status": "PASS", "scope": "native_used_procedures_in_explicit_import_snapshot",
-                    "binding_details": "每个原生 used name 均对应唯一已哈希源码文件"}
+                    "status": "UNVERIFIED" if any(edge.get("status") == "UNVERIFIED"
+                                                  for edge in validation["imports"]) else "PASS",
+                    "scope": "native_used_procedures_in_explicit_import_snapshot",
+                    "binding_details": "原生 used name 已唯一绑定；未使用缺失声明仍在 imports 保留 UNVERIFIED"}
                 if level == "body":
                     payload["body_verified"] = True
                     payload["coverage"]["body_parse"] = {
