@@ -1477,7 +1477,7 @@ def _resolve_script(path: Path, *, library: bool = False) -> Path:
         raise ContractError(f"脚本不是普通文件: {resolved}")
     suffixes = (".hdev", ".hdvp", ".hdpl") if library else (".hdev", ".hdvp")
     if resolved.suffix.lower() not in suffixes:
-        raise ContractError(f"文件类型须为 {' / '.join(suffixes)}：{resolved.name}")
+        raise ContractError(f"只接受 {' / '.join(suffixes)}：{resolved.name}")
     return resolved
 
 
