@@ -1,0 +1,63 @@
+{
+  "halcon_version": "24.11.1.0",
+  "cases": [
+    {
+      "case": "Comment",
+      "result": {
+        "ok": true,
+        "status": "ok",
+        "error": null,
+        "failure": null,
+        "halcon_version": "24.11.1.0",
+        "dependencies": 0,
+        "used_procedures": [
+          "Comment"
+        ],
+        "body_verified": true
+      }
+    },
+    {
+      "case": "NoComment",
+      "result": {
+        "ok": true,
+        "status": "ok",
+        "error": null,
+        "failure": null,
+        "halcon_version": "24.11.1.0",
+        "dependencies": 0,
+        "used_procedures": [
+          "NoComment"
+        ],
+        "body_verified": true
+      }
+    },
+    {
+      "case": "RealCall",
+      "result": {
+        "ok": false,
+        "status": "rejected",
+        "error": "protected_source",
+        "failure": null,
+        "halcon_version": null,
+        "dependencies": 0,
+        "used_procedures": null,
+        "body_verified": null
+      }
+    },
+    {
+      "case": "Dynamic",
+      "result": {
+        "ok": true,
+        "status": "ok",
+        "error": null,
+        "failure": null,
+        "halcon_version": "24.11.1.0",
+        "dependencies": 0,
+        "used_procedures": [
+          "Dynamic"
+        ],
+        "body_verified": true
+      }
+    }
+  ]
+}

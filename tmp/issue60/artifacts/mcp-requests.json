@@ -378,7 +378,7 @@
     "params": {
       "name": "inspect_runtime",
       "arguments": {
-        "run_id": "run_20261123T173753188489_59760606",
+        "run_id": "run_20261123T195407446942_f5f75b24",
         "object_ref": "Circle",
         "metrics": [
           "count",

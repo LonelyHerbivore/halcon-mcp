@@ -7,50 +7,50 @@
       "procedure": "Probe"
     },
     "result": {
-      "run_id": "run_20261123T173715030407_c5d204d8",
+      "run_id": "run_20261123T195335061332_70d0085f",
       "status": "failed",
       "exit_status": 1,
       "ok": false,
       "script": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\Missing.hdpl",
       "script_sha256": "bafcedb86eb070407ccfea080087fff0afa67ea75f22189d1c3103d7c979bf9d",
       "halcon_version": "24.11.1.0",
-      "duration_ms": 2528.72,
+      "duration_ms": 2123.54,
       "kind": "hdpl",
       "procedures": [
         "Probe"
       ],
       "loaded": false,
       "worker": {
-        "pid": 32592,
+        "pid": 28464,
         "deadline": {
-          "deadline_at_monotonic": 55778.796,
-          "remaining_seconds_before_wait": 59.968,
+          "deadline_at_monotonic": 63958.828,
+          "remaining_seconds_before_wait": 59.985,
           "requested_timeout_seconds": 60.0,
-          "effective_timeout_seconds": 59.968
+          "effective_timeout_seconds": 59.985
         },
         "restarts": 0,
         "stdout": {
           "available": false,
           "note": "Worker 仍存活，stdout 未读尽"
         },
-        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-3e6de000.stderr.log",
+        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-a3c194f2.stderr.log",
         "stderr_tail": "",
         "timing": {
           "clock": "time.monotonic",
-          "wait_started_at_monotonic": 55718.828,
-          "wait_ended_at_monotonic": 55721.343,
-          "wait_elapsed_seconds": 2.515,
-          "post_wait_ms": 0.9
+          "wait_started_at_monotonic": 63898.843,
+          "wait_ended_at_monotonic": 63900.953,
+          "wait_elapsed_seconds": 2.11,
+          "post_wait_ms": 0.67
         },
         "isolation": "dedicated_process",
         "recycled": true,
         "top_pid_alive_after": false
       },
-      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173715030407_c5d204d8",
+      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195335061332_70d0085f",
       "target": {
         "source_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\Missing.hdpl",
         "file_sha256": "bafcedb86eb070407ccfea080087fff0afa67ea75f22189d1c3103d7c979bf9d",
-        "candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173715030407_c5d204d8\\sources\\d_\\Missing.hdpl",
+        "candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195335061332_70d0085f\\sources\\d_\\Missing.hdpl",
         "candidate_sha256": "bafcedb86eb070407ccfea080087fff0afa67ea75f22189d1c3103d7c979bf9d",
         "procedures": [
           {
@@ -143,8 +143,8 @@
         "python_version": "3.12.10",
         "halcon_version": "24.11.1.0",
         "halcon_root_env": "F:/Halcon24/MVTec/HALCON-24.11-Progress-Steady",
-        "worker_pid": 12552,
-        "worker_epoch": "97a5d2a14cb047b697afd5217b2e963c",
+        "worker_pid": 24600,
+        "worker_epoch": "f65c852a0c4945d088896bc7e7b7330b",
         "initial_available_procedures": [
           "check_dl_devices",
           "prune_dl_model",
@@ -832,9 +832,9 @@
           "limit": 16
         },
         "location_source": {
-          "executed_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173715030407_c5d204d8\\sources\\__validate_target__.hdev",
+          "executed_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195335061332_70d0085f\\sources\\__validate_target__.hdev",
           "original_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\Missing.hdpl",
-          "target_candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173715030407_c5d204d8\\sources\\d_\\Missing.hdpl",
+          "target_candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195335061332_70d0085f\\sources\\d_\\Missing.hdpl",
           "isolated_copy": true,
           "constants_rewritten": false,
           "original_matches_executed": false,
@@ -842,7 +842,7 @@
             {
               "source_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\Missing.hdpl",
               "file_sha256": "bafcedb86eb070407ccfea080087fff0afa67ea75f22189d1c3103d7c979bf9d",
-              "candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173715030407_c5d204d8\\sources\\d_\\Missing.hdpl",
+              "candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195335061332_70d0085f\\sources\\d_\\Missing.hdpl",
               "candidate_sha256": "bafcedb86eb070407ccfea080087fff0afa67ea75f22189d1c3103d7c979bf9d",
               "procedures": [
                 {
@@ -884,7 +884,7 @@
           "note": "位置首先属于实际加载源码；driver 与跨文件错误归属待可确认来源后披露"
         }
       },
-      "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173715030407_c5d204d8\\run.json"
+      "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195335061332_70d0085f\\run.json"
     }
   },
   {
@@ -928,8 +928,8 @@
           "reason": "尚未请求或取得该层证据"
         }
       },
-      "run_id": "run_20261123T173717905674_8d2388dc",
-      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173717905674_8d2388dc",
+      "run_id": "run_20261123T195337390862_19e88b68",
+      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195337390862_19e88b68",
       "target": {
         "source_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\Private.hdpl",
         "procedure": "Probe",
@@ -947,50 +947,50 @@
       "procedure": "Probe"
     },
     "result": {
-      "run_id": "run_20261123T173717951865_35113f1f",
+      "run_id": "run_20261123T195337432096_0de2838c",
       "status": "failed",
       "exit_status": 1,
       "ok": false,
       "script": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\Ambiguous.hdpl",
       "script_sha256": "4fcd4221932a7a0fbd153644bb78c63437610080f6b384389c34c0cd2ddce443",
       "halcon_version": "24.11.1.0",
-      "duration_ms": 2632.42,
+      "duration_ms": 2176.04,
       "kind": "hdpl",
       "procedures": [
         "Probe"
       ],
       "loaded": false,
       "worker": {
-        "pid": 14960,
+        "pid": 16084,
         "deadline": {
-          "deadline_at_monotonic": 55781.718,
-          "remaining_seconds_before_wait": 59.968,
+          "deadline_at_monotonic": 63961.203,
+          "remaining_seconds_before_wait": 59.985,
           "requested_timeout_seconds": 60.0,
-          "effective_timeout_seconds": 59.968
+          "effective_timeout_seconds": 59.985
         },
         "restarts": 0,
         "stdout": {
           "available": false,
           "note": "Worker 仍存活，stdout 未读尽"
         },
-        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-d66d56ae.stderr.log",
+        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-b3b5a14f.stderr.log",
         "stderr_tail": "",
         "timing": {
           "clock": "time.monotonic",
-          "wait_started_at_monotonic": 55721.75,
-          "wait_ended_at_monotonic": 55724.375,
-          "wait_elapsed_seconds": 2.625,
-          "post_wait_ms": 0.72
+          "wait_started_at_monotonic": 63901.218,
+          "wait_ended_at_monotonic": 63903.39,
+          "wait_elapsed_seconds": 2.172,
+          "post_wait_ms": 1.06
         },
         "isolation": "dedicated_process",
         "recycled": true,
         "top_pid_alive_after": false
       },
-      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173717951865_35113f1f",
+      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195337432096_0de2838c",
       "target": {
         "source_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\Ambiguous.hdpl",
         "file_sha256": "4fcd4221932a7a0fbd153644bb78c63437610080f6b384389c34c0cd2ddce443",
-        "candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173717951865_35113f1f\\sources\\d_\\Ambiguous.hdpl",
+        "candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195337432096_0de2838c\\sources\\d_\\Ambiguous.hdpl",
         "candidate_sha256": "4fcd4221932a7a0fbd153644bb78c63437610080f6b384389c34c0cd2ddce443",
         "procedures": [
           {
@@ -1032,7 +1032,7 @@
         {
           "source_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\ambiguous\\One.hdpl",
           "file_sha256": "614a17d527788fbcb3543ccbd02c141f54c8f6cf716e2030f14e053427c01663",
-          "candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173717951865_35113f1f\\sources\\d_\\ambiguous\\One.hdpl",
+          "candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195337432096_0de2838c\\sources\\d_\\ambiguous\\One.hdpl",
           "candidate_sha256": "614a17d527788fbcb3543ccbd02c141f54c8f6cf716e2030f14e053427c01663",
           "procedures": [
             {
@@ -1053,7 +1053,7 @@
         {
           "source_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\ambiguous\\Two.hdpl",
           "file_sha256": "e08cdac775d29613a4d116616420875d8df3bfb1b6eb4f2bd4091760796ade14",
-          "candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173717951865_35113f1f\\sources\\d_\\ambiguous\\Two.hdpl",
+          "candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195337432096_0de2838c\\sources\\d_\\ambiguous\\Two.hdpl",
           "candidate_sha256": "e08cdac775d29613a4d116616420875d8df3bfb1b6eb4f2bd4091760796ade14",
           "procedures": [
             {
@@ -1129,8 +1129,8 @@
         "python_version": "3.12.10",
         "halcon_version": "24.11.1.0",
         "halcon_root_env": "F:/Halcon24/MVTec/HALCON-24.11-Progress-Steady",
-        "worker_pid": 24948,
-        "worker_epoch": "6db8f9ab747e4286be4eac2395f5301e",
+        "worker_pid": 21208,
+        "worker_epoch": "97ef92cde5924a5096c2a5264d9d01c3",
         "initial_available_procedures": [
           "check_dl_devices",
           "prune_dl_model",
@@ -1893,9 +1893,9 @@
           "limit": 16
         },
         "location_source": {
-          "executed_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173717951865_35113f1f\\sources\\__validate_target__.hdev",
+          "executed_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195337432096_0de2838c\\sources\\__validate_target__.hdev",
           "original_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\Ambiguous.hdpl",
-          "target_candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173717951865_35113f1f\\sources\\d_\\Ambiguous.hdpl",
+          "target_candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195337432096_0de2838c\\sources\\d_\\Ambiguous.hdpl",
           "isolated_copy": true,
           "constants_rewritten": false,
           "original_matches_executed": false,
@@ -1903,7 +1903,7 @@
             {
               "source_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\Ambiguous.hdpl",
               "file_sha256": "4fcd4221932a7a0fbd153644bb78c63437610080f6b384389c34c0cd2ddce443",
-              "candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173717951865_35113f1f\\sources\\d_\\Ambiguous.hdpl",
+              "candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195337432096_0de2838c\\sources\\d_\\Ambiguous.hdpl",
               "candidate_sha256": "4fcd4221932a7a0fbd153644bb78c63437610080f6b384389c34c0cd2ddce443",
               "procedures": [
                 {
@@ -1944,7 +1944,7 @@
             {
               "source_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\ambiguous\\One.hdpl",
               "file_sha256": "614a17d527788fbcb3543ccbd02c141f54c8f6cf716e2030f14e053427c01663",
-              "candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173717951865_35113f1f\\sources\\d_\\ambiguous\\One.hdpl",
+              "candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195337432096_0de2838c\\sources\\d_\\ambiguous\\One.hdpl",
               "candidate_sha256": "614a17d527788fbcb3543ccbd02c141f54c8f6cf716e2030f14e053427c01663",
               "procedures": [
                 {
@@ -1965,7 +1965,7 @@
             {
               "source_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\ambiguous\\Two.hdpl",
               "file_sha256": "e08cdac775d29613a4d116616420875d8df3bfb1b6eb4f2bd4091760796ade14",
-              "candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173717951865_35113f1f\\sources\\d_\\ambiguous\\Two.hdpl",
+              "candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195337432096_0de2838c\\sources\\d_\\ambiguous\\Two.hdpl",
               "candidate_sha256": "e08cdac775d29613a4d116616420875d8df3bfb1b6eb4f2bd4091760796ade14",
               "procedures": [
                 {
@@ -1989,7 +1989,7 @@
           "reason": "cross_file_mapping_deferred"
         }
       },
-      "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173717951865_35113f1f\\run.json"
+      "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195337432096_0de2838c\\run.json"
     }
   },
   {
@@ -2033,8 +2033,8 @@
           "reason": "尚未请求或取得该层证据"
         }
       },
-      "run_id": "run_20261123T173720815901_1e2dcf8c",
-      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173720815901_1e2dcf8c",
+      "run_id": "run_20261123T195339828411_a79ec240",
+      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195339828411_a79ec240",
       "target": {
         "source_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\BindingA.hdpl",
         "procedure": "Absent",
@@ -2051,50 +2051,50 @@
       "path": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\Probe.hdvp"
     },
     "result": {
-      "run_id": "run_20261123T173720854402_6a5e18e8",
+      "run_id": "run_20261123T195339873647_c7a28b3c",
       "status": "ok",
       "exit_status": 0,
       "ok": true,
       "script": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\Probe.hdvp",
       "script_sha256": "94e855f2122e825534ed02908daa6da3110aeab2c7690d1d99fc0d1ada3bed42",
       "halcon_version": "24.11.1.0",
-      "duration_ms": 3232.53,
+      "duration_ms": 2122.23,
       "kind": "hdvp",
       "procedures": [
         "Probe"
       ],
       "loaded": true,
       "worker": {
-        "pid": 6728,
+        "pid": 7352,
         "deadline": {
-          "deadline_at_monotonic": 55784.625,
-          "remaining_seconds_before_wait": 60.0,
+          "deadline_at_monotonic": 63963.64,
+          "remaining_seconds_before_wait": 59.984,
           "requested_timeout_seconds": 60.0,
-          "effective_timeout_seconds": 60.0
+          "effective_timeout_seconds": 59.984
         },
         "restarts": 0,
         "stdout": {
           "available": false,
           "note": "Worker 仍存活，stdout 未读尽"
         },
-        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-1aa52658.stderr.log",
+        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-c84d914b.stderr.log",
         "stderr_tail": "",
         "timing": {
           "clock": "time.monotonic",
-          "wait_started_at_monotonic": 55724.625,
-          "wait_ended_at_monotonic": 55727.859,
-          "wait_elapsed_seconds": 3.234,
-          "post_wait_ms": 1.43
+          "wait_started_at_monotonic": 63903.656,
+          "wait_ended_at_monotonic": 63905.765,
+          "wait_elapsed_seconds": 2.109,
+          "post_wait_ms": 0.59
         },
         "isolation": "dedicated_process",
         "recycled": true,
         "top_pid_alive_after": false
       },
-      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173720854402_6a5e18e8",
+      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195339873647_c7a28b3c",
       "target": {
         "source_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\Probe.hdvp",
         "file_sha256": "94e855f2122e825534ed02908daa6da3110aeab2c7690d1d99fc0d1ada3bed42",
-        "candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173720854402_6a5e18e8\\sources\\d_\\Probe.hdvp",
+        "candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195339873647_c7a28b3c\\sources\\d_\\Probe.hdvp",
         "candidate_sha256": "94e855f2122e825534ed02908daa6da3110aeab2c7690d1d99fc0d1ada3bed42",
         "procedures": [
           {
@@ -2175,8 +2175,8 @@
         "python_version": "3.12.10",
         "halcon_version": "24.11.1.0",
         "halcon_root_env": "F:/Halcon24/MVTec/HALCON-24.11-Progress-Steady",
-        "worker_pid": 14824,
-        "worker_epoch": "ca78069dbef94f9c9263c2004d43d311",
+        "worker_pid": 22032,
+        "worker_epoch": "d8056dfc66f34e9eb62c76bcaeb4c443",
         "initial_available_procedures": [
           "check_dl_devices",
           "prune_dl_model",
@@ -2867,7 +2867,7 @@
       "output_control_params": [
         "Check"
       ],
-      "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173720854402_6a5e18e8\\run.json"
+      "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195339873647_c7a28b3c\\run.json"
     }
   },
   {
@@ -2878,50 +2878,50 @@
       "procedure": "Parameterized"
     },
     "result": {
-      "run_id": "run_20261123T173724425820_589d17a8",
+      "run_id": "run_20261123T195342203092_a1795f7f",
       "status": "ok",
       "exit_status": 0,
       "ok": true,
       "script": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\Parameterized.hdpl",
       "script_sha256": "dd113421b9ad25a90a2983cfaf7501f2ac67dc0031efeb072b1e87fbccb6b58a",
       "halcon_version": "24.11.1.0",
-      "duration_ms": 2784.26,
+      "duration_ms": 2121.72,
       "kind": "hdpl",
       "procedures": [
         "Parameterized"
       ],
       "loaded": true,
       "worker": {
-        "pid": 11064,
+        "pid": 18276,
         "deadline": {
-          "deadline_at_monotonic": 55788.187,
-          "remaining_seconds_before_wait": 59.969,
+          "deadline_at_monotonic": 63965.968,
+          "remaining_seconds_before_wait": 59.984,
           "requested_timeout_seconds": 60.0,
-          "effective_timeout_seconds": 59.969
+          "effective_timeout_seconds": 59.984
         },
         "restarts": 0,
         "stdout": {
           "available": false,
           "note": "Worker 仍存活，stdout 未读尽"
         },
-        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-3b1fd043.stderr.log",
+        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-705dcf21.stderr.log",
         "stderr_tail": "",
         "timing": {
           "clock": "time.monotonic",
-          "wait_started_at_monotonic": 55728.218,
-          "wait_ended_at_monotonic": 55730.984,
-          "wait_elapsed_seconds": 2.766,
-          "post_wait_ms": 0.64
+          "wait_started_at_monotonic": 63905.984,
+          "wait_ended_at_monotonic": 63908.093,
+          "wait_elapsed_seconds": 2.109,
+          "post_wait_ms": 0.65
         },
         "isolation": "dedicated_process",
         "recycled": true,
         "top_pid_alive_after": false
       },
-      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173724425820_589d17a8",
+      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195342203092_a1795f7f",
       "target": {
         "source_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\Parameterized.hdpl",
         "file_sha256": "dd113421b9ad25a90a2983cfaf7501f2ac67dc0031efeb072b1e87fbccb6b58a",
-        "candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173724425820_589d17a8\\sources\\d_\\Parameterized.hdpl",
+        "candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195342203092_a1795f7f\\sources\\d_\\Parameterized.hdpl",
         "candidate_sha256": "dd113421b9ad25a90a2983cfaf7501f2ac67dc0031efeb072b1e87fbccb6b58a",
         "procedures": [
           {
@@ -3011,8 +3011,8 @@
         "python_version": "3.12.10",
         "halcon_version": "24.11.1.0",
         "halcon_root_env": "F:/Halcon24/MVTec/HALCON-24.11-Progress-Steady",
-        "worker_pid": 26208,
-        "worker_epoch": "a71ff26f5d2b46669320b3bb95653b6f",
+        "worker_pid": 29232,
+        "worker_epoch": "4a94a5f0c59f4baa8c9422eab5d9dffc",
         "initial_available_procedures": [
           "check_dl_devices",
           "prune_dl_model",
@@ -3699,7 +3699,7 @@
         "__runtime_validation_entry"
       ],
       "entry_procedure": "Parameterized",
-      "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173724425820_589d17a8\\run.json"
+      "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195342203092_a1795f7f\\run.json"
     }
   },
   {
@@ -3710,50 +3710,50 @@
       "procedure": "VectorInput"
     },
     "result": {
-      "run_id": "run_20261123T173727545477_1818449c",
+      "run_id": "run_20261123T195344596765_35531230",
       "status": "ok",
       "exit_status": 0,
       "ok": true,
       "script": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\VectorInput.hdpl",
       "script_sha256": "67e8b4492db4e861bacdf27e4a01984888cc3013070fc9ef9586c07782e9f31f",
       "halcon_version": "24.11.1.0",
-      "duration_ms": 2677.65,
+      "duration_ms": 2592.71,
       "kind": "hdpl",
       "procedures": [
         "VectorInput"
       ],
       "loaded": true,
       "worker": {
-        "pid": 9336,
+        "pid": 28736,
         "deadline": {
-          "deadline_at_monotonic": 55791.312,
-          "remaining_seconds_before_wait": 59.984,
+          "deadline_at_monotonic": 63968.359,
+          "remaining_seconds_before_wait": 59.969,
           "requested_timeout_seconds": 60.0,
-          "effective_timeout_seconds": 59.984
+          "effective_timeout_seconds": 59.969
         },
         "restarts": 0,
         "stdout": {
           "available": false,
           "note": "Worker 仍存活，stdout 未读尽"
         },
-        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-1315ef35.stderr.log",
+        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-759f3097.stderr.log",
         "stderr_tail": "",
         "timing": {
           "clock": "time.monotonic",
-          "wait_started_at_monotonic": 55731.328,
-          "wait_ended_at_monotonic": 55734.0,
-          "wait_elapsed_seconds": 2.672,
-          "post_wait_ms": 0.65
+          "wait_started_at_monotonic": 63908.39,
+          "wait_ended_at_monotonic": 63910.968,
+          "wait_elapsed_seconds": 2.578,
+          "post_wait_ms": 1.17
         },
         "isolation": "dedicated_process",
         "recycled": true,
         "top_pid_alive_after": false
       },
-      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173727545477_1818449c",
+      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195344596765_35531230",
       "target": {
         "source_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\VectorInput.hdpl",
         "file_sha256": "67e8b4492db4e861bacdf27e4a01984888cc3013070fc9ef9586c07782e9f31f",
-        "candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173727545477_1818449c\\sources\\d_\\VectorInput.hdpl",
+        "candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195344596765_35531230\\sources\\d_\\VectorInput.hdpl",
         "candidate_sha256": "67e8b4492db4e861bacdf27e4a01984888cc3013070fc9ef9586c07782e9f31f",
         "procedures": [
           {
@@ -3877,8 +3877,8 @@
         "python_version": "3.12.10",
         "halcon_version": "24.11.1.0",
         "halcon_root_env": "F:/Halcon24/MVTec/HALCON-24.11-Progress-Steady",
-        "worker_pid": 15752,
-        "worker_epoch": "4111759463544aebbdfe84f86bdbe7d9",
+        "worker_pid": 23180,
+        "worker_epoch": "6c2d153e170e4353bd1770c320b690cc",
         "initial_available_procedures": [
           "check_dl_devices",
           "prune_dl_model",
@@ -4565,7 +4565,7 @@
         "__runtime_validation_entry"
       ],
       "entry_procedure": "VectorInput",
-      "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173727545477_1818449c\\run.json"
+      "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195344596765_35531230\\run.json"
     }
   },
   {
@@ -4576,50 +4576,50 @@
       "procedure": "Probe"
     },
     "result": {
-      "run_id": "run_20261123T173730458163_fef372fc",
+      "run_id": "run_20261123T195347405672_7abe5c6f",
       "status": "ok",
       "exit_status": 0,
       "ok": true,
       "script": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\StdioVersions.hdpl",
       "script_sha256": "e915eebc9e4684cd792949f22e444c30b67f63da34d8eac94e085bc4168b148d",
       "halcon_version": "24.11.1.0",
-      "duration_ms": 2739.4,
+      "duration_ms": 2273.63,
       "kind": "hdpl",
       "procedures": [
         "Probe"
       ],
       "loaded": true,
       "worker": {
-        "pid": 7948,
+        "pid": 26688,
         "deadline": {
-          "deadline_at_monotonic": 55794.218,
-          "remaining_seconds_before_wait": 59.968,
+          "deadline_at_monotonic": 63971.171,
+          "remaining_seconds_before_wait": 59.984,
           "requested_timeout_seconds": 60.0,
-          "effective_timeout_seconds": 59.968
+          "effective_timeout_seconds": 59.984
         },
         "restarts": 0,
         "stdout": {
           "available": false,
           "note": "Worker 仍存活，stdout 未读尽"
         },
-        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-269f665f.stderr.log",
+        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-dfbeead4.stderr.log",
         "stderr_tail": "",
         "timing": {
           "clock": "time.monotonic",
-          "wait_started_at_monotonic": 55734.25,
-          "wait_ended_at_monotonic": 55736.968,
-          "wait_elapsed_seconds": 2.718,
-          "post_wait_ms": 1.48
+          "wait_started_at_monotonic": 63911.187,
+          "wait_ended_at_monotonic": 63913.453,
+          "wait_elapsed_seconds": 2.266,
+          "post_wait_ms": 0.58
         },
         "isolation": "dedicated_process",
         "recycled": true,
         "top_pid_alive_after": false
       },
-      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173730458163_fef372fc",
+      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195347405672_7abe5c6f",
       "target": {
         "source_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\StdioVersions.hdpl",
         "file_sha256": "e915eebc9e4684cd792949f22e444c30b67f63da34d8eac94e085bc4168b148d",
-        "candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173730458163_fef372fc\\sources\\d_\\StdioVersions.hdpl",
+        "candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195347405672_7abe5c6f\\sources\\d_\\StdioVersions.hdpl",
         "candidate_sha256": "e915eebc9e4684cd792949f22e444c30b67f63da34d8eac94e085bc4168b148d",
         "procedures": [
           {
@@ -4700,8 +4700,8 @@
         "python_version": "3.12.10",
         "halcon_version": "24.11.1.0",
         "halcon_root_env": "F:/Halcon24/MVTec/HALCON-24.11-Progress-Steady",
-        "worker_pid": 28948,
-        "worker_epoch": "58404061f8d7499ab9f0f3455dc018ce",
+        "worker_pid": 2708,
+        "worker_epoch": "1069b7feb4844cbe822a6d3fc63a5ed7",
         "initial_available_procedures": [
           "check_dl_devices",
           "prune_dl_model",
@@ -5388,7 +5388,7 @@
         "__runtime_validation_entry"
       ],
       "entry_procedure": "Probe",
-      "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173730458163_fef372fc\\run.json"
+      "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195347405672_7abe5c6f\\run.json"
     }
   },
   {
@@ -5402,16 +5402,16 @@
       "mode": "items"
     },
     "result": {
-      "run_id": "run_20261123T173733514823_50ed6092",
+      "run_id": "run_20261123T195349882802_efb41171",
       "status": "ok",
       "exit_status": 0,
       "script": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\stdio-value-401_driver.hdev",
       "procedure": null,
       "mode": "program",
       "halcon_version": "24.11.1.0",
-      "started_at": "2026-11-23T17:37:33.517+00:00",
-      "finished_at": "2026-11-23T17:37:35.916+00:00",
-      "duration_ms": 2399.55,
+      "started_at": "2026-11-23T19:53:49.885+00:00",
+      "finished_at": "2026-11-23T19:53:51.968+00:00",
+      "duration_ms": 2082.5,
       "script_sha256": "b0c2057504fc46e9e70ab7a9de2f24d927ad2d8ed4682d815cd6356cdbfd95a0",
       "executed_script_sha256": "b0c2057504fc46e9e70ab7a9de2f24d927ad2d8ed4682d815cd6356cdbfd95a0",
       "executed_script": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\stdio-value-401_driver.hdev",
@@ -5441,20 +5441,20 @@
       "iconic": {},
       "failure": null,
       "worker": {
-        "pid": 17832,
+        "pid": 10596,
         "restarts": 0,
         "stdout": {
           "available": false,
           "note": "Worker 仍存活，stdout 未读尽"
         },
-        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-99ecb4ba.stderr.log",
+        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-11dc3ad1.stderr.log",
         "stderr_tail": "",
         "timing": {
           "clock": "time.monotonic",
-          "wait_started_at_monotonic": 55737.281,
-          "wait_ended_at_monotonic": 55739.687,
-          "wait_elapsed_seconds": 2.406,
-          "post_wait_ms": 0.46
+          "wait_started_at_monotonic": 63913.656,
+          "wait_ended_at_monotonic": 63915.734,
+          "wait_elapsed_seconds": 2.078,
+          "post_wait_ms": 0.56
         }
       },
       "sample": {
@@ -5481,17 +5481,17 @@
       "dev_calls": [],
       "dev_closed_windows": 0,
       "objects": {
-        "epoch": "af0cf4b040d44cdf9f96ded268a72248",
+        "epoch": "1ce7b40cb64e45578f00779d998fed91",
         "stored_objects": [],
         "stored_tuples": [],
         "store_runs": [
-          "run_20261123T173733514823_50ed6092"
+          "run_20261123T195349882802_efb41171"
         ],
         "capture_errors": {}
       },
       "object_refs": {
-        "run_id": "run_20261123T173733514823_50ed6092",
-        "worker_epoch": "af0cf4b040d44cdf9f96ded268a72248",
+        "run_id": "run_20261123T195349882802_efb41171",
+        "worker_epoch": "1ce7b40cb64e45578f00779d998fed91",
         "scope": "worker_session",
         "iconic": [],
         "control": [],
@@ -5500,11 +5500,11 @@
       "lifetime": {
         "run_status": "ok",
         "inspectable": true,
-        "worker_pid": 17832
+        "worker_pid": 10596
       },
       "ok": true,
-      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173733514823_50ed6092",
-      "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173733514823_50ed6092\\run.json"
+      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195349882802_efb41171",
+      "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195349882802_efb41171\\run.json"
     }
   },
   {
@@ -5515,50 +5515,50 @@
       "procedure": "Probe"
     },
     "result": {
-      "run_id": "run_20261123T173735955439_eea61e1d",
+      "run_id": "run_20261123T195352023307_1f9746ca",
       "status": "failed",
       "exit_status": 1,
       "ok": false,
       "script": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\StdioVersions.hdpl",
       "script_sha256": "5d7e60d77dc7f8b01b37ba23b86d4d5c68d349641aa0b3756553acc71c54fd95",
       "halcon_version": "24.11.1.0",
-      "duration_ms": 2487.86,
+      "duration_ms": 2328.27,
       "kind": "hdpl",
       "procedures": [
         "Probe"
       ],
       "loaded": false,
       "worker": {
-        "pid": 31204,
+        "pid": 32592,
         "deadline": {
-          "deadline_at_monotonic": 55799.718,
-          "remaining_seconds_before_wait": 59.984,
+          "deadline_at_monotonic": 63975.781,
+          "remaining_seconds_before_wait": 59.985,
           "requested_timeout_seconds": 60.0,
-          "effective_timeout_seconds": 59.984
+          "effective_timeout_seconds": 59.985
         },
         "restarts": 0,
         "stdout": {
           "available": false,
           "note": "Worker 仍存活，stdout 未读尽"
         },
-        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-34c61789.stderr.log",
+        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-df6a41b4.stderr.log",
         "stderr_tail": "",
         "timing": {
           "clock": "time.monotonic",
-          "wait_started_at_monotonic": 55739.734,
-          "wait_ended_at_monotonic": 55742.218,
-          "wait_elapsed_seconds": 2.484,
-          "post_wait_ms": 0.81
+          "wait_started_at_monotonic": 63915.796,
+          "wait_ended_at_monotonic": 63918.125,
+          "wait_elapsed_seconds": 2.329,
+          "post_wait_ms": 0.66
         },
         "isolation": "dedicated_process",
         "recycled": true,
         "top_pid_alive_after": false
       },
-      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173735955439_eea61e1d",
+      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195352023307_1f9746ca",
       "target": {
         "source_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\StdioVersions.hdpl",
         "file_sha256": "5d7e60d77dc7f8b01b37ba23b86d4d5c68d349641aa0b3756553acc71c54fd95",
-        "candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173735955439_eea61e1d\\sources\\d_\\StdioVersions.hdpl",
+        "candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195352023307_1f9746ca\\sources\\d_\\StdioVersions.hdpl",
         "candidate_sha256": "5d7e60d77dc7f8b01b37ba23b86d4d5c68d349641aa0b3756553acc71c54fd95",
         "procedures": [
           {
@@ -5636,8 +5636,8 @@
         "python_version": "3.12.10",
         "halcon_version": "24.11.1.0",
         "halcon_root_env": "F:/Halcon24/MVTec/HALCON-24.11-Progress-Steady",
-        "worker_pid": 24200,
-        "worker_epoch": "9226b1bb3122409a92d965afd070de1b",
+        "worker_pid": 6768,
+        "worker_epoch": "aabcd6a341c54fed99f3ce0da229b674",
         "initial_available_procedures": [
           "check_dl_devices",
           "prune_dl_model",
@@ -6325,9 +6325,9 @@
           "limit": 16
         },
         "location_source": {
-          "executed_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173735955439_eea61e1d\\sources\\__validate_target__.hdev",
+          "executed_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195352023307_1f9746ca\\sources\\__validate_target__.hdev",
           "original_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\StdioVersions.hdpl",
-          "target_candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173735955439_eea61e1d\\sources\\d_\\StdioVersions.hdpl",
+          "target_candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195352023307_1f9746ca\\sources\\d_\\StdioVersions.hdpl",
           "isolated_copy": true,
           "constants_rewritten": false,
           "original_matches_executed": false,
@@ -6335,7 +6335,7 @@
             {
               "source_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\StdioVersions.hdpl",
               "file_sha256": "5d7e60d77dc7f8b01b37ba23b86d4d5c68d349641aa0b3756553acc71c54fd95",
-              "candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173735955439_eea61e1d\\sources\\d_\\StdioVersions.hdpl",
+              "candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195352023307_1f9746ca\\sources\\d_\\StdioVersions.hdpl",
               "candidate_sha256": "5d7e60d77dc7f8b01b37ba23b86d4d5c68d349641aa0b3756553acc71c54fd95",
               "procedures": [
                 {
@@ -6377,7 +6377,7 @@
           "note": "位置首先属于实际加载源码；driver 与跨文件错误归属待可确认来源后披露"
         }
       },
-      "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173735955439_eea61e1d\\run.json"
+      "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195352023307_1f9746ca\\run.json"
     }
   },
   {
@@ -6388,50 +6388,50 @@
       "procedure": "Probe"
     },
     "result": {
-      "run_id": "run_20261123T173738686380_e297e335",
+      "run_id": "run_20261123T195354575223_03105543",
       "status": "ok",
       "exit_status": 0,
       "ok": true,
       "script": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\StdioVersions.hdpl",
       "script_sha256": "45d4936f4190b5525cf2f5c91cbd30e78047d85c1b553233045202d871960e9b",
       "halcon_version": "24.11.1.0",
-      "duration_ms": 2546.8,
+      "duration_ms": 2564.0,
       "kind": "hdpl",
       "procedures": [
         "Probe"
       ],
       "loaded": true,
       "worker": {
-        "pid": 14396,
+        "pid": 32332,
         "deadline": {
-          "deadline_at_monotonic": 55802.453,
-          "remaining_seconds_before_wait": 59.985,
+          "deadline_at_monotonic": 63978.343,
+          "remaining_seconds_before_wait": 59.984,
           "requested_timeout_seconds": 60.0,
-          "effective_timeout_seconds": 59.985
+          "effective_timeout_seconds": 59.984
         },
         "restarts": 0,
         "stdout": {
           "available": false,
           "note": "Worker 仍存活，stdout 未读尽"
         },
-        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-ccaff9ab.stderr.log",
+        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-738e4e3a.stderr.log",
         "stderr_tail": "",
         "timing": {
           "clock": "time.monotonic",
-          "wait_started_at_monotonic": 55742.468,
-          "wait_ended_at_monotonic": 55745.0,
-          "wait_elapsed_seconds": 2.532,
-          "post_wait_ms": 0.87
+          "wait_started_at_monotonic": 63918.359,
+          "wait_ended_at_monotonic": 63920.906,
+          "wait_elapsed_seconds": 2.547,
+          "post_wait_ms": 0.5
         },
         "isolation": "dedicated_process",
         "recycled": true,
         "top_pid_alive_after": false
       },
-      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173738686380_e297e335",
+      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195354575223_03105543",
       "target": {
         "source_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\StdioVersions.hdpl",
         "file_sha256": "45d4936f4190b5525cf2f5c91cbd30e78047d85c1b553233045202d871960e9b",
-        "candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173738686380_e297e335\\sources\\d_\\StdioVersions.hdpl",
+        "candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195354575223_03105543\\sources\\d_\\StdioVersions.hdpl",
         "candidate_sha256": "45d4936f4190b5525cf2f5c91cbd30e78047d85c1b553233045202d871960e9b",
         "procedures": [
           {
@@ -6512,8 +6512,8 @@
         "python_version": "3.12.10",
         "halcon_version": "24.11.1.0",
         "halcon_root_env": "F:/Halcon24/MVTec/HALCON-24.11-Progress-Steady",
-        "worker_pid": 30904,
-        "worker_epoch": "74c52559279a446383919ccd26b5f2a2",
+        "worker_pid": 31848,
+        "worker_epoch": "d84b2d2099a744bdb59a445c84cd16b6",
         "initial_available_procedures": [
           "check_dl_devices",
           "prune_dl_model",
@@ -7200,7 +7200,7 @@
         "__runtime_validation_entry"
       ],
       "entry_procedure": "Probe",
-      "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173738686380_e297e335\\run.json"
+      "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195354575223_03105543\\run.json"
     }
   },
   {
@@ -7214,16 +7214,16 @@
       "mode": "items"
     },
     "result": {
-      "run_id": "run_20261123T173741464944_cc91e47e",
+      "run_id": "run_20261123T195357352928_6c830c00",
       "status": "ok",
       "exit_status": 0,
       "script": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\stdio-value-402_driver.hdev",
       "procedure": null,
       "mode": "program",
       "halcon_version": "24.11.1.0",
-      "started_at": "2026-11-23T17:37:41.468+00:00",
-      "finished_at": "2026-11-23T17:37:41.520+00:00",
-      "duration_ms": 51.11,
+      "started_at": "2026-11-23T19:53:57.357+00:00",
+      "finished_at": "2026-11-23T19:53:57.407+00:00",
+      "duration_ms": 50.74,
       "script_sha256": "b0c2057504fc46e9e70ab7a9de2f24d927ad2d8ed4682d815cd6356cdbfd95a0",
       "executed_script_sha256": "b0c2057504fc46e9e70ab7a9de2f24d927ad2d8ed4682d815cd6356cdbfd95a0",
       "executed_script": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\stdio-value-402_driver.hdev",
@@ -7253,20 +7253,20 @@
       "iconic": {},
       "failure": null,
       "worker": {
-        "pid": 17832,
+        "pid": 10596,
         "restarts": 0,
         "stdout": {
           "available": false,
           "note": "Worker 仍存活，stdout 未读尽"
         },
-        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-99ecb4ba.stderr.log",
+        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-11dc3ad1.stderr.log",
         "stderr_tail": "",
         "timing": {
           "clock": "time.monotonic",
-          "wait_started_at_monotonic": 55745.234,
-          "wait_ended_at_monotonic": 55745.281,
-          "wait_elapsed_seconds": 0.047,
-          "post_wait_ms": 0.55
+          "wait_started_at_monotonic": 63921.125,
+          "wait_ended_at_monotonic": 63921.171,
+          "wait_elapsed_seconds": 0.046,
+          "post_wait_ms": 0.43
         }
       },
       "sample": {
@@ -7293,18 +7293,18 @@
       "dev_calls": [],
       "dev_closed_windows": 0,
       "objects": {
-        "epoch": "af0cf4b040d44cdf9f96ded268a72248",
+        "epoch": "1ce7b40cb64e45578f00779d998fed91",
         "stored_objects": [],
         "stored_tuples": [],
         "store_runs": [
-          "run_20261123T173733514823_50ed6092",
-          "run_20261123T173741464944_cc91e47e"
+          "run_20261123T195349882802_efb41171",
+          "run_20261123T195357352928_6c830c00"
         ],
         "capture_errors": {}
       },
       "object_refs": {
-        "run_id": "run_20261123T173741464944_cc91e47e",
-        "worker_epoch": "af0cf4b040d44cdf9f96ded268a72248",
+        "run_id": "run_20261123T195357352928_6c830c00",
+        "worker_epoch": "1ce7b40cb64e45578f00779d998fed91",
         "scope": "worker_session",
         "iconic": [],
         "control": [],
@@ -7313,11 +7313,11 @@
       "lifetime": {
         "run_status": "ok",
         "inspectable": true,
-        "worker_pid": 17832
+        "worker_pid": 10596
       },
       "ok": true,
-      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173741464944_cc91e47e",
-      "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173741464944_cc91e47e\\run.json"
+      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195357352928_6c830c00",
+      "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195357352928_6c830c00\\run.json"
     }
   },
   {
@@ -7329,50 +7329,50 @@
       "expected_sha256": "5ff61c60ee0c979b2721ac227f21c61e26973d5b9207869a0a7730089e0d0f4b"
     },
     "result": {
-      "run_id": "run_20261123T173741565614_fd044645",
+      "run_id": "run_20261123T195357454613_9462dd3f",
       "status": "ok",
       "exit_status": 0,
       "ok": true,
       "script": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\BindingA.hdpl",
       "script_sha256": "5ff61c60ee0c979b2721ac227f21c61e26973d5b9207869a0a7730089e0d0f4b",
       "halcon_version": "24.11.1.0",
-      "duration_ms": 2431.29,
+      "duration_ms": 2131.85,
       "kind": "hdpl",
       "procedures": [
         "Probe"
       ],
       "loaded": true,
       "worker": {
-        "pid": 28524,
+        "pid": 14396,
         "deadline": {
-          "deadline_at_monotonic": 55805.328,
-          "remaining_seconds_before_wait": 59.985,
+          "deadline_at_monotonic": 63981.218,
+          "remaining_seconds_before_wait": 59.984,
           "requested_timeout_seconds": 60.0,
-          "effective_timeout_seconds": 59.985
+          "effective_timeout_seconds": 59.984
         },
         "restarts": 0,
         "stdout": {
           "available": false,
           "note": "Worker 仍存活，stdout 未读尽"
         },
-        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-a8e08ca7.stderr.log",
+        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-99187f47.stderr.log",
         "stderr_tail": "",
         "timing": {
           "clock": "time.monotonic",
-          "wait_started_at_monotonic": 55745.343,
-          "wait_ended_at_monotonic": 55747.765,
-          "wait_elapsed_seconds": 2.422,
-          "post_wait_ms": 0.68
+          "wait_started_at_monotonic": 63921.234,
+          "wait_ended_at_monotonic": 63923.359,
+          "wait_elapsed_seconds": 2.125,
+          "post_wait_ms": 0.72
         },
         "isolation": "dedicated_process",
         "recycled": true,
         "top_pid_alive_after": false
       },
-      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173741565614_fd044645",
+      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195357454613_9462dd3f",
       "target": {
         "source_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\BindingA.hdpl",
         "file_sha256": "5ff61c60ee0c979b2721ac227f21c61e26973d5b9207869a0a7730089e0d0f4b",
-        "candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173741565614_fd044645\\sources\\d_\\BindingA.hdpl",
+        "candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195357454613_9462dd3f\\sources\\d_\\BindingA.hdpl",
         "candidate_sha256": "5ff61c60ee0c979b2721ac227f21c61e26973d5b9207869a0a7730089e0d0f4b",
         "procedures": [
           {
@@ -7453,8 +7453,8 @@
         "python_version": "3.12.10",
         "halcon_version": "24.11.1.0",
         "halcon_root_env": "F:/Halcon24/MVTec/HALCON-24.11-Progress-Steady",
-        "worker_pid": 15308,
-        "worker_epoch": "6d6eb22498ff492496cc945c46df11ea",
+        "worker_pid": 3464,
+        "worker_epoch": "495cdda273cb48dc869eaa7702462101",
         "initial_available_procedures": [
           "check_dl_devices",
           "prune_dl_model",
@@ -8141,7 +8141,7 @@
         "__runtime_validation_entry"
       ],
       "entry_procedure": "Probe",
-      "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173741565614_fd044645\\run.json"
+      "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195357454613_9462dd3f\\run.json"
     }
   },
   {
@@ -8155,16 +8155,16 @@
       "mode": "items"
     },
     "result": {
-      "run_id": "run_20261123T173744229726_1baaf145",
+      "run_id": "run_20261123T195359790339_2f5bfd8d",
       "status": "ok",
       "exit_status": 0,
       "script": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\execute-BindingA_driver.hdev",
       "procedure": null,
       "mode": "program",
       "halcon_version": "24.11.1.0",
-      "started_at": "2026-11-23T17:37:44.232+00:00",
-      "finished_at": "2026-11-23T17:37:44.283+00:00",
-      "duration_ms": 50.85,
+      "started_at": "2026-11-23T19:53:59.796+00:00",
+      "finished_at": "2026-11-23T19:53:59.846+00:00",
+      "duration_ms": 50.84,
       "script_sha256": "088a7c5e5b1e8e803974e73fa38f4e781e067b6aaaa7a6c65b7c100e06892cc0",
       "executed_script_sha256": "088a7c5e5b1e8e803974e73fa38f4e781e067b6aaaa7a6c65b7c100e06892cc0",
       "executed_script": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\execute-BindingA_driver.hdev",
@@ -8194,20 +8194,20 @@
       "iconic": {},
       "failure": null,
       "worker": {
-        "pid": 17832,
+        "pid": 10596,
         "restarts": 0,
         "stdout": {
           "available": false,
           "note": "Worker 仍存活，stdout 未读尽"
         },
-        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-99ecb4ba.stderr.log",
+        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-11dc3ad1.stderr.log",
         "stderr_tail": "",
         "timing": {
           "clock": "time.monotonic",
-          "wait_started_at_monotonic": 55748.0,
-          "wait_ended_at_monotonic": 55748.046,
-          "wait_elapsed_seconds": 0.046,
-          "post_wait_ms": 0.58
+          "wait_started_at_monotonic": 63923.562,
+          "wait_ended_at_monotonic": 63923.609,
+          "wait_elapsed_seconds": 0.047,
+          "post_wait_ms": 0.48
         }
       },
       "sample": {
@@ -8234,19 +8234,19 @@
       "dev_calls": [],
       "dev_closed_windows": 0,
       "objects": {
-        "epoch": "af0cf4b040d44cdf9f96ded268a72248",
+        "epoch": "1ce7b40cb64e45578f00779d998fed91",
         "stored_objects": [],
         "stored_tuples": [],
         "store_runs": [
-          "run_20261123T173733514823_50ed6092",
-          "run_20261123T173741464944_cc91e47e",
-          "run_20261123T173744229726_1baaf145"
+          "run_20261123T195349882802_efb41171",
+          "run_20261123T195357352928_6c830c00",
+          "run_20261123T195359790339_2f5bfd8d"
         ],
         "capture_errors": {}
       },
       "object_refs": {
-        "run_id": "run_20261123T173744229726_1baaf145",
-        "worker_epoch": "af0cf4b040d44cdf9f96ded268a72248",
+        "run_id": "run_20261123T195359790339_2f5bfd8d",
+        "worker_epoch": "1ce7b40cb64e45578f00779d998fed91",
         "scope": "worker_session",
         "iconic": [],
         "control": [],
@@ -8255,11 +8255,11 @@
       "lifetime": {
         "run_status": "ok",
         "inspectable": true,
-        "worker_pid": 17832
+        "worker_pid": 10596
       },
       "ok": true,
-      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173744229726_1baaf145",
-      "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173744229726_1baaf145\\run.json"
+      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195359790339_2f5bfd8d",
+      "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195359790339_2f5bfd8d\\run.json"
     }
   },
   {
@@ -8271,50 +8271,50 @@
       "expected_sha256": "f92eeb37d9615a813d7853c206e2283d6962d5eff5724e88191a91dd57e5a5f7"
     },
     "result": {
-      "run_id": "run_20261123T173744327289_152353df",
+      "run_id": "run_20261123T195359890116_41e9d89d",
       "status": "ok",
       "exit_status": 0,
       "ok": true,
       "script": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\BindingB.hdpl",
       "script_sha256": "f92eeb37d9615a813d7853c206e2283d6962d5eff5724e88191a91dd57e5a5f7",
       "halcon_version": "24.11.1.0",
-      "duration_ms": 2427.32,
+      "duration_ms": 2227.44,
       "kind": "hdpl",
       "procedures": [
         "Probe"
       ],
       "loaded": true,
       "worker": {
-        "pid": 30368,
+        "pid": 24196,
         "deadline": {
-          "deadline_at_monotonic": 55808.093,
-          "remaining_seconds_before_wait": 59.984,
+          "deadline_at_monotonic": 63983.656,
+          "remaining_seconds_before_wait": 59.985,
           "requested_timeout_seconds": 60.0,
-          "effective_timeout_seconds": 59.984
+          "effective_timeout_seconds": 59.985
         },
         "restarts": 0,
         "stdout": {
           "available": false,
           "note": "Worker 仍存活，stdout 未读尽"
         },
-        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-70007d0d.stderr.log",
+        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-b91db4f4.stderr.log",
         "stderr_tail": "",
         "timing": {
           "clock": "time.monotonic",
-          "wait_started_at_monotonic": 55748.109,
-          "wait_ended_at_monotonic": 55750.531,
-          "wait_elapsed_seconds": 2.422,
-          "post_wait_ms": 0.65
+          "wait_started_at_monotonic": 63923.671,
+          "wait_ended_at_monotonic": 63925.89,
+          "wait_elapsed_seconds": 2.219,
+          "post_wait_ms": 0.62
         },
         "isolation": "dedicated_process",
         "recycled": true,
         "top_pid_alive_after": false
       },
-      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173744327289_152353df",
+      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195359890116_41e9d89d",
       "target": {
         "source_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\BindingB.hdpl",
         "file_sha256": "f92eeb37d9615a813d7853c206e2283d6962d5eff5724e88191a91dd57e5a5f7",
-        "candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173744327289_152353df\\sources\\d_\\BindingB.hdpl",
+        "candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195359890116_41e9d89d\\sources\\d_\\BindingB.hdpl",
         "candidate_sha256": "f92eeb37d9615a813d7853c206e2283d6962d5eff5724e88191a91dd57e5a5f7",
         "procedures": [
           {
@@ -8395,8 +8395,8 @@
         "python_version": "3.12.10",
         "halcon_version": "24.11.1.0",
         "halcon_root_env": "F:/Halcon24/MVTec/HALCON-24.11-Progress-Steady",
-        "worker_pid": 16120,
-        "worker_epoch": "e348f3e824bd4e97bdd15b4567346d22",
+        "worker_pid": 14388,
+        "worker_epoch": "ab926d2769bd4364a2bc992fe14a20d8",
         "initial_available_procedures": [
           "check_dl_devices",
           "prune_dl_model",
@@ -9083,7 +9083,7 @@
         "__runtime_validation_entry"
       ],
       "entry_procedure": "Probe",
-      "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173744327289_152353df\\run.json"
+      "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195359890116_41e9d89d\\run.json"
     }
   },
   {
@@ -9097,16 +9097,16 @@
       "mode": "items"
     },
     "result": {
-      "run_id": "run_20261123T173746999995_db0fb482",
+      "run_id": "run_20261123T195402318149_a7d4d30b",
       "status": "ok",
       "exit_status": 0,
       "script": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\execute-BindingB_driver.hdev",
       "procedure": null,
       "mode": "program",
       "halcon_version": "24.11.1.0",
-      "started_at": "2026-11-23T17:37:47.002+00:00",
-      "finished_at": "2026-11-23T17:37:47.053+00:00",
-      "duration_ms": 51.4,
+      "started_at": "2026-11-23T19:54:02.321+00:00",
+      "finished_at": "2026-11-23T19:54:02.372+00:00",
+      "duration_ms": 51.22,
       "script_sha256": "563555860badc5e3762de0ea5d251f2d3c1b351d0aa72572ff916b077df78830",
       "executed_script_sha256": "563555860badc5e3762de0ea5d251f2d3c1b351d0aa72572ff916b077df78830",
       "executed_script": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\execute-BindingB_driver.hdev",
@@ -9136,20 +9136,20 @@
       "iconic": {},
       "failure": null,
       "worker": {
-        "pid": 17832,
+        "pid": 10596,
         "restarts": 0,
         "stdout": {
           "available": false,
           "note": "Worker 仍存活，stdout 未读尽"
         },
-        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-99ecb4ba.stderr.log",
+        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-11dc3ad1.stderr.log",
         "stderr_tail": "",
         "timing": {
           "clock": "time.monotonic",
-          "wait_started_at_monotonic": 55750.765,
-          "wait_ended_at_monotonic": 55750.812,
+          "wait_started_at_monotonic": 63926.093,
+          "wait_ended_at_monotonic": 63926.14,
           "wait_elapsed_seconds": 0.047,
-          "post_wait_ms": 0.81
+          "post_wait_ms": 0.61
         }
       },
       "sample": {
@@ -9176,20 +9176,20 @@
       "dev_calls": [],
       "dev_closed_windows": 0,
       "objects": {
-        "epoch": "af0cf4b040d44cdf9f96ded268a72248",
+        "epoch": "1ce7b40cb64e45578f00779d998fed91",
         "stored_objects": [],
         "stored_tuples": [],
         "store_runs": [
-          "run_20261123T173733514823_50ed6092",
-          "run_20261123T173741464944_cc91e47e",
-          "run_20261123T173744229726_1baaf145",
-          "run_20261123T173746999995_db0fb482"
+          "run_20261123T195349882802_efb41171",
+          "run_20261123T195357352928_6c830c00",
+          "run_20261123T195359790339_2f5bfd8d",
+          "run_20261123T195402318149_a7d4d30b"
         ],
         "capture_errors": {}
       },
       "object_refs": {
-        "run_id": "run_20261123T173746999995_db0fb482",
-        "worker_epoch": "af0cf4b040d44cdf9f96ded268a72248",
+        "run_id": "run_20261123T195402318149_a7d4d30b",
+        "worker_epoch": "1ce7b40cb64e45578f00779d998fed91",
         "scope": "worker_session",
         "iconic": [],
         "control": [],
@@ -9198,11 +9198,11 @@
       "lifetime": {
         "run_status": "ok",
         "inspectable": true,
-        "worker_pid": 17832
+        "worker_pid": 10596
       },
       "ok": true,
-      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173746999995_db0fb482",
-      "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173746999995_db0fb482\\run.json"
+      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195402318149_a7d4d30b",
+      "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195402318149_a7d4d30b\\run.json"
     }
   },
   {
@@ -9214,50 +9214,50 @@
       "expected_sha256": "5ff61c60ee0c979b2721ac227f21c61e26973d5b9207869a0a7730089e0d0f4b"
     },
     "result": {
-      "run_id": "run_20261123T173747096998_99cfb5fc",
+      "run_id": "run_20261123T195402418288_71ac3d91",
       "status": "ok",
       "exit_status": 0,
       "ok": true,
       "script": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\BindingA.hdpl",
       "script_sha256": "5ff61c60ee0c979b2721ac227f21c61e26973d5b9207869a0a7730089e0d0f4b",
       "halcon_version": "24.11.1.0",
-      "duration_ms": 2909.29,
+      "duration_ms": 2181.01,
       "kind": "hdpl",
       "procedures": [
         "Probe"
       ],
       "loaded": true,
       "worker": {
-        "pid": 31268,
+        "pid": 2036,
         "deadline": {
-          "deadline_at_monotonic": 55810.859,
-          "remaining_seconds_before_wait": 59.969,
+          "deadline_at_monotonic": 63986.187,
+          "remaining_seconds_before_wait": 59.984,
           "requested_timeout_seconds": 60.0,
-          "effective_timeout_seconds": 59.969
+          "effective_timeout_seconds": 59.984
         },
         "restarts": 0,
         "stdout": {
           "available": false,
           "note": "Worker 仍存活，stdout 未读尽"
         },
-        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-4ca0c2d0.stderr.log",
+        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-4b1eaada.stderr.log",
         "stderr_tail": "",
         "timing": {
           "clock": "time.monotonic",
-          "wait_started_at_monotonic": 55750.89,
-          "wait_ended_at_monotonic": 55753.781,
-          "wait_elapsed_seconds": 2.891,
-          "post_wait_ms": 0.74
+          "wait_started_at_monotonic": 63926.203,
+          "wait_ended_at_monotonic": 63928.375,
+          "wait_elapsed_seconds": 2.172,
+          "post_wait_ms": 0.73
         },
         "isolation": "dedicated_process",
         "recycled": true,
         "top_pid_alive_after": false
       },
-      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173747096998_99cfb5fc",
+      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195402418288_71ac3d91",
       "target": {
         "source_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\BindingA.hdpl",
         "file_sha256": "5ff61c60ee0c979b2721ac227f21c61e26973d5b9207869a0a7730089e0d0f4b",
-        "candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173747096998_99cfb5fc\\sources\\d_\\BindingA.hdpl",
+        "candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195402418288_71ac3d91\\sources\\d_\\BindingA.hdpl",
         "candidate_sha256": "5ff61c60ee0c979b2721ac227f21c61e26973d5b9207869a0a7730089e0d0f4b",
         "procedures": [
           {
@@ -9338,8 +9338,8 @@
         "python_version": "3.12.10",
         "halcon_version": "24.11.1.0",
         "halcon_root_env": "F:/Halcon24/MVTec/HALCON-24.11-Progress-Steady",
-        "worker_pid": 23292,
-        "worker_epoch": "6a45115fc33d42109fbc2747fe6c327e",
+        "worker_pid": 6060,
+        "worker_epoch": "8448f03b3d184348ab2029fe675f3713",
         "initial_available_procedures": [
           "check_dl_devices",
           "prune_dl_model",
@@ -10026,7 +10026,7 @@
         "__runtime_validation_entry"
       ],
       "entry_procedure": "Probe",
-      "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173747096998_99cfb5fc\\run.json"
+      "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195402418288_71ac3d91\\run.json"
     }
   },
   {
@@ -10040,16 +10040,16 @@
       "mode": "items"
     },
     "result": {
-      "run_id": "run_20261123T173750239704_6bdbea45",
+      "run_id": "run_20261123T195404816650_a4c1fb5b",
       "status": "ok",
       "exit_status": 0,
       "script": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\execute-BindingA_driver.hdev",
       "procedure": null,
       "mode": "program",
       "halcon_version": "24.11.1.0",
-      "started_at": "2026-11-23T17:37:50.242+00:00",
-      "finished_at": "2026-11-23T17:37:50.293+00:00",
-      "duration_ms": 50.98,
+      "started_at": "2026-11-23T19:54:04.819+00:00",
+      "finished_at": "2026-11-23T19:54:04.871+00:00",
+      "duration_ms": 51.14,
       "script_sha256": "088a7c5e5b1e8e803974e73fa38f4e781e067b6aaaa7a6c65b7c100e06892cc0",
       "executed_script_sha256": "088a7c5e5b1e8e803974e73fa38f4e781e067b6aaaa7a6c65b7c100e06892cc0",
       "executed_script": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\execute-BindingA_driver.hdev",
@@ -10079,20 +10079,20 @@
       "iconic": {},
       "failure": null,
       "worker": {
-        "pid": 17832,
+        "pid": 10596,
         "restarts": 0,
         "stdout": {
           "available": false,
           "note": "Worker 仍存活，stdout 未读尽"
         },
-        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-99ecb4ba.stderr.log",
+        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-11dc3ad1.stderr.log",
         "stderr_tail": "",
         "timing": {
           "clock": "time.monotonic",
-          "wait_started_at_monotonic": 55754.0,
-          "wait_ended_at_monotonic": 55754.062,
+          "wait_started_at_monotonic": 63928.578,
+          "wait_ended_at_monotonic": 63928.64,
           "wait_elapsed_seconds": 0.062,
-          "post_wait_ms": 0.48
+          "post_wait_ms": 0.51
         }
       },
       "sample": {
@@ -10119,20 +10119,20 @@
       "dev_calls": [],
       "dev_closed_windows": 0,
       "objects": {
-        "epoch": "af0cf4b040d44cdf9f96ded268a72248",
+        "epoch": "1ce7b40cb64e45578f00779d998fed91",
         "stored_objects": [],
         "stored_tuples": [],
         "store_runs": [
-          "run_20261123T173741464944_cc91e47e",
-          "run_20261123T173744229726_1baaf145",
-          "run_20261123T173746999995_db0fb482",
-          "run_20261123T173750239704_6bdbea45"
+          "run_20261123T195357352928_6c830c00",
+          "run_20261123T195359790339_2f5bfd8d",
+          "run_20261123T195402318149_a7d4d30b",
+          "run_20261123T195404816650_a4c1fb5b"
         ],
         "capture_errors": {}
       },
       "object_refs": {
-        "run_id": "run_20261123T173750239704_6bdbea45",
-        "worker_epoch": "af0cf4b040d44cdf9f96ded268a72248",
+        "run_id": "run_20261123T195404816650_a4c1fb5b",
+        "worker_epoch": "1ce7b40cb64e45578f00779d998fed91",
         "scope": "worker_session",
         "iconic": [],
         "control": [],
@@ -10141,11 +10141,11 @@
       "lifetime": {
         "run_status": "ok",
         "inspectable": true,
-        "worker_pid": 17832
+        "worker_pid": 10596
       },
       "ok": true,
-      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173750239704_6bdbea45",
-      "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173750239704_6bdbea45\\run.json"
+      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195404816650_a4c1fb5b",
+      "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195404816650_a4c1fb5b\\run.json"
     }
   },
   {
@@ -10159,16 +10159,16 @@
       "mode": "items"
     },
     "result": {
-      "run_id": "run_20261123T173750337798_dd318798",
+      "run_id": "run_20261123T195404913307_bab18dcb",
       "status": "ok",
       "exit_status": 0,
       "script": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\execute-nested_driver.hdev",
       "procedure": null,
       "mode": "program",
       "halcon_version": "24.11.1.0",
-      "started_at": "2026-11-23T17:37:50.340+00:00",
-      "finished_at": "2026-11-23T17:37:50.391+00:00",
-      "duration_ms": 50.83,
+      "started_at": "2026-11-23T19:54:04.915+00:00",
+      "finished_at": "2026-11-23T19:54:04.967+00:00",
+      "duration_ms": 50.79,
       "script_sha256": "1675f0d7246d8633b0066359dfa0b404f903a1ea583041005cae58498b501915",
       "executed_script_sha256": "1675f0d7246d8633b0066359dfa0b404f903a1ea583041005cae58498b501915",
       "executed_script": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\execute-nested_driver.hdev",
@@ -10198,18 +10198,18 @@
       "iconic": {},
       "failure": null,
       "worker": {
-        "pid": 17832,
+        "pid": 10596,
         "restarts": 0,
         "stdout": {
           "available": false,
           "note": "Worker 仍存活，stdout 未读尽"
         },
-        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-99ecb4ba.stderr.log",
+        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-11dc3ad1.stderr.log",
         "stderr_tail": "",
         "timing": {
           "clock": "time.monotonic",
-          "wait_started_at_monotonic": 55754.109,
-          "wait_ended_at_monotonic": 55754.156,
+          "wait_started_at_monotonic": 63928.687,
+          "wait_ended_at_monotonic": 63928.734,
           "wait_elapsed_seconds": 0.047,
           "post_wait_ms": 0.49
         }
@@ -10238,20 +10238,20 @@
       "dev_calls": [],
       "dev_closed_windows": 0,
       "objects": {
-        "epoch": "af0cf4b040d44cdf9f96ded268a72248",
+        "epoch": "1ce7b40cb64e45578f00779d998fed91",
         "stored_objects": [],
         "stored_tuples": [],
         "store_runs": [
-          "run_20261123T173744229726_1baaf145",
-          "run_20261123T173746999995_db0fb482",
-          "run_20261123T173750239704_6bdbea45",
-          "run_20261123T173750337798_dd318798"
+          "run_20261123T195359790339_2f5bfd8d",
+          "run_20261123T195402318149_a7d4d30b",
+          "run_20261123T195404816650_a4c1fb5b",
+          "run_20261123T195404913307_bab18dcb"
         ],
         "capture_errors": {}
       },
       "object_refs": {
-        "run_id": "run_20261123T173750337798_dd318798",
-        "worker_epoch": "af0cf4b040d44cdf9f96ded268a72248",
+        "run_id": "run_20261123T195404913307_bab18dcb",
+        "worker_epoch": "1ce7b40cb64e45578f00779d998fed91",
         "scope": "worker_session",
         "iconic": [],
         "control": [],
@@ -10260,11 +10260,11 @@
       "lifetime": {
         "run_status": "ok",
         "inspectable": true,
-        "worker_pid": 17832
+        "worker_pid": 10596
       },
       "ok": true,
-      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173750337798_dd318798",
-      "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173750337798_dd318798\\run.json"
+      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195404913307_bab18dcb",
+      "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195404913307_bab18dcb\\run.json"
     }
   },
   {
@@ -10275,50 +10275,50 @@
       "procedure": "Probe"
     },
     "result": {
-      "run_id": "run_20261123T173750447308_2f1ba3f4",
+      "run_id": "run_20261123T195405012124_4205bfc9",
       "status": "ok",
       "exit_status": 0,
       "ok": true,
       "script": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\Sentinel.hdpl",
       "script_sha256": "36ec06ecf0db5f546212961f744f3478aa086ff49535e583b2a5c7a9fe0541cf",
       "halcon_version": "24.11.1.0",
-      "duration_ms": 2381.65,
+      "duration_ms": 2127.24,
       "kind": "hdpl",
       "procedures": [
         "Probe"
       ],
       "loaded": true,
       "worker": {
-        "pid": 21808,
+        "pid": 10360,
         "deadline": {
-          "deadline_at_monotonic": 55814.218,
-          "remaining_seconds_before_wait": 60.0,
+          "deadline_at_monotonic": 63988.781,
+          "remaining_seconds_before_wait": 59.985,
           "requested_timeout_seconds": 60.0,
-          "effective_timeout_seconds": 60.0
+          "effective_timeout_seconds": 59.985
         },
         "restarts": 0,
         "stdout": {
           "available": false,
           "note": "Worker 仍存活，stdout 未读尽"
         },
-        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-f035137a.stderr.log",
+        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-67a76e75.stderr.log",
         "stderr_tail": "",
         "timing": {
           "clock": "time.monotonic",
-          "wait_started_at_monotonic": 55754.218,
-          "wait_ended_at_monotonic": 55756.593,
-          "wait_elapsed_seconds": 2.375,
-          "post_wait_ms": 0.66
+          "wait_started_at_monotonic": 63928.796,
+          "wait_ended_at_monotonic": 63930.906,
+          "wait_elapsed_seconds": 2.11,
+          "post_wait_ms": 0.59
         },
         "isolation": "dedicated_process",
         "recycled": true,
         "top_pid_alive_after": false
       },
-      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173750447308_2f1ba3f4",
+      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195405012124_4205bfc9",
       "target": {
         "source_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\Sentinel.hdpl",
         "file_sha256": "36ec06ecf0db5f546212961f744f3478aa086ff49535e583b2a5c7a9fe0541cf",
-        "candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173750447308_2f1ba3f4\\sources\\d_\\Sentinel.hdpl",
+        "candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195405012124_4205bfc9\\sources\\d_\\Sentinel.hdpl",
         "candidate_sha256": "36ec06ecf0db5f546212961f744f3478aa086ff49535e583b2a5c7a9fe0541cf",
         "procedures": [
           {
@@ -10399,8 +10399,8 @@
         "python_version": "3.12.10",
         "halcon_version": "24.11.1.0",
         "halcon_root_env": "F:/Halcon24/MVTec/HALCON-24.11-Progress-Steady",
-        "worker_pid": 13168,
-        "worker_epoch": "704e4669aae548768249d0940fe3faae",
+        "worker_pid": 31932,
+        "worker_epoch": "0335487166f34eab83be54e98e3ca7e0",
         "initial_available_procedures": [
           "check_dl_devices",
           "prune_dl_model",
@@ -11087,7 +11087,7 @@
         "__runtime_validation_entry"
       ],
       "entry_procedure": "Probe",
-      "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173750447308_2f1ba3f4\\run.json"
+      "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195405012124_4205bfc9\\run.json"
     }
   },
   {
@@ -11101,16 +11101,16 @@
       "mode": "items"
     },
     "result": {
-      "run_id": "run_20261123T173753085723_5b6dcc2c",
+      "run_id": "run_20261123T195407347259_8a48c3a0",
       "status": "ok",
       "exit_status": 0,
       "script": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\explicit-sentinel_driver.hdev",
       "procedure": null,
       "mode": "program",
       "halcon_version": "24.11.1.0",
-      "started_at": "2026-11-23T17:37:53.087+00:00",
-      "finished_at": "2026-11-23T17:37:53.140+00:00",
-      "duration_ms": 50.89,
+      "started_at": "2026-11-23T19:54:07.349+00:00",
+      "finished_at": "2026-11-23T19:54:07.400+00:00",
+      "duration_ms": 50.96,
       "script_sha256": "5d6838005e2ac52411813a192972a424dec742d038a6693edd62125da76d6897",
       "executed_script_sha256": "5d6838005e2ac52411813a192972a424dec742d038a6693edd62125da76d6897",
       "executed_script": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\explicit-sentinel_driver.hdev",
@@ -11140,20 +11140,20 @@
       "iconic": {},
       "failure": null,
       "worker": {
-        "pid": 17832,
+        "pid": 10596,
         "restarts": 0,
         "stdout": {
           "available": false,
           "note": "Worker 仍存活，stdout 未读尽"
         },
-        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-99ecb4ba.stderr.log",
+        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-11dc3ad1.stderr.log",
         "stderr_tail": "",
         "timing": {
           "clock": "time.monotonic",
-          "wait_started_at_monotonic": 55756.859,
-          "wait_ended_at_monotonic": 55756.906,
-          "wait_elapsed_seconds": 0.047,
-          "post_wait_ms": 0.53
+          "wait_started_at_monotonic": 63931.109,
+          "wait_ended_at_monotonic": 63931.171,
+          "wait_elapsed_seconds": 0.062,
+          "post_wait_ms": 0.54
         }
       },
       "sample": {
@@ -11180,20 +11180,20 @@
       "dev_calls": [],
       "dev_closed_windows": 0,
       "objects": {
-        "epoch": "af0cf4b040d44cdf9f96ded268a72248",
+        "epoch": "1ce7b40cb64e45578f00779d998fed91",
         "stored_objects": [],
         "stored_tuples": [],
         "store_runs": [
-          "run_20261123T173746999995_db0fb482",
-          "run_20261123T173750239704_6bdbea45",
-          "run_20261123T173750337798_dd318798",
-          "run_20261123T173753085723_5b6dcc2c"
+          "run_20261123T195402318149_a7d4d30b",
+          "run_20261123T195404816650_a4c1fb5b",
+          "run_20261123T195404913307_bab18dcb",
+          "run_20261123T195407347259_8a48c3a0"
         ],
         "capture_errors": {}
       },
       "object_refs": {
-        "run_id": "run_20261123T173753085723_5b6dcc2c",
-        "worker_epoch": "af0cf4b040d44cdf9f96ded268a72248",
+        "run_id": "run_20261123T195407347259_8a48c3a0",
+        "worker_epoch": "1ce7b40cb64e45578f00779d998fed91",
         "scope": "worker_session",
         "iconic": [],
         "control": [],
@@ -11202,11 +11202,11 @@
       "lifetime": {
         "run_status": "ok",
         "inspectable": true,
-        "worker_pid": 17832
+        "worker_pid": 10596
       },
       "ok": true,
-      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173753085723_5b6dcc2c",
-      "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173753085723_5b6dcc2c\\run.json"
+      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195407347259_8a48c3a0",
+      "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195407347259_8a48c3a0\\run.json"
     }
   },
   {
@@ -11222,16 +11222,16 @@
       ]
     },
     "result": {
-      "run_id": "run_20261123T173753188489_59760606",
+      "run_id": "run_20261123T195407446942_f5f75b24",
       "status": "ok",
       "exit_status": 0,
       "script": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\objects.hdev",
       "procedure": null,
       "mode": "program",
       "halcon_version": "24.11.1.0",
-      "started_at": "2026-11-23T17:37:53.191+00:00",
-      "finished_at": "2026-11-23T17:37:53.242+00:00",
-      "duration_ms": 50.97,
+      "started_at": "2026-11-23T19:54:07.449+00:00",
+      "finished_at": "2026-11-23T19:54:07.501+00:00",
+      "duration_ms": 51.2,
       "script_sha256": "0b03114f634cd7e66e35fa8c0fba01ac040a7d04fd5f1644cc1c0fe0bf525d9f",
       "executed_script_sha256": "0b03114f634cd7e66e35fa8c0fba01ac040a7d04fd5f1644cc1c0fe0bf525d9f",
       "executed_script": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\objects.hdev",
@@ -11260,20 +11260,20 @@
       "iconic": {},
       "failure": null,
       "worker": {
-        "pid": 17832,
+        "pid": 10596,
         "restarts": 0,
         "stdout": {
           "available": false,
           "note": "Worker 仍存活，stdout 未读尽"
         },
-        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-99ecb4ba.stderr.log",
+        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-11dc3ad1.stderr.log",
         "stderr_tail": "",
         "timing": {
           "clock": "time.monotonic",
-          "wait_started_at_monotonic": 55756.953,
-          "wait_ended_at_monotonic": 55757.0,
+          "wait_started_at_monotonic": 63931.218,
+          "wait_ended_at_monotonic": 63931.265,
           "wait_elapsed_seconds": 0.047,
-          "post_wait_ms": 0.49
+          "post_wait_ms": 0.54
         }
       },
       "sample": {
@@ -11302,22 +11302,22 @@
       "dev_calls": [],
       "dev_closed_windows": 0,
       "objects": {
-        "epoch": "af0cf4b040d44cdf9f96ded268a72248",
+        "epoch": "1ce7b40cb64e45578f00779d998fed91",
         "stored_objects": [
           "Circle"
         ],
         "stored_tuples": [],
         "store_runs": [
-          "run_20261123T173750239704_6bdbea45",
-          "run_20261123T173750337798_dd318798",
-          "run_20261123T173753085723_5b6dcc2c",
-          "run_20261123T173753188489_59760606"
+          "run_20261123T195404816650_a4c1fb5b",
+          "run_20261123T195404913307_bab18dcb",
+          "run_20261123T195407347259_8a48c3a0",
+          "run_20261123T195407446942_f5f75b24"
         ],
         "capture_errors": {}
       },
       "object_refs": {
-        "run_id": "run_20261123T173753188489_59760606",
-        "worker_epoch": "af0cf4b040d44cdf9f96ded268a72248",
+        "run_id": "run_20261123T195407446942_f5f75b24",
+        "worker_epoch": "1ce7b40cb64e45578f00779d998fed91",
         "scope": "worker_session",
         "iconic": [
           "Circle"
@@ -11328,11 +11328,11 @@
       "lifetime": {
         "run_status": "ok",
         "inspectable": true,
-        "worker_pid": 17832
+        "worker_pid": 10596
       },
       "ok": true,
-      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173753188489_59760606",
-      "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173753188489_59760606\\run.json"
+      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195407446942_f5f75b24",
+      "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195407446942_f5f75b24\\run.json"
     }
   },
   {
@@ -11344,35 +11344,35 @@
       "timeout_seconds": 1.0
     },
     "result": {
-      "run_id": "run_20261123T173753296764_57f287d4",
+      "run_id": "run_20261123T195407563936_b175d537",
       "status": "timeout",
       "exit_status": 124,
       "ok": false,
       "script": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\BindingA.hdpl",
       "script_sha256": "5ff61c60ee0c979b2721ac227f21c61e26973d5b9207869a0a7730089e0d0f4b",
       "halcon_version": "",
-      "duration_ms": 1470.69,
+      "duration_ms": 1382.84,
       "kind": null,
       "procedures": [],
       "loaded": false,
       "worker": {
-        "pid": 15040,
+        "pid": 16024,
         "deadline": {
-          "deadline_at_monotonic": 55758.062,
-          "remaining_seconds_before_wait": 0.984,
+          "deadline_at_monotonic": 63932.328,
+          "remaining_seconds_before_wait": 0.985,
           "requested_timeout_seconds": 1.0,
-          "effective_timeout_seconds": 0.984
+          "effective_timeout_seconds": 0.985
         },
         "timeout": true,
         "kill": {
-          "pid": 15040,
+          "pid": 16024,
           "returncode_before": null,
           "taskkill": true,
           "returncode_after": 1,
           "tree_stopped": true,
           "top_pid_alive_after": false,
-          "started_at_monotonic": 55758.093,
-          "ended_at_monotonic": 55758.546
+          "started_at_monotonic": 63932.359,
+          "ended_at_monotonic": 63932.718
         },
         "restarts": 1,
         "stdout": {
@@ -11381,24 +11381,24 @@
           "tail": "",
           "non_protocol_lines": []
         },
-        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-9425ecca.stderr.log",
+        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-45cea527.stderr.log",
         "stderr_tail": "",
         "timing": {
           "clock": "time.monotonic",
-          "wait_started_at_monotonic": 55757.078,
-          "wait_ended_at_monotonic": 55758.093,
-          "wait_elapsed_seconds": 1.015,
-          "post_wait_ms": 455.74
+          "wait_started_at_monotonic": 63931.343,
+          "wait_ended_at_monotonic": 63932.359,
+          "wait_elapsed_seconds": 1.016,
+          "post_wait_ms": 360.64
         },
         "isolation": "dedicated_process",
         "recycled": true,
         "top_pid_alive_after": false
       },
-      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173753296764_57f287d4",
+      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195407563936_b175d537",
       "target": {
         "source_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\BindingA.hdpl",
         "file_sha256": "5ff61c60ee0c979b2721ac227f21c61e26973d5b9207869a0a7730089e0d0f4b",
-        "candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173753296764_57f287d4\\sources\\d_\\BindingA.hdpl",
+        "candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195407563936_b175d537\\sources\\d_\\BindingA.hdpl",
         "candidate_sha256": "5ff61c60ee0c979b2721ac227f21c61e26973d5b9207869a0a7730089e0d0f4b",
         "procedures": [
           {
@@ -11488,7 +11488,7 @@
         "errors_meta": {},
         "location_source": {}
       },
-      "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173753296764_57f287d4\\run.json"
+      "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195407563936_b175d537\\run.json"
     }
   },
   {
@@ -11499,23 +11499,23 @@
       "procedure": "Probe"
     },
     "result": {
-      "run_id": "run_20261123T173754971753_305f956b",
+      "run_id": "run_20261123T195409131544_c0db251b",
       "status": "ok",
       "exit_status": 0,
       "ok": true,
       "script": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\BindingA.hdpl",
       "script_sha256": "5ff61c60ee0c979b2721ac227f21c61e26973d5b9207869a0a7730089e0d0f4b",
       "halcon_version": "24.11.1.0",
-      "duration_ms": 2430.35,
+      "duration_ms": 2131.83,
       "kind": "hdpl",
       "procedures": [
         "Probe"
       ],
       "loaded": true,
       "worker": {
-        "pid": 31452,
+        "pid": 2768,
         "deadline": {
-          "deadline_at_monotonic": 55818.734,
+          "deadline_at_monotonic": 63992.89,
           "remaining_seconds_before_wait": 59.984,
           "requested_timeout_seconds": 60.0,
           "effective_timeout_seconds": 59.984
@@ -11525,24 +11525,24 @@
           "available": false,
           "note": "Worker 仍存活，stdout 未读尽"
         },
-        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-123c1e6d.stderr.log",
+        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-a18b902b.stderr.log",
         "stderr_tail": "",
         "timing": {
           "clock": "time.monotonic",
-          "wait_started_at_monotonic": 55758.75,
-          "wait_ended_at_monotonic": 55761.171,
-          "wait_elapsed_seconds": 2.421,
-          "post_wait_ms": 0.65
+          "wait_started_at_monotonic": 63932.906,
+          "wait_ended_at_monotonic": 63935.031,
+          "wait_elapsed_seconds": 2.125,
+          "post_wait_ms": 0.6
         },
         "isolation": "dedicated_process",
         "recycled": true,
         "top_pid_alive_after": false
       },
-      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173754971753_305f956b",
+      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195409131544_c0db251b",
       "target": {
         "source_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\BindingA.hdpl",
         "file_sha256": "5ff61c60ee0c979b2721ac227f21c61e26973d5b9207869a0a7730089e0d0f4b",
-        "candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173754971753_305f956b\\sources\\d_\\BindingA.hdpl",
+        "candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195409131544_c0db251b\\sources\\d_\\BindingA.hdpl",
         "candidate_sha256": "5ff61c60ee0c979b2721ac227f21c61e26973d5b9207869a0a7730089e0d0f4b",
         "procedures": [
           {
@@ -11623,8 +11623,8 @@
         "python_version": "3.12.10",
         "halcon_version": "24.11.1.0",
         "halcon_root_env": "F:/Halcon24/MVTec/HALCON-24.11-Progress-Steady",
-        "worker_pid": 29880,
-        "worker_epoch": "93a12e9c0f484500b9de621e1aa95419",
+        "worker_pid": 25040,
+        "worker_epoch": "5face1f4603b4cc0a799c359d51dbf75",
         "initial_available_procedures": [
           "check_dl_devices",
           "prune_dl_model",
@@ -12311,7 +12311,7 @@
         "__runtime_validation_entry"
       ],
       "entry_procedure": "Probe",
-      "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173754971753_305f956b\\run.json"
+      "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195409131544_c0db251b\\run.json"
     }
   },
   {
@@ -12334,23 +12334,23 @@
       "procedure": "Probe"
     },
     "result": {
-      "run_id": "run_20261123T173758724144_b1a411ea",
+      "run_id": "run_20261123T195412481617_e46afa35",
       "status": "ok",
       "exit_status": 0,
       "ok": true,
       "script": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\BindingA.hdpl",
       "script_sha256": "5ff61c60ee0c979b2721ac227f21c61e26973d5b9207869a0a7730089e0d0f4b",
       "halcon_version": "24.11.1.0",
-      "duration_ms": 2730.01,
+      "duration_ms": 2433.61,
       "kind": "hdpl",
       "procedures": [
         "Probe"
       ],
       "loaded": true,
       "worker": {
-        "pid": 15724,
+        "pid": 28604,
         "deadline": {
-          "deadline_at_monotonic": 55822.484,
+          "deadline_at_monotonic": 63996.234,
           "remaining_seconds_before_wait": 59.969,
           "requested_timeout_seconds": 60.0,
           "effective_timeout_seconds": 59.969
@@ -12360,24 +12360,24 @@
           "available": false,
           "note": "Worker 仍存活，stdout 未读尽"
         },
-        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-da2d21ab.stderr.log",
+        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-e20b707b.stderr.log",
         "stderr_tail": "",
         "timing": {
           "clock": "time.monotonic",
-          "wait_started_at_monotonic": 55762.515,
-          "wait_ended_at_monotonic": 55765.234,
-          "wait_elapsed_seconds": 2.719,
-          "post_wait_ms": 0.73
+          "wait_started_at_monotonic": 63936.265,
+          "wait_ended_at_monotonic": 63938.687,
+          "wait_elapsed_seconds": 2.422,
+          "post_wait_ms": 0.97
         },
         "isolation": "dedicated_process",
         "recycled": true,
         "top_pid_alive_after": false
       },
-      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173758724144_b1a411ea",
+      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195412481617_e46afa35",
       "target": {
         "source_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\BindingA.hdpl",
         "file_sha256": "5ff61c60ee0c979b2721ac227f21c61e26973d5b9207869a0a7730089e0d0f4b",
-        "candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173758724144_b1a411ea\\sources\\d_\\BindingA.hdpl",
+        "candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195412481617_e46afa35\\sources\\d_\\BindingA.hdpl",
         "candidate_sha256": "5ff61c60ee0c979b2721ac227f21c61e26973d5b9207869a0a7730089e0d0f4b",
         "procedures": [
           {
@@ -12458,8 +12458,8 @@
         "python_version": "3.12.10",
         "halcon_version": "24.11.1.0",
         "halcon_root_env": "F:/Halcon24/MVTec/HALCON-24.11-Progress-Steady",
-        "worker_pid": 15380,
-        "worker_epoch": "4ae86046a2004467ad3869022d547a81",
+        "worker_pid": 4736,
+        "worker_epoch": "bc013222c7854cbf94dbc8cdae9c5df2",
         "initial_available_procedures": [
           "check_dl_devices",
           "prune_dl_model",
@@ -13146,42 +13146,42 @@
         "__runtime_validation_entry"
       ],
       "entry_procedure": "Probe",
-      "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173758724144_b1a411ea\\run.json"
+      "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195412481617_e46afa35\\run.json"
     }
   },
   {
     "case": "validate-cancel-durable-record",
     "tool": "run.json",
     "result": {
-      "run_id": "run_20261123T173757634643_47b35828",
+      "run_id": "run_20261123T195411470923_75e28542",
       "status": "cancelled",
       "exit_status": 130,
       "ok": false,
       "script": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\BindingA.hdpl",
       "script_sha256": "5ff61c60ee0c979b2721ac227f21c61e26973d5b9207869a0a7730089e0d0f4b",
       "halcon_version": "",
-      "duration_ms": 943.83,
+      "duration_ms": 892.35,
       "kind": null,
       "procedures": [],
       "loaded": false,
       "worker": {
-        "pid": 10340,
+        "pid": 21980,
         "deadline": {
-          "deadline_at_monotonic": 55821.406,
-          "remaining_seconds_before_wait": 60.0,
+          "deadline_at_monotonic": 63995.234,
+          "remaining_seconds_before_wait": 59.984,
           "requested_timeout_seconds": 60.0,
-          "effective_timeout_seconds": 60.0
+          "effective_timeout_seconds": 59.984
         },
         "cancel": true,
         "kill": {
-          "pid": 10340,
+          "pid": 21980,
           "returncode_before": null,
           "taskkill": true,
           "returncode_after": 1,
           "tree_stopped": true,
           "top_pid_alive_after": false,
-          "started_at_monotonic": 55761.921,
-          "ended_at_monotonic": 55762.343
+          "started_at_monotonic": 63935.765,
+          "ended_at_monotonic": 63936.14
         },
         "restarts": 1,
         "stdout": {
@@ -13190,24 +13190,24 @@
           "tail": "",
           "non_protocol_lines": []
         },
-        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-2ed9b1ec.stderr.log",
+        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-0d9ccb49.stderr.log",
         "stderr_tail": "",
         "timing": {
           "clock": "time.monotonic",
-          "wait_started_at_monotonic": 55761.406,
-          "wait_ended_at_monotonic": 55761.921,
+          "wait_started_at_monotonic": 63935.25,
+          "wait_ended_at_monotonic": 63935.765,
           "wait_elapsed_seconds": 0.515,
-          "post_wait_ms": 434.26
+          "post_wait_ms": 376.69
         },
         "isolation": "dedicated_process",
         "recycled": true,
         "top_pid_alive_after": false
       },
-      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173757634643_47b35828",
+      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195411470923_75e28542",
       "target": {
         "source_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\BindingA.hdpl",
         "file_sha256": "5ff61c60ee0c979b2721ac227f21c61e26973d5b9207869a0a7730089e0d0f4b",
-        "candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173757634643_47b35828\\sources\\d_\\BindingA.hdpl",
+        "candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195411470923_75e28542\\sources\\d_\\BindingA.hdpl",
         "candidate_sha256": "5ff61c60ee0c979b2721ac227f21c61e26973d5b9207869a0a7730089e0d0f4b",
         "procedures": [
           {
@@ -13303,7 +13303,7 @@
     "case": "retained-after-validation",
     "tool": "inspect_runtime",
     "arguments": {
-      "run_id": "run_20261123T173753188489_59760606",
+      "run_id": "run_20261123T195407446942_f5f75b24",
       "object_ref": "Circle",
       "metrics": [
         "count",
@@ -13315,8 +13315,8 @@
     "result": {
       "halcon_version": "24.11.1.0",
       "ok": true,
-      "run_id": "run_20261123T173753188489_59760606",
-      "object_ref": "run_20261123T173753188489_59760606:Circle",
+      "run_id": "run_20261123T195407446942_f5f75b24",
+      "object_ref": "run_20261123T195407446942_f5f75b24:Circle",
       "object_name": "Circle",
       "object_type": "region",
       "mode": "objects",
@@ -13335,8 +13335,8 @@
       ],
       "unsupported_metrics": [],
       "lifetime": {
-        "worker_epoch": "af0cf4b040d44cdf9f96ded268a72248",
-        "captured_at": 1795455473.1938236,
+        "worker_epoch": "1ce7b40cb64e45578f00779d998fed91",
+        "captured_at": 1795463647.4510603,
         "scope": "worker_session",
         "note": "引用仅在当前 Worker 进程内有效；Worker 重启/逐出/释放后需重新运行"
       },
@@ -13376,7 +13376,7 @@
         "bytes_truncated": false,
         "trimmed": []
       },
-      "worker_epoch": "af0cf4b040d44cdf9f96ded268a72248",
+      "worker_epoch": "1ce7b40cb64e45578f00779d998fed91",
       "status": "ok",
       "request": {
         "object_ref": "Circle",
@@ -13397,7 +13397,7 @@
         "point_offset": 0
       },
       "worker": {
-        "pid": 17832,
+        "pid": 10596,
         "restarts": 0
       }
     }
@@ -13415,16 +13415,16 @@
       ]
     },
     "result": {
-      "run_id": "run_20261123T173801870954_f43627b9",
+      "run_id": "run_20261123T195415298620_44e7696e",
       "status": "failed",
       "exit_status": 1,
       "script": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\runtime_error.hdev",
       "procedure": null,
       "mode": "program",
       "halcon_version": "24.11.1.0",
-      "started_at": "2026-11-23T17:38:01.874+00:00",
-      "finished_at": "2026-11-23T17:38:01.924+00:00",
-      "duration_ms": 50.95,
+      "started_at": "2026-11-23T19:54:15.303+00:00",
+      "finished_at": "2026-11-23T19:54:15.354+00:00",
+      "duration_ms": 51.36,
       "script_sha256": "2ae95e51fb087e1eb257f4c09dc610930936372e09bca8268303a09fed399aed",
       "executed_script_sha256": "2ae95e51fb087e1eb257f4c09dc610930936372e09bca8268303a09fed399aed",
       "executed_script": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\runtime_error.hdev",
@@ -13500,20 +13500,20 @@
         }
       },
       "worker": {
-        "pid": 17832,
+        "pid": 10596,
         "restarts": 0,
         "stdout": {
           "available": false,
           "note": "Worker 仍存活，stdout 未读尽"
         },
-        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-99ecb4ba.stderr.log",
+        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-11dc3ad1.stderr.log",
         "stderr_tail": "",
         "timing": {
           "clock": "time.monotonic",
-          "wait_started_at_monotonic": 55765.64,
-          "wait_ended_at_monotonic": 55765.687,
-          "wait_elapsed_seconds": 0.047,
-          "post_wait_ms": 0.69
+          "wait_started_at_monotonic": 63939.062,
+          "wait_ended_at_monotonic": 63939.125,
+          "wait_elapsed_seconds": 0.063,
+          "post_wait_ms": 0.74
         }
       },
       "sample": {
@@ -13541,11 +13541,11 @@
       "lifetime": {
         "run_status": "failed",
         "inspectable": false,
-        "worker_pid": 17832
+        "worker_pid": 10596
       },
       "ok": false,
-      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173801870954_f43627b9",
-      "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173801870954_f43627b9\\run.json"
+      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195415298620_44e7696e",
+      "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195415298620_44e7696e\\run.json"
     }
   },
   {
@@ -13559,16 +13559,16 @@
       "mode": "items"
     },
     "result": {
-      "run_id": "run_20261123T173801977315_b0e27e09",
+      "run_id": "run_20261123T195415453300_e4cefbab",
       "status": "ok",
       "exit_status": 0,
       "script": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\objects.hdev",
       "procedure": null,
       "mode": "program",
       "halcon_version": "24.11.1.0",
-      "started_at": "2026-11-23T17:38:01.980+00:00",
-      "finished_at": "2026-11-23T17:38:02.033+00:00",
-      "duration_ms": 51.72,
+      "started_at": "2026-11-23T19:54:15.457+00:00",
+      "finished_at": "2026-11-23T19:54:15.507+00:00",
+      "duration_ms": 51.01,
       "script_sha256": "0b03114f634cd7e66e35fa8c0fba01ac040a7d04fd5f1644cc1c0fe0bf525d9f",
       "executed_script_sha256": "0b03114f634cd7e66e35fa8c0fba01ac040a7d04fd5f1644cc1c0fe0bf525d9f",
       "executed_script": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\objects.hdev",
@@ -13598,20 +13598,20 @@
       "iconic": {},
       "failure": null,
       "worker": {
-        "pid": 17832,
+        "pid": 10596,
         "restarts": 0,
         "stdout": {
           "available": false,
           "note": "Worker 仍存活，stdout 未读尽"
         },
-        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-99ecb4ba.stderr.log",
+        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-11dc3ad1.stderr.log",
         "stderr_tail": "",
         "timing": {
           "clock": "time.monotonic",
-          "wait_started_at_monotonic": 55765.75,
-          "wait_ended_at_monotonic": 55765.796,
-          "wait_elapsed_seconds": 0.046,
-          "post_wait_ms": 0.8
+          "wait_started_at_monotonic": 63939.218,
+          "wait_ended_at_monotonic": 63939.265,
+          "wait_elapsed_seconds": 0.047,
+          "post_wait_ms": 0.52
         }
       },
       "sample": {
@@ -13638,20 +13638,20 @@
       "dev_calls": [],
       "dev_closed_windows": 0,
       "objects": {
-        "epoch": "af0cf4b040d44cdf9f96ded268a72248",
+        "epoch": "1ce7b40cb64e45578f00779d998fed91",
         "stored_objects": [],
         "stored_tuples": [],
         "store_runs": [
-          "run_20261123T173750337798_dd318798",
-          "run_20261123T173753085723_5b6dcc2c",
-          "run_20261123T173753188489_59760606",
-          "run_20261123T173801977315_b0e27e09"
+          "run_20261123T195404913307_bab18dcb",
+          "run_20261123T195407347259_8a48c3a0",
+          "run_20261123T195407446942_f5f75b24",
+          "run_20261123T195415453300_e4cefbab"
         ],
         "capture_errors": {}
       },
       "object_refs": {
-        "run_id": "run_20261123T173801977315_b0e27e09",
-        "worker_epoch": "af0cf4b040d44cdf9f96ded268a72248",
+        "run_id": "run_20261123T195415453300_e4cefbab",
+        "worker_epoch": "1ce7b40cb64e45578f00779d998fed91",
         "scope": "worker_session",
         "iconic": [],
         "control": [],
@@ -13660,11 +13660,11 @@
       "lifetime": {
         "run_status": "ok",
         "inspectable": true,
-        "worker_pid": 17832
+        "worker_pid": 10596
       },
       "ok": true,
-      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173801977315_b0e27e09",
-      "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173801977315_b0e27e09\\run.json"
+      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195415453300_e4cefbab",
+      "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195415453300_e4cefbab\\run.json"
     }
   },
   {
@@ -13674,50 +13674,50 @@
       "path": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\objects.hdev"
     },
     "result": {
-      "run_id": "run_20261123T173802080492_3e50b6cf",
+      "run_id": "run_20261123T195415556959_f3d0de8e",
       "status": "ok",
       "exit_status": 0,
       "ok": true,
       "script": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\objects.hdev",
       "script_sha256": "0b03114f634cd7e66e35fa8c0fba01ac040a7d04fd5f1644cc1c0fe0bf525d9f",
       "halcon_version": "24.11.1.0",
-      "duration_ms": 3374.82,
+      "duration_ms": 2451.11,
       "kind": "hdev",
       "procedures": [
         "main"
       ],
       "loaded": true,
       "worker": {
-        "pid": 13168,
+        "pid": 30436,
         "deadline": {
-          "deadline_at_monotonic": 55825.843,
-          "remaining_seconds_before_wait": 59.984,
+          "deadline_at_monotonic": 63999.328,
+          "remaining_seconds_before_wait": 59.969,
           "requested_timeout_seconds": 60.0,
-          "effective_timeout_seconds": 59.984
+          "effective_timeout_seconds": 59.969
         },
         "restarts": 0,
         "stdout": {
           "available": false,
           "note": "Worker 仍存活，stdout 未读尽"
         },
-        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-46fb5a61.stderr.log",
+        "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-ccd70f8d.stderr.log",
         "stderr_tail": "",
         "timing": {
           "clock": "time.monotonic",
-          "wait_started_at_monotonic": 55765.859,
-          "wait_ended_at_monotonic": 55769.234,
-          "wait_elapsed_seconds": 3.375,
-          "post_wait_ms": 0.73
+          "wait_started_at_monotonic": 63939.359,
+          "wait_ended_at_monotonic": 63941.781,
+          "wait_elapsed_seconds": 2.422,
+          "post_wait_ms": 0.61
         },
         "isolation": "dedicated_process",
         "recycled": true,
         "top_pid_alive_after": false
       },
-      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173802080492_3e50b6cf",
+      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195415556959_f3d0de8e",
       "target": {
         "source_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\objects.hdev",
         "file_sha256": "0b03114f634cd7e66e35fa8c0fba01ac040a7d04fd5f1644cc1c0fe0bf525d9f",
-        "candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173802080492_3e50b6cf\\sources\\d_\\objects.hdev",
+        "candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195415556959_f3d0de8e\\sources\\d_\\objects.hdev",
         "candidate_sha256": "0b03114f634cd7e66e35fa8c0fba01ac040a7d04fd5f1644cc1c0fe0bf525d9f",
         "procedures": [
           {
@@ -13788,8 +13788,8 @@
         "python_version": "3.12.10",
         "halcon_version": "24.11.1.0",
         "halcon_root_env": "F:/Halcon24/MVTec/HALCON-24.11-Progress-Steady",
-        "worker_pid": 21060,
-        "worker_epoch": "15867826031748f0b320188187055478",
+        "worker_pid": 6852,
+        "worker_epoch": "094b5cedf0314b11890925f719967f35",
         "initial_available_procedures": [
           "check_dl_devices",
           "prune_dl_model",
@@ -14462,7 +14462,7 @@
       "used_procedures": [],
       "local_procedures": [],
       "entry_procedure": "main",
-      "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T173802080492_3e50b6cf\\run.json"
+      "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195415556959_f3d0de8e\\run.json"
     }
   }
 ]
