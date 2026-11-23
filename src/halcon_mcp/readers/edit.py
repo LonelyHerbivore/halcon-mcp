@@ -472,12 +472,13 @@ def _procedure_patches(
             raise ValueError("目标文档含尚未可靠解释的格式，已拒绝替换")
         old_doc = element.find("docu")
         payload = _document_markup(name, edit["documentation"], encoding)
+        same_documentation = payload == _document_markup(name, view.documentation, encoding)
         if old_doc is None:
             closing = document.element_spans[id(element)][2]
-            patches.append((closing, closing, payload + newline, edit))
+            patches.append((closing, closing, b"" if same_documentation else payload + newline, edit))
         else:
             start, _opening, _closing, end = document.element_spans[id(old_doc)]
-            if payload == _document_markup(name, view.documentation, encoding):
+            if same_documentation:
                 payload = raw[start:end]
             patches.append((start, end, payload, edit))
     if not patches:
