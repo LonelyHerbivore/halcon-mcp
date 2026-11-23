@@ -350,10 +350,10 @@ def create_server(
 
     @tool_with_watch(
         description=(
-            "只加载一个 .hdev/.hdvp，由 HALCON 判定格式与语法，**不执行任何语句**。"
-            "返回 run_id、退出码、HALCON 版本、脚本 SHA-256、procedure 列表；"
-            "失败时返回结构化错误位置（procedure / body_line / physical_line）。"
-            "先用它确认脚本能被加载，再用 run_hdevelop 执行。"
+            "按确切 .hdev/.hdvp/.hdpl 文件与 procedure 验证，默认 body，**不执行任何语句**。"
+            "validation_level=structure/load/body；库的 load 只加载 import 声明，body 用含调用语句的 driver 触发正文解析。"
+            "expected_sha256 可锁定版本；返回目标/依赖候选 SHA、相对布局快照、独占 Worker 与 HALCON 环境及分层覆盖。"
+            "结构、声明加载、正文解析、执行和算法精度分别披露；显式运行仍用 run_hdevelop。"
         )
     )
     def validate_hdevelop(
@@ -361,6 +361,8 @@ def create_server(
         procedure: str | None = None,
         timeout_seconds: float | None = None,
         ctx: Context | None = NO_CONTEXT,
+        validation_level: str = "body",
+        expected_sha256: str | None = None,
     ) -> str:
         return runtime_tools.dumps_tool(
             ownership.execute(
@@ -373,6 +375,8 @@ def create_server(
                     procedure=procedure,
                     timeout_seconds=timeout_seconds,
                     cancel_event=signal,
+                    validation_level=validation_level,
+                    expected_sha256=expected_sha256,
                 ),
             )
         )

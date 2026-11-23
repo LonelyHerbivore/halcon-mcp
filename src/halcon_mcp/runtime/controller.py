@@ -470,27 +470,78 @@ class RuntimeController:
         self, request: ValidateRequest, *, cancel_event: Any = None
     ) -> dict[str, Any]:
         """``validate_hdevelop``：只加载不执行。"""
-        script = _resolve_script(request.script)
+        from halcon_mcp.runtime.validation import (
+            changed_sources,
+            format_failure_candidate,
+            prepare_validation,
+        )
+
+        deadline = time.monotonic() + request.timeout_seconds
+        script = _resolve_script(request.script, library=True)
         self._check_allowed(script)
         run_id = new_run_id()
         run_dir = self._prepare_run_dir(run_id)
-        script_sha = file_sha256(script)
+        try:
+            prepared = prepare_validation(script, run_dir / "sources", request.procedure,
+                                          request.expected_sha256, request.validation_level,
+                                          self._check_allowed, cancel_event, deadline)
+        except (OSError, ContractError) as exc:
+            if isinstance(exc, OSError):
+                exc = ContractError(str(exc), kind="source_unavailable")
+            if (exc.kind == "program_format" and script.suffix.lower() == ".hdev"
+                    and request.validation_level != "structure" and request.procedure in (None, "main")):
+                prepared = format_failure_candidate(script, run_dir / "sources",
+                                                    request.validation_level, request.expected_sha256)
+            else:
+                exc.details.update(run_id=run_id, run_dir=str(run_dir),
+                                   target={"source_file": str(script), "procedure": request.procedure},
+                                   validation_level=request.validation_level, executed=False)
+                with contextlib.suppress(OSError):
+                    exc.details["target"]["file_sha256"] = file_sha256(script)
+                raise exc
+        script_sha = prepared["target"]["file_sha256"]
+        stale = changed_sources([prepared["target"], *prepared["dependencies"]], prepared["imports"])
+        if stale:
+            raise ContractError(f"验证准备期间来源变化: {stale}", kind="stale_source")
+        candidate = Path(prepared["candidate"])
         job = {
             "job_id": run_id,
             "kind": "validate",
-            "script": str(script),
-            "procedure": request.procedure,
-            # Ticket #38：校验直接读原件，位置与原件一一对应。
-            "location_source": _location_source(script, script, constants_changed=False),
+            "script": str(candidate),
+            "procedure": prepared["target"]["procedure"],
+            "validation": prepared,
+            "location_source": {
+                "executed_file": prepared["engine_file"], "original_file": str(script),
+                "target_candidate_file": str(candidate), "isolated_copy": True,
+                "constants_rewritten": False,
+                "original_matches_executed": prepared["engine_file"] == str(candidate)
+                and prepared["target"]["candidate_sha256"] == script_sha,
+                "candidate_sources": [prepared["target"], *prepared["dependencies"]],
+                "note": "位置首先属于实际加载源码；driver 与跨文件错误归属待可确认来源后披露",
+            },
         }
-        outcome = self._dispatch(
-            job,
-            run_dir=run_dir,
-            timeout_seconds=request.timeout_seconds,
-            cancel_event=cancel_event,
-        )
+        if request.validation_level == "structure":
+            outcome: dict[str, Any] = {"status": STATUS_OK, "result": prepared,
+                                       "duration_ms": 0, "worker": {"started": False}}
+        else:
+            # 验证独占新进程，保留运行 Worker 的对象引用与 epoch。
+            isolated = RuntimeController(self.config)
+            try:
+                outcome = isolated._dispatch(
+                    job, run_dir=run_dir, timeout_seconds=request.timeout_seconds,
+                    cancel_event=cancel_event, deadline_at=deadline,
+                )
+            finally:
+                isolated.close()
+            outcome["worker"].update(isolation="dedicated_process", recycled=True,
+                                     top_pid_alive_after=_pid_alive(outcome["worker"].get("pid") or 0))
         payload = outcome["result"] or {}
         status = outcome["status"]
+        stale = changed_sources([prepared["target"], *prepared["dependencies"]], prepared["imports"])
+        if stale:
+            status = STATUS_FAILED
+            outcome["failure"] = RuntimeFailure(kind="stale_source", message="验证期间来源变化")
+            payload["stale_sources"] = stale
         result: dict[str, Any] = {
             "run_id": run_id,
             "status": status,
@@ -502,10 +553,15 @@ class RuntimeController:
             "duration_ms": outcome["duration_ms"],
             "kind": payload.get("kind"),
             "procedures": payload.get("procedures", []),
-            "loaded": payload.get("loaded", status == STATUS_OK),
+            "loaded": payload.get("loaded", status == STATUS_OK and request.validation_level != "structure"),
             "worker": outcome["worker"],
             "run_dir": str(run_dir),
         }
+        for key in ("target", "dependencies", "coverage", "validation_level", "body_verified", "executed", "imports"):
+            result[key] = payload.get(key, prepared[key])
+        for key in ("environment", "stale_sources", "dependency_bindings", "snapshot_verified"):
+            if key in payload:
+                result[key] = payload[key]
         for key in (
             "control_var_names",
             "used_procedures",
@@ -1411,7 +1467,7 @@ def _with_alive(failure: RuntimeFailure, alive: bool) -> RuntimeFailure:
     )
 
 
-def _resolve_script(path: Path) -> Path:
+def _resolve_script(path: Path, *, library: bool = False) -> Path:
     """把路径绝对化并做最小可用性检查（M8 D1：绝不用相对路径执行）。"""
     try:
         resolved = path.expanduser().resolve(strict=True)
@@ -1419,8 +1475,9 @@ def _resolve_script(path: Path) -> Path:
         raise ContractError(f"脚本不存在或不可访问: {path}（{type(exc).__name__}）") from exc
     if not resolved.is_file():
         raise ContractError(f"脚本不是普通文件: {resolved}")
-    if resolved.suffix.lower() not in (".hdev", ".hdvp"):
-        raise ContractError(f"只接受 .hdev / .hdvp：{resolved.name}")
+    suffixes = (".hdev", ".hdvp", ".hdpl") if library else (".hdev", ".hdvp")
+    if resolved.suffix.lower() not in suffixes:
+        raise ContractError(f"文件类型须为 {' / '.join(suffixes)}：{resolved.name}")
     return resolved
 
 

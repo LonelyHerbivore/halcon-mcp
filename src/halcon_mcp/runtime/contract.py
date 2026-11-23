@@ -144,10 +144,12 @@ class ContractError(ValueError):
         *,
         kind: str = KIND_INVALID_REQUEST,
         field: str | None = None,
+        details: dict[str, Any] | None = None,
     ) -> None:
         super().__init__(message)
         self.kind = kind
         self.field = field
+        self.details = details or {}
 
 
 def _text(exc: BaseException) -> str:
@@ -939,9 +941,17 @@ class ValidateRequest:
     script: Path
     procedure: str | None = None
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS
+    validation_level: str = "body"
+    expected_sha256: str | None = None
 
     def __post_init__(self) -> None:
         _check_timeout(self.timeout_seconds)
+        if self.validation_level not in ("structure", "load", "body"):
+            raise ContractError("validation_level 须为 structure/load/body；执行请显式调用 run_hdevelop")
+        if self.procedure is not None and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", self.procedure):
+            raise ContractError("procedure 须为有效过程名称")
+        if self.expected_sha256 is not None and not re.fullmatch(r"[0-9a-f]{64}", self.expected_sha256):
+            raise ContractError("expected_sha256 须为小写 SHA256")
 
 
 @dataclass(frozen=True)

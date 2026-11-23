@@ -203,12 +203,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     runtime_validate = runtime_sub.add_parser(
-        "validate", help="只加载 .hdev/.hdvp，由 HALCON 判定格式与语法（不执行）"
+        "validate", help="指定 .hdev/.hdvp/.hdpl 文件及过程，分层验证（不执行）"
     )
-    runtime_validate.add_argument("path", type=Path, help="待加载的 .hdev/.hdvp（绝对路径最稳）")
+    runtime_validate.add_argument("path", type=Path, help="待验证的 .hdev/.hdvp/.hdpl")
     runtime_validate.add_argument(
-        "--procedure", default=None, help=".hdvp 的 procedure 名（默认文件 stem）"
+        "--procedure", default=None, help="目标过程名（hdev 默认 main，库默认文件 stem）"
     )
+    runtime_validate.add_argument("--validation-level", choices=("structure", "load", "body"), default="body")
+    runtime_validate.add_argument("--expected-sha256", default=None)
     runtime_validate.add_argument("--timeout", type=float, default=None, help="超时秒数")
     runtime_validate.add_argument("--runtime-python", type=Path, default=None)
     runtime_validate.add_argument("--runs-dir", type=Path, default=None)
@@ -1505,6 +1507,8 @@ def cmd_runtime(args: argparse.Namespace) -> int:
                 str(args.path),
                 procedure=args.procedure,
                 timeout_seconds=args.timeout,
+                validation_level=args.validation_level,
+                expected_sha256=args.expected_sha256,
             )
         elif args.runtime_action == "inspect":
             payload = _cmd_runtime_inspect(ctx, args)

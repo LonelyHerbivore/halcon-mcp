@@ -381,8 +381,10 @@ def validate_hdevelop(
     timeout_seconds: float | None = None,
     *,
     cancel_event: Any = None,
+    validation_level: str = "body",
+    expected_sha256: str | None = None,
 ) -> dict[str, Any]:
-    """只加载 HDevelop 文件，返回结构/语法结论，**不执行**任何语句。
+    """按文件与过程做分层验证，返回快照身份，**不执行**任何语句。
 
     ``cancel_event``（Ticket #8）：MCP 客户端发 ``notifications/cancelled`` 时
     服务端把它桥接成取消信号；控制器在等待 Worker 的轮询里检查它，命中即结束
@@ -395,8 +397,10 @@ def validate_hdevelop(
     try:
         request = ValidateRequest(
             script=Path(path).expanduser(),
-            procedure=procedure or None,
-            timeout_seconds=float(timeout_seconds or DEFAULT_TIMEOUT_SECONDS),
+            procedure=procedure,
+            timeout_seconds=float(DEFAULT_TIMEOUT_SECONDS if timeout_seconds is None else timeout_seconds),
+            validation_level=validation_level,
+            expected_sha256=expected_sha256,
         )
     except (ContractError, ValueError, TypeError) as exc:
         return _error("invalid_argument", str(exc))
@@ -408,7 +412,17 @@ def validate_hdevelop(
         try:
             return ctx.controller.validate(request, cancel_event=cancel_event)
         except ContractError as exc:
-            return _error("invalid_argument", str(exc))
+            from halcon_mcp.runtime.validation import coverage
+
+            layers = coverage(validation_level)
+            layers["structure"] = {"status": "FAIL" if exc.kind == "program_format" else "UNVERIFIED"}
+            if exc.kind in ("protected_source", "dependency_unresolved"):
+                layers["body_parse"] = {"status": "UNSUPPORTED", "reason": str(exc)}
+            status = exc.kind if exc.kind in ("cancelled", "timeout") else "rejected"
+            return _error("invalid_argument" if exc.kind == "invalid_request" else exc.kind,
+                          str(exc), status=status,
+                          exit_status={"cancelled": 130, "timeout": 124}.get(status, 1),
+                          coverage=layers, **exc.details)
 
 
 def run_hdevelop(

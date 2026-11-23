@@ -650,7 +650,70 @@ def _validate(job: dict[str, Any], script: Path, script_text: str) -> dict[str, 
     cwd_before = os.getcwd()
     relative_path_used = not Path(job["script"]).is_absolute()
     try:
-        if script.suffix.lower() == ".hdvp":
+        validation = job.get("validation")
+        if validation:
+            from halcon_mcp.runtime.contract import ContractError
+            from halcon_mcp.runtime.validation import verify_candidate_snapshot
+
+            payload.update({key: validation[key] for key in (
+                "target", "dependencies", "imports", "coverage", "validation_level", "body_verified", "executed")})
+            payload["environment"] = {"python_executable": sys.executable,
+                                      "python_version": sys.version.split()[0],
+                                      "halcon_version": _halcon_version(),
+                                      "halcon_root_env": os.environ.get("HALCONROOT"),
+                                      "worker_pid": os.getpid(), "worker_epoch": WORKER_EPOCH}
+            verify_candidate_snapshot(validation)
+            payload["snapshot_verified"] = True
+            if not payload["environment"]["halcon_version"].startswith("24.11."):
+                raise ContractError("本能力要求真实 HALCON 24.11.x", kind="unsupported_halcon_version")
+            level = validation["validation_level"]
+            payload["kind"] = script.suffix.lower().lstrip(".")
+            payload["procedures"] = validation["procedures"]
+            if level != "structure":
+                engine = ha.HDevEngine()
+                engine.set_procedure_path("")
+                payload["environment"]["initial_available_procedures"] = list(engine.get_procedure_names() or [])
+                payload["environment"]["initial_loaded_procedures"] = list(engine.get_loaded_procedure_names() or [])
+                program = _load_program(ha, Path(validation["engine_file"]))
+                if validation.get("structural_failure"):
+                    raise ContractError("共享源码结构校验失败；HALCON 加载回执仅作诊断", kind="program_format")
+                if script.suffix.lower() == ".hdev" and job["procedure"] != "main":
+                    ha.HDevProcedure.load_local(program, job["procedure"])
+                import_only = level == "load" and script.suffix.lower() != ".hdev"
+                payload["coverage"]["target_load"] = {
+                    "status": "UNVERIFIED" if import_only else "PASS",
+                    "evidence": "import_statement_load_only" if import_only else "HDevProgram.load",
+                    "scope": "driver_import_declaration" if import_only else "requested_target"}
+                payload["used_procedures"] = list(program.get_used_procedure_names() or [])
+                payload["local_procedures"] = list(program.get_local_procedure_names() or [])
+                payload["control_var_names"] = list(program.control_var_names or [])
+                payload["entry_procedure"] = job["procedure"]
+                if script.suffix.lower() == ".hdvp":
+                    interface = validation["target"]["interface"]
+                    payload["input_control_params"] = interface["control_inputs"]
+                    payload["output_control_params"] = interface["control_outputs"]
+                bindings = []
+                identities = [validation["target"], *validation["dependencies"]]
+                for name in payload["used_procedures"]:
+                    candidates = [{"source_file": item["source_file"], "file_sha256": item["file_sha256"]}
+                                  for item in identities if any(p["name"] == name for p in item["procedures"])]
+                    bindings.append({"procedure": name, "candidate_sources": candidates,
+                                     "status": "PASS" if len(candidates) == 1 else "UNVERIFIED",
+                                     "basis": "native_used_names_and_scoped_import_snapshots"})
+                    if not candidates:
+                        raise ContractError(f"HALCON 使用了快照外来源: {name}", kind="dependency_unresolved")
+                payload["dependency_bindings"] = bindings
+                payload["coverage"]["dependencies"] = {
+                    "status": "PASS", "scope": "explicit_import_snapshot_closure",
+                    "binding_details": "dependency_bindings；重名来源保留候选，作用域由 HALCON 原生处理"}
+                if level == "body":
+                    payload["body_verified"] = True
+                    payload["coverage"]["body_parse"] = {
+                        "status": "PASS", "evidence": "HDevProgram.load_with_target_call",
+                        "scope": "target_and_native_reachable_procedures"}
+            verify_candidate_snapshot(validation)
+            payload["coverage"]["execution"]["reason"] = "validate 未调用 execute；执行须显式 run_hdevelop"
+        elif script.suffix.lower() == ".hdvp":
             engine = ha.HDevEngine()
             engine.set_procedure_path(str(script.parent))
             name = str(job.get("procedure") or script.stem)
@@ -681,17 +744,24 @@ def _validate(job: dict[str, Any], script: Path, script_text: str) -> dict[str, 
             loaded=True,
         )
     except Exception as exc:
+        if "coverage" in payload:
+            payload["coverage"]["target_load"] = {"status": "FAIL", "reason": "HALCON 加载或来源核验失败"}
+            payload["coverage"]["body_parse"] = {"status": "UNVERIFIED", "reason": "加载未完成"}
+            payload["body_verified"] = False
         payload.update(
             status=STATUS_FAILED,
+            loaded=False,
             duration_ms=round((time.perf_counter() - started) * 1000, 2),
             failure=_failure_from_exception(
                 exc,
-                script_text=script_text,
+                script_text="" if job.get("validation", {}).get("dependencies") else script_text,
                 relative_path_used=relative_path_used,
                 cwd_before=cwd_before,
                 location_source=job.get("location_source"),
             ),
         )
+        if hasattr(exc, "kind"):
+            payload["failure"]["kind"] = exc.kind
     finally:
         # HDevEngine 加载会改变进程 CWD；Windows 会占用该目录直到恢复或退出。
         try:
