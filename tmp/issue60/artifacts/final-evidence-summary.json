@@ -1,8 +1,9 @@
 {
-  "head": "38b7c7a05ffca67a1784ec9190369f0406078415",
+  "head": "1963a1448a497dee4638745c3b8af257af054d92",
   "product_commit": "38b7c7a05ffca67a1784ec9190369f0406078415",
-  "evidence_package_commit": "65ca82a94d32cfb6adb3a9eccf3eb12fced42245",
-  "evidence_commit": "65ca82a94d32cfb6adb3a9eccf3eb12fced42245",
+  "evidence_test_commit": "65ca82a94d32cfb6adb3a9eccf3eb12fced42245",
+  "evidence_package_commit": "1963a1448a497dee4638745c3b8af257af054d92",
+  "evidence_commit": "1963a1448a497dee4638745c3b8af257af054d92",
   "cases": 31,
   "protocol_messages": 31,
   "stdout_protocol_only": true,

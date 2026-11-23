@@ -1,31 +1,32 @@
 {
-  "head": "38b7c7a05ffca67a1784ec9190369f0406078415",
+  "head": "1963a1448a497dee4638745c3b8af257af054d92",
   "product_commit": "38b7c7a05ffca67a1784ec9190369f0406078415",
-  "evidence_package_commit": "65ca82a94d32cfb6adb3a9eccf3eb12fced42245",
-  "evidence_commit": "65ca82a94d32cfb6adb3a9eccf3eb12fced42245",
+  "evidence_test_commit": "65ca82a94d32cfb6adb3a9eccf3eb12fced42245",
+  "evidence_package_commit": "1963a1448a497dee4638745c3b8af257af054d92",
+  "evidence_commit": "1963a1448a497dee4638745c3b8af257af054d92",
   "historical_evidence_commit": "f169754dbb09394d8d6871c07111bce0ea6b1277",
   "outcome": "succeeded",
   "reason": "38b7 evidence refresh completed; historical f169 evidence retained separately",
   "files": [
     {
       "path": "issue60-development-report.md",
-      "sha256": "68bc2dd080cc36391332897db41d086bd5e664483486b9941bad6cb1fba808f5",
-      "bytes": 21804
+      "sha256": "596278f4a6db2db1c9037493d7d17bb24186c06cc60ecca4e9f539b9d666d288",
+      "bytes": 22250
     },
     {
       "path": "artifacts/final-evidence-summary.json",
-      "sha256": "af0b667f6731991ce6c60dc6f32120639facae201f644c321289c3ffa042b162",
-      "bytes": 552770
+      "sha256": "d095242c47931e94a0720d62ab5b8cccb41aa7f9ad364c14157957866dc4c756",
+      "bytes": 552841
     },
     {
       "path": "artifacts/execution-environment.json",
-      "sha256": "59d697ef6149d7b237f44cd9a7b2cd3fe4bbba4fecbb9d6bd3dbdcb543cdb214",
-      "bytes": 14084
+      "sha256": "4e853d6b69d38c2f4c9864540513dd7b513a5f37caad9c6bf4982f5f9e2ce085",
+      "bytes": 14155
     },
     {
       "path": "artifacts/execution-environment-38b7.json",
-      "sha256": "59d697ef6149d7b237f44cd9a7b2cd3fe4bbba4fecbb9d6bd3dbdcb543cdb214",
-      "bytes": 14084
+      "sha256": "4e853d6b69d38c2f4c9864540513dd7b513a5f37caad9c6bf4982f5f9e2ce085",
+      "bytes": 14155
     },
     {
       "path": "artifacts/mcp-requests.json",
@@ -44,13 +45,13 @@
     },
     {
       "path": "artifacts/stdio-summary.json",
-      "sha256": "b0e51a3fd99564ad6cf00049219b58ed40ee704cbb979aa14162f3258568c014",
-      "bytes": 10456
+      "sha256": "351499112dfbf8530da16b77a65a30326345aa96bb2082c3567f7dabaffbb388",
+      "bytes": 10527
     },
     {
       "path": "artifacts/stdio-summary-38b7.json",
-      "sha256": "b0e51a3fd99564ad6cf00049219b58ed40ee704cbb979aa14162f3258568c014",
-      "bytes": 10456
+      "sha256": "351499112dfbf8530da16b77a65a30326345aa96bb2082c3567f7dabaffbb388",
+      "bytes": 10527
     },
     {
       "path": "artifacts/temporary-test-sources.zip",
