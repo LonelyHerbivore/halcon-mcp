@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import os
-import re
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -15,10 +14,9 @@ from halcon_mcp.readers.edit import MAX_SOURCE_BYTES, _run_validator
 from halcon_mcp.readers.source import SourceError, parse_source
 from halcon_mcp.security.paths import UnsafePathError, validate_child_path
 from halcon_mcp.writers.hdevelop import (
-    BodyItem,
     HDevelopWriteError,
-    Parameter,
     ProcedureSpec,
+    procedure_from_code,
     render,
 )
 
@@ -43,39 +41,6 @@ def _guard(allowed_roots: tuple[Path, ...], path: Path, home: Path | None) -> Pa
     return target
 
 
-def _body(code: str) -> tuple[BodyItem, ...]:
-    items: list[BodyItem] = []
-    for number, line in enumerate(code.replace("\r\n", "\n").replace("\r", "\n").split("\n"), 1):
-        location = f"code 第 {number} 行"
-        if not line.strip() or line.lstrip().startswith("*"):
-            items.append(BodyItem("comment", line))
-            continue
-        quote: str | None = None
-        brackets: list[str] = []
-        escaped = False
-        for char in line:
-            if escaped:
-                escaped = False
-            elif char == "\\":
-                escaped = True
-            elif quote:
-                if char == quote:
-                    quote = None
-            elif char in ("'", '"'):
-                quote = char
-            elif char in "([":
-                brackets.append(char)
-            elif char in ")]" and (not brackets or brackets.pop() != {")": "(", "]": "["}[char]):
-                raise HDevelopWriteError("括号未配对", location=location)
-        # |Tuple| 可在行尾闭合长度表达式；其语义留给 HDevEngine 加载验证。
-        if quote or brackets or escaped or line.rstrip().endswith((":=", ",", "\\", "+", "-", "*", "/", "=", "<", ">", "&")):
-            raise HDevelopWriteError("请将完整语句写在同一物理行；多行或续行结构暂未支持", location=location)
-        if line.lstrip().startswith("<") or re.match(r"\s*(?:procedure|endproc)\b", line):
-            raise HDevelopWriteError("code 只接受单个 Procedure 的纯 HDevelop body", location=location)
-        items.append(BodyItem("statement", line))
-    return tuple(items)
-
-
 def _procedure(path: Path, name: str | None, parameters: Any, code: str) -> ProcedureSpec:
     if path.suffix.lower() == ".hdev":
         if name not in (None, "main") or parameters is not None:
@@ -83,20 +48,7 @@ def _procedure(path: Path, name: str | None, parameters: Any, code: str) -> Proc
         name = "main"
     elif not isinstance(name, str) or name == "main" or name != path.stem:
         raise HDevelopWriteError(".hdvp 须显式提供与文件主名一致、且异于 main 的 procedure")
-    if parameters is not None and (not isinstance(parameters, list) or len(parameters) > 200):
-        raise HDevelopWriteError("parameters 须为最多 200 项的接口列表")
-    parsed: list[Parameter] = []
-    for item in parameters or []:
-        if not isinstance(item, dict) or set(item) - {"name", "base_type", "direction", "dimension"}:
-            raise HDevelopWriteError("接口字段支持 name/base_type/direction/dimension")
-        if not isinstance(item.get("name"), str):
-            raise HDevelopWriteError("接口须提供字符串 name")
-        if type(item.get("dimension", 0)) is not int:
-            raise HDevelopWriteError("dimension 须为整数")
-        if not isinstance(item.get("base_type", "ctrl"), str) or not isinstance(item.get("direction", "in"), str):
-            raise HDevelopWriteError("base_type 与 direction 须为字符串")
-        parsed.append(Parameter(**item))
-    return ProcedureSpec(name=name, parameters=tuple(parsed), body=_body(code))
+    return procedure_from_code(name, code, parameters)
 
 
 def create_hdevelop_source(

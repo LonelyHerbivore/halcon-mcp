@@ -391,8 +391,7 @@ def _procedure_patches(
     raw: bytes, document: SourceDocument, edit: dict[str, Any], encoding: str,
 ) -> list[tuple[int, int, bytes, dict[str, Any]]]:
     """只序列化新建/明确替换的局部区段，其他原始字节原位保留。"""
-    from halcon_mcp.writers.create import _procedure
-    from halcon_mcp.writers.hdevelop import render
+    from halcon_mcp.writers.hdevelop import procedure_from_code, render
 
     name, operation = edit["procedure"], edit["operation"]
     matches = [element for element in document.root.findall("procedure") if element.get("name") == name]
@@ -414,6 +413,8 @@ def _procedure_patches(
             raise RuntimeError(f"expected_text 与 {name} 当前正文不匹配")
     if operation == "delete_procedure":
         assert element is not None
+        if view.documentation["incomplete_semantic_view"]:
+            raise ValueError("目标文档含尚未可靠解释的格式，已拒绝删除 Procedure")
         start, _opening, _closing, end = document.element_spans[id(element)]
         return [(start, end, b"", edit)]
     if "visibility" in edit and edit["visibility"] not in ("public", "private"):
@@ -421,10 +422,12 @@ def _procedure_patches(
     if "code" in edit and not isinstance(edit["code"], str):
         raise ValueError("code 须为字符串")
     # 复用现有生成器的接口/纯代码参数验证与序列化。
-    spec = _procedure(Path(name + ".hdvp"), name, edit.get("parameters"), edit.get("code", ""))
+    spec = procedure_from_code(name, edit.get("code", ""), edit.get("parameters"))
     rendered = parse_source(render((spec,), preserve_source=True).encode("utf-8"))
     generated = rendered.root.find("procedure")
     assert generated is not None
+    if generated.get("name") != name:
+        raise ValueError("生成后 Procedure 身份发生变化，已拒绝编辑")
     newline = _line_ending(raw)
 
     def markup(node: Any) -> bytes:
