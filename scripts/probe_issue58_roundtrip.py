@@ -236,26 +236,33 @@ def main() -> int:
                 shutil.rmtree(transient)
         except OSError as exc:
             record_error('remove_transient', transient, exc)
-        manifest['transient_removed'] = not transient.exists()
-        residual = [str(transient)] if not manifest['transient_removed'] else []
-        found, scan_complete = False, True
+        try:
+            manifest['transient_removed'] = not transient.exists()
+        except OSError as exc:
+            record_error('probe_transient', transient, exc)
+            manifest['transient_removed'] = None
+        residual = [str(transient)] if manifest['transient_removed'] is not True else []
+        found, scan_complete = False, manifest['transient_removed'] is not None
 
         def walk_error(exc):
             nonlocal scan_complete
             scan_complete = False
             record_error('scan_directory', exc.filename, exc)
 
-        for directory, _, names in os.walk(work, onerror=walk_error):
-            for name in names:
-                path = Path(directory) / name
-                if path.is_relative_to(transient):
-                    residual.append(str(path))
-                try:
-                    data = path.read_bytes()
-                    found |= any(password.encode() in data for password in passwords)
-                except OSError as exc:
-                    scan_complete = False
-                    record_error('scan_file', path, exc)
+        try:
+            for directory, _, names in os.walk(work, onerror=walk_error):
+                for name in names:
+                    path = Path(directory) / name
+                    if path.is_relative_to(transient):
+                        residual.append(str(path))
+                    try:
+                        data = path.read_bytes()
+                        found |= any(password.encode() in data for password in passwords)
+                    except OSError as exc:
+                        scan_complete = False
+                        record_error('scan_file', path, exc)
+        except OSError as exc:
+            walk_error(exc)
         manifest['residual_paths'] = residual
         manifest['literal_password_found_on_disk'] = True if found else False if scan_complete else None
         manifest['password_scan_complete'] = scan_complete
