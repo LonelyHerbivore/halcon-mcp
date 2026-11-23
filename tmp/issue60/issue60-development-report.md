@@ -5,7 +5,7 @@
 ## 1. 身份与结论
 
 - 仓库：LonelyHerbivore/halcon-mcp；父票 #57；本票 #60。
-- Orca Task（本次元数据修正）：`task_a866a34b0609`；当前 Dispatch：`ctx_87fbbc86a3ea`；Worker：`term_83a59422-8caf-4fb6-8d9f-f84bf3e14def`；前序证据 Task：`task_2e385be0e032`；历史 Dispatch：`ctx_f77ba1d1999e`、`ctx_d60025753c0c`、`ctx_41bce40d98fb`。
+- Orca Task（本次元数据修正）：`task_25020508b704`；当前 Dispatch：`ctx_5b8ec318233e`；Worker：`term_7099cc03-7fb0-48fb-aa0d-163e1c10e1fc`；前序证据 Task：`task_2e385be0e032`；历史 Dispatch：`ctx_f77ba1d1999e`、`ctx_d60025753c0c`、`ctx_41bce40d98fb`。
 - 工作树：`D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/issue60-developer-20261123`。
 - 固定 base：`52cbff4f7dd48d563ad0db9f801807212b437793`；产品源码身份 `product_commit` 为 `38b7c7a05ffca67a1784ec9190369f0406078415`；测试证据生成身份 `evidence_test_commit` 为 `65ca82a94d32cfb6adb3a9eccf3eb12fced42245`；当前工作树实际封存身份 `evidence_package_commit` 为 `1963a1448a497dee4638745c3b8af257af054d92`；本次核对确认 `src/` 与 `README.md` 均无改动。
 - 历史最终产品提交：`f169754dbb09394d8d6871c07111bce0ea6b1277`；38b7 是产品源码提交，65ca 是测试证据生成提交，1963 是当前证据包封存提交，三者职责已在报告与元数据中分开记录。
