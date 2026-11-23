@@ -780,6 +780,8 @@ def _validate(job: dict[str, Any], script: Path, script_text: str) -> dict[str, 
         )
         if hasattr(exc, "kind"):
             payload["failure"]["kind"] = exc.kind
+        if isinstance(exc, ContractError) and exc.details:
+            payload["failure"]["details"] = dict(exc.details)
         if job.get("validation"):
             native_procedure = getattr(exc, "procedure_name", None) or payload["failure"].get("procedure")
             missing = [edge for edge in job["validation"]["imports"]

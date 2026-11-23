@@ -477,11 +477,14 @@ class RuntimeController:
         )
 
         deadline = time.monotonic() + request.timeout_seconds
-        script = _resolve_script(request.script, library=True)
-        self._check_allowed(script)
+        # 先建立运行记录，再解析目标路径；这样所有预检 ContractError 都有可追溯
+        # 的 run_id/run_dir，清理侧也不会看到没有终态的 active 目录。
         run_id = new_run_id()
         run_dir = self._prepare_run_dir(run_id)
+        script = Path(request.script).expanduser().resolve(strict=False)
         try:
+            script = _resolve_script(request.script, library=True)
+            self._check_allowed(script)
             prepared = prepare_validation(script, run_dir / "sources", request.procedure,
                                           request.expected_sha256, request.validation_level,
                                           self._check_allowed, cancel_event, deadline)
@@ -490,20 +493,40 @@ class RuntimeController:
                 exc = ContractError(str(exc), kind="source_unavailable")
             if (exc.kind == "program_format" and script.suffix.lower() == ".hdev"
                     and request.validation_level != "structure" and request.procedure in (None, "main")):
-                prepared = format_failure_candidate(script, run_dir / "sources",
-                                                    request.validation_level, request.expected_sha256)
+                try:
+                    prepared = format_failure_candidate(
+                        script, run_dir / "sources", request.validation_level,
+                        request.expected_sha256,
+                    )
+                except (OSError, ContractError) as candidate_exc:
+                    if isinstance(candidate_exc, OSError):
+                        candidate_exc = ContractError(str(candidate_exc), kind="source_unavailable")
+                    self._annotate_validation_error(
+                        candidate_exc, run_id=run_id, run_dir=run_dir,
+                        script=script, request=request,
+                    )
+                    self._finish_validation_rejection(run_dir, request, script, candidate_exc)
+                    raise candidate_exc
             else:
-                exc.details.update(run_id=run_id, run_dir=str(run_dir),
-                                   target={"source_file": str(script), "procedure": request.procedure},
-                                   validation_level=request.validation_level, executed=False)
-                with contextlib.suppress(OSError):
-                    exc.details["target"]["file_sha256"] = file_sha256(script)
+                self._annotate_validation_error(
+                    exc, run_id=run_id, run_dir=run_dir,
+                    script=script, request=request,
+                )
                 self._finish_validation_rejection(run_dir, request, script, exc)
                 raise exc
         script_sha = prepared["target"]["file_sha256"]
         stale = changed_sources([prepared["target"], *prepared["dependencies"]], prepared["imports"])
         if stale:
-            raise ContractError(f"验证准备期间来源变化: {stale}", kind="stale_source")
+            stale_exc = ContractError(
+                f"验证准备期间来源变化: {stale}", kind="stale_source",
+                details={"stale_sources": stale},
+            )
+            self._annotate_validation_error(
+                stale_exc, run_id=run_id, run_dir=run_dir,
+                script=script, request=request,
+            )
+            self._finish_validation_rejection(run_dir, request, script, stale_exc)
+            raise stale_exc
         candidate = Path(prepared["candidate"])
         job = {
             "job_id": run_id,
@@ -541,7 +564,10 @@ class RuntimeController:
         stale = changed_sources([prepared["target"], *prepared["dependencies"]], prepared["imports"])
         if stale:
             status = STATUS_FAILED
-            outcome["failure"] = RuntimeFailure(kind="stale_source", message="验证期间来源变化")
+            outcome["failure"] = RuntimeFailure(
+                kind="stale_source", message="验证期间来源变化",
+                details={"stale_sources": stale},
+            )
             payload["stale_sources"] = stale
         result: dict[str, Any] = {
             "run_id": run_id,
@@ -576,10 +602,15 @@ class RuntimeController:
             if key in payload:
                 result[key] = payload[key]
         if status != STATUS_OK:
-            result["failure"] = (outcome.get("failure") or RuntimeFailure(
+            failure = outcome.get("failure") or RuntimeFailure(
                 kind=KIND_UNKNOWN, message="未取得 Worker 结果"
-            )).as_dict()
-        self._finish_run_record(run_dir, result)
+            )
+            failure_payload = failure.as_dict()
+            failure_details = dict(failure_payload.get("details") or {})
+            failure_details.update(run_id=run_id, run_dir=str(run_dir))
+            failure_payload["details"] = failure_details
+            result["failure"] = failure_payload
+        self._finish_run_record(run_dir, result, validation_terminal=True)
         self._attach_owner_note(result)
         return result
 
@@ -1087,6 +1118,27 @@ class RuntimeController:
             ),
         }
 
+    def _annotate_validation_error(
+        self, exc: ContractError, *, run_id: str, run_dir: Path,
+        script: Path, request: ValidateRequest,
+    ) -> None:
+        """在保留原始 details 的基础上补齐本次验证的运行身份。"""
+        details = dict(exc.details)
+        target = details.get("target")
+        target_details = dict(target) if isinstance(target, Mapping) else {}
+        target_details.setdefault("source_file", str(script))
+        target_details.setdefault("procedure", request.procedure)
+        details["target"] = target_details
+        details["run_id"] = run_id
+        details["run_dir"] = str(run_dir)
+        details.setdefault("validation_level", request.validation_level)
+        details.setdefault("executed", False)
+        with contextlib.suppress(OSError):
+            if script.is_file():
+                target_details.setdefault("file_sha256", file_sha256(script))
+        exc.details.clear()
+        exc.details.update(details)
+
     def _finish_validation_rejection(
         self, run_dir: Path, request: ValidateRequest, script: Path, exc: ContractError
     ) -> None:
@@ -1129,12 +1181,14 @@ class RuntimeController:
             record["owner_write_error"] = terminal.get("error")
         self._owner_write = terminal
 
-    def _finish_run_record(self, run_dir: Path, result: dict[str, Any]) -> None:
+    def _finish_run_record(
+        self, run_dir: Path, result: dict[str, Any], *, validation_terminal: bool = False
+    ) -> None:
         """落盘 ``run.json`` 并收尾所有权；写失败不抛出，如实写进回执。
 
-        已取得的运行结果必须留在回执里（Ticket #10 AC5）：磁盘写满时抛异常会
-        把整次实验结果一起丢掉。写失败时明确列出已写成/缺失的文件与恢复方式，
-        并提示残留记录是 ``active``，清理需要显式 ``--force-stale``。
+        验证使用独占 Worker，``validation_terminal`` 表示该目录已完成写入，成功
+        标为 terminal settled，失败标为 failed/rejected；普通 run 仍保留 active，
+        以维护对象引用和后续 inspect 的生命周期契约。
         """
         run_json = run_dir / "run.json"
         try:
@@ -1158,9 +1212,19 @@ class RuntimeController:
             }
             return
         result["run_json"] = str(run_json)
-        write = evidence.mark_run_finished(
-            run_dir, worker_pid=evidence.worker_pid_from(result)
-        )
+        worker_pid = evidence.worker_pid_from(result)
+        if validation_terminal:
+            failure = result.get("failure") or result.get("error")
+            if result.get("status") == STATUS_OK:
+                write = evidence.mark_settled(
+                    run_dir, worker_pid=worker_pid, terminal=True
+                )
+            elif result.get("status") == STATUS_REJECTED:
+                write = evidence.mark_rejected(run_dir, failure=failure, worker_pid=worker_pid)
+            else:
+                write = evidence.mark_failed(run_dir, failure=failure, worker_pid=worker_pid)
+        else:
+            write = evidence.mark_run_finished(run_dir, worker_pid=worker_pid)
         if not write.get("written"):
             result["owner"] = {
                 "written": False,
@@ -1507,6 +1571,7 @@ def _with_alive(failure: RuntimeFailure, alive: bool) -> RuntimeFailure:
         process_alive=alive,
         errors=failure.errors,
         errors_meta=failure.errors_meta,
+        details=failure.details,
         location_source=failure.location_source,
     )
 

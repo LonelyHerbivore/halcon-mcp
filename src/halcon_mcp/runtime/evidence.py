@@ -248,18 +248,19 @@ def mark_active(
     return {"written": True, "owner": payload}
 
 
-def mark_settled(directory: Path, *, worker_pid: int | None = None) -> dict[str, Any]:
-    """把所有权标记改为 ``settled``：写入者已收尾这份记录（sweep 结束、测试夹具）。
+def mark_settled(
+    directory: Path, *, worker_pid: int | None = None, terminal: bool = False
+) -> dict[str, Any]:
+    """把所有权标记改为 ``settled``。
 
-    ``worker_pid`` 给定时覆盖写入阶段记录的值：同一次运行可能重启过 Worker，
-    以**最后一次**执行它为完成的那个为准。``settled`` 只是「不再有新增写入」，
-    能否清理仍由 :func:`owner_verdict` 按写入者与 Worker 的存活证据判定。
+    ``terminal=True`` 用于验证证据：``run.json`` 已完整写出且后续不会追加材料，
+    即使创建它的 Runtime 进程仍存活也可直接回收。默认值保持 sweep/旧调用的
+    保守语义，仍由 :func:`owner_verdict` 核对写入者与 Worker 的存活证据。
     """
-    return _update_owner(
-        directory,
-        {"state": OWNER_SETTLED, "settled_at": _now_iso()},
-        worker_pid=worker_pid,
-    )
+    changes: dict[str, Any] = {"state": OWNER_SETTLED, "settled_at": _now_iso()}
+    if terminal:
+        changes["terminal"] = "settled"
+    return _update_owner(directory, changes, worker_pid=worker_pid)
 
 
 def mark_rejected(
@@ -417,7 +418,8 @@ def owner_verdict(owner: Mapping[str, Any] | None, *, force_stale: bool) -> tupl
        ``force_stale`` 也不解除：它只解已证明结束的陈旧标记）；
     7. ``settled`` 且任一 PID 状态未知 → ``owner_unknown``；
     8. ``settled`` 且写入者与 Worker 都已退出 → ``cleanable``（**不需要**
-       ``force_stale``：它只用于 ``active`` 已证明死亡的残留）；
+       ``force_stale``：它只用于 ``active`` 已证明死亡的残留）；验证目录额外使用
+       ``terminal=settled`` 标记，run.json 写完后直接可回收；
     9. ``rejected`` / ``failed`` 已写入终态 → ``cleanable``（预检保证不会再追加材料，
        即使创建它的 Runtime 进程仍存活也不阻塞回收）。
 
@@ -430,6 +432,10 @@ def owner_verdict(owner: Mapping[str, Any] | None, *, force_stale: bool) -> tupl
     if state in (OWNER_REJECTED, OWNER_FAILED):
         return "cleanable", f"owner_{state}"
     if state == OWNER_SETTLED:
+        # 验证证据写入已完成且验证 Worker 独占回收；terminal 标记证明后续
+        # 不会再追加材料，和仍可持有对象的普通 settled 运行记录语义不同。
+        if owner.get("terminal") == "settled":
+            return "cleanable", "owner_settled"
         writers = writer_verdict(owner)
         if writers == "alive":
             return "refused", "owner_writer_alive"

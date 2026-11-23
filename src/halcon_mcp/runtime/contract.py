@@ -1098,6 +1098,8 @@ class RuntimeFailure:
     # 旧标量字段保持既有语义（只映射主错误），新字段逐条给出 Procedure/物理行。
     errors: tuple[dict[str, Any], ...] = ()
     errors_meta: dict[str, Any] = field(default_factory=dict)
+    # 生命周期/来源上下文（例如 validate 的 run_id/run_dir）不能丢在文本消息里。
+    details: dict[str, Any] = field(default_factory=dict)
     # 位置归属：执行可能发生在 constants 改写后的隔离副本上，必须说明是哪一份。
     location_source: dict[str, Any] = field(default_factory=dict)
 
@@ -1117,6 +1119,7 @@ class RuntimeFailure:
             "process_alive": self.process_alive,
             "errors": [dict(item) for item in self.errors],
             "errors_meta": dict(self.errors_meta),
+            "details": dict(self.details),
             "location_source": dict(self.location_source),
         }
 
@@ -1142,6 +1145,9 @@ class RuntimeFailure:
             else (),
             errors_meta=dict(raw.get("errors_meta") or {})
             if isinstance(raw.get("errors_meta"), Mapping)
+            else {},
+            details=dict(raw.get("details") or {})
+            if isinstance(raw.get("details"), Mapping)
             else {},
             location_source=dict(raw.get("location_source") or {})
             if isinstance(raw.get("location_source"), Mapping)
