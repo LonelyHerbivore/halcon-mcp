@@ -290,8 +290,8 @@
   ],
   "product_commit": "2ed993e088cba7b5d24142cd1fddfb5f66f3742d",
   "evidence_test_commit": "65ca82a94d32cfb6adb3a9eccf3eb12fced42245",
-  "evidence_package_commit": "PENDING_PACKAGE_COMMIT",
-  "evidence_commit": "PENDING_PACKAGE_COMMIT",
+  "evidence_package_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+  "evidence_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
   "historical_evidence_commit": "f169754dbb09394d8d6871c07111bce0ea6b1277",
   "evidence_generated_at_commit": "2ed993e088cba7b5d24142cd1fddfb5f66f3742d",
   "source_files": {

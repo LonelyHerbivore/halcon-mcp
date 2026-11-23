@@ -5,15 +5,14 @@
 ## 1. 身份与结论
 
 - 仓库：LonelyHerbivore/halcon-mcp；父票 #57；本票 #60。
-- Orca Task（本次元数据修正）：`task_25020508b704`；当前 Dispatch：`ctx_5b8ec318233e`；Worker：`term_7099cc03-7fb0-48fb-aa0d-163e1c10e1fc`；前序证据 Task：`task_2e385be0e032`；历史 Dispatch：`ctx_f77ba1d1999e`、`ctx_d60025753c0c`、`ctx_41bce40d98fb`。
+- Orca Task（本次元数据修正）：`task_514424b03a41`；当前 Dispatch：`ctx_f72b6287a64e`；Worker：`term_231ad125-01e1-464a-9d33-4d0c26aa747c`；前序证据 Task：`task_2e385be0e032`；历史 Dispatch：`ctx_f77ba1d1999e`、`ctx_d60025753c0c`、`ctx_41bce40d98fb`。
 - 工作树：`D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/issue60-developer-20261123`。
-- 固定 base：`52cbff4f7dd48d563ad0db9f801807212b437793`；产品源码身份 `product_commit` 为 `2ed993e088cba7b5d24142cd1fddfb5f66f3742d`；测试证据生成身份 `evidence_test_commit` 为 `65ca82a94d32cfb6adb3a9eccf3eb12fced42245`；当前证据包待封存身份 `evidence_package_commit` 为 `PENDING_PACKAGE_COMMIT`；本次返修修改 `src/halcon_mcp/runtime/controller.py`、`src/halcon_mcp/runtime/evidence.py`、`src/halcon_mcp/runtime/validation.py`。
-- 历史最终产品提交：`f169754dbb09394d8d6871c07111bce0ea6b1277`；`2ed993e088cba7b5d24142cd1fddfb5f66f3742d` 是本次返修产品源码提交，`65ca82a94d32cfb6adb3a9eccf3eb12fced42245` 是测试证据生成身份，证据包封存身份在最终封存提交后回填，三者职责分开记录。
+- 固定 base：`52cbff4f7dd48d563ad0db9f801807212b437793`；产品源码身份 `product_commit` 为 `2ed993e088cba7b5d24142cd1fddfb5f66f3742d`；测试证据生成身份 `evidence_test_commit` 为 `65ca82a94d32cfb6adb3a9eccf3eb12fced42245`；当前证据包封存身份 `evidence_package_commit` 为 `20c4951c74d06a5e2d7cb71c343a17ab62c91927`；本次返修修改 `src/halcon_mcp/runtime/controller.py`、`src/halcon_mcp/runtime/evidence.py`、`src/halcon_mcp/runtime/validation.py`。
+- 历史最终产品提交：`f169754dbb09394d8d6871c07111bce0ea6b1277`；`2ed993e088cba7b5d24142cd1fddfb5f66f3742d` 是本次返修产品源码提交，`65ca82a94d32cfb6adb3a9eccf3eb12fced42245` 是测试证据生成身份，`20c4951c74d06a5e2d7cb71c343a17ab62c91927` 是证据包封存身份，三者职责分开记录。
 - 本票提交链：`a263b7a`（实现）、`eaf2871`（旧错误文本兼容）、`f0a3138`（接口/歧义/语义返修）、`6c6230c`（层级范围）、`f169754`（local 原生依赖范围）、`38b7c7a`（可达作用域裁剪及测试证据）、`65ca82a`（测试证据生成）、`1963a14`（证据包封存及身份修正）。
-- 38b7 产品版本的测试证据：14 项真实 HALCON 定向回归、31 项真实 MCP stdio、Knowledge 七工具、ruff/mypy/compileall 均通过；17 个验证 Worker 均记录 `recycled=true` 且 `top_pid_alive_after=false`。
+- 本次修复产品版本的测试证据：14 项真实 HALCON 定向回归、31 项真实 MCP stdio、Knowledge 七工具、ruff/mypy/compileall 均通过；17 个验证 Worker 均记录 `recycled=true` 且 `top_pid_alive_after=false`。
 - 历史 f169754 证据仍单独保留并明确标注；旧回归同环境对照的 **226 passed / 3 failed / 1 skipped** 属于历史记录，不计入 38b7 重跑结果。
-- 当前结论：本次修复后的可达 Procedure 作用域、语义调用筛选与预检拒绝终态均已重新复验；`2ed993e` 是产品源码提交，`65ca82a` 是测试身份，证据封存身份待最终提交回填，报告、执行环境、stdio 汇总和 manifest 同时披露三种身份。
-- 元数据文件实际 SHA：`artifacts/final-evidence-summary.json`=`d095242c47931e94a0720d62ab5b8cccb41aa7f9ad364c14157957866dc4c756`；`artifacts/stdio-summary.json` 与 `artifacts/stdio-summary-38b7.json`=`351499112dfbf8530da16b77a65a30326345aa96bb2082c3567f7dabaffbb388`；`artifacts/execution-environment.json` 与 `artifacts/execution-environment-38b7.json`=`4e853d6b69d38c2f4c9864540513dd7b513a5f37caad9c6bf4982f5f9e2ce085`。24 项文件的完整 SHA 与字节数继续以 delivery manifest 为准，38b7 测试证据及 f169 历史文件保持原 SHA。
+- 当前结论：本次修复后的可达 Procedure 作用域、语义调用筛选与预检拒绝终态均已重新复验；`2ed993e` 是产品源码提交，`65ca82a` 是测试身份，`20c4951` 是证据包封存提交，报告、执行环境、stdio 回执、汇总和 manifest 同时披露三种身份。
 
 ## 2. 逐 AC 覆盖
 
@@ -46,13 +45,13 @@
 
 以下路径均相对本报告目录：
 
-- `artifacts/final-evidence-summary.json`：`product_commit=38b7c7a`、`evidence_test_commit=65ca82a`、`evidence_package_commit=1963a14`，31 项逐次控制值、target/dependencies、coverage、HALCON环境、17 个验证 Worker 回收及失败均保持原样。
-- `artifacts/mcp-requests.json`、`artifacts/mcp-stdout.jsonl`、`artifacts/stdio-receipts.json`：38b7 产品版本的原始 MCP 请求/响应/解包回执；`artifacts/stdio-summary.json` 为同批 31 项压缩汇总，测试内容和文件 SHA 保持不变。
-- `artifacts/execution-environment.json`、`artifacts/execution-environment-38b7.json`：分别披露 `product_commit=38b7c7a`、`evidence_test_commit=65ca82a`、`evidence_package_commit=1963a14`、实际cwd/PYTHONPATH/环境、本树导入模块与 SHA、产品源码 SHA、fixture逐文件 SHA。
+- `artifacts/final-evidence-summary.json`：`product_commit=2ed993e`、`evidence_test_commit=65ca82a`、`evidence_package_commit=20c4951`，31 项逐次控制值、target/dependencies、coverage、HALCON环境、17 个验证 Worker 回收及失败均保持原样。
+- `artifacts/mcp-requests.json`、`artifacts/mcp-stdout.jsonl`、`artifacts/stdio-receipts.json`：本次 `2ed993e` 修复版本的原始 MCP 请求/响应/解包回执；`artifacts/stdio-summary.json` 为同批 31 项压缩汇总，旧 38b7 原始副本位于 `artifacts/history-38b7-pre-repair/`。
+- `artifacts/execution-environment.json`、`artifacts/execution-environment-38b7.json`：分别披露 `product_commit=2ed993e`、`evidence_test_commit=65ca82a`、`evidence_package_commit=20c4951`、实际 cwd/PYTHONPATH/环境、本树导入模块与 SHA、统一 `product_files/source_files/source_sha256`、fixture 逐文件 SHA。
 - `runs/stdio/<run_id>/job.json`、`worker-result.json`、`run.json` 与 `sources/`：逐次真实作业及候选，run_id由汇总索引定位。
-- `logs/stdio.stderr` 与 `work/*.stderr.log`：38b7 MCP连接清理、原生Worker stderr；`logs/stdio-final-38b7.log`、`logs/evidence-final-summary-38b7.log`、`logs/environment-final-38b7.log` 为本次重跑记录。
+- `logs/stdio.stderr` 与 `work/*.stderr.log`：本次 MCP 连接清理、原生 Worker stderr；`logs/stdio-final-repair.log`、`logs/evidence-final-summary-repair.log`、`logs/environment-final-repair.log`、`logs/pytest-final-repair.log` 为本次修复回执，旧 38b7 日志继续保留。
 - `logs/scope-candidate-38b7.log` 与 `logs/scope-candidate-f169.log`：同环境可达作用域差异证据，38b7 通过，f169 历史实现按预期暴露未裁剪兄弟过程。
-- `artifacts/delivery-manifest.json`、`artifacts/delivery-manifest-38b7.json`：24 项证据文件的 SHA、字节数，以及 `product_commit=38b7c7a`、`evidence_test_commit=65ca82a`、`evidence_package_commit=1963a14`、历史 f169 标识。
+- `artifacts/delivery-manifest.json`、`artifacts/delivery-manifest-38b7.json`：证据文件的 SHA、字节数，以及 `product_commit=2ed993e`、`evidence_test_commit=65ca82a`、`evidence_package_commit=20c4951`、历史 f169 标识。
 - `fixtures/public/`：全部自制无客户数据的库与显式运行 driver，保留原样供独立复验。
 
 ## 5. 技术切片、TDD与最终真实数值
@@ -76,7 +75,7 @@
 最终证据命令均从本工作树执行，先 `source tmp/issue60/task-env.sh`，测试Python固定 `D:/Halcon MCP/.venv/Scripts/python.exe`，Runtime固定 `D:/Halcon MCP/.venv-runtime/Scripts/python.exe`。
 
 ```sh
-python -m pytest tmp/issue60/test_issue60.py tmp/issue60/test_extended.py tmp/issue60/test_review_findings.py --basetemp tmp/issue60/temp/pytest-final-38b7 -q
+python -m pytest tmp/issue60/test_issue60.py tmp/issue60/test_extended.py tmp/issue60/test_review_findings.py --basetemp tmp/issue60/temp/pytest-final-repair -q
 python tmp/issue60/acceptance_stdio.py
 python tmp/issue60/check_knowledge.py
 python -m ruff check src/halcon_mcp
@@ -86,9 +85,9 @@ python -m compileall -q src/halcon_mcp
 
 这里的 `python` 均代表上述显式测试解释器；本次临时脚本从 `artifacts/temporary-test-sources.zip` 恢复，验证后删除，归档清单与 SHA 保持不变。
 
-- `logs/pytest-final-38b7.log`：38b7 定向真实 HALCON 回归 **14 passed，68.51s，exit0**。
-- `logs/stdio-final-38b7.log`：38b7 真实 MCP stdio **31 cases passed，exit0**；覆盖控制输出401/402、A101/B202/A101、nested303、sentinel707、恢复1。
-- `logs/evidence-final-summary-38b7.log`：`mcp-stdout.jsonl` 有31条非空 JSON-RPC 2.0 响应记录（含 initialize、tools/list 和29条工具响应）；请求清单有34条记录，其中30条工具调用，取消的请求 ID 27 没有直接响应。17个验证 Worker 均 `recycled=true`、`top_pid_alive_after=false`，汇总 `worker_recycle_verified=true`。
+- `logs/pytest-final-repair.log`：本次返修定向真实 HALCON 24.11 回归 **14 passed，48.78s，exit0**。
+- `logs/stdio-final-repair.log`：本次真实 MCP stdio **31 cases passed，exit0**；覆盖控制输出401/402、A101/B202/A101、nested303、sentinel707、恢复1；旧 `logs/pytest-final-38b7.log` 与 `logs/stdio-final-38b7.log` 为返修前证据。
+- `logs/evidence-final-summary-repair.log`：`mcp-stdout.jsonl` 有31条非空 JSON-RPC 2.0 响应记录（含 initialize、tools/list 和29条工具响应）；请求清单有34条记录，其中30条工具调用，取消的请求 ID 27 没有直接响应。17个验证 Worker 均 `recycled=true`、`top_pid_alive_after=false`，汇总 `worker_recycle_verified=true`；旧 `logs/evidence-final-summary-38b7.log` 保留返修前边界。
 - 协议计数口径已写入 `artifacts/final-evidence-summary.json`、`artifacts/stdio-summary.json`：31项 `stdio-receipts` 是验收回执数，包含请求27的 durable cancellation 记录；31条 stdout 记录是原始响应数，两者保持可复验区分。
 - HALCON真实版本为 **24.11.1.0**；回执内有Python版本/解释器、HALCONROOT环境、worker_epoch、initial_available/loaded清单。
 - 超时 `exit_status=124`、MCP取消 `exit_status=130`、失败后恢复与对象 inspect 均在本次31项 stdio 回执中复验；运行 Worker 与验证 Worker PID隔离。
@@ -108,8 +107,9 @@ python -m compileall -q src/halcon_mcp
 | --- | --- | --- |
 | base52cbff4 | `logs/compare-base.log` | 历史固定基线：226 passed / 3 failed / 1 skipped，24.21s，exit1 |
 | f169754 | `logs/compare-final-f169754.log` | 历史产品证据：226 passed / 3 failed / 1 skipped，24.08s，exit1 |
-| 38b7c7a | `logs/pytest-final-38b7.log` | 当前定向真实 HALCON：14 passed，68.51s，exit0 |
-| f169754 → 38b7c7a | `logs/scope-candidate-f169.log` / `logs/scope-candidate-38b7.log` | 同环境裁剪回归：f169 1 failed，38b7 1 passed |
+| 2ed993e | `logs/pytest-final-repair.log` | 本次返修定向真实 HALCON：14 passed，48.78s，exit0 |
+| 38b7c7a（历史） | `logs/pytest-final-38b7.log` | 旧 38b7 产品证据：14 passed，68.51s，exit0，保留作返修前边界 |
+| f169754 → 38b7c7a | `logs/scope-candidate-f169.log` / `logs/scope-candidate-38b7.log` | 历史同环境裁剪回归：f169 1 failed，38b7 1 passed |
 
 三项相同失败：
 1. `test_parse_error_location_handles_both_message_shapes` 旧断言期望procedure=None；base及最终实际为main。
@@ -151,7 +151,7 @@ skip为`test_dev_impl_rejects_incomplete_recorder`，测试Python缺halcon绑定
 
 初审发现：输入参数driver实参未声明、同名绑定未证实仍PASS、无关过程依赖误拒绝、跨文件位置。已用同接口局部wrapper修复输入与向量；歧义明确失败；无关缺失声明保持UNVERIFIED并原生验证Good成功；本地过程get_used改为目标原生结果。
 
-最终Spec复核：完整52cbff4...f169754未见新的虚假PASS；38b7返修以目标及静态可识别调用的可达过程裁剪快照，并由真实 HALCON 24.11 复验嵌套库、无关缺失 import、歧义绑定与非执行行为。38b7产品版本的测试证据已重新生成并逐项指向产品源码 SHA，65ca82a 负责生成测试证据，1963a14 负责封存证据包。
+最终Spec复核：完整52cbff4...f169754未见新的虚假PASS；本次 `2ed993e` 返修在既有可达过程裁剪快照基础上修正语义调用筛选与预检拒绝回收，并由真实 HALCON 24.11 复验注释、无注释、真实调用、动态边界、嵌套库、无关缺失 import、歧义绑定与非执行行为。当前测试证据逐项指向本次产品源码 SHA，`65ca82a` 负责证据生成，`20c4951` 负责证据包封存。
 
 ## 9. 限制与留后续
 
@@ -173,10 +173,14 @@ skip为`test_dev_impl_rejects_incomplete_recorder`，测试Python缺halcon绑定
 
 - 临时Python源码归档：`artifacts/temporary-test-sources.zip`，276个显式相对路径项；SHA256=`bdb614edaa796b561da2074952c5420f196e5fc631f3ce6ab72ccd8500da7363`。
 - `artifacts/test-source-manifest.json`逐项记录path/bytes/SHA；历史276项归档已核zip条目集合、安全相对路径和每项字节/SHA。归档包含自制验收、stdio客户端、复制旧测试、固定base代码及自制假Worker，原始测试断言可独立恢复。
-- 本次为38b7重跑恢复68个临时Python/比较源码文件，均已删除；`logs/test-source-cleanup-38b7.log`记录 `restored_source_deleted_count=68`，`tmp/issue60/**/*.py` 最终无结果。自制HDevelop样本/driver、所有原MCP、运行快照、manifest与失败日志继续保留。
-- 38b7 产品源码与 README 保持提交内容；本次仅修改三处返修产品代码与 D 盘证据文件，未改动无关产品代码。
-- 本次修正前已核对产品源码工作树无改动；产品提交为 `38b7c7a05ffca67a1784ec9190369f0406078415`，测试证据生成提交为 `65ca82a94d32cfb6adb3a9eccf3eb12fced42245`，当前工作树实际封存提交为 `1963a1448a497dee4638745c3b8af257af054d92`，均未向远端或main写入。
-- 历史 f169 证据与38b7产品版本的重跑证据分开保留；临时测试源码归档、清理记录和最终证据文件路径均已更新，本次仅修正提交身份元数据。
+- 本次恢复8个临时Python验收源码，验收后均已删除；`tmp/issue60/**/*.py` 最终无结果。自制HDevelop样本/driver、所有原MCP、运行快照、manifest与失败日志继续保留。
+- 旧 38b7 产品源码与 README 保持历史提交内容；本次仅修改三处返修产品代码与 D 盘证据文件，未改动无关产品代码。
+- 本次最终身份为：产品提交 `2ed993e088cba7b5d24142cd1fddfb5f66f3742d`，测试证据生成提交 `65ca82a94d32cfb6adb3a9eccf3eb12fced42245`，证据包封存提交 `20c4951c74d06a5e2d7cb71c343a17ab62c91927`；三者未向远端或 main 写入。
+- 历史 f169 证据与旧 38b7 产品证据分别保留；本次修复证据、临时源码归档、清理边界和最终证据文件路径均已更新。
 - `implement-spec`的既有disable-model-invocation/自动审批拒绝持续保留；本任务只做授权普通开发、TDD与正常code-review。
 
 
+
+
+
+- 元数据文件实际 SHA：`final-evidence-summary.json`=`c6ffdd4c97f3419e4f7e6b28195093062fcb51810643b734418d71525e551928`；`stdio-summary.json`=`b464eea499bf350f18c33bb9ac7e9a16323769d067835bbb1574d4e099d8c99e`；`execution-environment.json`=`a90e99e07fe33dc680eb38f11798f93c2ee3b80dd376e562b4e49da76554c3e2`；`delivery-manifest.json`=`81e48705357031f2d2725b3e112a040cb17149420e906ee9888c0d6a30648010`。

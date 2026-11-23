@@ -1,0 +1,3 @@
+ruff: All checks passed!
+mypy: Success: no issues found in 57 source files
+compileall: passed

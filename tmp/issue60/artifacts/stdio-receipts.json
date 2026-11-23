@@ -885,7 +885,12 @@
         }
       },
       "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195335061332_70d0085f\\run.json"
-    }
+    },
+    "product_commit": "2ed993e088cba7b5d24142cd1fddfb5f66f3742d",
+    "evidence_test_commit": "65ca82a94d32cfb6adb3a9eccf3eb12fced42245",
+    "evidence_package_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "evidence_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "historical_evidence_commit": "f169754dbb09394d8d6871c07111bce0ea6b1277"
   },
   {
     "case": "procedure_not_visible",
@@ -937,7 +942,12 @@
       },
       "validation_level": "body",
       "executed": false
-    }
+    },
+    "product_commit": "2ed993e088cba7b5d24142cd1fddfb5f66f3742d",
+    "evidence_test_commit": "65ca82a94d32cfb6adb3a9eccf3eb12fced42245",
+    "evidence_package_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "evidence_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "historical_evidence_commit": "f169754dbb09394d8d6871c07111bce0ea6b1277"
   },
   {
     "case": "dependency_ambiguous",
@@ -1990,7 +2000,12 @@
         }
       },
       "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195337432096_0de2838c\\run.json"
-    }
+    },
+    "product_commit": "2ed993e088cba7b5d24142cd1fddfb5f66f3742d",
+    "evidence_test_commit": "65ca82a94d32cfb6adb3a9eccf3eb12fced42245",
+    "evidence_package_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "evidence_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "historical_evidence_commit": "f169754dbb09394d8d6871c07111bce0ea6b1277"
   },
   {
     "case": "procedure_not_found",
@@ -2042,7 +2057,12 @@
       },
       "validation_level": "body",
       "executed": false
-    }
+    },
+    "product_commit": "2ed993e088cba7b5d24142cd1fddfb5f66f3742d",
+    "evidence_test_commit": "65ca82a94d32cfb6adb3a9eccf3eb12fced42245",
+    "evidence_package_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "evidence_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "historical_evidence_commit": "f169754dbb09394d8d6871c07111bce0ea6b1277"
   },
   {
     "case": "legacy-hdvp",
@@ -2868,7 +2888,12 @@
         "Check"
       ],
       "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195339873647_c7a28b3c\\run.json"
-    }
+    },
+    "product_commit": "2ed993e088cba7b5d24142cd1fddfb5f66f3742d",
+    "evidence_test_commit": "65ca82a94d32cfb6adb3a9eccf3eb12fced42245",
+    "evidence_package_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "evidence_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "historical_evidence_commit": "f169754dbb09394d8d6871c07111bce0ea6b1277"
   },
   {
     "case": "input-interface-Parameterized.hdpl",
@@ -3700,7 +3725,12 @@
       ],
       "entry_procedure": "Parameterized",
       "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195342203092_a1795f7f\\run.json"
-    }
+    },
+    "product_commit": "2ed993e088cba7b5d24142cd1fddfb5f66f3742d",
+    "evidence_test_commit": "65ca82a94d32cfb6adb3a9eccf3eb12fced42245",
+    "evidence_package_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "evidence_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "historical_evidence_commit": "f169754dbb09394d8d6871c07111bce0ea6b1277"
   },
   {
     "case": "input-interface-VectorInput.hdpl",
@@ -4566,7 +4596,12 @@
       ],
       "entry_procedure": "VectorInput",
       "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195344596765_35531230\\run.json"
-    }
+    },
+    "product_commit": "2ed993e088cba7b5d24142cd1fddfb5f66f3742d",
+    "evidence_test_commit": "65ca82a94d32cfb6adb3a9eccf3eb12fced42245",
+    "evidence_package_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "evidence_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "historical_evidence_commit": "f169754dbb09394d8d6871c07111bce0ea6b1277"
   },
   {
     "case": "stdio-version-401",
@@ -5389,7 +5424,12 @@
       ],
       "entry_procedure": "Probe",
       "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195347405672_7abe5c6f\\run.json"
-    }
+    },
+    "product_commit": "2ed993e088cba7b5d24142cd1fddfb5f66f3742d",
+    "evidence_test_commit": "65ca82a94d32cfb6adb3a9eccf3eb12fced42245",
+    "evidence_package_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "evidence_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "historical_evidence_commit": "f169754dbb09394d8d6871c07111bce0ea6b1277"
   },
   {
     "case": "stdio-value-401",
@@ -5505,7 +5545,12 @@
       "ok": true,
       "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195349882802_efb41171",
       "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195349882802_efb41171\\run.json"
-    }
+    },
+    "product_commit": "2ed993e088cba7b5d24142cd1fddfb5f66f3742d",
+    "evidence_test_commit": "65ca82a94d32cfb6adb3a9eccf3eb12fced42245",
+    "evidence_package_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "evidence_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "historical_evidence_commit": "f169754dbb09394d8d6871c07111bce0ea6b1277"
   },
   {
     "case": "stdio-version-None",
@@ -6378,7 +6423,12 @@
         }
       },
       "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195352023307_1f9746ca\\run.json"
-    }
+    },
+    "product_commit": "2ed993e088cba7b5d24142cd1fddfb5f66f3742d",
+    "evidence_test_commit": "65ca82a94d32cfb6adb3a9eccf3eb12fced42245",
+    "evidence_package_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "evidence_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "historical_evidence_commit": "f169754dbb09394d8d6871c07111bce0ea6b1277"
   },
   {
     "case": "stdio-version-402",
@@ -7201,7 +7251,12 @@
       ],
       "entry_procedure": "Probe",
       "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195354575223_03105543\\run.json"
-    }
+    },
+    "product_commit": "2ed993e088cba7b5d24142cd1fddfb5f66f3742d",
+    "evidence_test_commit": "65ca82a94d32cfb6adb3a9eccf3eb12fced42245",
+    "evidence_package_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "evidence_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "historical_evidence_commit": "f169754dbb09394d8d6871c07111bce0ea6b1277"
   },
   {
     "case": "stdio-value-402",
@@ -7318,7 +7373,12 @@
       "ok": true,
       "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195357352928_6c830c00",
       "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195357352928_6c830c00\\run.json"
-    }
+    },
+    "product_commit": "2ed993e088cba7b5d24142cd1fddfb5f66f3742d",
+    "evidence_test_commit": "65ca82a94d32cfb6adb3a9eccf3eb12fced42245",
+    "evidence_package_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "evidence_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "historical_evidence_commit": "f169754dbb09394d8d6871c07111bce0ea6b1277"
   },
   {
     "case": "bind-BindingA",
@@ -8142,7 +8202,12 @@
       ],
       "entry_procedure": "Probe",
       "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195357454613_9462dd3f\\run.json"
-    }
+    },
+    "product_commit": "2ed993e088cba7b5d24142cd1fddfb5f66f3742d",
+    "evidence_test_commit": "65ca82a94d32cfb6adb3a9eccf3eb12fced42245",
+    "evidence_package_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "evidence_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "historical_evidence_commit": "f169754dbb09394d8d6871c07111bce0ea6b1277"
   },
   {
     "case": "execute-BindingA",
@@ -8260,7 +8325,12 @@
       "ok": true,
       "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195359790339_2f5bfd8d",
       "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195359790339_2f5bfd8d\\run.json"
-    }
+    },
+    "product_commit": "2ed993e088cba7b5d24142cd1fddfb5f66f3742d",
+    "evidence_test_commit": "65ca82a94d32cfb6adb3a9eccf3eb12fced42245",
+    "evidence_package_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "evidence_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "historical_evidence_commit": "f169754dbb09394d8d6871c07111bce0ea6b1277"
   },
   {
     "case": "bind-BindingB",
@@ -9084,7 +9154,12 @@
       ],
       "entry_procedure": "Probe",
       "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195359890116_41e9d89d\\run.json"
-    }
+    },
+    "product_commit": "2ed993e088cba7b5d24142cd1fddfb5f66f3742d",
+    "evidence_test_commit": "65ca82a94d32cfb6adb3a9eccf3eb12fced42245",
+    "evidence_package_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "evidence_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "historical_evidence_commit": "f169754dbb09394d8d6871c07111bce0ea6b1277"
   },
   {
     "case": "execute-BindingB",
@@ -9203,7 +9278,12 @@
       "ok": true,
       "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195402318149_a7d4d30b",
       "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195402318149_a7d4d30b\\run.json"
-    }
+    },
+    "product_commit": "2ed993e088cba7b5d24142cd1fddfb5f66f3742d",
+    "evidence_test_commit": "65ca82a94d32cfb6adb3a9eccf3eb12fced42245",
+    "evidence_package_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "evidence_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "historical_evidence_commit": "f169754dbb09394d8d6871c07111bce0ea6b1277"
   },
   {
     "case": "bind-BindingA",
@@ -10027,7 +10107,12 @@
       ],
       "entry_procedure": "Probe",
       "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195402418288_71ac3d91\\run.json"
-    }
+    },
+    "product_commit": "2ed993e088cba7b5d24142cd1fddfb5f66f3742d",
+    "evidence_test_commit": "65ca82a94d32cfb6adb3a9eccf3eb12fced42245",
+    "evidence_package_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "evidence_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "historical_evidence_commit": "f169754dbb09394d8d6871c07111bce0ea6b1277"
   },
   {
     "case": "execute-BindingA",
@@ -10146,7 +10231,12 @@
       "ok": true,
       "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195404816650_a4c1fb5b",
       "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195404816650_a4c1fb5b\\run.json"
-    }
+    },
+    "product_commit": "2ed993e088cba7b5d24142cd1fddfb5f66f3742d",
+    "evidence_test_commit": "65ca82a94d32cfb6adb3a9eccf3eb12fced42245",
+    "evidence_package_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "evidence_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "historical_evidence_commit": "f169754dbb09394d8d6871c07111bce0ea6b1277"
   },
   {
     "case": "execute-nested",
@@ -10265,7 +10355,12 @@
       "ok": true,
       "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195404913307_bab18dcb",
       "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195404913307_bab18dcb\\run.json"
-    }
+    },
+    "product_commit": "2ed993e088cba7b5d24142cd1fddfb5f66f3742d",
+    "evidence_test_commit": "65ca82a94d32cfb6adb3a9eccf3eb12fced42245",
+    "evidence_package_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "evidence_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "historical_evidence_commit": "f169754dbb09394d8d6871c07111bce0ea6b1277"
   },
   {
     "case": "zero-execute",
@@ -11088,7 +11183,12 @@
       ],
       "entry_procedure": "Probe",
       "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195405012124_4205bfc9\\run.json"
-    }
+    },
+    "product_commit": "2ed993e088cba7b5d24142cd1fddfb5f66f3742d",
+    "evidence_test_commit": "65ca82a94d32cfb6adb3a9eccf3eb12fced42245",
+    "evidence_package_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "evidence_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "historical_evidence_commit": "f169754dbb09394d8d6871c07111bce0ea6b1277"
   },
   {
     "case": "explicit-sentinel",
@@ -11207,7 +11307,12 @@
       "ok": true,
       "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195407347259_8a48c3a0",
       "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195407347259_8a48c3a0\\run.json"
-    }
+    },
+    "product_commit": "2ed993e088cba7b5d24142cd1fddfb5f66f3742d",
+    "evidence_test_commit": "65ca82a94d32cfb6adb3a9eccf3eb12fced42245",
+    "evidence_package_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "evidence_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "historical_evidence_commit": "f169754dbb09394d8d6871c07111bce0ea6b1277"
   },
   {
     "case": "capture",
@@ -11333,7 +11438,12 @@
       "ok": true,
       "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195407446942_f5f75b24",
       "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195407446942_f5f75b24\\run.json"
-    }
+    },
+    "product_commit": "2ed993e088cba7b5d24142cd1fddfb5f66f3742d",
+    "evidence_test_commit": "65ca82a94d32cfb6adb3a9eccf3eb12fced42245",
+    "evidence_package_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "evidence_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "historical_evidence_commit": "f169754dbb09394d8d6871c07111bce0ea6b1277"
   },
   {
     "case": "validate-timeout",
@@ -11489,7 +11599,12 @@
         "location_source": {}
       },
       "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195407563936_b175d537\\run.json"
-    }
+    },
+    "product_commit": "2ed993e088cba7b5d24142cd1fddfb5f66f3742d",
+    "evidence_test_commit": "65ca82a94d32cfb6adb3a9eccf3eb12fced42245",
+    "evidence_package_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "evidence_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "historical_evidence_commit": "f169754dbb09394d8d6871c07111bce0ea6b1277"
   },
   {
     "case": "validate-timeout-recover",
@@ -12312,7 +12427,12 @@
       ],
       "entry_procedure": "Probe",
       "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195409131544_c0db251b\\run.json"
-    }
+    },
+    "product_commit": "2ed993e088cba7b5d24142cd1fddfb5f66f3742d",
+    "evidence_test_commit": "65ca82a94d32cfb6adb3a9eccf3eb12fced42245",
+    "evidence_package_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "evidence_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "historical_evidence_commit": "f169754dbb09394d8d6871c07111bce0ea6b1277"
   },
   {
     "case": "validate-cancel",
@@ -12324,7 +12444,12 @@
     "result": {
       "cancel_notification_sent": true,
       "request_id": 27
-    }
+    },
+    "product_commit": "2ed993e088cba7b5d24142cd1fddfb5f66f3742d",
+    "evidence_test_commit": "65ca82a94d32cfb6adb3a9eccf3eb12fced42245",
+    "evidence_package_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "evidence_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "historical_evidence_commit": "f169754dbb09394d8d6871c07111bce0ea6b1277"
   },
   {
     "case": "validate-cancel-recover",
@@ -13147,7 +13272,12 @@
       ],
       "entry_procedure": "Probe",
       "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195412481617_e46afa35\\run.json"
-    }
+    },
+    "product_commit": "2ed993e088cba7b5d24142cd1fddfb5f66f3742d",
+    "evidence_test_commit": "65ca82a94d32cfb6adb3a9eccf3eb12fced42245",
+    "evidence_package_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "evidence_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "historical_evidence_commit": "f169754dbb09394d8d6871c07111bce0ea6b1277"
   },
   {
     "case": "validate-cancel-durable-record",
@@ -13297,7 +13427,12 @@
         "errors_meta": {},
         "location_source": {}
       }
-    }
+    },
+    "product_commit": "2ed993e088cba7b5d24142cd1fddfb5f66f3742d",
+    "evidence_test_commit": "65ca82a94d32cfb6adb3a9eccf3eb12fced42245",
+    "evidence_package_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "evidence_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "historical_evidence_commit": "f169754dbb09394d8d6871c07111bce0ea6b1277"
   },
   {
     "case": "retained-after-validation",
@@ -13400,7 +13535,12 @@
         "pid": 10596,
         "restarts": 0
       }
-    }
+    },
+    "product_commit": "2ed993e088cba7b5d24142cd1fddfb5f66f3742d",
+    "evidence_test_commit": "65ca82a94d32cfb6adb3a9eccf3eb12fced42245",
+    "evidence_package_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "evidence_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "historical_evidence_commit": "f169754dbb09394d8d6871c07111bce0ea6b1277"
   },
   {
     "case": "runtime-native-error",
@@ -13546,7 +13686,12 @@
       "ok": false,
       "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195415298620_44e7696e",
       "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195415298620_44e7696e\\run.json"
-    }
+    },
+    "product_commit": "2ed993e088cba7b5d24142cd1fddfb5f66f3742d",
+    "evidence_test_commit": "65ca82a94d32cfb6adb3a9eccf3eb12fced42245",
+    "evidence_package_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "evidence_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "historical_evidence_commit": "f169754dbb09394d8d6871c07111bce0ea6b1277"
   },
   {
     "case": "runtime-error-recover",
@@ -13665,7 +13810,12 @@
       "ok": true,
       "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195415453300_e4cefbab",
       "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195415453300_e4cefbab\\run.json"
-    }
+    },
+    "product_commit": "2ed993e088cba7b5d24142cd1fddfb5f66f3742d",
+    "evidence_test_commit": "65ca82a94d32cfb6adb3a9eccf3eb12fced42245",
+    "evidence_package_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "evidence_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "historical_evidence_commit": "f169754dbb09394d8d6871c07111bce0ea6b1277"
   },
   {
     "case": "legacy-hdev",
@@ -14463,6 +14613,11 @@
       "local_procedures": [],
       "entry_procedure": "main",
       "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261123T195415556959_f3d0de8e\\run.json"
-    }
+    },
+    "product_commit": "2ed993e088cba7b5d24142cd1fddfb5f66f3742d",
+    "evidence_test_commit": "65ca82a94d32cfb6adb3a9eccf3eb12fced42245",
+    "evidence_package_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "evidence_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+    "historical_evidence_commit": "f169754dbb09394d8d6871c07111bce0ea6b1277"
   }
 ]
