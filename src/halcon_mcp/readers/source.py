@@ -64,7 +64,7 @@ def tag_end(raw: bytes, start: int) -> int:
     raise SourceError("源码标签未闭合")
 
 
-def _documentation(element: ET.Element | None) -> dict[str, Any]:
+def documentation_view(element: ET.Element | None) -> dict[str, Any]:
     """文档按字段及语言投影为文本；保留是否含未解释格式的状态。"""
     result: dict[str, Any] = {"fields": [], "parameters": [], "incomplete_semantic_view": False}
     if element is None:
@@ -242,7 +242,7 @@ def parse_source(raw: bytes | str, *, require_hdevelop: bool = True) -> SourceDo
                                         child.text or "", positions[id(child)]))
         procedures.append(SourceProcedure(
             name, interface, () if locked else tuple(lines), visibility, tuple(parameters),
-            _documentation(element.find("docu")), locked, tuple(local_warnings),
+            documentation_view(element.find("docu")), locked, tuple(local_warnings),
         ))
     return SourceDocument(
         raw_bytes, root, tuple(procedures), hashlib.sha256(raw_bytes).hexdigest(),

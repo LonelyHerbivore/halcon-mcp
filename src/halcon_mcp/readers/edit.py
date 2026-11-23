@@ -11,6 +11,7 @@ import os
 import re
 import stat
 import tempfile
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -18,7 +19,13 @@ from xml.parsers import expat
 from xml.sax.saxutils import escape
 
 from halcon_mcp.readers.cleanup import cleanup_source_paths
-from halcon_mcp.readers.source import SourceDocument, SourceError, parse_source, tag_end
+from halcon_mcp.readers.source import (
+    SourceDocument,
+    SourceError,
+    documentation_view,
+    parse_source,
+    tag_end,
+)
 from halcon_mcp.security.paths import UnsafePathError, validate_child_path
 
 MAX_SOURCE_BYTES = 4 * 1024 * 1024
@@ -348,9 +355,7 @@ def _build_diff(old: bytes, new: bytes, encoding: str) -> str:
     return "".join(difflib.unified_diff(view(old), view(new), fromfile="before", tofile="after"))
 
 
-def _document_markup(name: str, value: Any, encoding: str) -> bytes:
-    import xml.etree.ElementTree as ET
-
+def _document_markup(name: str, value: Any) -> str:
     if (not isinstance(value, dict) or set(value) - {"fields", "parameters", "incomplete_semantic_view"}
             or value.get("incomplete_semantic_view", False)):
         raise ValueError("documentation 须提供语义完整的 fields/parameters 文本文档")
@@ -384,7 +389,7 @@ def _document_markup(name: str, value: Any, encoding: str) -> bytes:
             raise ValueError("文档参数须提供唯一 name 及 fields")
         seen.add(parameter["name"])
         fields(ET.SubElement(container, "parameter", {"id": parameter["name"]}), parameter.get("fields", []))
-    return ET.tostring(root, encoding="unicode").encode(_byte_encoding(encoding))
+    return ET.tostring(root, encoding="unicode")
 
 
 def _procedure_patches(
@@ -439,7 +444,8 @@ def _procedure_patches(
         if "documentation" in edit:
             old_doc = generated.find("docu")
             assert old_doc is not None
-            payload = payload.replace(markup(old_doc), _document_markup(name, edit["documentation"], encoding), 1)
+            document_markup = _document_markup(name, edit["documentation"])
+            payload = payload.replace(markup(old_doc), document_markup.encode(_byte_encoding(encoding)), 1)
         if edit.get("visibility") == "private":
             payload = payload.replace(b">", b' access="local">', 1)
         closing = document.element_spans[id(document.root)][2]
@@ -471,8 +477,12 @@ def _procedure_patches(
         if view.documentation["incomplete_semantic_view"]:
             raise ValueError("目标文档含尚未可靠解释的格式，已拒绝替换")
         old_doc = element.find("docu")
-        payload = _document_markup(name, edit["documentation"], encoding)
-        same_documentation = payload == _document_markup(name, view.documentation, encoding)
+        document_markup = _document_markup(name, edit["documentation"])
+        try:
+            same_documentation = documentation_view(ET.fromstring(document_markup)) == view.documentation
+        except ET.ParseError as exc:
+            raise ValueError(f"文档 XML 无效: {exc}") from exc
+        payload = b"" if same_documentation else document_markup.encode(_byte_encoding(encoding))
         if old_doc is None:
             closing = document.element_spans[id(element)][2]
             patches.append((closing, closing, b"" if same_documentation else payload + newline, edit))
