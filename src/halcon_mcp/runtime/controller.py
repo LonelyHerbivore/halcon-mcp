@@ -559,6 +559,7 @@ class RuntimeController:
         }
         for key in ("target", "dependencies", "coverage", "validation_level", "body_verified", "executed", "imports"):
             result[key] = payload.get(key, prepared[key])
+        result["dependency_inventory_scope"] = prepared.get("dependency_inventory_scope", "unavailable")
         for key in ("environment", "stale_sources", "dependency_bindings", "snapshot_verified", "candidate_sources"):
             if key in payload:
                 result[key] = payload[key]

@@ -185,7 +185,9 @@ CLI 对应 `runtime validate library.hdpl --procedure Probe --validation-level b
   `body_verified` 仅表示本次正文解析证据。执行与算法精度保持 `UNVERIFIED`，运行须显式请求 `run_hdevelop`。
 
 每次 HALCON 验证使用独占新 Worker，结束即回收，既有运行 Worker 的对象引用保持原生命周期。
-目标与显式 import 闭包复制到保留相对布局的独立快照；绝对路径和环境变量 import 定点重定位到该快照。
+目标与显式 import 清单复制到保留相对布局的独立快照；绝对路径和环境变量 import 定点重定位到该快照。
+快照清单保守收集文件内全部显式 import，`dependency_inventory_scope` 披露此范围；正文及绑定检查采用目标原生可达过程。
+未使用的未知路径表达式、保护或未知行为语义仍可能使整个快照准备返回 `UNSUPPORTED`，这类情形保留未验证结论。
 回执包含原文件/候选文件 SHA、import 来源、原生 used names 和实际 HALCON/Python 环境；
 依赖条目明确为快照候选；原生 used name 有多个文件候选时返回 `dependency_ambiguous`，保留候选且停止通过判定。
 仅支持可可靠解释的常量路径 import 与 UTF-8 源码；不可见目标、未知表达式、未知行为语义和保护限制返回结构化结果。

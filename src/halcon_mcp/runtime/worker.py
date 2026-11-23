@@ -682,8 +682,10 @@ def _validate(job: dict[str, Any], script: Path, script_text: str) -> dict[str, 
                     native_used = list(wrapper.get_used_procedure_names() or [])
                 else:
                     if script.suffix.lower() == ".hdev" and job["procedure"] != "main":
-                        ha.HDevProcedure.load_local(program, job["procedure"])
-                    native_used = list(program.get_used_procedure_names() or [])
+                        selected = ha.HDevProcedure.load_local(program, job["procedure"])
+                        native_used = list(selected.get_used_procedure_names() or [])
+                    else:
+                        native_used = list(program.get_used_procedure_names() or [])
                 import_only = level == "load" and script.suffix.lower() != ".hdev"
                 payload["coverage"]["target_load"] = {
                     "status": "UNVERIFIED" if import_only else "PASS",
