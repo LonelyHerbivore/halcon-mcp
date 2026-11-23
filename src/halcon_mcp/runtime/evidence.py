@@ -38,9 +38,12 @@ MIN_FREE_ENV = "HALCON_MCP_MIN_FREE_BYTES"
 ERROR_DISK_SPACE = "disk_space_insufficient"
 ERROR_DISK_UNKNOWN = "disk_space_unknown"
 
-# 所有权状态：持有者存活（active）/ 已收尾（settled）；是否可清理由存活证据决定。
+# 所有权状态：写入中（active）/ 正常收尾（settled）/ 预检终态（rejected、failed）。
+# 预检终态已经保证不会再追加材料，因此当前 Runtime 进程仍存活也可回收。
 OWNER_ACTIVE = "active"
 OWNER_SETTLED = "settled"
+OWNER_REJECTED = "rejected"
+OWNER_FAILED = "failed"
 OWNER_FILE = "owner.json"
 
 
@@ -259,6 +262,40 @@ def mark_settled(directory: Path, *, worker_pid: int | None = None) -> dict[str,
     )
 
 
+def mark_rejected(
+    directory: Path, *, failure: Mapping[str, Any] | None = None,
+    worker_pid: int | None = None,
+) -> dict[str, Any]:
+    """记录预检失败终态，保留结构化错误并让目录可由清理侧回收。
+
+    ``validate`` 在启动 Worker 前拒绝请求时，目录不会再追加任何材料；使用独立的
+    ``rejected`` 状态避免把它伪装成正常成功，也避免留下 ``active`` 所有者阻塞清理。
+    """
+    changes: dict[str, Any] = {
+        "state": OWNER_REJECTED,
+        "settled_at": _now_iso(),
+        "terminal": "rejected",
+    }
+    if failure is not None:
+        changes["failure"] = dict(failure)
+    return _update_owner(directory, changes, worker_pid=worker_pid)
+
+
+def mark_failed(
+    directory: Path, *, failure: Mapping[str, Any] | None = None,
+    worker_pid: int | None = None,
+) -> dict[str, Any]:
+    """记录已知失败终态；与 ``rejected`` 一样可被清理侧识别。"""
+    changes: dict[str, Any] = {
+        "state": OWNER_FAILED,
+        "settled_at": _now_iso(),
+        "terminal": "failed",
+    }
+    if failure is not None:
+        changes["failure"] = dict(failure)
+    return _update_owner(directory, changes, worker_pid=worker_pid)
+
+
 def mark_run_finished(directory: Path, *, worker_pid: int | None = None) -> dict[str, Any]:
     """运行已走完（``run.json`` 落盘），记录 Worker 身份并**保持 active**。
 
@@ -380,13 +417,18 @@ def owner_verdict(owner: Mapping[str, Any] | None, *, force_stale: bool) -> tupl
        ``force_stale`` 也不解除：它只解已证明结束的陈旧标记）；
     7. ``settled`` 且任一 PID 状态未知 → ``owner_unknown``；
     8. ``settled`` 且写入者与 Worker 都已退出 → ``cleanable``（**不需要**
-       ``force_stale``：它只用于 ``active`` 已证明死亡的残留）。
+       ``force_stale``：它只用于 ``active`` 已证明死亡的残留）；
+    9. ``rejected`` / ``failed`` 已写入终态 → ``cleanable``（预检保证不会再追加材料，
+       即使创建它的 Runtime 进程仍存活也不阻塞回收）。
 
-    写入者身份缺失（老记录没有 ``pid``）按未知处理：无法证明它已退出。
+    写入者身份缺失（老记录没有 ``pid``）按未知处理：无法证明它已退出；预检终态除外，
+    因为终态本身证明后续不会再写入。
     """
     if not owner:
         return "refused", "owner_unknown"
     state = str(owner.get("state") or "")
+    if state in (OWNER_REJECTED, OWNER_FAILED):
+        return "cleanable", f"owner_{state}"
     if state == OWNER_SETTLED:
         writers = writer_verdict(owner)
         if writers == "alive":

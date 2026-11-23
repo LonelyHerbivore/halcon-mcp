@@ -498,6 +498,7 @@ class RuntimeController:
                                    validation_level=request.validation_level, executed=False)
                 with contextlib.suppress(OSError):
                     exc.details["target"]["file_sha256"] = file_sha256(script)
+                self._finish_validation_rejection(run_dir, request, script, exc)
                 raise exc
         script_sha = prepared["target"]["file_sha256"]
         stale = changed_sources([prepared["target"], *prepared["dependencies"]], prepared["imports"])
@@ -1085,6 +1086,48 @@ class RuntimeController:
                 "会保守拒绝自动清理（需人工核对后处理）"
             ),
         }
+
+    def _finish_validation_rejection(
+        self, run_dir: Path, request: ValidateRequest, script: Path, exc: ContractError
+    ) -> None:
+        """保留预检拒绝回执，并把 ``active`` 所有权转为可回收终态。
+
+        ``prepare_validation`` 在 Worker 启动前可能因来源、保护或依赖歧义拒绝请求；
+        此时仍已有运行目录和 ``owner.json``，直接抛异常会留下无法识别的 active 残留。
+        先写入包含原始错误与定位信息的 ``run.json``，再写 ``rejected`` owner，确保
+        清理侧能按终态回收；任一证据写失败都只附加诊断，不覆盖原始 ContractError。
+        """
+        failure: dict[str, Any] = {"kind": exc.kind, "message": str(exc)}
+        if exc.field is not None:
+            failure["field"] = exc.field
+        if exc.details:
+            failure["details"] = dict(exc.details)
+        record: dict[str, Any] = {
+            "run_id": run_dir.name,
+            "status": STATUS_REJECTED,
+            "exit_status": STATUS_EXIT_CODES[STATUS_REJECTED],
+            "ok": False,
+            "script": str(script),
+            "procedure": request.procedure,
+            "validation_level": request.validation_level,
+            "executed": False,
+            "failure": failure,
+            "error": failure,
+            "run_dir": str(run_dir),
+            "finished_at": _now(),
+        }
+        try:
+            _write_json(run_dir / "run.json", record)
+        except (OSError, ValueError) as write_exc:
+            record["evidence_write_error"] = {
+                "kind": "evidence_write_failed",
+                "message": f"预检拒绝回执写入失败: {type(write_exc).__name__}: {write_exc}",
+                "run_dir": str(run_dir),
+            }
+        terminal = evidence.mark_rejected(run_dir, failure=failure)
+        if not terminal.get("written"):
+            record["owner_write_error"] = terminal.get("error")
+        self._owner_write = terminal
 
     def _finish_run_record(self, run_dir: Path, result: dict[str, Any]) -> None:
         """落盘 ``run.json`` 并收尾所有权；写失败不抛出，如实写进回执。

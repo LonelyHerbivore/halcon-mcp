@@ -50,6 +50,8 @@ def _called_names(procedure: SourceProcedure) -> set[str]:
     control_words = {"if", "else", "elseif", "for", "while", "repeat", "switch", "try"}
     names: set[str] = set()
     for line in procedure.lines:
+        if line.kind != "statement":
+            continue
         names.update(
             name for name in re.findall(r"(?<![A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)\s*\(", line.text)
             if name.casefold() not in control_words
