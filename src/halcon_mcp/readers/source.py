@@ -69,10 +69,16 @@ def _documentation(element: ET.Element | None) -> dict[str, Any]:
     result: dict[str, Any] = {"fields": [], "parameters": [], "incomplete_semantic_view": False}
     if element is None:
         return result
-    if set(element.attrib) - {"id"}:
+    def unprojected_text(parent: ET.Element) -> bool:
+        return bool((parent.text or "").strip()
+                    or any((child.tail or "").strip() for child in parent))
+
+    if set(element.attrib) - {"id"} or unprojected_text(element):
         result["incomplete_semantic_view"] = True
 
     def fields(parent: ET.Element) -> list[dict[str, Any]]:
+        if unprojected_text(parent):
+            result["incomplete_semantic_view"] = True
         values = []
         for child in parent:
             if len(child) or set(child.attrib) - {"lang"}:
@@ -83,7 +89,7 @@ def _documentation(element: ET.Element | None) -> dict[str, Any]:
 
     for child in element:
         if child.tag == "parameters":
-            if child.attrib:
+            if child.attrib or unprojected_text(child):
                 result["incomplete_semantic_view"] = True
             for parameter in child:
                 if parameter.tag != "parameter" or set(parameter.attrib) - {"id"}:

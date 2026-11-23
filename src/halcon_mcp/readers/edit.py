@@ -457,11 +457,14 @@ def _procedure_patches(
     if "visibility" in edit:
         start, opening, _closing, _end = document.element_spans[id(element)]
         opening_tag = raw[start:opening]
-        access = re.search(br"\s+access\s*=\s*(['\"])local\1", opening_tag)
-        if access:
-            opening_tag = opening_tag[:access.start()] + opening_tag[access.end():]
-        if edit["visibility"] == "private":
-            opening_tag = opening_tag[:-1] + b' access="local">'
+        if view.visibility != edit["visibility"]:
+            access = re.search(br"\s+access\s*=\s*(?:\"[^\"]*\"|'[^']*')", opening_tag)
+            if element.get("access") is not None and access is None:
+                raise ValueError("无法可靠定位目标可见性属性，已拒绝修改")
+            if access:
+                opening_tag = opening_tag[:access.start()] + opening_tag[access.end():]
+            if edit["visibility"] == "private":
+                opening_tag = opening_tag[:-1] + b' access="local">'
         patches.append((start, opening, opening_tag, edit))
     if "documentation" in edit:
         view = next(item for item in document.procedures if item.name == name)
@@ -474,6 +477,8 @@ def _procedure_patches(
             patches.append((closing, closing, payload + newline, edit))
         else:
             start, _opening, _closing, end = document.element_spans[id(old_doc)]
+            if payload == _document_markup(name, view.documentation, encoding):
+                payload = raw[start:end]
             patches.append((start, end, payload, edit))
     if not patches:
         raise ValueError("update_procedure 须指定 code、parameters、documentation 或 visibility")

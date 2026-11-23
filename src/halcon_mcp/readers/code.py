@@ -81,7 +81,8 @@ def read_code(
         "procedures": [{"name": item.name, "interface": item.interface,
                         "parameters": list(item.parameters), "visibility": item.visibility,
                         "documentation": item.documentation, "locked": item.locked,
-                        "incomplete_semantic_view": bool(item.semantic_warnings),
+                        "incomplete_semantic_view": bool(item.semantic_warnings)
+                        or item.documentation["incomplete_semantic_view"],
                         "semantic_warnings": list(item.semantic_warnings),
                         "total_lines": len(item.lines)} for item in document.procedures],
         "kind": "hdpl" if document.root.find("library") is not None else target.suffix.lower()[1:],
