@@ -76,6 +76,9 @@ def main() -> int:
                          mode=mode, password=password)
         manifest['conversions'].append(result)
         save()
+        if not result['source_unchanged']:
+            manifest['failure'] = {'kind': 'source_integrity'}
+            raise RuntimeError('转换期间源文件身份变化')
         if required and not result['ok']:
             raise RuntimeError('官方转换失败，详见脱敏回执')
         return target
@@ -207,7 +210,7 @@ def main() -> int:
         return 130
     except Exception as exc:
         manifest['status'] = 'FAIL'
-        manifest['failure'] = {'kind': type(exc).__name__}
+        manifest.setdefault('failure', {'kind': type(exc).__name__})
         return 1
     finally:
         import shutil
@@ -221,7 +224,15 @@ def main() -> int:
             manifest['status'] = 'FAIL'
             manifest['failure'] = {'kind': 'cleanup_or_password_persistence'}
         for case in manifest['cases']:
-            if case['status'] == 'RUNNING':
+            source = Path(case['source'])
+            unchanged = source.is_file() and sha(source) == case['source_sha256']
+            case['source_unchanged'] = case.get('source_unchanged', True) and unchanged
+            if not case['source_unchanged']:
+                case['status'] = 'FAIL'
+                case['reason'] = '源文件 SHA 身份检查失败'
+                manifest['status'] = 'FAIL'
+                manifest['failure'] = {'kind': 'source_integrity'}
+            elif case['status'] == 'RUNNING':
                 case['status'] = manifest['status']
         manifest['finished_at'] = datetime.now(UTC).isoformat()
         save()
