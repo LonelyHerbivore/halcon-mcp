@@ -6,6 +6,7 @@ import codecs
 import contextlib
 import difflib
 import hashlib
+import json
 import os
 import re
 import stat
@@ -17,7 +18,7 @@ from xml.parsers import expat
 from xml.sax.saxutils import escape
 
 from halcon_mcp.readers.cleanup import cleanup_source_paths
-from halcon_mcp.readers.source import SourceError, parse_source
+from halcon_mcp.readers.source import SourceDocument, SourceError, parse_source, tag_end
 from halcon_mcp.security.paths import UnsafePathError, validate_child_path
 
 MAX_SOURCE_BYTES = 4 * 1024 * 1024
@@ -83,11 +84,7 @@ def _is_ascii_compatible(name: str) -> bool:
 
 
 def _gt(raw: bytes, index: int, encoding: str) -> int:
-    marker = ">".encode(_byte_encoding(encoding))
-    position = raw.find(marker, index)
-    if position < 0:
-        raise SourceError("XML 标签未闭合")
-    return position + len(marker)
+    return tag_end(raw, index)
 
 
 def _line_indent(raw: bytes, index: int) -> bytes:
@@ -257,8 +254,17 @@ def _validate_edit_shape(edit: Any) -> dict[str, Any]:
     operation = edit.get("operation")
     if not isinstance(procedure, str) or not procedure:
         raise ValueError("每项 edit 必须指定 procedure")
+    if operation in ("create_procedure", "update_procedure", "delete_procedure"):
+        fields = {"procedure", "operation", "expected_text"}
+        if operation != "delete_procedure":
+            fields.update(("code", "parameters", "documentation", "visibility"))
+        if set(edit) - fields:
+            raise ValueError("Procedure 操作含不支持的字段")
+        if "parameters" in edit and not isinstance(edit["parameters"], list):
+            raise ValueError("parameters 须为列表；清空接口请传 []")
+        return edit
     if operation not in ("insert", "replace", "delete"):
-        raise ValueError("operation 必须是 insert/replace/delete")
+        raise ValueError("operation 须为 insert/replace/delete 或 create_procedure/update_procedure/delete_procedure")
     for key in ("start_line", "end_line"):
         if key in edit and (type(edit[key]) is not int or edit[key] < 1):
             raise ValueError(f"{key} 必须是正整数")
@@ -330,9 +336,145 @@ def _replacement_kind(selected: list[_Node], edit: dict[str, Any]) -> str:
 
 
 def _build_diff(old: bytes, new: bytes, encoding: str) -> str:
-    old_text = old.decode(encoding, errors="replace").splitlines(keepends=True)
-    new_text = new.decode(encoding, errors="replace").splitlines(keepends=True)
-    return "".join(difflib.unified_diff(old_text, new_text, fromfile="before", tofile="after"))
+    def view(raw: bytes) -> list[str]:
+        lines: list[str] = []
+        for procedure in parse_source(raw).procedures:
+            lines.append(f"Procedure {procedure.name} [{procedure.visibility}]\n")
+            lines.append("parameters: " + json.dumps(procedure.parameters, ensure_ascii=False) + "\n")
+            lines.append("documentation: " + json.dumps(procedure.documentation, ensure_ascii=False) + "\n")
+            lines.extend(line.text + "\n" for line in procedure.lines)
+        return lines
+
+    return "".join(difflib.unified_diff(view(old), view(new), fromfile="before", tofile="after"))
+
+
+def _document_markup(name: str, value: Any, encoding: str) -> bytes:
+    import xml.etree.ElementTree as ET
+
+    if (not isinstance(value, dict) or set(value) - {"fields", "parameters", "incomplete_semantic_view"}
+            or value.get("incomplete_semantic_view", False)):
+        raise ValueError("documentation 须提供语义完整的 fields/parameters 文本文档")
+    root = ET.Element("docu", {"id": name})
+
+    def fields(parent: ET.Element, entries: Any) -> None:
+        if not isinstance(entries, list) or len(entries) > 200:
+            raise ValueError("文档 fields 须为最多 200 项列表")
+        for entry in entries:
+            if (not isinstance(entry, dict) or set(entry) - {"field", "language", "text"}
+                    or not isinstance(entry.get("field"), str)
+                    or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", entry["field"])
+                    or entry["field"] in ("parameters", "parameter")
+                    or not isinstance(entry.get("text"), str)):
+                raise ValueError("文档项须为 field/language/text")
+            language = entry.get("language")
+            if language is not None and (not isinstance(language, str) or len(language) > 64):
+                raise ValueError("文档 language 须为简短字符串或 null")
+            ET.SubElement(parent, entry["field"], {} if language is None else {"lang": language}).text = entry["text"]
+
+    fields(root, value.get("fields", []))
+    parameters = value.get("parameters", [])
+    if not isinstance(parameters, list) or len(parameters) > 200:
+        raise ValueError("文档 parameters 须为最多 200 项列表")
+    container = ET.SubElement(root, "parameters")
+    seen: set[str] = set()
+    for parameter in parameters:
+        if (not isinstance(parameter, dict) or set(parameter) - {"name", "fields"}
+                or not isinstance(parameter.get("name"), str) or not parameter["name"]
+                or parameter["name"] in seen):
+            raise ValueError("文档参数须提供唯一 name 及 fields")
+        seen.add(parameter["name"])
+        fields(ET.SubElement(container, "parameter", {"id": parameter["name"]}), parameter.get("fields", []))
+    return ET.tostring(root, encoding="unicode").encode(_byte_encoding(encoding))
+
+
+def _procedure_patches(
+    raw: bytes, document: SourceDocument, edit: dict[str, Any], encoding: str,
+) -> list[tuple[int, int, bytes, dict[str, Any]]]:
+    """只序列化新建/明确替换的局部区段，其他原始字节原位保留。"""
+    from halcon_mcp.writers.create import _procedure
+    from halcon_mcp.writers.hdevelop import render
+
+    name, operation = edit["procedure"], edit["operation"]
+    matches = [element for element in document.root.findall("procedure") if element.get("name") == name]
+    if operation == "create_procedure":
+        if matches:
+            raise ValueError(f"Procedure 重名: {name}")
+        if document.root.find("library") is None:
+            raise ValueError("新增 Procedure 须使用原生 .hdpl 库")
+        if not isinstance(edit.get("code"), str):
+            raise ValueError("create_procedure 须提供字符串 code")
+    elif len(matches) != 1:
+        raise ValueError(f"请选择唯一存在的 Procedure: {name}")
+    element = matches[0] if matches else None
+    if element is not None:
+        view = next(item for item in document.procedures if item.name == name)
+        if view.locked or view.semantic_warnings:
+            raise ValueError(f"Procedure 语义不完整，已拒绝修改: {name}")
+        if "expected_text" in edit and edit["expected_text"] != "\n".join(line.text for line in view.lines):
+            raise RuntimeError(f"expected_text 与 {name} 当前正文不匹配")
+    if operation == "delete_procedure":
+        assert element is not None
+        start, _opening, _closing, end = document.element_spans[id(element)]
+        return [(start, end, b"", edit)]
+    if "visibility" in edit and edit["visibility"] not in ("public", "private"):
+        raise ValueError("visibility 须为 public 或 private")
+    if "code" in edit and not isinstance(edit["code"], str):
+        raise ValueError("code 须为字符串")
+    # 复用现有生成器的接口/纯代码参数验证与序列化。
+    spec = _procedure(Path(name + ".hdvp"), name, edit.get("parameters"), edit.get("code", ""))
+    rendered = parse_source(render((spec,), preserve_source=True).encode("utf-8"))
+    generated = rendered.root.find("procedure")
+    assert generated is not None
+    newline = _line_ending(raw)
+
+    def markup(node: Any) -> bytes:
+        start, _opening, _closing, end = rendered.element_spans[id(node)]
+        return rendered.raw[start:end].decode("utf-8").replace("\n", newline.decode()).encode(_byte_encoding(encoding))
+
+    if operation == "create_procedure":
+        payload = markup(generated)
+        if "documentation" in edit:
+            old_doc = generated.find("docu")
+            assert old_doc is not None
+            payload = payload.replace(markup(old_doc), _document_markup(name, edit["documentation"], encoding), 1)
+        if edit.get("visibility") == "private":
+            payload = payload.replace(b">", b' access="local">', 1)
+        closing = document.element_spans[id(document.root)][2]
+        return [(closing, closing, payload + newline, edit)]
+    assert element is not None
+    patches: list[tuple[int, int, bytes, dict[str, Any]]] = []
+    for field, tag in (("code", "body"), ("parameters", "interface")):
+        if field not in edit:
+            continue
+        old, new = element.find(tag), generated.find(tag)
+        if old is None or new is None:
+            raise ValueError(f"Procedure 缺少 {tag}: {name}")
+        start, _opening, _closing, end = document.element_spans[id(old)]
+        patches.append((start, end, markup(new), edit))
+    if "visibility" in edit:
+        start, opening, _closing, _end = document.element_spans[id(element)]
+        opening_tag = raw[start:opening]
+        access = re.search(br"\s+access\s*=\s*(['\"])local\1", opening_tag)
+        if access:
+            opening_tag = opening_tag[:access.start()] + opening_tag[access.end():]
+        if edit["visibility"] == "private":
+            opening_tag = opening_tag[:-1] + b' access="local">'
+        patches.append((start, opening, opening_tag, edit))
+    if "documentation" in edit:
+        view = next(item for item in document.procedures if item.name == name)
+        if view.documentation["incomplete_semantic_view"]:
+            raise ValueError("目标文档含尚未可靠解释的格式，已拒绝替换")
+        old_doc = element.find("docu")
+        payload = _document_markup(name, edit["documentation"], encoding)
+        if old_doc is None:
+            closing = document.element_spans[id(element)][2]
+            patches.append((closing, closing, payload + newline, edit))
+        else:
+            start, _opening, _closing, end = document.element_spans[id(old_doc)]
+            patches.append((start, end, payload, edit))
+    if not patches:
+        raise ValueError("update_procedure 须指定 code、parameters、documentation 或 visibility")
+    return patches
 
 
 def _apply(
@@ -344,9 +486,28 @@ def _apply(
         by_proc.setdefault(node.procedure, []).append(node)
     body_by_proc = {body.procedure: body for body in bodies}
     patches: list[tuple[int, int, bytes, dict[str, Any]]] = []
+    created: set[str] = set()
     for edit in edits:
         _validate_edit_shape(edit)
         procedure = edit["procedure"]
+        if edit["operation"] in ("create_procedure", "update_procedure", "delete_procedure"):
+            additions = _procedure_patches(raw, document, edit, encoding)
+            if edit["operation"] == "create_procedure":
+                if procedure in created:
+                    raise ValueError(f"Procedure 重名: {procedure}")
+                created.add(procedure)
+                for index, previous in enumerate(patches):
+                    if previous[3]["operation"] == "create_procedure":
+                        patches[index] = (previous[0], previous[1], previous[2] + additions[0][2], previous[3])
+                        break
+                else:
+                    patches.extend(additions)
+            else:
+                patches.extend(additions)
+            continue
+        matches = [item for item in document.procedures if item.name == procedure]
+        if len(matches) != 1 or matches[0].semantic_warnings or matches[0].locked:
+            raise ValueError(f"请选择语义完整且唯一存在的 Procedure: {procedure}")
         if procedure not in by_proc and procedure not in body_by_proc:
             raise ValueError(f"Procedure 不存在: {procedure}")
         proc_nodes = by_proc.get(procedure, [])
@@ -425,7 +586,7 @@ def _apply(
         patches, key=lambda item: (item[0], item[1]), reverse=True
     ):
         result = result[:start] + payload + result[end:]
-    return result, [edit for _start, _end, _payload, edit in patches]
+    return result, edits
 
 
 def edit_hdevelop_code(
@@ -451,8 +612,8 @@ def edit_hdevelop_code(
         return _error("path_not_allowed", "无法解析 HDevelop 源码路径")
     if not target.is_file():
         return _error("source_unavailable", "HDevelop 源文件不存在或不是普通文件")
-    if target.suffix.lower() not in (".hdev", ".hdvp"):
-        return _error("invalid_argument", "请选择 .hdev 或 .hdvp 文件")
+    if target.suffix.lower() not in (".hdev", ".hdvp", ".hdpl"):
+        return _error("invalid_argument", "请选择 .hdev、.hdvp 或 .hdpl 文件")
     try:
         raw = target.read_bytes()
     except OSError:
@@ -464,9 +625,24 @@ def edit_hdevelop_code(
         return _error("file_changed", "源文件已变化，请重新读取后再编辑", file_sha256=source_sha)
     try:
         document = parse_source(raw)
-        if document.semantic_warnings:
-            return _error("incomplete_semantic_view", "源码含尚未可靠解释的语义状态，已拒绝编辑",
-                          semantic_warnings=list(document.semantic_warnings))
+        if (set(document.root.attrib) - {"file_version", "halcon_version"}
+                or (document.root.text or "").strip()
+                or any((child.tail or "").strip() for child in document.root)
+                or any(item.attrib or len(item) or (item.text or "").strip()
+                       for item in document.root.findall("library"))
+                or len(document.root.findall("library")) > 1):
+            return _error("incomplete_semantic_view", "文件包含未可靠解释的行为状态，已拒绝编辑")
+        if target.suffix.lower() == ".hdpl" and document.root.find("library") is None:
+            return _error("incomplete_semantic_view", ".hdpl 缺少原生库标记，已拒绝编辑")
+        if len({item.name for item in document.procedures}) != len(document.procedures):
+            return _error("ambiguous_procedure", "Procedure 名称重复，无法绑定唯一目标")
+        selected_names = {item.get("procedure") for item in edits if isinstance(item, dict)
+                          and isinstance(item.get("procedure"), str)}
+        for item in document.procedures:
+            if item.name in selected_names and (item.locked or item.semantic_warnings):
+                return _error("locked" if item.locked else "incomplete_semantic_view",
+                              "目标 Procedure 含尚未可靠解释的内容，已拒绝编辑",
+                              semantic_warnings=list(item.semantic_warnings))
         encoding = _encoding(raw)
         if not _is_ascii_compatible(encoding):
             return _error(
@@ -474,7 +650,14 @@ def edit_hdevelop_code(
                 f"字节级保真编辑仅支持单字节兼容编码，当前源码声明为 {encoding}",
             )
         candidate, applied = _apply(raw, document, edits, encoding)
-        parse_source(candidate)
+        if len(candidate) > MAX_SOURCE_BYTES:
+            return _error("source_too_large", "编辑候选超过 4 MiB 写入限额")
+        candidate_document = parse_source(candidate)
+        if (not candidate_document.procedures
+                or len({item.name for item in candidate_document.procedures}) != len(candidate_document.procedures)
+                or any(item.semantic_warnings for item in candidate_document.procedures
+                       if item.name in selected_names)):
+            return _error("invalid_edit", "编辑候选的 Procedure 结构无效")
     except RuntimeError as exc:
         return _error("expected_text_mismatch", str(exc))
     except (SourceError, ValueError, UnicodeError) as exc:
@@ -570,6 +753,14 @@ def edit_hdevelop_code(
             with temp_path.open("r+b") as handle:
                 handle.flush()
                 os.fsync(handle.fileno())
+            if temp_path.read_bytes() != candidate:
+                result = _error("validation_failed", "候选源码发生变化，原文件保持不变")
+                return result
+            if hashlib.sha256(target.read_bytes()).hexdigest() != expected_sha256:
+                result = _error("file_changed", "提交前源文件已变化，原文件保持不变")
+                return result
+            if allowed_roots:
+                validate_child_path(allowed_roots, target)
             os.replace(temp_path, target)
             committed = True
             temp_path = None

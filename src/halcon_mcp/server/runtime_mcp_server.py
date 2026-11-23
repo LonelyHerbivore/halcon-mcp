@@ -144,7 +144,7 @@ def new_experiment_id() -> str:
 INSTRUCTIONS = (
     "本服务在本机真实执行 HALCON 24.11 HDevelop 脚本（HDevEngine），并返回控制变量、"
     "错误位置与耗时。它是**可选**的执行服务，与只读知识 MCP 分开启动。\n"
-    "**读取源码**：已保存 .hdev/.hdvp 优先用 read_hdevelop_code 获取纯代码、Procedure 清单"
+    "**读取源码**：已保存 .hdev/.hdvp/.hdpl 优先用 read_hdevelop_code 获取纯代码、Procedure 清单"
     "和接口；按各 Procedure 内 body_line 定位。后续分页传 expected_sha256，文件变化后"
     "重新读取首屏；incomplete_semantic_view 表示存在尚未可靠解释的内容。读取无需 Worker。\n"
     "**典型流程**：1) 用知识 MCP 的 get_operator(batch=[...], detail=\"compact\") 一次核对"
@@ -296,10 +296,10 @@ def create_server(
 
     @tool(
         description=(
-            "读取已保存 .hdev/.hdvp 的纯 HDevelop 代码、Procedure 清单和四类接口。"
+            "读取已保存 .hdev/.hdvp/.hdpl 的纯 HDevelop 代码、Procedure 清单、Public/Private、文档和四类有序接口。"
             "按 Procedure 内 1 起 body_line 定位，保留注释、空行与缩进；无需启动 Worker。"
             "直接使用当前 Windows 用户可读取的源码文件；后续分页须传 expected_sha256，文件变化返回 file_changed。"
-            "search 为大小写敏感字面搜索；未可靠表达的语义标记 incomplete_semantic_view。"
+            "search 为大小写敏感字面搜索；受保护 xb 标记 locked 并省略正文；未知语义标记 incomplete_semantic_view。"
         )
     )
     def read_hdevelop_code(
@@ -319,7 +319,11 @@ def create_server(
         description=(
             'mode="create" 接收 path、纯 HDevelop code 创建新文件并拒绝覆盖；'
             '.hdev 默认 main；.hdvp 须提供同文件主名的 procedure，可传 parameters 接口列表。'
-            'mode="edit"（默认）按 Procedure 与 body_line 对已保存 .hdev/.hdvp 执行 insert/replace/delete 多编辑。'
+            'mode="edit"（默认）按 Procedure 与 body_line 对已保存 .hdev/.hdvp/.hdpl 执行 insert/replace/delete 多编辑。'
+            'edits[] 还支持 operation=create_procedure|update_procedure|delete_procedure；以 procedure 名唯一定位。'
+            'create_procedure 在已有原生 .hdpl 中新增，须提供 code；update_procedure 可传 code（完整替换正文）、'
+            'parameters（完整接口）、visibility=public|private、documentation；delete_procedure 删除指定过程。'
+            'documentation 使用 fields:[{field,language,text}] 及 parameters:[{name,fields}]，只替换明确指定区段。'
             'parameters 每项含 name、base_type=ctrl|iconic、direction=in|out、dimension=0。'
             'create 请省略 expected_sha256/edits；edit 请省略 code/procedure/parameters。'
             "edit 必须提供 read_hdevelop_code 返回的 expected_sha256；多编辑位置均针对同一原始快照。"

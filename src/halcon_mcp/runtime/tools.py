@@ -327,6 +327,21 @@ def _load_validator(ctx: RuntimeToolContext) -> Any:
     assert controller is not None
 
     def validate(candidate: Path) -> dict[str, Any]:
+        if candidate.suffix.lower() == ".hdpl":
+            # #59 仅校验导入声明；指定库内 Procedure 的加载入口由后续票提供。
+            import tempfile
+
+            from halcon_mcp.writers.hdevelop import render_program
+
+            with tempfile.TemporaryDirectory(prefix=".library-import-", dir=candidate.parent) as folder:
+                driver = Path(folder) / "library_import.hdev"
+                literal = candidate.as_posix().replace("\\", "\\\\").replace("'", "\\'")
+                driver.write_text(render_program(statements=(f"import '{literal}'",)), encoding="utf-8")
+                result = validate(driver)
+            result.update(scope="library_import_statement_only", body_verified=False,
+                          validation_level="hdevengine_import_statement_load",
+                          note="仅加载引用候选库的 import 声明；库内 Procedure 正文仍未验证，须显式 driver 实际调用。")
+            return result
         try:
             with ctx.lock:
                 result = controller.validate(ValidateRequest(script=candidate))

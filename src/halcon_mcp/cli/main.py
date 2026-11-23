@@ -159,7 +159,7 @@ def build_parser() -> argparse.ArgumentParser:
     check_parser.add_argument("--json", action="store_true", help="以 JSON 输出到 stdout")
 
     show_parser = hdev_sub.add_parser("show", help="只读展示纯 HDevelop 代码与 Procedure 接口")
-    show_parser.add_argument("path", type=Path, help="待展示的 .hdev/.hdvp")
+    show_parser.add_argument("path", type=Path, help="待展示的 .hdev/.hdvp/.hdpl")
     show_parser.add_argument("--procedure", default=None, help="选择 Procedure，默认第一个")
     show_parser.add_argument("--start-line", type=int, default=1)
     show_parser.add_argument("--limit", type=int, default=100)
@@ -1157,7 +1157,9 @@ def cmd_hdev(args: argparse.Namespace) -> int:
         elif view["ok"]:
             print(f"Procedure: {view['procedure']}")
             for item in view["procedures"]:
-                print(f"{item['name']}: {json.dumps(item['interface'], ensure_ascii=False)}")
+                print(f"{item['name']} [{item['visibility']}]: {json.dumps(item['interface'], ensure_ascii=False)}")
+                if item["locked"]:
+                    _err(f"{item['name']}: locked")
             for line in view["lines"]:
                 print(f"{line['body_line']:>5}  {line['text']}")
             _info(f"file_sha256={view['file_sha256']} next_line={view['next_line']}")

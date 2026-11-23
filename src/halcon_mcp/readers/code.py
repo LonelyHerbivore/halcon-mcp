@@ -44,8 +44,8 @@ def read_code(
         return error("path_not_allowed", "无法解析 HDevelop 源码路径")
     if not target.is_file():
         return error("source_unavailable", "HDevelop 源文件不存在或不是普通文件")
-    if target.suffix.lower() not in (".hdev", ".hdvp"):
-        return error("invalid_argument", "请选择 .hdev 或 .hdvp 文件")
+    if target.suffix.lower() not in (".hdev", ".hdvp", ".hdpl"):
+        return error("invalid_argument", "请选择 .hdev、.hdvp 或 .hdpl 文件")
     if start_line > 1 and expected_sha256 is None:
         return error("version_required", "后续页面请携带首屏返回的 expected_sha256")
     try:
@@ -69,12 +69,23 @@ def read_code(
                if line.body_line >= start_line and (search is None or search in line.text)]
     page = matches[:limit]
     truncated = len(matches) > len(page)
+    warnings = list(document.semantic_warnings)
+    if target.suffix.lower() == ".hdpl" and document.root.find("library") is None:
+        warnings.append(".hdpl 缺少原生库标记")
+    if any(item.documentation["incomplete_semantic_view"] for item in document.procedures):
+        warnings.append("文档含未可靠投影的格式；其状态在 documentation 中披露")
     result = {
         "ok": True,
         "file_sha256": document.file_sha256,
         "procedure": selected.name,
         "procedures": [{"name": item.name, "interface": item.interface,
+                        "parameters": list(item.parameters), "visibility": item.visibility,
+                        "documentation": item.documentation, "locked": item.locked,
+                        "incomplete_semantic_view": bool(item.semantic_warnings),
+                        "semantic_warnings": list(item.semantic_warnings),
                         "total_lines": len(item.lines)} for item in document.procedures],
+        "kind": "hdpl" if document.root.find("library") is not None else target.suffix.lower()[1:],
+        "locked": selected.locked,
         "body_line_scheme": "procedure_body_node_index",
         "lines": [{"procedure": selected.name, "body_line": line.body_line,
                    "kind": line.kind, "text": line.text} for line in page],
@@ -82,8 +93,8 @@ def read_code(
         "returned": len(page),
         "truncated": truncated,
         "next_line": page[-1].body_line + 1 if truncated else None,
-        "incomplete_semantic_view": bool(document.semantic_warnings),
-        "semantic_warnings": list(document.semantic_warnings),
+        "incomplete_semantic_view": bool(warnings),
+        "semantic_warnings": warnings,
     }
     if len(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False).encode("utf-8")) > 256 * 1024:
         return error("response_too_large", "响应超过 256 KiB，请缩小 limit 或选择更小的源码")

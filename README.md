@@ -146,6 +146,30 @@ Runtime 执行与检查要点：
 - 真实验证：`.venv-runtime/Scripts/python.exe scripts/e2e_m9_runtime.py --workdir tmp/m9`，
   M10：`.venv-runtime/Scripts/python.exe scripts/e2e_m10_inspector.py --workdir tmp/m10`
 
+### 读取与精确编辑原生 Procedure Library（#59）
+
+Runtime 的 `read_hdevelop_code` 支持已保存 `.hdev/.hdvp/.hdpl`，返回文件 SHA、
+Procedure 清单、Public/Private、有序四类参数和文本文档；位置使用 Procedure 内
+1 起 `body_line`。CLI 可用 `hdev show library.hdpl --procedure helper --json`。
+受保护正文返回 `locked`，特殊或未知内容标明 `incomplete_semantic_view`。
+
+`edit_hdevelop_code(mode="edit", path=..., expected_sha256=..., edits=[...])` 保留
+原有 `insert/replace/delete` 行编辑；`edits[]` 另支持以下 Procedure 操作：
+
+- `create_procedure`：在已有原生 `.hdpl` 中新增唯一 `procedure`，提供纯代码 `code`。
+- `update_procedure`：对唯一 `procedure` 指定 `code`（完整正文）、`parameters`
+  （完整接口列表）、`visibility="public"|"private"` 或 `documentation`。
+- `delete_procedure`：删除指定 `procedure`；可用 `expected_text` 断言完整旧正文。
+
+接口参数沿用 `name/base_type/direction/dimension`；文档使用
+`{"fields":[{"field":"abstract","language":"en_US","text":"说明"}],"parameters":[]}`，
+参数文档项为 `{"name":"Value","fields":[...]}`。先 `dry_run=true` 审查代码 diff，
+再提交同一 SHA 快照。所有未选中区段保留原始字节；目标语义有疑义时拒绝修改。
+
+`.hdpl` 提交的可选加载检查仅加载引用库的 import 声明，回执明确
+`body_verified=false`；库内正文仍须用独立 `.hdev` driver import 后实际调用验证。
+运行继续经显式 `run_hdevelop` 请求。新文件创建的 `.hdev/.hdvp` 旧调用保持可用。
+
 ## v1 范围
 - Windows x64，HALCON 24.11.x，HDevelop
 - 本地 stdio MCP Server；官方知识本地优先，MVTec 官方在线来源补充
