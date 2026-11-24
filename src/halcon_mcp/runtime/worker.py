@@ -706,7 +706,7 @@ def _validate(job: dict[str, Any], script: Path, script_text: str) -> dict[str, 
                     payload["output_control_params"] = interface["control_outputs"]
                 bindings = []
                 identities = [validation["target"], *validation["dependencies"]]
-                for name in payload["used_procedures"]:
+                for name in dict.fromkeys(payload["used_procedures"]):
                     sites = [site for site in validation.get("source_calls", [])
                              if site["called_procedure"] == name]
                     if name == validation["target"]["procedure"]:

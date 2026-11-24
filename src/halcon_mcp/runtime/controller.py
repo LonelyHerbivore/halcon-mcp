@@ -1244,7 +1244,9 @@ class RuntimeController:
         """
         run_json = run_dir / "run.json"
         worker_pid = evidence.worker_pid_from(result)
-        identity_write = evidence.mark_run_finished(run_dir, worker_pid=worker_pid)
+        identity_write = evidence.mark_run_finished(
+            run_dir, worker_pid=worker_pid, worker_started=result.get("worker", {}).get("started")
+        )
         try:
             _write_json(run_json, result)
         except (OSError, ValueError) as exc:
@@ -1338,6 +1340,7 @@ class RuntimeController:
             # 此时同样回报阻塞等待前的读数，否则上层只能看到派发前的旧值，把
             # 「总截止已到」记成普通的环境不可用。没有截止时不加这个块。
             start_worker: dict[str, Any] = {
+                "started": False,
                 "start_error": str(exc),
                 "restarts": self._restarts,
             }

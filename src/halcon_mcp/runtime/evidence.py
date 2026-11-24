@@ -300,13 +300,16 @@ def mark_failed(
     return _update_owner(directory, changes, worker_pid=worker_pid)
 
 
-def mark_run_finished(directory: Path, *, worker_pid: int | None = None) -> dict[str, Any]:
+def mark_run_finished(
+    directory: Path, *, worker_pid: int | None = None, worker_started: bool | None = None
+) -> dict[str, Any]:
     """补记 Worker 身份并保持当前所有权状态，允许在派发前登记。
 
     Worker 或写入者仍可能使用证据，只有明确终态才解除保护；最终 run.json
     写失败时也保留已登记身份，更新失败则保留原有 worker_pending 未知状态。
     """
-    return _update_owner(directory, {}, worker_pid=worker_pid)
+    changes = {"worker_pending": False} if worker_started is False else {}
+    return _update_owner(directory, changes, worker_pid=worker_pid)
 
 
 def _update_owner(
