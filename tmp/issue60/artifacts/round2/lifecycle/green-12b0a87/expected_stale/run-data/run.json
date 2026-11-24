@@ -1,0 +1,42 @@
+{
+  "run_id": "run_20261124T021908972690_9fce4a3c",
+  "status": "rejected",
+  "exit_status": 1,
+  "ok": false,
+  "script": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\lifecycle-12b0a87\\test_validation_failure_can_be4\\fixtures\\Versions.hdpl",
+  "procedure": "Probe",
+  "validation_level": "body",
+  "executed": false,
+  "failure": {
+    "kind": "stale_source",
+    "message": "目标文件版本已变化",
+    "details": {
+      "target": {
+        "source_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\lifecycle-12b0a87\\test_validation_failure_can_be4\\fixtures\\Versions.hdpl",
+        "procedure": "Probe",
+        "file_sha256": "45d4936f4190b5525cf2f5c91cbd30e78047d85c1b553233045202d871960e9b"
+      },
+      "run_id": "run_20261124T021908972690_9fce4a3c",
+      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\lifecycle-12b0a87\\test_validation_failure_can_be4\\runs\\run_20261124T021908972690_9fce4a3c",
+      "validation_level": "body",
+      "executed": false
+    }
+  },
+  "error": {
+    "kind": "stale_source",
+    "message": "目标文件版本已变化",
+    "details": {
+      "target": {
+        "source_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\lifecycle-12b0a87\\test_validation_failure_can_be4\\fixtures\\Versions.hdpl",
+        "procedure": "Probe",
+        "file_sha256": "45d4936f4190b5525cf2f5c91cbd30e78047d85c1b553233045202d871960e9b"
+      },
+      "run_id": "run_20261124T021908972690_9fce4a3c",
+      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\lifecycle-12b0a87\\test_validation_failure_can_be4\\runs\\run_20261124T021908972690_9fce4a3c",
+      "validation_level": "body",
+      "executed": false
+    }
+  },
+  "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\lifecycle-12b0a87\\test_validation_failure_can_be4\\runs\\run_20261124T021908972690_9fce4a3c",
+  "finished_at": "2026-11-24T02:19:08.978+00:00"
+}

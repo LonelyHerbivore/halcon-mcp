@@ -1,0 +1,44 @@
+{
+  "ok": true,
+  "action": "preview",
+  "entries": [
+    {
+      "path": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\red-89217a9\\test_successful_validation_cle0\\runs\\run_20261124T012737491681_02ebdb3a",
+      "name": "run_20261124T012737491681_02ebdb3a",
+      "state": "cleanable",
+      "reason": "owner_settled",
+      "deletable": true,
+      "files": 2,
+      "bytes": 3206,
+      "manifest": [
+        {
+          "path": "run.json",
+          "files": 1,
+          "bytes": 2881,
+          "digest": "f8005b295b78aac9b7793887f228503824379353e6014061d8451750351c523d"
+        },
+        {
+          "path": "sources/d_/objects.hdev",
+          "files": 1,
+          "bytes": 325,
+          "digest": "0b03114f634cd7e66e35fa8c0fba01ac040a7d04fd5f1644cc1c0fe0bf525d9f"
+        }
+      ],
+      "owner": {
+        "state": "settled",
+        "pid": 12896,
+        "writer": "alive",
+        "worker_pid": null,
+        "worker": "clear",
+        "run_id": "run_20261124T012737491681_02ebdb3a",
+        "settled_at": "2026-11-24T01:27:37.501+00:00"
+      }
+    }
+  ],
+  "cleanable_count": 1,
+  "refused_count": 0,
+  "total_files": 2,
+  "total_bytes": 3206,
+  "fingerprint": "096017c82e668fa2767ba0b1bd2ad40e09b0f4093c6cb9383fc4220d92ee1115",
+  "note": "预览不删除任何文件；确认时需回传同一 fingerprint，范围变化会被拒绝"
+}

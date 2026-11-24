@@ -1,0 +1,74 @@
+{
+  "ok": true,
+  "action": "preview",
+  "entries": [
+    {
+      "path": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\red-89217a9\\test_validation_failure_can_be1\\runs\\run_20261124T012729051396_82d3e5de",
+      "name": "run_20261124T012729051396_82d3e5de",
+      "state": "cleanable",
+      "reason": "owner_failed",
+      "deletable": true,
+      "files": 7,
+      "bytes": 100016,
+      "manifest": [
+        {
+          "path": "job.json",
+          "files": 1,
+          "bytes": 11242,
+          "digest": "bde22b66601a744017205c217282ce21044d87b75f0222c11e5c0da560d7d4d8"
+        },
+        {
+          "path": "run.json",
+          "files": 1,
+          "bytes": 44052,
+          "digest": "9bab766bf4fc46cc08b1d012158d2b9d1982cf602a34000d45ff1568527d5622"
+        },
+        {
+          "path": "sources/__validate_target__.hdev",
+          "files": 1,
+          "bytes": 847,
+          "digest": "989fbddca7e8252d67a09af89a4cb1caa2e5833e6d6089f602f60091fda14894"
+        },
+        {
+          "path": "sources/d_/Ambiguous.hdpl",
+          "files": 1,
+          "bytes": 489,
+          "digest": "4fcd4221932a7a0fbd153644bb78c63437610080f6b384389c34c0cd2ddce443"
+        },
+        {
+          "path": "sources/d_/ambiguous/One.hdpl",
+          "files": 1,
+          "bytes": 451,
+          "digest": "614a17d527788fbcb3543ccbd02c141f54c8f6cf716e2030f14e053427c01663"
+        },
+        {
+          "path": "sources/d_/ambiguous/Two.hdpl",
+          "files": 1,
+          "bytes": 451,
+          "digest": "e08cdac775d29613a4d116616420875d8df3bfb1b6eb4f2bd4091760796ade14"
+        },
+        {
+          "path": "worker-result.json",
+          "files": 1,
+          "bytes": 42484,
+          "digest": "fa84ce22d472c89e0d70b6ece4b3712c2a3104f43adfdbd1473f10531361bd71"
+        }
+      ],
+      "owner": {
+        "state": "failed",
+        "pid": 12896,
+        "writer": "alive",
+        "worker_pid": 28128,
+        "worker": "clear",
+        "run_id": "run_20261124T012729051396_82d3e5de",
+        "settled_at": "2026-11-24T01:27:30.849+00:00"
+      }
+    }
+  ],
+  "cleanable_count": 1,
+  "refused_count": 0,
+  "total_files": 7,
+  "total_bytes": 100016,
+  "fingerprint": "0c381fa577753b6e2bf21dbf32fef2faf78b9858931b4615bd73422b838ba64b",
+  "note": "预览不删除任何文件；确认时需回传同一 fingerprint，范围变化会被拒绝"
+}

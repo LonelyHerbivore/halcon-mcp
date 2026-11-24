@@ -1,0 +1,141 @@
+{
+  "run_id": "run_20261124T012732731826_a9ba77a1",
+  "status": "timeout",
+  "exit_status": 124,
+  "ok": false,
+  "script": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\red-89217a9\\test_cancellation_and_timeout_3\\fixtures\\objects.hdev",
+  "script_sha256": "0b03114f634cd7e66e35fa8c0fba01ac040a7d04fd5f1644cc1c0fe0bf525d9f",
+  "halcon_version": "",
+  "duration_ms": 1332.0,
+  "kind": null,
+  "procedures": [],
+  "loaded": false,
+  "worker": {
+    "pid": 32008,
+    "deadline": {
+      "deadline_at_monotonic": 83937.5,
+      "remaining_seconds_before_wait": 0.985,
+      "requested_timeout_seconds": 1.0,
+      "effective_timeout_seconds": 0.985
+    },
+    "timeout": true,
+    "kill": {
+      "pid": 32008,
+      "returncode_before": null,
+      "taskkill": true,
+      "returncode_after": 1,
+      "tree_stopped": true,
+      "top_pid_alive_after": false,
+      "started_at_monotonic": 83937.515,
+      "ended_at_monotonic": 83937.843
+    },
+    "restarts": 1,
+    "stdout": {
+      "lines": 0,
+      "bytes": 0,
+      "tail": "",
+      "non_protocol_lines": []
+    },
+    "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\red-89217a9\\test_cancellation_and_timeout_3\\work\\worker-b5793de7.stderr.log",
+    "stderr_tail": "",
+    "timing": {
+      "clock": "time.monotonic",
+      "wait_started_at_monotonic": 83936.515,
+      "wait_ended_at_monotonic": 83937.515,
+      "wait_elapsed_seconds": 1.0,
+      "post_wait_ms": 319.29
+    },
+    "isolation": "dedicated_process",
+    "recycled": true,
+    "top_pid_alive_after": false
+  },
+  "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\red-89217a9\\test_cancellation_and_timeout_3\\runs\\run_20261124T012732731826_a9ba77a1",
+  "target": {
+    "source_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\red-89217a9\\test_cancellation_and_timeout_3\\fixtures\\objects.hdev",
+    "file_sha256": "0b03114f634cd7e66e35fa8c0fba01ac040a7d04fd5f1644cc1c0fe0bf525d9f",
+    "candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\red-89217a9\\test_cancellation_and_timeout_3\\runs\\run_20261124T012732731826_a9ba77a1\\sources\\d_\\objects.hdev",
+    "candidate_sha256": "0b03114f634cd7e66e35fa8c0fba01ac040a7d04fd5f1644cc1c0fe0bf525d9f",
+    "procedures": [
+      {
+        "name": "main",
+        "visibility": "public",
+        "locked": false
+      }
+    ],
+    "candidate_procedures": [
+      {
+        "name": "main",
+        "visibility": "public",
+        "locked": false
+      }
+    ],
+    "role": "requested_target",
+    "procedure": "main",
+    "interface": {
+      "iconic_inputs": [],
+      "iconic_outputs": [],
+      "control_inputs": [],
+      "control_outputs": []
+    },
+    "parameters": [],
+    "visibility": "public",
+    "locked": false
+  },
+  "dependencies": [],
+  "coverage": {
+    "structure": {
+      "status": "PASS",
+      "evidence": "shared_source_model",
+      "xml_parsed": true,
+      "semantic_warnings": [],
+      "halcon_validation_encoding_supported": true
+    },
+    "target_load": {
+      "status": "UNVERIFIED",
+      "reason": "尚未请求或取得该层证据"
+    },
+    "dependencies": {
+      "status": "UNVERIFIED",
+      "reason": "尚未请求或取得该层证据"
+    },
+    "body_parse": {
+      "status": "UNVERIFIED",
+      "reason": "尚未请求或取得该层证据"
+    },
+    "execution": {
+      "status": "UNVERIFIED",
+      "reason": "尚未请求或取得该层证据"
+    },
+    "algorithm_accuracy": {
+      "status": "UNVERIFIED",
+      "reason": "尚未请求或取得该层证据"
+    }
+  },
+  "validation_level": "body",
+  "body_verified": false,
+  "executed": false,
+  "imports": [],
+  "dependency_inventory_scope": "target_and_reachable_procedure_imports",
+  "failure": {
+    "kind": "timeout",
+    "message": "运行超过 1.0s 未完成，已强制结束 Worker 进程树",
+    "detail": "",
+    "error_code": null,
+    "error_type": null,
+    "operator": null,
+    "procedure": null,
+    "body_line": null,
+    "body_line_scheme": "procedure_body_node_index",
+    "physical_line": null,
+    "statement": null,
+    "process_alive": false,
+    "errors": [],
+    "errors_meta": {},
+    "details": {
+      "run_id": "run_20261124T012732731826_a9ba77a1",
+      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\red-89217a9\\test_cancellation_and_timeout_3\\runs\\run_20261124T012732731826_a9ba77a1"
+    },
+    "location_source": {}
+  },
+  "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\red-89217a9\\test_cancellation_and_timeout_3\\runs\\run_20261124T012732731826_a9ba77a1\\run.json"
+}

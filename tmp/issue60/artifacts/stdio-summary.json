@@ -1,423 +1,258 @@
 {
-  "head": "2ed993e088cba7b5d24142cd1fddfb5f66f3742d",
-  "cases": 31,
-  "product_commit": "2ed993e088cba7b5d24142cd1fddfb5f66f3742d",
-  "evidence_test_commit": "65ca82a94d32cfb6adb3a9eccf3eb12fced42245",
-  "evidence_package_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
-  "evidence_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+  "tested_product_commit": "6d09c94f9b46c346488616905659c42f7eb08312",
+  "product_commit": "6d09c94f9b46c346488616905659c42f7eb08312",
+  "head": "6d09c94f9b46c346488616905659c42f7eb08312",
+  "head_meaning": "实际运行的产品源码提交，交付HEAD另见包外回执",
   "historical_evidence_commit": "f169754dbb09394d8d6871c07111bce0ea6b1277",
-  "protocol": {
-    "request_entries": 34,
-    "request_entries_with_id": 32,
-    "notification_entries": 2,
-    "tool_call_requests": 30,
-    "stdout_jsonl_records": 31,
-    "response_messages": 31,
-    "response_messages_with_id": 31,
-    "tool_call_responses": 29,
-    "unanswered_request_ids": [
-      27
-    ],
-    "message_count_definition": "mcp-stdout.jsonl non-empty JSON-RPC response records; includes initialize and tools/list, excludes cancelled request 27 direct response",
-    "acceptance_receipts_definition": "stdio-receipts.json acceptance cases, including durable cancellation record for request 27"
-  },
+  "cases": 31,
   "summary": [
     {
+      "run_id": "run_20261124T022448422509_f676c1eb",
+      "status": "failed",
+      "ok": false,
+      "exit_status": 1,
       "case": "dependency_missing",
-      "tool": "validate_hdevelop",
-      "ok": false,
-      "status": "failed",
-      "exit_status": 1,
-      "check": null,
-      "worker_pid": 28464,
-      "recycled": true,
-      "top_pid_alive_after": false,
-      "halcon_version": "24.11.1.0"
+      "tool": "validate_hdevelop"
     },
     {
+      "run_id": "run_20261124T022450479378_e164a3c8",
+      "status": "rejected",
+      "ok": false,
+      "exit_status": 1,
       "case": "procedure_not_visible",
-      "tool": "validate_hdevelop",
-      "ok": false,
-      "status": "rejected",
-      "exit_status": 1,
-      "check": null,
-      "worker_pid": null,
-      "recycled": null,
-      "top_pid_alive_after": null,
-      "halcon_version": null
+      "tool": "validate_hdevelop"
     },
     {
+      "run_id": "run_20261124T022450582057_4bb823e9",
+      "status": "failed",
+      "ok": false,
+      "exit_status": 1,
       "case": "dependency_ambiguous",
-      "tool": "validate_hdevelop",
-      "ok": false,
-      "status": "failed",
-      "exit_status": 1,
-      "check": null,
-      "worker_pid": 16084,
-      "recycled": true,
-      "top_pid_alive_after": false,
-      "halcon_version": "24.11.1.0"
+      "tool": "validate_hdevelop"
     },
     {
-      "case": "procedure_not_found",
-      "tool": "validate_hdevelop",
-      "ok": false,
+      "run_id": "run_20261124T022452867339_36be63d4",
       "status": "rejected",
+      "ok": false,
       "exit_status": 1,
-      "check": null,
-      "worker_pid": null,
-      "recycled": null,
-      "top_pid_alive_after": null,
-      "halcon_version": null
+      "case": "procedure_not_found",
+      "tool": "validate_hdevelop"
     },
     {
+      "run_id": "run_20261124T022452979114_d2b32e9c",
+      "status": "ok",
+      "ok": true,
+      "exit_status": 0,
       "case": "legacy-hdvp",
-      "tool": "validate_hdevelop",
-      "ok": true,
-      "status": "ok",
-      "exit_status": 0,
-      "check": null,
-      "worker_pid": 7352,
-      "recycled": true,
-      "top_pid_alive_after": false,
-      "halcon_version": "24.11.1.0"
+      "tool": "validate_hdevelop"
     },
     {
+      "run_id": "run_20261124T022455107027_f3d19897",
+      "status": "ok",
+      "ok": true,
+      "exit_status": 0,
       "case": "input-interface-Parameterized.hdpl",
-      "tool": "validate_hdevelop",
-      "ok": true,
-      "status": "ok",
-      "exit_status": 0,
-      "check": null,
-      "worker_pid": 18276,
-      "recycled": true,
-      "top_pid_alive_after": false,
-      "halcon_version": "24.11.1.0"
+      "tool": "validate_hdevelop"
     },
     {
+      "run_id": "run_20261124T022457146043_b5489145",
+      "status": "ok",
+      "ok": true,
+      "exit_status": 0,
       "case": "input-interface-VectorInput.hdpl",
-      "tool": "validate_hdevelop",
-      "ok": true,
-      "status": "ok",
-      "exit_status": 0,
-      "check": null,
-      "worker_pid": 28736,
-      "recycled": true,
-      "top_pid_alive_after": false,
-      "halcon_version": "24.11.1.0"
+      "tool": "validate_hdevelop"
     },
     {
+      "run_id": "run_20261124T022459354866_a8edc429",
+      "status": "ok",
+      "ok": true,
+      "exit_status": 0,
       "case": "stdio-version-401",
-      "tool": "validate_hdevelop",
-      "ok": true,
-      "status": "ok",
-      "exit_status": 0,
-      "check": null,
-      "worker_pid": 26688,
-      "recycled": true,
-      "top_pid_alive_after": false,
-      "halcon_version": "24.11.1.0"
+      "tool": "validate_hdevelop"
     },
     {
+      "run_id": "run_20261124T022501629085_41f26508",
+      "status": "ok",
+      "ok": true,
+      "exit_status": 0,
       "case": "stdio-value-401",
-      "tool": "run_hdevelop",
-      "ok": true,
-      "status": "ok",
-      "exit_status": 0,
-      "check": [
-        401
-      ],
-      "worker_pid": 10596,
-      "recycled": null,
-      "top_pid_alive_after": null,
-      "halcon_version": "24.11.1.0"
+      "tool": "run_hdevelop"
     },
     {
+      "run_id": "run_20261124T022503455371_e1737853",
+      "status": "failed",
+      "ok": false,
+      "exit_status": 1,
       "case": "stdio-version-None",
-      "tool": "validate_hdevelop",
-      "ok": false,
-      "status": "failed",
-      "exit_status": 1,
-      "check": null,
-      "worker_pid": 32592,
-      "recycled": true,
-      "top_pid_alive_after": false,
-      "halcon_version": "24.11.1.0"
+      "tool": "validate_hdevelop"
     },
     {
+      "run_id": "run_20261124T022505806136_9c3d6f24",
+      "status": "ok",
+      "ok": true,
+      "exit_status": 0,
       "case": "stdio-version-402",
-      "tool": "validate_hdevelop",
-      "ok": true,
-      "status": "ok",
-      "exit_status": 0,
-      "check": null,
-      "worker_pid": 32332,
-      "recycled": true,
-      "top_pid_alive_after": false,
-      "halcon_version": "24.11.1.0"
+      "tool": "validate_hdevelop"
     },
     {
+      "run_id": "run_20261124T022507896701_6aae668e",
+      "status": "ok",
+      "ok": true,
+      "exit_status": 0,
       "case": "stdio-value-402",
-      "tool": "run_hdevelop",
-      "ok": true,
-      "status": "ok",
-      "exit_status": 0,
-      "check": [
-        402
-      ],
-      "worker_pid": 10596,
-      "recycled": null,
-      "top_pid_alive_after": null,
-      "halcon_version": "24.11.1.0"
+      "tool": "run_hdevelop"
     },
     {
+      "run_id": "run_20261124T022508029636_bdcd4d54",
+      "status": "ok",
+      "ok": true,
+      "exit_status": 0,
       "case": "bind-BindingA",
-      "tool": "validate_hdevelop",
-      "ok": true,
-      "status": "ok",
-      "exit_status": 0,
-      "check": null,
-      "worker_pid": 14396,
-      "recycled": true,
-      "top_pid_alive_after": false,
-      "halcon_version": "24.11.1.0"
+      "tool": "validate_hdevelop"
     },
     {
+      "run_id": "run_20261124T022510203241_b1755ee9",
+      "status": "ok",
+      "ok": true,
+      "exit_status": 0,
       "case": "execute-BindingA",
-      "tool": "run_hdevelop",
-      "ok": true,
-      "status": "ok",
-      "exit_status": 0,
-      "check": [
-        101
-      ],
-      "worker_pid": 10596,
-      "recycled": null,
-      "top_pid_alive_after": null,
-      "halcon_version": "24.11.1.0"
+      "tool": "run_hdevelop"
     },
     {
+      "run_id": "run_20261124T022510337030_8e016c15",
+      "status": "ok",
+      "ok": true,
+      "exit_status": 0,
       "case": "bind-BindingB",
-      "tool": "validate_hdevelop",
-      "ok": true,
-      "status": "ok",
-      "exit_status": 0,
-      "check": null,
-      "worker_pid": 24196,
-      "recycled": true,
-      "top_pid_alive_after": false,
-      "halcon_version": "24.11.1.0"
+      "tool": "validate_hdevelop"
     },
     {
+      "run_id": "run_20261124T022512622794_d947ee5e",
+      "status": "ok",
+      "ok": true,
+      "exit_status": 0,
       "case": "execute-BindingB",
-      "tool": "run_hdevelop",
-      "ok": true,
-      "status": "ok",
-      "exit_status": 0,
-      "check": [
-        202
-      ],
-      "worker_pid": 10596,
-      "recycled": null,
-      "top_pid_alive_after": null,
-      "halcon_version": "24.11.1.0"
+      "tool": "run_hdevelop"
     },
     {
+      "run_id": "run_20261124T022512774273_6a6ecff1",
+      "status": "ok",
+      "ok": true,
+      "exit_status": 0,
       "case": "bind-BindingA",
-      "tool": "validate_hdevelop",
-      "ok": true,
-      "status": "ok",
-      "exit_status": 0,
-      "check": null,
-      "worker_pid": 2036,
-      "recycled": true,
-      "top_pid_alive_after": false,
-      "halcon_version": "24.11.1.0"
+      "tool": "validate_hdevelop"
     },
     {
+      "run_id": "run_20261124T022515047867_23d8a0b8",
+      "status": "ok",
+      "ok": true,
+      "exit_status": 0,
       "case": "execute-BindingA",
-      "tool": "run_hdevelop",
-      "ok": true,
-      "status": "ok",
-      "exit_status": 0,
-      "check": [
-        101
-      ],
-      "worker_pid": 10596,
-      "recycled": null,
-      "top_pid_alive_after": null,
-      "halcon_version": "24.11.1.0"
+      "tool": "run_hdevelop"
     },
     {
+      "run_id": "run_20261124T022515203203_0ef04644",
+      "status": "ok",
+      "ok": true,
+      "exit_status": 0,
       "case": "execute-nested",
-      "tool": "run_hdevelop",
-      "ok": true,
-      "status": "ok",
-      "exit_status": 0,
-      "check": [
-        303
-      ],
-      "worker_pid": 10596,
-      "recycled": null,
-      "top_pid_alive_after": null,
-      "halcon_version": "24.11.1.0"
+      "tool": "run_hdevelop"
     },
     {
+      "run_id": "run_20261124T022515355539_80f2036e",
+      "status": "ok",
+      "ok": true,
+      "exit_status": 0,
       "case": "zero-execute",
-      "tool": "validate_hdevelop",
-      "ok": true,
-      "status": "ok",
-      "exit_status": 0,
-      "check": null,
-      "worker_pid": 10360,
-      "recycled": true,
-      "top_pid_alive_after": false,
-      "halcon_version": "24.11.1.0"
+      "tool": "validate_hdevelop"
     },
     {
+      "run_id": "run_20261124T022517747224_31ab54c5",
+      "status": "ok",
+      "ok": true,
+      "exit_status": 0,
       "case": "explicit-sentinel",
-      "tool": "run_hdevelop",
-      "ok": true,
-      "status": "ok",
-      "exit_status": 0,
-      "check": [
-        707
-      ],
-      "worker_pid": 10596,
-      "recycled": null,
-      "top_pid_alive_after": null,
-      "halcon_version": "24.11.1.0"
+      "tool": "run_hdevelop"
     },
     {
+      "run_id": "run_20261124T022517901588_6b2def7a",
+      "status": "ok",
+      "ok": true,
+      "exit_status": 0,
       "case": "capture",
-      "tool": "run_hdevelop",
-      "ok": true,
-      "status": "ok",
-      "exit_status": 0,
-      "check": [
-        1
-      ],
-      "worker_pid": 10596,
-      "recycled": null,
-      "top_pid_alive_after": null,
-      "halcon_version": "24.11.1.0"
+      "tool": "run_hdevelop"
     },
     {
-      "case": "validate-timeout",
-      "tool": "validate_hdevelop",
-      "ok": false,
+      "run_id": "run_20261124T022518075154_fc516d1a",
       "status": "timeout",
+      "ok": false,
       "exit_status": 124,
-      "check": null,
-      "worker_pid": 16024,
-      "recycled": true,
-      "top_pid_alive_after": false,
-      "halcon_version": ""
+      "case": "validate-timeout",
+      "tool": "validate_hdevelop"
     },
     {
+      "run_id": "run_20261124T022519971862_c28d812e",
+      "status": "ok",
+      "ok": true,
+      "exit_status": 0,
       "case": "validate-timeout-recover",
-      "tool": "validate_hdevelop",
-      "ok": true,
-      "status": "ok",
-      "exit_status": 0,
-      "check": null,
-      "worker_pid": 2768,
-      "recycled": true,
-      "top_pid_alive_after": false,
-      "halcon_version": "24.11.1.0"
+      "tool": "validate_hdevelop"
     },
     {
-      "case": "validate-cancel",
-      "tool": "validate_hdevelop",
-      "ok": null,
+      "run_id": null,
       "status": null,
+      "ok": null,
       "exit_status": null,
-      "check": null,
-      "worker_pid": null,
-      "recycled": null,
-      "top_pid_alive_after": null,
-      "halcon_version": null
+      "case": "validate-cancel",
+      "tool": "validate_hdevelop"
     },
     {
+      "run_id": "run_20261124T022523620325_165e722b",
+      "status": "ok",
+      "ok": true,
+      "exit_status": 0,
       "case": "validate-cancel-recover",
-      "tool": "validate_hdevelop",
-      "ok": true,
-      "status": "ok",
-      "exit_status": 0,
-      "check": null,
-      "worker_pid": 28604,
-      "recycled": true,
-      "top_pid_alive_after": false,
-      "halcon_version": "24.11.1.0"
+      "tool": "validate_hdevelop"
     },
     {
-      "case": "validate-cancel-durable-record",
-      "tool": "run.json",
-      "ok": false,
+      "run_id": "run_20261124T022523595029_5f547b04",
       "status": "cancelled",
-      "exit_status": 130,
-      "check": null,
-      "worker_pid": 21980,
-      "recycled": true,
-      "top_pid_alive_after": false,
-      "halcon_version": ""
-    },
-    {
-      "case": "retained-after-validation",
-      "tool": "inspect_runtime",
-      "ok": true,
-      "status": "ok",
-      "exit_status": null,
-      "check": null,
-      "worker_pid": 10596,
-      "recycled": null,
-      "top_pid_alive_after": null,
-      "halcon_version": "24.11.1.0"
-    },
-    {
-      "case": "runtime-native-error",
-      "tool": "run_hdevelop",
       "ok": false,
+      "exit_status": 130,
+      "case": "validate-cancel-durable-record",
+      "tool": "run.json"
+    },
+    {
+      "run_id": "run_20261124T022517901588_6b2def7a",
+      "status": "ok",
+      "ok": true,
+      "exit_status": null,
+      "case": "retained-after-validation",
+      "tool": "inspect_runtime"
+    },
+    {
+      "run_id": "run_20261124T022526577219_0e701fba",
       "status": "failed",
+      "ok": false,
       "exit_status": 1,
-      "check": [],
-      "worker_pid": 10596,
-      "recycled": null,
-      "top_pid_alive_after": null,
-      "halcon_version": "24.11.1.0"
+      "case": "runtime-native-error",
+      "tool": "run_hdevelop"
     },
     {
+      "run_id": "run_20261124T022526766225_d9f05bc8",
+      "status": "ok",
+      "ok": true,
+      "exit_status": 0,
       "case": "runtime-error-recover",
-      "tool": "run_hdevelop",
-      "ok": true,
-      "status": "ok",
-      "exit_status": 0,
-      "check": [
-        1
-      ],
-      "worker_pid": 10596,
-      "recycled": null,
-      "top_pid_alive_after": null,
-      "halcon_version": "24.11.1.0"
+      "tool": "run_hdevelop"
     },
     {
-      "case": "legacy-hdev",
-      "tool": "validate_hdevelop",
-      "ok": true,
+      "run_id": "run_20261124T022526932621_01f06297",
       "status": "ok",
+      "ok": true,
       "exit_status": 0,
-      "check": null,
-      "worker_pid": 30436,
-      "recycled": true,
-      "top_pid_alive_after": false,
-      "halcon_version": "24.11.1.0"
+      "case": "legacy-hdev",
+      "tool": "validate_hdevelop"
     }
-  ],
-  "source_sha256": {
-    "README.md": "eae2afbb73729b71b6132532a3d1bc87dd55367877dd857bc66ef1f644eba49e",
-    "src/halcon_mcp/__init__.py": "aeae62ca141eaf0af3e824d064f4f0c3fbc01b1546ad8ac693f5a1a2ca91ea03",
-    "src/halcon_mcp/runtime/controller.py": "0e7f13750edcbfd0e669291b636234f81f5fdb5bfb579cc82ebe58753631e9e0",
-    "src/halcon_mcp/runtime/validation.py": "8980d797afa7920438602d437c97f42e91e21dbc3e5407c72ae80ec883ae8da7",
-    "src/halcon_mcp/runtime/worker.py": "1be7a339088915d5c591816e61a7a3743969286fa0d3cb1c6044e549e891b01c"
-  }
+  ]
 }

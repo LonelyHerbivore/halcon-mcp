@@ -1,0 +1,1 @@
+{"cases":31,"protocol_messages":31,"validation_workers":17,"live_pids":[],"checks":{"stdio-value-401":[401],"stdio-value-402":[402],"execute-BindingA":[101],"execute-BindingB":[202],"execute-nested":[303],"explicit-sentinel":[707],"capture":[1],"runtime-error-recover":[1]}}

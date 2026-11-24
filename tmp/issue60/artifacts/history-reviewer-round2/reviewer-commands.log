@@ -1,0 +1,29 @@
+Issue #60 repair independent reviewer commands and outcomes
+
+Identity:
+- git rev-parse HEAD -> 4c5e8f8dd8380e71777c8954e9b637e8a17c975e
+- git status --short --branch -> clean, LonelyHerbivore/issue60-reviewer-repair-20261124
+- git diff --name-status 2ed993e^ 2ed993e -> controller.py, evidence.py, validation.py
+- HALCON version.txt -> 24.11.1.0
+
+Independent tests (current Worktree source):
+- PYTHONPATH=<reviewer>/src:<reviewer>/tmp/issue60-reviewer-repair D:/Halcon MCP/.venv/Scripts/python.exe -m pytest tmp/issue60-reviewer-repair/test_issue60.py tmp/issue60-reviewer-repair/test_extended.py tmp/issue60-reviewer-repair/test_review_findings.py --basetemp tmp/issue60-reviewer-repair/temp/pytest-current -q -> 14 passed, exit 0
+- PYTHONPATH=<reviewer>/src:<reviewer>/tmp/issue60-reviewer-repair D:/Halcon MCP/.venv/Scripts/python.exe tmp/issue60-reviewer-repair/acceptance_stdio.py -> 31 cases passed, exit 0
+- PYTHONPATH=<reviewer>/src:<reviewer>/tmp/issue60-reviewer-repair D:/Halcon MCP/.venv/Scripts/python.exe tmp/issue60-reviewer-repair/check_knowledge.py -> seven tools, stdout protocol, halcon_imported=false, exit 0
+- D:/Halcon MCP/.venv/Scripts/python.exe -m ruff check src/halcon_mcp -> exit 0
+- D:/Halcon MCP/.venv/Scripts/python.exe -m mypy src/halcon_mcp -> 57 source files, no issues, exit 0
+- D:/Halcon MCP/.venv/Scripts/python.exe -m compileall -q src/halcon_mcp -> exit 0
+
+P1-1 real HALCON:
+- hdevelop.exe -protect:issue60-reviewer-password -convert FooPlain.hdpl FooProtected.hdpl -no_msg_box -> exit 0
+- RuntimeController.validate on Comment/NoComment/RealCall/Dynamic -> Comment PASS, NoComment PASS, RealCall protected_source rejected, Dynamic PASS; HALCON 24.11.1.0
+
+Evidence audits:
+- execution-environment.json and -38b7 product_files/source_files/source_sha256 equality -> equal
+- eight product_files SHA/bytes recomputed against current Worktree -> all match
+- delivery-manifest.json 145 declared entries -> 40 present, 105 missing, zero mismatches among present
+- rejection audit -> protected/procedure_not_visible/procedure_not_found rejected+cleanable; dependency_missing/dependency_ambiguous and worker-stage stale_source failed+owner active/refused
+
+Temporary source cleanup:
+- Original temporary sources were restored from tmp/issue60/artifacts/temporary-test-sources.zip for execution.
+- Reviewer copy archived as tmp/issue60-reviewer-repair/artifacts/reviewer-temporary-test-sources.zip (SHA256 e290b6664985892e3eb23ec81989ab0c8cf3f149b76732603a94b8a364fca0be), then all reviewer *.py sources deleted.

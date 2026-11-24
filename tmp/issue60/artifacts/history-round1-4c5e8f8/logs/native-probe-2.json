@@ -1,0 +1,143 @@
+{
+  "pid": 30764,
+  "version": [
+    "24.11.1.0"
+  ],
+  "files": [
+    {
+      "path": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\native\\Probe.hdvp",
+      "sha256": "9187605ccf64c200d91e24fce1b772c3ffa4bf07c3a55300fa689423dec6a89e"
+    },
+    {
+      "path": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\native\\A.hdpl",
+      "sha256": "81ba8169bb3219518609905b86c776d2554bf4776128653e76e94e80b74ebd5c"
+    },
+    {
+      "path": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\native\\Bad.hdpl",
+      "sha256": "86f356386394e6d6968fe8f83285c1a0c22967d439d01f03488d1b57d3ce0c41"
+    }
+  ],
+  "attempts": [
+    {
+      "label": "local Probe.hdvp",
+      "ok": false,
+      "type": "HDevEngineError",
+      "message": "HDevEngine error #4: file 'D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/issue60-developer-20261123/tmp/issue60/fixtures/native/Probe.hdvp'",
+      "fields": {
+        "error_code": 4,
+        "message": "file 'D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/issue60-developer-20261123/tmp/issue60/fixtures/native/Probe.hdvp'",
+        "procedure_name": "",
+        "line_text": "",
+        "line_number": -1,
+        "category": 3,
+        "user_data": []
+      }
+    },
+    {
+      "label": "local A.hdpl",
+      "ok": false,
+      "type": "HDevEngineError",
+      "message": "HDevEngine error #4: file 'D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/issue60-developer-20261123/tmp/issue60/fixtures/native/A.hdpl'",
+      "fields": {
+        "error_code": 4,
+        "message": "file 'D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/issue60-developer-20261123/tmp/issue60/fixtures/native/A.hdpl'",
+        "procedure_name": "",
+        "line_text": "",
+        "line_number": -1,
+        "category": 3,
+        "user_data": []
+      }
+    },
+    {
+      "label": "local Bad.hdpl",
+      "ok": false,
+      "type": "HDevEngineError",
+      "message": "HDevEngine error #4: file 'D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/issue60-developer-20261123/tmp/issue60/fixtures/native/Bad.hdpl'",
+      "fields": {
+        "error_code": 4,
+        "message": "file 'D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/issue60-developer-20261123/tmp/issue60/fixtures/native/Bad.hdpl'",
+        "procedure_name": "",
+        "line_text": "",
+        "line_number": -1,
+        "category": 3,
+        "user_data": []
+      }
+    },
+    {
+      "label": "external Probe",
+      "ok": true,
+      "value": {
+        "name": "Probe",
+        "loaded": true,
+        "used": [
+          "Probe"
+        ]
+      }
+    },
+    {
+      "label": "external D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/issue60-developer-20261123/tmp/issue60/fixtures/native/Probe.hdvp",
+      "ok": false,
+      "type": "HDevEngineError",
+      "message": "HDevEngine error #4: No external procedure 'D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/issue60-developer-20261123/tmp/issue60/fixtures/native/Probe.hdvp' found",
+      "fields": {
+        "error_code": 4,
+        "message": "No external procedure 'D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/issue60-developer-20261123/tmp/issue60/fixtures/native/Probe.hdvp' found",
+        "procedure_name": "D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/issue60-developer-20261123/tmp/issue60/fixtures/native/Probe.hdvp",
+        "line_text": "",
+        "line_number": -1,
+        "category": 3,
+        "user_data": []
+      }
+    },
+    {
+      "label": "external D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/issue60-developer-20261123/tmp/issue60/fixtures/native/A.hdpl/Probe",
+      "ok": false,
+      "type": "HDevEngineError",
+      "message": "HDevEngine error #4: No external procedure 'D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/issue60-developer-20261123/tmp/issue60/fixtures/native/A.hdpl/Probe' found",
+      "fields": {
+        "error_code": 4,
+        "message": "No external procedure 'D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/issue60-developer-20261123/tmp/issue60/fixtures/native/A.hdpl/Probe' found",
+        "procedure_name": "D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/issue60-developer-20261123/tmp/issue60/fixtures/native/A.hdpl/Probe",
+        "line_text": "",
+        "line_number": -1,
+        "category": 3,
+        "user_data": []
+      }
+    },
+    {
+      "label": "program Probe.hdvp",
+      "ok": true,
+      "value": {
+        "loaded": true,
+        "used": [
+          "Probe"
+        ]
+      }
+    },
+    {
+      "label": "program A.hdpl",
+      "ok": true,
+      "value": {
+        "loaded": true,
+        "used": [
+          "Probe"
+        ]
+      }
+    },
+    {
+      "label": "program Bad.hdpl",
+      "ok": false,
+      "type": "HDevEngineError",
+      "message": "HDevEngine error #4: Error(s) in procedure 'Probe': \nthere is an unresolved procedure call: 1: not_a_real_operator",
+      "fields": {
+        "error_code": 4,
+        "message": "Error(s) in procedure 'Probe': \nthere is an unresolved procedure call: 1: not_a_real_operator",
+        "procedure_name": "Probe",
+        "line_text": "",
+        "line_number": -1,
+        "category": 3,
+        "user_data": []
+      }
+    }
+  ]
+}

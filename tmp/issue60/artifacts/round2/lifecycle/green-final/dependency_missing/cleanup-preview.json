@@ -1,0 +1,62 @@
+{
+  "ok": true,
+  "action": "preview",
+  "entries": [
+    {
+      "path": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\lifecycle-e58f7a2\\test_validation_failure_can_be0\\runs\\run_20261124T014904195553_2b0fea84",
+      "name": "run_20261124T014904195553_2b0fea84",
+      "state": "cleanable",
+      "reason": "owner_failed",
+      "deletable": true,
+      "files": 5,
+      "bytes": 77130,
+      "manifest": [
+        {
+          "path": "job.json",
+          "files": 1,
+          "bytes": 6815,
+          "digest": "e566038b11f9420aa9f056103e8857e3e12d7a369602cf1845944638fe270ffd"
+        },
+        {
+          "path": "run.json",
+          "files": 1,
+          "bytes": 35270,
+          "digest": "8ba7195a6129b911bbf09f23ec8ed3c9cc3a94d2c1dac167b1250c34a30d8d1c"
+        },
+        {
+          "path": "sources/__validate_target__.hdev",
+          "files": 1,
+          "bytes": 851,
+          "digest": "2968f8f7356102edef78153b83da0c22bf6ce859117cd8b8207af2d3f0f47146"
+        },
+        {
+          "path": "sources/d_/Missing.hdpl",
+          "files": 1,
+          "bytes": 506,
+          "digest": "bafcedb86eb070407ccfea080087fff0afa67ea75f22189d1c3103d7c979bf9d"
+        },
+        {
+          "path": "worker-result.json",
+          "files": 1,
+          "bytes": 33688,
+          "digest": "8193b90db379b91a47fbdba637f016412b050545cec3006dcdc1204b6ade0f56"
+        }
+      ],
+      "owner": {
+        "state": "failed",
+        "pid": 27684,
+        "writer": "alive",
+        "worker_pid": 1884,
+        "worker": "clear",
+        "run_id": "run_20261124T014904195553_2b0fea84",
+        "settled_at": "2026-11-24T01:49:06.357+00:00"
+      }
+    }
+  ],
+  "cleanable_count": 1,
+  "refused_count": 0,
+  "total_files": 5,
+  "total_bytes": 77130,
+  "fingerprint": "7d863603848a07d2fcfbb2e4deda951590f180a09996900c9fb2b73372ecd02b",
+  "note": "预览不删除任何文件；确认时需回传同一 fingerprint，范围变化会被拒绝"
+}

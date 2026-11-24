@@ -1,0 +1,42 @@
+{
+  "run_id": "run_20261124T021910505918_699c292d",
+  "status": "timeout",
+  "exit_status": 124,
+  "ok": false,
+  "script": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\lifecycle-12b0a87\\test_cancellation_and_timeout_2\\fixtures\\objects.hdev",
+  "procedure": null,
+  "validation_level": "body",
+  "executed": false,
+  "failure": {
+    "kind": "timeout",
+    "message": "验证准备超过截止",
+    "details": {
+      "target": {
+        "source_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\lifecycle-12b0a87\\test_cancellation_and_timeout_2\\fixtures\\objects.hdev",
+        "procedure": null,
+        "file_sha256": "0b03114f634cd7e66e35fa8c0fba01ac040a7d04fd5f1644cc1c0fe0bf525d9f"
+      },
+      "run_id": "run_20261124T021910505918_699c292d",
+      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\lifecycle-12b0a87\\test_cancellation_and_timeout_2\\runs\\run_20261124T021910505918_699c292d",
+      "validation_level": "body",
+      "executed": false
+    }
+  },
+  "error": {
+    "kind": "timeout",
+    "message": "验证准备超过截止",
+    "details": {
+      "target": {
+        "source_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\lifecycle-12b0a87\\test_cancellation_and_timeout_2\\fixtures\\objects.hdev",
+        "procedure": null,
+        "file_sha256": "0b03114f634cd7e66e35fa8c0fba01ac040a7d04fd5f1644cc1c0fe0bf525d9f"
+      },
+      "run_id": "run_20261124T021910505918_699c292d",
+      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\lifecycle-12b0a87\\test_cancellation_and_timeout_2\\runs\\run_20261124T021910505918_699c292d",
+      "validation_level": "body",
+      "executed": false
+    }
+  },
+  "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\lifecycle-12b0a87\\test_cancellation_and_timeout_2\\runs\\run_20261124T021910505918_699c292d",
+  "finished_at": "2026-11-24T02:19:10.510+00:00"
+}

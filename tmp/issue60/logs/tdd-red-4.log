@@ -1,0 +1,22 @@
+F                                                                        [100%]
+================================== FAILURES ===================================
+________________ test_legacy_format_failure_keeps_native_error ________________
+
+    def test_legacy_format_failure_keeps_native_error():
+        path = FIX / 'plain.hdev'
+        path.write_text('Check := 1', encoding='utf-8')
+        config = RuntimeWorkerConfig(runs_dir=ROOT / 'runs', work_dir=ROOT / 'work',
+                                     python=Path('D:/Halcon MCP/.venv-runtime/Scripts/python.exe'))
+        with RuntimeController(config) as controller:
+            result = validate_hdevelop(RuntimeToolContext(controller, config.runs_dir), str(path))
+>       assert result['status'] == 'failed', result
+E       AssertionError: {'coverage': {'algorithm_accuracy': {'reason': '尚未请求或取得该层证据', 'status': 'UNVERIFIED'}, 'body_parse': {'reason': '尚未请求或...CP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\plain.hdev'}, 'executed': False, 'exit_status': 1, ...}
+E       assert 'rejected' == 'failed'
+E         
+E         - failed
+E         + rejected
+
+tmp\issue60\test_issue60.py:123: AssertionError
+=========================== short test summary info ===========================
+FAILED tmp/issue60/test_issue60.py::test_legacy_format_failure_keeps_native_error
+1 failed, 4 deselected in 0.36s

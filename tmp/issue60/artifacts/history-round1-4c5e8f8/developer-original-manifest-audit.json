@@ -1,0 +1,734 @@
+{
+  "snapshot": "4c5e8f8",
+  "manifest_root": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\artifacts\\history-round1-4c5e8f8",
+  "declared": 145,
+  "present": 145,
+  "matched": 136,
+  "checks": [
+    {
+      "path": "issue60-development-report.md",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "artifacts/execution-environment-38b7.json",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "artifacts/execution-environment.json",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "artifacts/f0a3138-mcp-requests.json",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "artifacts/f0a3138-mcp-stdout.jsonl",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "artifacts/f0a3138-stdio-receipts.json",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "artifacts/final-evidence-summary.json",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "artifacts/first-mcp-requests.json",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "artifacts/first-mcp-stdout.jsonl",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "artifacts/first-stdio-receipts.json",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "artifacts/history-38b7-pre-repair/execution-environment-38b7.json",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "artifacts/history-38b7-pre-repair/execution-environment.json",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "artifacts/history-38b7-pre-repair/final-evidence-summary.json",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "artifacts/history-38b7-pre-repair/issue60-development-report.md",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "artifacts/history-38b7-pre-repair/mcp-requests.json",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "artifacts/history-38b7-pre-repair/mcp-stdout.jsonl",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "artifacts/history-38b7-pre-repair/stdio-receipts.json",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "artifacts/history-38b7-pre-repair/stdio-summary-38b7.json",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "artifacts/history-38b7-pre-repair/stdio-summary.json",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "artifacts/knowledge-stdout.jsonl",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "artifacts/mcp-requests.json",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "artifacts/mcp-stdout.jsonl",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "artifacts/second-mcp-requests.json",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "artifacts/second-mcp-stdout.jsonl",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "artifacts/second-stdio-receipts.json",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "artifacts/stdio-receipts.json",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "artifacts/stdio-summary-38b7.json",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "artifacts/stdio-summary.json",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "artifacts/temporary-test-sources.zip",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "artifacts/test-source-manifest.json",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "artifacts/third-mcp-requests.json",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "artifacts/third-mcp-stdout.jsonl",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "artifacts/third-stdio-receipts.json",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/compare-base-binding.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/compare-base.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/compare-final-6c6230c.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/compare-final-binding-f169754.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/compare-final-binding.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/compare-final-f0a3138.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/compare-final-f169754.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/concurrent-attempt.json",
+      "exists": true,
+      "matches": false
+    },
+    {
+      "path": "logs/concurrent-diagnosis.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/concurrent-result.json",
+      "exists": true,
+      "matches": false
+    },
+    {
+      "path": "logs/delivery-manifest-38b7.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/delivery-manifest.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/environment-final-38b7.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/environment-final-6c6230c.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/environment-final-f0a3138.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/environment-final-f169754.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/environment-final-repair.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/environment-final-summary.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/evidence-consistency-38b7.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/evidence-final-summary-38b7.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/evidence-final-summary-repair.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/evidence-final-summary.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/failures-latest.json",
+      "exists": true,
+      "matches": false
+    },
+    {
+      "path": "logs/final-precommit.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/knowledge-final-38b7.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/knowledge-final-f169754.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/knowledge-regression.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/knowledge.stderr",
+      "exists": true,
+      "matches": false
+    },
+    {
+      "path": "logs/layer-green.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/layer-red.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/mypy-1.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/mypy-2.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/mypy-final-6c6230c.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/mypy-final-f169754.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/mypy-final-pre-review.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/mypy-review-fixes.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/native-probe-1.json",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/native-probe-1.stderr",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/native-probe-2.json",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/native-probe-2.stderr",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/nested-latest.json",
+      "exists": true,
+      "matches": false
+    },
+    {
+      "path": "logs/parameter-red.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/public-latest.json",
+      "exists": true,
+      "matches": false
+    },
+    {
+      "path": "logs/public-matrix-1.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/pytest-acceptance-final.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/pytest-final-38b7.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/pytest-final-6c6230c.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/pytest-final-f0a3138.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/pytest-final-f169754.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/pytest-final-repair.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/pytest-halcon-final.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/pytest-halcon-final2.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/pytest-runtime-final.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/pytest-runtime-final2.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/pytest-suffix-final.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/regression-1.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/regression-2.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/regression-baseline-known-failure.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/regression-final-f169754.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/review-green.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/review-matrix.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/review-red.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/reviewer-green-24.11-comment-protected.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/reviewer-red-24.11-comment-protected.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/ruff-1.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/ruff-final-6c6230c.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/ruff-final-f169754.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/ruff-final-pre-review.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/ruff-review-fixes.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/scope-38b7.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/scope-candidate-38b7.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/scope-candidate-f169.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/scope-f169.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/scope-green.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/scope-red.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/scope-result.json",
+      "exists": true,
+      "matches": false
+    },
+    {
+      "path": "logs/selected-scope.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/snapshot-path-diagnosis.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/static-check-3.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/static-check-38b7.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/static-check-repair.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/static-suffix-final.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/stdio-acceptance-1.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/stdio-acceptance-2.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/stdio-acceptance-3.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/stdio-f0a3138.stderr",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/stdio-final-38b7.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/stdio-final-f0a3138.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/stdio-final-f169754.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/stdio-final-repair.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/stdio-first.stderr",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/stdio-second.stderr",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/stdio-summary-38b7.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/stdio-third.stderr",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/stdio.stderr",
+      "exists": true,
+      "matches": false
+    },
+    {
+      "path": "logs/tdd-green-1.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/tdd-green-2.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/tdd-green-3.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/tdd-green-4.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/tdd-green-5.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/tdd-green-6.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/tdd-red-1.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/tdd-red-2.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/tdd-red-3.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/tdd-red-4.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/tdd-red-5.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/test-source-archive.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/test-source-cleanup-38b7.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/test-source-cleanup.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/vector-interface.log",
+      "exists": true,
+      "matches": true
+    },
+    {
+      "path": "logs/versions-latest.json",
+      "exists": true,
+      "matches": false
+    },
+    {
+      "path": "logs/wrapper-green.log",
+      "exists": true,
+      "matches": true
+    }
+  ]
+}

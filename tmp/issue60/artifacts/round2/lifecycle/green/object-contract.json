@@ -1,0 +1,262 @@
+{
+  "run": {
+    "run_id": "run_20261124T013347884309_57ff775c",
+    "status": "ok",
+    "exit_status": 0,
+    "script": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\green\\test_successful_validation_cle0\\fixtures\\objects.hdev",
+    "procedure": null,
+    "mode": "program",
+    "halcon_version": "24.11.1.0",
+    "started_at": "2026-11-24T01:33:47.887+00:00",
+    "finished_at": "2026-11-24T01:33:49.454+00:00",
+    "duration_ms": 1567.25,
+    "script_sha256": "0b03114f634cd7e66e35fa8c0fba01ac040a7d04fd5f1644cc1c0fe0bf525d9f",
+    "executed_script_sha256": "0b03114f634cd7e66e35fa8c0fba01ac040a7d04fd5f1644cc1c0fe0bf525d9f",
+    "executed_script": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\green\\test_successful_validation_cle0\\fixtures\\objects.hdev",
+    "isolated_copy": false,
+    "constants_applied": {},
+    "constants_skipped": {},
+    "inputs": [],
+    "inputs_note": "由脚本内 read_image 字面量路径静态发现，best_effort；路径来自变量或表达式时不会出现在此列表",
+    "variables": {},
+    "iconic": {},
+    "failure": null,
+    "worker": {
+      "pid": 27412,
+      "restarts": 0,
+      "stdout": {
+        "available": false,
+        "note": "Worker 仍存活，stdout 未读尽"
+      },
+      "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\green\\test_successful_validation_cle0\\work\\worker-4c1fd370.stderr.log",
+      "stderr_tail": "",
+      "timing": {
+        "clock": "time.monotonic",
+        "wait_started_at_monotonic": 84311.656,
+        "wait_ended_at_monotonic": 84313.218,
+        "wait_elapsed_seconds": 1.562,
+        "post_wait_ms": 0.62
+      }
+    },
+    "sample": {
+      "limit": 16,
+      "offset": 0,
+      "mode": "summary"
+    },
+    "request": {
+      "parameters": {},
+      "iconic_inputs": {},
+      "constants": {},
+      "outputs": [],
+      "mapping_declared": false,
+      "capture_iconic": [
+        "Circle"
+      ],
+      "capture_control": [],
+      "timeout_seconds": 60.0
+    },
+    "source_unchanged": true,
+    "available_control_vars": [
+      "Check"
+    ],
+    "dev_calls": [],
+    "dev_closed_windows": 0,
+    "objects": {
+      "epoch": "944b561857e74bcbbae14b3bf99391f2",
+      "stored_objects": [
+        "Circle"
+      ],
+      "stored_tuples": [],
+      "store_runs": [
+        "run_20261124T013347884309_57ff775c"
+      ],
+      "capture_errors": {}
+    },
+    "object_refs": {
+      "run_id": "run_20261124T013347884309_57ff775c",
+      "worker_epoch": "944b561857e74bcbbae14b3bf99391f2",
+      "scope": "worker_session",
+      "iconic": [
+        "Circle"
+      ],
+      "control": [],
+      "note": "对象引用只在创建它的 Worker 进程内有效；Worker 重启/逐出/释放后 inspect_runtime 返回 object_expired，需重新运行脚本"
+    },
+    "lifetime": {
+      "run_status": "ok",
+      "inspectable": true,
+      "worker_pid": 27412
+    },
+    "ok": true,
+    "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\green\\test_successful_validation_cle0\\runs\\run_20261124T013347884309_57ff775c",
+    "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\green\\test_successful_validation_cle0\\runs\\run_20261124T013347884309_57ff775c\\run.json"
+  },
+  "inspect": {
+    "halcon_version": "24.11.1.0",
+    "ok": true,
+    "run_id": "run_20261124T013347884309_57ff775c",
+    "object_ref": "run_20261124T013347884309_57ff775c:Circle",
+    "object_name": "Circle",
+    "object_type": "region",
+    "mode": "objects",
+    "metrics_requested": [
+      "count",
+      "area",
+      "center"
+    ],
+    "allowed_metrics": [
+      "count",
+      "area",
+      "center",
+      "circularity",
+      "bbox",
+      "points"
+    ],
+    "unsupported_metrics": [],
+    "lifetime": {
+      "worker_epoch": "944b561857e74bcbbae14b3bf99391f2",
+      "captured_at": 1795484029.4362795,
+      "scope": "worker_session",
+      "note": "引用仅在当前 Worker 进程内有效；Worker 重启/逐出/释放后需重新运行"
+    },
+    "precision": {
+      "coordinate_system": "row/column，0 起；Region 为整数像素集合",
+      "area_unit": "px²（整数像素个数）",
+      "center": "HALCON area_center 的质心（浮点，亚像素精度仅表示统计意义）",
+      "circularity": "HALCON circularity：4π·area/perimeter²，完全无关的形状细节不参与"
+    },
+    "count": 1,
+    "returned": 1,
+    "offset": 0,
+    "limit": 16,
+    "truncated": false,
+    "next_offset": null,
+    "bbox_order": [
+      "row1",
+      "column1",
+      "row2",
+      "column2"
+    ],
+    "objects": [
+      {
+        "index": 1,
+        "area": 52,
+        "center": [
+          19.5,
+          29.5
+        ]
+      }
+    ],
+    "budget": {
+      "budget_ms": 5000.0,
+      "elapsed_ms": 0.14,
+      "time_exceeded": false,
+      "max_bytes": 131072,
+      "bytes_truncated": false,
+      "trimmed": []
+    },
+    "pagination_note": "detail=summary；需要逐项数据请用 detail=items",
+    "worker_epoch": "944b561857e74bcbbae14b3bf99391f2",
+    "status": "ok",
+    "request": {
+      "object_ref": "Circle",
+      "object_type": null,
+      "metrics": [
+        "count",
+        "area",
+        "center"
+      ],
+      "region_ref": null,
+      "image_ref": null,
+      "channel": null,
+      "object_indices": [],
+      "domain_policy": "intersection",
+      "detail": "summary",
+      "limit": 16,
+      "offset": 0,
+      "point_offset": 0
+    },
+    "worker": {
+      "pid": 27412,
+      "restarts": 0
+    }
+  },
+  "owner": {
+    "schema_version": 1,
+    "state": "active",
+    "pid": 32064,
+    "worker_pid": 27412,
+    "run_id": "run_20261124T013347884309_57ff775c",
+    "host": "LAPTOP-OSP6QTKR",
+    "started_at": "2026-11-24T01:33:47.884+00:00",
+    "settled_at": null
+  },
+  "cleanup": {
+    "ok": true,
+    "action": "preview",
+    "entries": [
+      {
+        "path": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\green\\test_successful_validation_cle0\\runs\\run_20261124T013347884309_57ff775c",
+        "name": "run_20261124T013347884309_57ff775c",
+        "state": "refused",
+        "reason": "owner_worker_alive",
+        "deletable": false,
+        "files": 6,
+        "bytes": 9591,
+        "manifest": [
+          {
+            "path": "inspections/inspect_84912355790b/inspect.json",
+            "files": 1,
+            "bytes": 2075,
+            "digest": "e344e1bdc65cfda324d3d2da5d8100842bcfe2a5242f7a7bf5be3a5e793e476f"
+          },
+          {
+            "path": "inspections/inspect_84912355790b/job.json",
+            "files": 1,
+            "bytes": 548,
+            "digest": "b3747274f77f4c686506f6679b8c0373d759fa5e0be65213109cbb6cb18dace6"
+          },
+          {
+            "path": "inspections/inspect_84912355790b/worker-result.json",
+            "files": 1,
+            "bytes": 1894,
+            "digest": "a85f1d139b8857549e589cca5431e1cbe693e65ac2700dd416ccca4eacb4103b"
+          },
+          {
+            "path": "job.json",
+            "files": 1,
+            "bytes": 1227,
+            "digest": "1b538eb2442375c8d814720add7e6110cda9c69cae579d37a71bca30fb0dc954"
+          },
+          {
+            "path": "run.json",
+            "files": 1,
+            "bytes": 3108,
+            "digest": "bd9befd38347c896fa58e4e20bab8fbbab70408efb5c5724e47bf80be83823cb"
+          },
+          {
+            "path": "worker-result.json",
+            "files": 1,
+            "bytes": 739,
+            "digest": "4f958377058a83da8e2bda872958324c403d3d9279c695cb4b7c264cc6d70bbb"
+          }
+        ],
+        "owner": {
+          "state": "active",
+          "pid": 32064,
+          "writer": "alive",
+          "worker_pid": 27412,
+          "worker": "alive",
+          "run_id": "run_20261124T013347884309_57ff775c",
+          "settled_at": null
+        }
+      }
+    ],
+    "cleanable_count": 0,
+    "refused_count": 1,
+    "total_files": 0,
+    "total_bytes": 0,
+    "fingerprint": "9f6a99d96125907c44b7ecad46a79caf4ff2a16b0ac6cec9887ae1e645788a89",
+    "note": "预览不删除任何文件；确认时需回传同一 fingerprint，范围变化会被拒绝"
+  }
+}

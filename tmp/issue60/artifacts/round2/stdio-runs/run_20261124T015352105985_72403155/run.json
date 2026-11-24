@@ -1,0 +1,132 @@
+{
+  "run_id": "run_20261124T015352105985_72403155",
+  "status": "failed",
+  "exit_status": 1,
+  "script": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\runtime_error.hdev",
+  "procedure": null,
+  "mode": "program",
+  "halcon_version": "24.11.1.0",
+  "started_at": "2026-11-24T01:53:52.110+00:00",
+  "finished_at": "2026-11-24T01:53:52.160+00:00",
+  "duration_ms": 50.97,
+  "script_sha256": "2ae95e51fb087e1eb257f4c09dc610930936372e09bca8268303a09fed399aed",
+  "executed_script_sha256": "2ae95e51fb087e1eb257f4c09dc610930936372e09bca8268303a09fed399aed",
+  "executed_script": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\runtime_error.hdev",
+  "isolated_copy": false,
+  "constants_applied": {},
+  "constants_skipped": {},
+  "inputs": [
+    {
+      "path": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\issue60_missing_image.png",
+      "exists": false,
+      "source": "static",
+      "sha256_before": null,
+      "content_changed": true
+    }
+  ],
+  "inputs_note": "由脚本内 read_image 字面量路径静态发现，best_effort；路径来自变量或表达式时不会出现在此列表",
+  "variables": {
+    "Check": {
+      "length": 0,
+      "element_types": [],
+      "contains_float": false,
+      "mode": "summary",
+      "limit": 16,
+      "returned": 0,
+      "items": [],
+      "truncated": false,
+      "next_offset": null,
+      "available_after_failure": true,
+      "note": "空 Tuple：变量已声明但本次执行没有赋值（HALCON 返回 []）"
+    }
+  },
+  "iconic": {},
+  "failure": {
+    "kind": "input_missing",
+    "message": "HALCON error #5200: HALCON operator error  in procedure: 'main' line: 2, read_image: \nFile not found",
+    "detail": "脚本要读的输入文件不存在（如 read_image 的图片路径）",
+    "error_code": 5200,
+    "error_type": "HDevEngineError",
+    "operator": "read_image",
+    "procedure": "main",
+    "body_line": 2,
+    "body_line_scheme": "procedure_body_node_index",
+    "physical_line": 7,
+    "statement": "read_image (Image, 'issue60_missing_image.png')",
+    "process_alive": true,
+    "errors": [
+      {
+        "procedure": "main",
+        "body_line": 2,
+        "body_line_scheme": "procedure_body_node_index",
+        "physical_line": 7,
+        "statement": "read_image (Image, 'issue60_missing_image.png')",
+        "statement_truncated": false,
+        "resolved": true,
+        "kind": "statement",
+        "index": 1
+      }
+    ],
+    "errors_meta": {
+      "truncated": false,
+      "reported": 1,
+      "kept": 1,
+      "duplicates_removed": false,
+      "limit": 16
+    },
+    "location_source": {
+      "executed_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\runtime_error.hdev",
+      "original_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\runtime_error.hdev",
+      "isolated_copy": false,
+      "constants_rewritten": false,
+      "original_matches_executed": true,
+      "note": "错误位置首先对应实际送入 HDevEngine 的文件；original_matches_executed 为 true 时同一 physical_line 也适用于原件"
+    }
+  },
+  "worker": {
+    "pid": 6232,
+    "restarts": 0,
+    "stdout": {
+      "available": false,
+      "note": "Worker 仍存活，stdout 未读尽"
+    },
+    "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-4bbfdd9a.stderr.log",
+    "stderr_tail": "",
+    "timing": {
+      "clock": "time.monotonic",
+      "wait_started_at_monotonic": 85515.875,
+      "wait_ended_at_monotonic": 85515.921,
+      "wait_elapsed_seconds": 0.046,
+      "post_wait_ms": 0.62
+    }
+  },
+  "sample": {
+    "limit": 16,
+    "offset": 0,
+    "mode": "summary"
+  },
+  "request": {
+    "parameters": {},
+    "iconic_inputs": {},
+    "constants": {},
+    "outputs": [
+      "Check"
+    ],
+    "mapping_declared": false,
+    "capture_iconic": [
+      "Image"
+    ],
+    "capture_control": [],
+    "timeout_seconds": 60.0
+  },
+  "source_unchanged": true,
+  "dev_calls": [],
+  "dev_closed_windows": 0,
+  "lifetime": {
+    "run_status": "failed",
+    "inspectable": false,
+    "worker_pid": 6232
+  },
+  "ok": false,
+  "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261124T015352105985_72403155"
+}

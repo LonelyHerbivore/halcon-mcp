@@ -1,0 +1,20 @@
+F                                                                        [100%]
+================================== FAILURES ===================================
+__________________ test_load_body_and_versions_are_separate ___________________
+
+    def test_load_body_and_versions_are_separate():
+        config = RuntimeWorkerConfig(runs_dir=ROOT / 'runs', work_dir=ROOT / 'work',
+                                     allowed_roots=(FIX,),
+                                     python=Path('D:/Halcon MCP/.venv-runtime/Scripts/python.exe'))
+        receipts = []
+        with RuntimeController(config) as controller:
+            ctx = RuntimeToolContext(controller, config.runs_dir)
+            path = library('Versions.hdpl', 'invalid_operator_for_issue60 (Check)')
+>           loaded = validate_hdevelop(ctx, str(path), procedure='Probe', validation_level='load')
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E           TypeError: validate_hdevelop() got an unexpected keyword argument 'validation_level'
+
+tmp\issue60\test_issue60.py:73: TypeError
+=========================== short test summary info ===========================
+FAILED tmp/issue60/test_issue60.py::test_load_body_and_versions_are_separate
+1 failed, 2 deselected in 0.28s

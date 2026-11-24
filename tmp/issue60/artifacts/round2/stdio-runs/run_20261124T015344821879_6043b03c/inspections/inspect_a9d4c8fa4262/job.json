@@ -1,0 +1,27 @@
+{
+  "job_id": "inspect_a9d4c8fa4262",
+  "kind": "inspect",
+  "run_id": "run_20261124T015344821879_6043b03c",
+  "expected_epoch": "975efe8feeb046199c9a7d160f6e0070",
+  "object_name": "Circle",
+  "image_name": null,
+  "object_type": null,
+  "metrics": [
+    "count",
+    "area",
+    "center"
+  ],
+  "channel": null,
+  "object_indices": [],
+  "domain_policy": "intersection",
+  "detail": "items",
+  "limit": 16,
+  "offset": 0,
+  "point_offset": 0,
+  "pixels": [],
+  "percentiles": [
+    50.0
+  ],
+  "max_bytes": 131072,
+  "time_budget_ms": 5000.0
+}

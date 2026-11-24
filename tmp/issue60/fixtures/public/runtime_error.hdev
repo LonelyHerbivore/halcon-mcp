@@ -1,0 +1,13 @@
+<?xml version='1.0' encoding='utf-8'?>
+<hdevelop file_version="1.2" halcon_version="24.11.1.0">
+  <procedure name="main">
+    <interface />
+    <body>
+      <l>Check := 9</l>
+      <l>read_image (Image, 'issue60_missing_image.png')</l>
+    </body>
+    <docu id="main">
+      <parameters />
+    </docu>
+  </procedure>
+</hdevelop>

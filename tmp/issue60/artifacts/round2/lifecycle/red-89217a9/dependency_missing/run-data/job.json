@@ -1,0 +1,158 @@
+{
+  "job_id": "run_20261124T012726915360_0aedf2c9",
+  "kind": "validate",
+  "script": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\red-89217a9\\test_validation_failure_can_be0\\runs\\run_20261124T012726915360_0aedf2c9\\sources\\d_\\Missing.hdpl",
+  "procedure": "Probe",
+  "validation": {
+    "target": {
+      "source_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\red-89217a9\\test_validation_failure_can_be0\\fixtures\\Missing.hdpl",
+      "file_sha256": "bafcedb86eb070407ccfea080087fff0afa67ea75f22189d1c3103d7c979bf9d",
+      "candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\red-89217a9\\test_validation_failure_can_be0\\runs\\run_20261124T012726915360_0aedf2c9\\sources\\d_\\Missing.hdpl",
+      "candidate_sha256": "bafcedb86eb070407ccfea080087fff0afa67ea75f22189d1c3103d7c979bf9d",
+      "procedures": [
+        {
+          "name": "Probe",
+          "visibility": "public",
+          "locked": false
+        }
+      ],
+      "candidate_procedures": [
+        {
+          "name": "Probe",
+          "visibility": "public",
+          "locked": false
+        }
+      ],
+      "role": "requested_target",
+      "procedure": "Probe",
+      "interface": {
+        "iconic_inputs": [],
+        "iconic_outputs": [],
+        "control_inputs": [],
+        "control_outputs": [
+          "Check"
+        ]
+      },
+      "parameters": [
+        {
+          "name": "Check",
+          "base_type": "ctrl",
+          "direction": "out",
+          "dimension": 0,
+          "position": 1
+        }
+      ],
+      "visibility": "public",
+      "locked": false
+    },
+    "dependencies": [],
+    "imports": [
+      {
+        "source_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\red-89217a9\\test_validation_failure_can_be0\\fixtures\\Missing.hdpl",
+        "procedure": "Probe",
+        "body_line": 1,
+        "import_path": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\red-89217a9\\test_validation_failure_can_be0\\fixtures\\no-such-library.hdpl",
+        "directory": false,
+        "import_expression": "'./no-such-library.hdpl'",
+        "status": "UNVERIFIED",
+        "reason": "missing_or_empty_import_declaration",
+        "candidate_sources": [],
+        "scope": "reachable",
+        "resolved": true,
+        "rebase": false
+      }
+    ],
+    "dependency_inventory_scope": "target_and_reachable_procedure_imports",
+    "coverage": {
+      "structure": {
+        "status": "PASS",
+        "evidence": "shared_source_model",
+        "xml_parsed": true,
+        "semantic_warnings": [],
+        "halcon_validation_encoding_supported": true
+      },
+      "target_load": {
+        "status": "UNVERIFIED",
+        "reason": "尚未请求或取得该层证据"
+      },
+      "dependencies": {
+        "status": "UNVERIFIED",
+        "reason": "尚未请求或取得该层证据"
+      },
+      "body_parse": {
+        "status": "UNVERIFIED",
+        "reason": "尚未请求或取得该层证据"
+      },
+      "execution": {
+        "status": "UNVERIFIED",
+        "reason": "尚未请求或取得该层证据"
+      },
+      "algorithm_accuracy": {
+        "status": "UNVERIFIED",
+        "reason": "尚未请求或取得该层证据"
+      }
+    },
+    "validation_level": "body",
+    "body_verified": false,
+    "executed": false,
+    "candidate": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\red-89217a9\\test_validation_failure_can_be0\\runs\\run_20261124T012726915360_0aedf2c9\\sources\\d_\\Missing.hdpl",
+    "engine_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\red-89217a9\\test_validation_failure_can_be0\\runs\\run_20261124T012726915360_0aedf2c9\\sources\\__validate_target__.hdev",
+    "procedures": [
+      "Probe"
+    ],
+    "driver_procedure": "__runtime_validation_entry",
+    "engine_sha256": "ece8dcea13587deac937287046ec99a6d698d2d0fc2ab9cdc1fbfca98f7a38ba"
+  },
+  "location_source": {
+    "executed_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\red-89217a9\\test_validation_failure_can_be0\\runs\\run_20261124T012726915360_0aedf2c9\\sources\\__validate_target__.hdev",
+    "original_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\red-89217a9\\test_validation_failure_can_be0\\fixtures\\Missing.hdpl",
+    "target_candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\red-89217a9\\test_validation_failure_can_be0\\runs\\run_20261124T012726915360_0aedf2c9\\sources\\d_\\Missing.hdpl",
+    "isolated_copy": true,
+    "constants_rewritten": false,
+    "original_matches_executed": false,
+    "candidate_sources": [
+      {
+        "source_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\red-89217a9\\test_validation_failure_can_be0\\fixtures\\Missing.hdpl",
+        "file_sha256": "bafcedb86eb070407ccfea080087fff0afa67ea75f22189d1c3103d7c979bf9d",
+        "candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\red-89217a9\\test_validation_failure_can_be0\\runs\\run_20261124T012726915360_0aedf2c9\\sources\\d_\\Missing.hdpl",
+        "candidate_sha256": "bafcedb86eb070407ccfea080087fff0afa67ea75f22189d1c3103d7c979bf9d",
+        "procedures": [
+          {
+            "name": "Probe",
+            "visibility": "public",
+            "locked": false
+          }
+        ],
+        "candidate_procedures": [
+          {
+            "name": "Probe",
+            "visibility": "public",
+            "locked": false
+          }
+        ],
+        "role": "requested_target",
+        "procedure": "Probe",
+        "interface": {
+          "iconic_inputs": [],
+          "iconic_outputs": [],
+          "control_inputs": [],
+          "control_outputs": [
+            "Check"
+          ]
+        },
+        "parameters": [
+          {
+            "name": "Check",
+            "base_type": "ctrl",
+            "direction": "out",
+            "dimension": 0,
+            "position": 1
+          }
+        ],
+        "visibility": "public",
+        "locked": false
+      }
+    ],
+    "note": "位置首先属于实际加载源码；driver 与跨文件错误归属待可确认来源后披露"
+  }
+}

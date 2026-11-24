@@ -1,0 +1,42 @@
+{
+  "run_id": "run_20261124T022452867339_36be63d4",
+  "status": "rejected",
+  "exit_status": 1,
+  "ok": false,
+  "script": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\BindingA.hdpl",
+  "procedure": "Absent",
+  "validation_level": "body",
+  "executed": false,
+  "failure": {
+    "kind": "procedure_not_found",
+    "message": "目标 Procedure 缺失或重复",
+    "details": {
+      "target": {
+        "source_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\BindingA.hdpl",
+        "procedure": "Absent",
+        "file_sha256": "5ff61c60ee0c979b2721ac227f21c61e26973d5b9207869a0a7730089e0d0f4b"
+      },
+      "run_id": "run_20261124T022452867339_36be63d4",
+      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261124T022452867339_36be63d4",
+      "validation_level": "body",
+      "executed": false
+    }
+  },
+  "error": {
+    "kind": "procedure_not_found",
+    "message": "目标 Procedure 缺失或重复",
+    "details": {
+      "target": {
+        "source_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\BindingA.hdpl",
+        "procedure": "Absent",
+        "file_sha256": "5ff61c60ee0c979b2721ac227f21c61e26973d5b9207869a0a7730089e0d0f4b"
+      },
+      "run_id": "run_20261124T022452867339_36be63d4",
+      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261124T022452867339_36be63d4",
+      "validation_level": "body",
+      "executed": false
+    }
+  },
+  "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261124T022452867339_36be63d4",
+  "finished_at": "2026-11-24T02:24:52.872+00:00"
+}

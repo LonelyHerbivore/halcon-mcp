@@ -1,0 +1,311 @@
+{
+  "cwd": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123",
+  "python": "D:\\Halcon MCP\\.venv\\Scripts\\python.exe",
+  "python_version": "3.12.10 (tags/v3.12.10:0cc8128, Apr  8 2025, 12:21:36) [MSC v.1943 64 bit (AMD64)]",
+  "head": "2ed993e088cba7b5d24142cd1fddfb5f66f3742d",
+  "base": "52cbff4f7dd48d563ad0db9f801807212b437793",
+  "modules": {
+    "halcon_mcp": {
+      "file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\src\\halcon_mcp\\__init__.py",
+      "sha256": "aeae62ca141eaf0af3e824d064f4f0c3fbc01b1546ad8ac693f5a1a2ca91ea03"
+    },
+    "halcon_mcp.runtime.controller": {
+      "file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\src\\halcon_mcp\\runtime\\controller.py",
+      "sha256": "0e7f13750edcbfd0e669291b636234f81f5fdb5bfb579cc82ebe58753631e9e0"
+    },
+    "halcon_mcp.runtime.validation": {
+      "file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\src\\halcon_mcp\\runtime\\validation.py",
+      "sha256": "8980d797afa7920438602d437c97f42e91e21dbc3e5407c72ae80ec883ae8da7"
+    }
+  },
+  "env": {
+    "HOME": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\profile",
+    "USERPROFILE": "D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/issue60-developer-20261123/tmp/issue60/profile",
+    "APPDATA": "D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/issue60-developer-20261123/tmp/issue60/appdata",
+    "LOCALAPPDATA": "D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/issue60-developer-20261123/tmp/issue60/localappdata",
+    "TEMP": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\temp",
+    "TMP": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\temp",
+    "TMPDIR": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\temp",
+    "PYTHONPATH": "D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/issue60-developer-20261123/src",
+    "PYTHONPYCACHEPREFIX": "D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/issue60-developer-20261123/tmp/issue60/cache/pycache",
+    "HALCONROOT": "F:/Halcon24/MVTec/HALCON-24.11-Progress-Steady",
+    "HALCONARCH": "x64-win64",
+    "HALCON_MCP_RUNTIME_PYTHON": "D:/Halcon MCP/.venv-runtime/Scripts/python.exe"
+  },
+  "fixture_files": [
+    {
+      "path": "fixtures\\native\\A.hdpl",
+      "sha256": "81ba8169bb3219518609905b86c776d2554bf4776128653e76e94e80b74ebd5c",
+      "bytes": 454
+    },
+    {
+      "path": "fixtures\\native\\A_driver.hdev",
+      "sha256": "45c503282f2a4f8f3babf585d2b2e6c486060581fb174fbe7578025c714cec1a",
+      "bytes": 416
+    },
+    {
+      "path": "fixtures\\native\\Bad.hdpl",
+      "sha256": "86f356386394e6d6968fe8f83285c1a0c22967d439d01f03488d1b57d3ce0c41",
+      "bytes": 469
+    },
+    {
+      "path": "fixtures\\native\\Bad_driver.hdev",
+      "sha256": "7bbef191955f97cfbf74ef731213d06297fe59dc963cde430448cff36f93d09b",
+      "bytes": 418
+    },
+    {
+      "path": "fixtures\\native\\Probe.hdvp",
+      "sha256": "9187605ccf64c200d91e24fce1b772c3ffa4bf07c3a55300fa689423dec6a89e",
+      "bytes": 439
+    },
+    {
+      "path": "fixtures\\native\\Probe_driver.hdev",
+      "sha256": "2a0c28d38492051b1df563bc4ba9f00837ab1d185c9ee89f7e3f790140ff8405",
+      "bytes": 420
+    },
+    {
+      "path": "fixtures\\public\\A.hdpl",
+      "sha256": "5a5101d6142fb1120336796bf3173d538fbc8cb9c9f00abeb4a7af926e61d2cf",
+      "bytes": 649
+    },
+    {
+      "path": "fixtures\\public\\ambiguous\\One.hdpl",
+      "sha256": "614a17d527788fbcb3543ccbd02c141f54c8f6cf716e2030f14e053427c01663",
+      "bytes": 451
+    },
+    {
+      "path": "fixtures\\public\\ambiguous\\Two.hdpl",
+      "sha256": "e08cdac775d29613a4d116616420875d8df3bfb1b6eb4f2bd4091760796ade14",
+      "bytes": 451
+    },
+    {
+      "path": "fixtures\\public\\Ambiguous.hdpl",
+      "sha256": "4fcd4221932a7a0fbd153644bb78c63437610080f6b384389c34c0cd2ddce443",
+      "bytes": 489
+    },
+    {
+      "path": "fixtures\\public\\BindingA.hdpl",
+      "sha256": "5ff61c60ee0c979b2721ac227f21c61e26973d5b9207869a0a7730089e0d0f4b",
+      "bytes": 453
+    },
+    {
+      "path": "fixtures\\public\\BindingB.hdpl",
+      "sha256": "f92eeb37d9615a813d7853c206e2283d6962d5eff5724e88191a91dd57e5a5f7",
+      "bytes": 453
+    },
+    {
+      "path": "fixtures\\public\\concurrent\\Dependency.hdpl",
+      "sha256": "ba9ff8240239ffa0167badb7c0cc0ba49ac819f50c3f231a05d037a6c4ad3370",
+      "bytes": 452
+    },
+    {
+      "path": "fixtures\\public\\concurrent\\Target.hdpl",
+      "sha256": "b94a87c1daa72f3fb54a97846a047f4b50a31e5571389b01b96af698a48ef975",
+      "bytes": 495
+    },
+    {
+      "path": "fixtures\\public\\deps\\Next.hdpl",
+      "sha256": "2acf7069c476e7dd6c21284f0e501d8d0d211f2397b76beada7617defcecc605",
+      "bytes": 494
+    },
+    {
+      "path": "fixtures\\public\\execute-BindingA_driver.hdev",
+      "sha256": "088a7c5e5b1e8e803974e73fa38f4e781e067b6aaaa7a6c65b7c100e06892cc0",
+      "bytes": 423
+    },
+    {
+      "path": "fixtures\\public\\execute-BindingB_driver.hdev",
+      "sha256": "563555860badc5e3762de0ea5d251f2d3c1b351d0aa72572ff916b077df78830",
+      "bytes": 423
+    },
+    {
+      "path": "fixtures\\public\\execute-nested_driver.hdev",
+      "sha256": "1675f0d7246d8633b0066359dfa0b404f903a1ea583041005cae58498b501915",
+      "bytes": 425
+    },
+    {
+      "path": "fixtures\\public\\explicit-sentinel.txt",
+      "sha256": "0ffb64f08ef5fc1aa9c680251e7c0c27fcd10f20c092ffa9c591a5a91c830f96",
+      "bytes": 13
+    },
+    {
+      "path": "fixtures\\public\\explicit-sentinel_driver.hdev",
+      "sha256": "5d6838005e2ac52411813a192972a424dec742d038a6693edd62125da76d6897",
+      "bytes": 423
+    },
+    {
+      "path": "fixtures\\public\\leaf\\Leaf.hdpl",
+      "sha256": "acd163e9e5617d9e7b484cbedeb91e9a70d8c2990cf716335a6f28f648bed680",
+      "bytes": 452
+    },
+    {
+      "path": "fixtures\\public\\local_target.hdev",
+      "sha256": "2bca9085a9fe4e7762c4df136ddfae135d967789c36bf1a23dd9c60d824322f3",
+      "bytes": 457
+    },
+    {
+      "path": "fixtures\\public\\Missing.hdpl",
+      "sha256": "bafcedb86eb070407ccfea080087fff0afa67ea75f22189d1c3103d7c979bf9d",
+      "bytes": 506
+    },
+    {
+      "path": "fixtures\\public\\objects.hdev",
+      "sha256": "0b03114f634cd7e66e35fa8c0fba01ac040a7d04fd5f1644cc1c0fe0bf525d9f",
+      "bytes": 325
+    },
+    {
+      "path": "fixtures\\public\\Parameterized.hdpl",
+      "sha256": "dd113421b9ad25a90a2983cfaf7501f2ac67dc0031efeb072b1e87fbccb6b58a",
+      "bytes": 594
+    },
+    {
+      "path": "fixtures\\public\\plain.hdev",
+      "sha256": "dfd6869b4ab99124ea640abeca7233937b577c90c556532240ad4a5b10fcb380",
+      "bytes": 10
+    },
+    {
+      "path": "fixtures\\public\\Private.hdpl",
+      "sha256": "ef5131d192669975edcd2d421984c6a18d7806990b0fd38725aa6b88f2022647",
+      "bytes": 466
+    },
+    {
+      "path": "fixtures\\public\\Probe.hdvp",
+      "sha256": "94e855f2122e825534ed02908daa6da3110aeab2c7690d1d99fc0d1ada3bed42",
+      "bytes": 439
+    },
+    {
+      "path": "fixtures\\public\\review\\BindingA.hdpl",
+      "sha256": "5ff61c60ee0c979b2721ac227f21c61e26973d5b9207869a0a7730089e0d0f4b",
+      "bytes": 453
+    },
+    {
+      "path": "fixtures\\public\\review\\BindingB.hdpl",
+      "sha256": "f92eeb37d9615a813d7853c206e2283d6962d5eff5724e88191a91dd57e5a5f7",
+      "bytes": 453
+    },
+    {
+      "path": "fixtures\\public\\review\\driver.hdev",
+      "sha256": "3e295640bc6dbcbe2852d6fc45eb1aa6360772a8bb00d16d95a86897b3c99379",
+      "bytes": 606
+    },
+    {
+      "path": "fixtures\\public\\runtime_error.hdev",
+      "sha256": "2ae95e51fb087e1eb257f4c09dc610930936372e09bca8268303a09fed399aed",
+      "bytes": 342
+    },
+    {
+      "path": "fixtures\\public\\scope\\a\\A.hdpl",
+      "sha256": "5ff61c60ee0c979b2721ac227f21c61e26973d5b9207869a0a7730089e0d0f4b",
+      "bytes": 453
+    },
+    {
+      "path": "fixtures\\public\\scope\\b\\B.hdpl",
+      "sha256": "f92eeb37d9615a813d7853c206e2283d6962d5eff5724e88191a91dd57e5a5f7",
+      "bytes": 453
+    },
+    {
+      "path": "fixtures\\public\\scope\\scope.hdev",
+      "sha256": "55e0f9d56cc223bcf3517e654fd948174323177d996ba3ade779bfe398bf27b3",
+      "bytes": 598
+    },
+    {
+      "path": "fixtures\\public\\Sentinel.hdpl",
+      "sha256": "36ec06ecf0db5f546212961f744f3478aa086ff49535e583b2a5c7a9fe0541cf",
+      "bytes": 712
+    },
+    {
+      "path": "fixtures\\public\\stdio-value-401_driver.hdev",
+      "sha256": "b0c2057504fc46e9e70ab7a9de2f24d927ad2d8ed4682d815cd6356cdbfd95a0",
+      "bytes": 428
+    },
+    {
+      "path": "fixtures\\public\\stdio-value-402_driver.hdev",
+      "sha256": "b0c2057504fc46e9e70ab7a9de2f24d927ad2d8ed4682d815cd6356cdbfd95a0",
+      "bytes": 428
+    },
+    {
+      "path": "fixtures\\public\\StdioVersions.hdpl",
+      "sha256": "45d4936f4190b5525cf2f5c91cbd30e78047d85c1b553233045202d871960e9b",
+      "bytes": 453
+    },
+    {
+      "path": "fixtures\\public\\sub\\Target.hdpl",
+      "sha256": "006fbdbb76ace967e3dae36e657048119e95f38a9115935800e5e434ea925057",
+      "bytes": 495
+    },
+    {
+      "path": "fixtures\\public\\Unknown.hdpl",
+      "sha256": "c2ba2776b89ff5968d23735426b711da77f99d5df071766619859f8570e12188",
+      "bytes": 301
+    },
+    {
+      "path": "fixtures\\public\\UnusedImport.hdpl",
+      "sha256": "8412602617d8176d726e7b9a821d90cd90a10a03a38bab42e7435c35672ac056",
+      "bytes": 517
+    },
+    {
+      "path": "fixtures\\public\\VectorInput.hdpl",
+      "sha256": "67e8b4492db4e861bacdf27e4a01984888cc3013070fc9ef9586c07782e9f31f",
+      "bytes": 1200
+    },
+    {
+      "path": "fixtures\\public\\Versions.hdpl",
+      "sha256": "45d4936f4190b5525cf2f5c91cbd30e78047d85c1b553233045202d871960e9b",
+      "bytes": 453
+    }
+  ],
+  "product_files": [
+    {
+      "path": "README.md",
+      "sha256": "eae2afbb73729b71b6132532a3d1bc87dd55367877dd857bc66ef1f644eba49e"
+    },
+    {
+      "path": "src/halcon_mcp/cli/main.py",
+      "sha256": "266f131270b780b8ef74cd0698f6deef16a7465b37d054e63bfbf57f026e741c"
+    },
+    {
+      "path": "src/halcon_mcp/runtime/contract.py",
+      "sha256": "92df3796cf19a90481c4a7b9c27c20a96b1bc7a53774b9ecb36e2e4b0b0f0547"
+    },
+    {
+      "path": "src/halcon_mcp/runtime/controller.py",
+      "sha256": "0e7f13750edcbfd0e669291b636234f81f5fdb5bfb579cc82ebe58753631e9e0"
+    },
+    {
+      "path": "src/halcon_mcp/runtime/tools.py",
+      "sha256": "68b679d999479cbba6e1cd1ae143d4316ab0ce3535f16d1f879c697a61ddbe4d"
+    },
+    {
+      "path": "src/halcon_mcp/runtime/validation.py",
+      "sha256": "8980d797afa7920438602d437c97f42e91e21dbc3e5407c72ae80ec883ae8da7"
+    },
+    {
+      "path": "src/halcon_mcp/runtime/worker.py",
+      "sha256": "1be7a339088915d5c591816e61a7a3743969286fa0d3cb1c6044e549e891b01c"
+    },
+    {
+      "path": "src/halcon_mcp/server/runtime_mcp_server.py",
+      "sha256": "652ace79a2ad670502fcb74b4ac4f78856c3d357b2f8615058c11d6cdf7bbca6"
+    }
+  ],
+  "product_commit": "2ed993e088cba7b5d24142cd1fddfb5f66f3742d",
+  "evidence_test_commit": "65ca82a94d32cfb6adb3a9eccf3eb12fced42245",
+  "evidence_package_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+  "evidence_commit": "20c4951c74d06a5e2d7cb71c343a17ab62c91927",
+  "historical_evidence_commit": "f169754dbb09394d8d6871c07111bce0ea6b1277",
+  "evidence_generated_at_commit": "2ed993e088cba7b5d24142cd1fddfb5f66f3742d",
+  "source_files": {
+    "README.md": "eae2afbb73729b71b6132532a3d1bc87dd55367877dd857bc66ef1f644eba49e",
+    "src/halcon_mcp/__init__.py": "aeae62ca141eaf0af3e824d064f4f0c3fbc01b1546ad8ac693f5a1a2ca91ea03",
+    "src/halcon_mcp/runtime/controller.py": "0e7f13750edcbfd0e669291b636234f81f5fdb5bfb579cc82ebe58753631e9e0",
+    "src/halcon_mcp/runtime/validation.py": "8980d797afa7920438602d437c97f42e91e21dbc3e5407c72ae80ec883ae8da7",
+    "src/halcon_mcp/runtime/worker.py": "1be7a339088915d5c591816e61a7a3743969286fa0d3cb1c6044e549e891b01c"
+  },
+  "source_sha256": {
+    "README.md": "eae2afbb73729b71b6132532a3d1bc87dd55367877dd857bc66ef1f644eba49e",
+    "src/halcon_mcp/__init__.py": "aeae62ca141eaf0af3e824d064f4f0c3fbc01b1546ad8ac693f5a1a2ca91ea03",
+    "src/halcon_mcp/runtime/controller.py": "0e7f13750edcbfd0e669291b636234f81f5fdb5bfb579cc82ebe58753631e9e0",
+    "src/halcon_mcp/runtime/validation.py": "8980d797afa7920438602d437c97f42e91e21dbc3e5407c72ae80ec883ae8da7",
+    "src/halcon_mcp/runtime/worker.py": "1be7a339088915d5c591816e61a7a3743969286fa0d3cb1c6044e549e891b01c"
+  }
+}

@@ -1,0 +1,20 @@
+<?xml version='1.0' encoding='utf-8'?>
+<hdevelop file_version="1.2" halcon_version="24.11.1.0">
+  <library/>
+  <procedure name="Child">
+    <interface>
+      <oc>
+        <par name="Check" base_type="ctrl" dimension="0" />
+      </oc>
+    </interface>
+    <body>
+      <l>import '../leaf/Leaf.hdpl'</l>
+      <l>Leaf (Check)</l>
+    </body>
+    <docu id="Probe">
+      <parameters>
+        <parameter id="Check" />
+      </parameters>
+    </docu>
+  </procedure>
+</hdevelop>

@@ -1,0 +1,12 @@
+{
+  "ok": true,
+  "action": "cleanup",
+  "removed": [
+    "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\red-89217a9\\test_validation_failure_can_be1\\runs\\run_20261124T012729051396_82d3e5de"
+  ],
+  "skipped": [],
+  "failed": [],
+  "removed_count": 1,
+  "reclaimed_bytes": 100016,
+  "fingerprint": "0c381fa577753b6e2bf21dbf32fef2faf78b9858931b4615bd73422b838ba64b"
+}

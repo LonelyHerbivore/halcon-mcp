@@ -1,0 +1,50 @@
+FF                                                                       [100%]
+================================== FAILURES ===================================
+______________ test_unknown_semantics_do_not_claim_body_verified ______________
+
+    def test_unknown_semantics_do_not_claim_body_verified():
+        path = FIX / 'Unknown.hdpl'
+        text = render((procedure_from_code('Unknown', 'Check := 1'),))
+        path.write_text(text.replace('<body>', '<body unknown="true">'), encoding='utf-8')
+        config = RuntimeWorkerConfig(runs_dir=ROOT / 'runs', work_dir=ROOT / 'work',
+                                     python=Path('D:/Halcon MCP/.venv-runtime/Scripts/python.exe'))
+        with RuntimeController(config) as controller:
+            result = validate_hdevelop(RuntimeToolContext(controller, config.runs_dir), str(path))
+        assert not result['ok'] and result['error']['kind'] == 'semantic_unsupported', result
+        assert result['coverage']['body_parse']['status'] == 'UNSUPPORTED'
+        with RuntimeController(config) as controller:
+            structure = validate_hdevelop(RuntimeToolContext(controller, config.runs_dir),
+                                          str(path), validation_level='structure')
+>       assert structure['coverage']['structure']['status'] == 'UNVERIFIED', structure
+E       AssertionError: {'body_verified': False, 'coverage': {'algorithm_accuracy': {'reason': '尚未请求或取得该层证据', 'status': 'UNVERIFIED'}, 'body_p...IED'}, 'execution': {'reason': '尚未请求或取得该层证据', 'status': 'UNVERIFIED'}, ...}, 'dependencies': [], 'duration_ms': 0, ...}
+E       assert 'PASS' == 'UNVERIFIED'
+E         
+E         - UNVERIFIED
+E         + PASS
+
+tmp\issue60\test_review_findings.py:60: AssertionError
+________ test_unused_import_in_another_procedure_does_not_block_target ________
+
+    def test_unused_import_in_another_procedure_does_not_block_target():
+        path = FIX / 'UnusedImport.hdpl'
+        good = procedure_from_code('Good', 'Value := 1')
+        unused = procedure_from_code('Unused', "import './absent-unused.hdpl'\nMissingUnused ()")
+        text = render((good, unused)).replace('\n  <procedure', '\n  <library/>\n  <procedure', 1)
+        path.write_text(text, encoding='utf-8')
+        config = RuntimeWorkerConfig(runs_dir=ROOT / 'runs', work_dir=ROOT / 'work',
+                                     python=Path('D:/Halcon MCP/.venv-runtime/Scripts/python.exe'))
+        with RuntimeController(config) as controller:
+            result = validate_hdevelop(RuntimeToolContext(controller, config.runs_dir), str(path), procedure='Good')
+        assert result['ok'] and result['body_verified'], result
+        assert any(item.get('status') == 'UNVERIFIED' for item in result['imports'])
+>       assert result['coverage']['dependencies']['status'] == 'UNVERIFIED'
+E       AssertionError: assert 'PASS' == 'UNVERIFIED'
+E         
+E         - UNVERIFIED
+E         + PASS
+
+tmp\issue60\test_review_findings.py:76: AssertionError
+=========================== short test summary info ===========================
+FAILED tmp/issue60/test_review_findings.py::test_unknown_semantics_do_not_claim_body_verified
+FAILED tmp/issue60/test_review_findings.py::test_unused_import_in_another_procedure_does_not_block_target
+2 failed, 4 deselected in 3.34s

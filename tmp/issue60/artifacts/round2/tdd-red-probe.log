@@ -1,0 +1,32 @@
+F                                                                        [100%]
+================================== FAILURES ===================================
+_____________ test_failed_process_probe_keeps_evidence_protected ______________
+
+tmp_path = WindowsPath('D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/issue60-developer-20261123/tmp/issue60/round2-temp/red-probe/test_failed_process_probe_keep0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x000001FAF5954C50>
+
+    def test_failed_process_probe_keeps_evidence_protected(tmp_path, monkeypatch):
+        import subprocess
+        import halcon_mcp.runtime.controller as controller_module
+        controller, ctx, fixtures = make_context(tmp_path)
+        original = controller_module.subprocess.run
+    
+        def failed_tasklist(args, *positional, **kwargs):
+            if args[0] == 'tasklist':
+                return subprocess.CompletedProcess(args, 1, stdout='', stderr='Access denied')
+            return original(args, *positional, **kwargs)
+    
+        monkeypatch.setattr(controller_module.subprocess, 'run', failed_tasklist)
+        try:
+            result = validate_hdevelop(ctx, str(fixtures / 'objects.hdev'))
+            folder = Path(result['run_dir'])
+            owner = evidence.read_owner(folder)
+            save(OUT / 'failed-process-probe.json', {'receipt': result, 'owner': owner,
+                 'plan': evidence.plan_cleanup(folder)})
+>           assert result['worker']['recycled'] is False
+E           assert True is False
+
+tmp\issue60\round2_lifecycle_test.py:191: AssertionError
+=========================== short test summary info ===========================
+FAILED tmp/issue60/round2_lifecycle_test.py::test_failed_process_probe_keeps_evidence_protected
+1 failed, 15 deselected in 2.36s

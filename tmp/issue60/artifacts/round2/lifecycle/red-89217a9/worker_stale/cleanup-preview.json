@@ -1,0 +1,68 @@
+{
+  "ok": true,
+  "action": "preview",
+  "entries": [
+    {
+      "path": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\red-89217a9\\test_worker_stale_preserves_ch0\\runs\\run_20261124T012734250666_c66e955f",
+      "name": "run_20261124T012734250666_c66e955f",
+      "state": "cleanable",
+      "reason": "owner_failed",
+      "deletable": true,
+      "files": 6,
+      "bytes": 87434,
+      "manifest": [
+        {
+          "path": "job.json",
+          "files": 1,
+          "bytes": 9047,
+          "digest": "576332af06750fe6c9b858b55110fafa1f01501192bef432de8a30d879542807"
+        },
+        {
+          "path": "run.json",
+          "files": 1,
+          "bytes": 37498,
+          "digest": "c760e731a4eed16a0f7b5d56016eca4e99bb840c29fb46d54e8b0a93e90bf27a"
+        },
+        {
+          "path": "sources/__validate_target__.hdev",
+          "files": 1,
+          "bytes": 844,
+          "digest": "64afa7db9b2fb0355a84a6c09214e65cf349696bac8715653c0cc4a6ab4ffabb"
+        },
+        {
+          "path": "sources/d_/Dependency.hdpl",
+          "files": 1,
+          "bytes": 452,
+          "digest": "ba9ff8240239ffa0167badb7c0cc0ba49ac819f50c3f231a05d037a6c4ad3370"
+        },
+        {
+          "path": "sources/d_/Target.hdpl",
+          "files": 1,
+          "bytes": 495,
+          "digest": "b94a87c1daa72f3fb54a97846a047f4b50a31e5571389b01b96af698a48ef975"
+        },
+        {
+          "path": "worker-result.json",
+          "files": 1,
+          "bytes": 39098,
+          "digest": "2443079f771262f00b606cd2337bd3989a4052b95c9ec5ede2a4e88d6bb4380b"
+        }
+      ],
+      "owner": {
+        "state": "failed",
+        "pid": 12896,
+        "writer": "alive",
+        "worker_pid": 14924,
+        "worker": "clear",
+        "run_id": "run_20261124T012734250666_c66e955f",
+        "settled_at": "2026-11-24T01:27:36.024+00:00"
+      }
+    }
+  ],
+  "cleanable_count": 1,
+  "refused_count": 0,
+  "total_files": 6,
+  "total_bytes": 87434,
+  "fingerprint": "c11b7c40c2af1b3c2563026a82e06b44834595744a6163b616f7f412cdadc34d",
+  "note": "预览不删除任何文件；确认时需回传同一 fingerprint，范围变化会被拒绝"
+}

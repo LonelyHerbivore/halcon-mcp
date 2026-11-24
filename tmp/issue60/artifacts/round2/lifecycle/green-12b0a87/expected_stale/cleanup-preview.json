@@ -1,0 +1,38 @@
+{
+  "ok": true,
+  "action": "preview",
+  "entries": [
+    {
+      "path": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\lifecycle-12b0a87\\test_validation_failure_can_be4\\runs\\run_20261124T021908972690_9fce4a3c",
+      "name": "run_20261124T021908972690_9fce4a3c",
+      "state": "cleanable",
+      "reason": "owner_rejected",
+      "deletable": true,
+      "files": 1,
+      "bytes": 2265,
+      "manifest": [
+        {
+          "path": "run.json",
+          "files": 1,
+          "bytes": 2265,
+          "digest": "baedc5fe5c03bb01e37b343740e351b4d4fdd321baea9b4a5d02b6c68663c11b"
+        }
+      ],
+      "owner": {
+        "state": "rejected",
+        "pid": 28684,
+        "writer": "alive",
+        "worker_pid": null,
+        "worker": "clear",
+        "run_id": "run_20261124T021908972690_9fce4a3c",
+        "settled_at": "2026-11-24T02:19:08.979+00:00"
+      }
+    }
+  ],
+  "cleanable_count": 1,
+  "refused_count": 0,
+  "total_files": 1,
+  "total_bytes": 2265,
+  "fingerprint": "80ce8d7255ca60651106ca78ec62220d018b655cf307e864f5f31656cb546fa1",
+  "note": "预览不删除任何文件；确认时需回传同一 fingerprint，范围变化会被拒绝"
+}

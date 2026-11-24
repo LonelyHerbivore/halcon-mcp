@@ -1,0 +1,70 @@
+{
+  "ok": false,
+  "error": {
+    "code": "procedure_not_found",
+    "kind": "procedure_not_found",
+    "message": "目标 Procedure 缺失或重复",
+    "details": {
+      "target": {
+        "source_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\green\\test_validation_failure_can_be3\\fixtures\\Private.hdpl",
+        "procedure": "Absent",
+        "file_sha256": "ef5131d192669975edcd2d421984c6a18d7806990b0fd38725aa6b88f2022647"
+      },
+      "run_id": "run_20261124T013342396494_f2dbee24",
+      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\green\\test_validation_failure_can_be3\\runs\\run_20261124T013342396494_f2dbee24",
+      "validation_level": "body",
+      "executed": false
+    }
+  },
+  "status": "rejected",
+  "exit_status": 1,
+  "coverage": {
+    "structure": {
+      "status": "UNVERIFIED"
+    },
+    "target_load": {
+      "status": "UNVERIFIED",
+      "reason": "尚未请求或取得该层证据"
+    },
+    "dependencies": {
+      "status": "UNVERIFIED",
+      "reason": "尚未请求或取得该层证据"
+    },
+    "body_parse": {
+      "status": "UNVERIFIED",
+      "reason": "尚未请求或取得该层证据"
+    },
+    "execution": {
+      "status": "UNVERIFIED",
+      "reason": "尚未请求或取得该层证据"
+    },
+    "algorithm_accuracy": {
+      "status": "UNVERIFIED",
+      "reason": "尚未请求或取得该层证据"
+    }
+  },
+  "target": {
+    "source_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\green\\test_validation_failure_can_be3\\fixtures\\Private.hdpl",
+    "procedure": "Absent",
+    "file_sha256": "ef5131d192669975edcd2d421984c6a18d7806990b0fd38725aa6b88f2022647"
+  },
+  "run_id": "run_20261124T013342396494_f2dbee24",
+  "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\green\\test_validation_failure_can_be3\\runs\\run_20261124T013342396494_f2dbee24",
+  "validation_level": "body",
+  "executed": false,
+  "failure": {
+    "kind": "procedure_not_found",
+    "message": "目标 Procedure 缺失或重复",
+    "details": {
+      "target": {
+        "source_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\green\\test_validation_failure_can_be3\\fixtures\\Private.hdpl",
+        "procedure": "Absent",
+        "file_sha256": "ef5131d192669975edcd2d421984c6a18d7806990b0fd38725aa6b88f2022647"
+      },
+      "run_id": "run_20261124T013342396494_f2dbee24",
+      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\green\\test_validation_failure_can_be3\\runs\\run_20261124T013342396494_f2dbee24",
+      "validation_level": "body",
+      "executed": false
+    }
+  }
+}

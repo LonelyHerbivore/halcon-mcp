@@ -1,0 +1,78 @@
+{
+  "tested_product_commit": "6d09c94f9b46c346488616905659c42f7eb08312",
+  "cwd": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123",
+  "python": "D:/Halcon MCP/.venv/Scripts/python.exe",
+  "environment_script": "tmp/issue60/round2-env.sh",
+  "actual_source_sha_matched_git": 57,
+  "commands": [
+    {
+      "label": "directed",
+      "command": "python -m pytest tmp/issue60/test_issue60.py tmp/issue60/test_extended.py tmp/issue60/test_review_findings.py -q --basetemp tmp/issue60/round2-temp/directed-6d09c94",
+      "exit_code": 0,
+      "log": "pytest-directed.log"
+    },
+    {
+      "label": "lifecycle",
+      "command": "ISSUE60_PHASE=green-6d09c94 python -m pytest tmp/issue60/round2_lifecycle_test.py -q --basetemp tmp/issue60/round2-temp/lifecycle-6d09c94",
+      "exit_code": 0,
+      "log": "tdd-green-final.log"
+    },
+    {
+      "label": "stdio",
+      "command": "python tmp/issue60/acceptance_stdio.py",
+      "exit_code": 0,
+      "log": "stdio-final.log"
+    },
+    {
+      "label": "summary",
+      "command": "python tmp/issue60/summarize_evidence.py",
+      "exit_code": 0,
+      "log": "summary-final.log"
+    },
+    {
+      "label": "environment",
+      "command": "python tmp/issue60/collect_environment.py",
+      "exit_code": 0,
+      "log": "environment-final.log"
+    },
+    {
+      "label": "knowledge",
+      "command": "python tmp/issue60/check_knowledge.py",
+      "exit_code": 0,
+      "log": "knowledge-final.log"
+    },
+    {
+      "label": "legacy",
+      "command": "ISSUE60_COMPARE_SRC=$ISSUE60_ROOT/src ISSUE60_COMPARE_LABEL=round2-6d09c94 python -m pytest tmp/issue60/round2-suites/compare-suite/tests/test_runtime_contract.py tmp/issue60/round2-suites/compare-suite/tests/test_runtime_controller.py tmp/issue60/round2-suites/compare-suite/tests/test_runtime_tools.py tmp/issue60/round2-suites/compare-suite/tests/test_runtime_worker.py -q --basetemp tmp/issue60/round2-suites/temp/legacy-6d09c94",
+      "exit_code": 1,
+      "log": "legacy-regression.log"
+    },
+    {
+      "label": "ruff",
+      "command": "python -m ruff check src/halcon_mcp",
+      "exit_code": 0,
+      "log": "ruff.log"
+    },
+    {
+      "label": "mypy",
+      "command": "python -m mypy src/halcon_mcp",
+      "exit_code": 0,
+      "log": "mypy.log"
+    },
+    {
+      "label": "compileall",
+      "command": "python -m compileall -q src/halcon_mcp",
+      "exit_code": 0,
+      "log": "compileall.log"
+    }
+  ],
+  "executed_python": "D:/Halcon MCP/.venv/Scripts/python.exe",
+  "legacy_baseline_commit": "4c5e8f8dd8380e71777c8954e9b637e8a17c975e",
+  "legacy_result": {
+    "passed": 226,
+    "failed": 3,
+    "skipped": 1,
+    "same_failures_as_baseline": true
+  },
+  "source_audit": "product-source-audit.json"
+}

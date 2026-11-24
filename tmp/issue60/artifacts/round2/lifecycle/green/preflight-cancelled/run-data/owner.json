@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "state": "rejected",
+  "pid": 32064,
+  "worker_pid": null,
+  "run_id": "run_20261124T013342519502_a2a9afd1",
+  "host": "LAPTOP-OSP6QTKR",
+  "started_at": "2026-11-24T01:33:42.519+00:00",
+  "settled_at": "2026-11-24T01:33:42.522+00:00",
+  "terminal": "rejected",
+  "failure": {
+    "kind": "cancelled",
+    "message": "验证准备已取消",
+    "details": {
+      "target": {
+        "source_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\green\\test_cancellation_and_timeout_0\\fixtures\\objects.hdev",
+        "procedure": null,
+        "file_sha256": "0b03114f634cd7e66e35fa8c0fba01ac040a7d04fd5f1644cc1c0fe0bf525d9f"
+      },
+      "run_id": "run_20261124T013342519502_a2a9afd1",
+      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\green\\test_cancellation_and_timeout_0\\runs\\run_20261124T013342519502_a2a9afd1",
+      "validation_level": "body",
+      "executed": false
+    }
+  }
+}

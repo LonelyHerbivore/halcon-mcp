@@ -1,0 +1,86 @@
+{
+  "run_id": "run_20261124T013349457922_cc4f20b8",
+  "status": "ok",
+  "exit_status": 0,
+  "ok": true,
+  "script": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\green\\test_successful_validation_cle0\\fixtures\\objects.hdev",
+  "script_sha256": "0b03114f634cd7e66e35fa8c0fba01ac040a7d04fd5f1644cc1c0fe0bf525d9f",
+  "halcon_version": "",
+  "duration_ms": 0,
+  "kind": null,
+  "procedures": [
+    "main"
+  ],
+  "loaded": false,
+  "worker": {
+    "started": false
+  },
+  "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\green\\test_successful_validation_cle0\\runs\\run_20261124T013349457922_cc4f20b8",
+  "target": {
+    "source_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\green\\test_successful_validation_cle0\\fixtures\\objects.hdev",
+    "file_sha256": "0b03114f634cd7e66e35fa8c0fba01ac040a7d04fd5f1644cc1c0fe0bf525d9f",
+    "candidate_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\green\\test_successful_validation_cle0\\runs\\run_20261124T013349457922_cc4f20b8\\sources\\d_\\objects.hdev",
+    "candidate_sha256": "0b03114f634cd7e66e35fa8c0fba01ac040a7d04fd5f1644cc1c0fe0bf525d9f",
+    "procedures": [
+      {
+        "name": "main",
+        "visibility": "public",
+        "locked": false
+      }
+    ],
+    "candidate_procedures": [
+      {
+        "name": "main",
+        "visibility": "public",
+        "locked": false
+      }
+    ],
+    "role": "requested_target",
+    "procedure": "main",
+    "interface": {
+      "iconic_inputs": [],
+      "iconic_outputs": [],
+      "control_inputs": [],
+      "control_outputs": []
+    },
+    "parameters": [],
+    "visibility": "public",
+    "locked": false
+  },
+  "dependencies": [],
+  "coverage": {
+    "structure": {
+      "status": "PASS",
+      "evidence": "shared_source_model",
+      "xml_parsed": true,
+      "semantic_warnings": [],
+      "halcon_validation_encoding_supported": true
+    },
+    "target_load": {
+      "status": "UNVERIFIED",
+      "reason": "尚未请求或取得该层证据"
+    },
+    "dependencies": {
+      "status": "UNVERIFIED",
+      "reason": "尚未请求或取得该层证据"
+    },
+    "body_parse": {
+      "status": "UNVERIFIED",
+      "reason": "尚未请求或取得该层证据"
+    },
+    "execution": {
+      "status": "UNVERIFIED",
+      "reason": "尚未请求或取得该层证据"
+    },
+    "algorithm_accuracy": {
+      "status": "UNVERIFIED",
+      "reason": "尚未请求或取得该层证据"
+    }
+  },
+  "validation_level": "structure",
+  "body_verified": false,
+  "executed": false,
+  "imports": [],
+  "dependency_inventory_scope": "target_and_reachable_procedure_imports",
+  "run_json": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\green\\test_successful_validation_cle0\\runs\\run_20261124T013349457922_cc4f20b8\\run.json"
+}

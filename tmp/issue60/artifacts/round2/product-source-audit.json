@@ -1,0 +1,292 @@
+{
+  "tested_product_commit": "6d09c94f9b46c346488616905659c42f7eb08312",
+  "actual_source_matches_git": 57,
+  "archive_source_matches_git": 57,
+  "source_files": [
+    {
+      "path": "src/halcon_mcp/__init__.py",
+      "bytes": 141,
+      "sha256": "aeae62ca141eaf0af3e824d064f4f0c3fbc01b1546ad8ac693f5a1a2ca91ea03"
+    },
+    {
+      "path": "src/halcon_mcp/cli/__init__.py",
+      "bytes": 145,
+      "sha256": "c675750048a4e4e960a3884fa3ca80f1cb43662a22574cfdec7184de5df81077"
+    },
+    {
+      "path": "src/halcon_mcp/cli/main.py",
+      "bytes": 100785,
+      "sha256": "266f131270b780b8ef74cd0698f6deef16a7465b37d054e63bfbf57f026e741c"
+    },
+    {
+      "path": "src/halcon_mcp/config.py",
+      "bytes": 4478,
+      "sha256": "5e6f47861de31e7271531b9b0bb0eeed3202e8276279d119a6c50fc5775bf159"
+    },
+    {
+      "path": "src/halcon_mcp/discovery/__init__.py",
+      "bytes": 12105,
+      "sha256": "4eda04199d5ac527d0a6d900d2d3ee2ca9dc3be6baaa97d9622379d26efdefcd"
+    },
+    {
+      "path": "src/halcon_mcp/guidance.py",
+      "bytes": 13835,
+      "sha256": "638bfd7fbf7d342fae047459499022675b3cb69a12d5e1658568295820213e09"
+    },
+    {
+      "path": "src/halcon_mcp/install.py",
+      "bytes": 13858,
+      "sha256": "bcd9b54ac4127ca6886ab23b70159bc0ec8cf74a2addf1c57cf299d384247d9d"
+    },
+    {
+      "path": "src/halcon_mcp/installer/__init__.py",
+      "bytes": 49,
+      "sha256": "d7ce7462127f07ead2cc8780bc4b0229dcd0e12bf63e433ca657f85c366068b1"
+    },
+    {
+      "path": "src/halcon_mcp/installer/dsh.py",
+      "bytes": 6632,
+      "sha256": "bdcc42c7f84cd8ac34a9192465b2e816443b715313c763d5c085d37c99fb34d6"
+    },
+    {
+      "path": "src/halcon_mcp/installer/dsh_client_bundle.py",
+      "bytes": 21904,
+      "sha256": "96fea23986d5c61479171c173498ece085bd7b6c0dd87f7a85490017e091b3e3"
+    },
+    {
+      "path": "src/halcon_mcp/installer/lifecycle.py",
+      "bytes": 15471,
+      "sha256": "bfb9b654169935d44685b8a412422383afd9134993e463f6e85e8d278f5b32eb"
+    },
+    {
+      "path": "src/halcon_mcp/knowledge/__init__.py",
+      "bytes": 155,
+      "sha256": "b77ceae1e99fd66f17c24bdc3ff81e53a02b0d50e0de3df30beb96e50c7bf3bd"
+    },
+    {
+      "path": "src/halcon_mcp/knowledge/build.py",
+      "bytes": 30276,
+      "sha256": "5b49bea24016e1822d5a4b6280afb71c131c96cb5129f5ab58e21ce867492844"
+    },
+    {
+      "path": "src/halcon_mcp/knowledge/publish.py",
+      "bytes": 21130,
+      "sha256": "74d37c3c53d9348c4d4a5ed9a6dbfb8cb70feb78996579c0cf4f225521979319"
+    },
+    {
+      "path": "src/halcon_mcp/knowledge/query.py",
+      "bytes": 22946,
+      "sha256": "061ac707e6b98e0e3b8d79da651882d7323bb6442dbfbe5ce767db03291b7063"
+    },
+    {
+      "path": "src/halcon_mcp/knowledge/schema.py",
+      "bytes": 9136,
+      "sha256": "5ffbcc32d8e57471fc959fdda7207183bedbf9482edede9bf84fbe6a85b0f776"
+    },
+    {
+      "path": "src/halcon_mcp/packaging.py",
+      "bytes": 16788,
+      "sha256": "ecbeb570224093435758bcd78d057d3bedba81f9e16757b5cf779f713bb63e1f"
+    },
+    {
+      "path": "src/halcon_mcp/readers/__init__.py",
+      "bytes": 314,
+      "sha256": "8c6d5fd6b334c849a66d068332fe0d8000be5986e78d2981369e3eb1a18e122d"
+    },
+    {
+      "path": "src/halcon_mcp/readers/cleanup.py",
+      "bytes": 1852,
+      "sha256": "87dcedaee405744d2f21594b5ac8e94d176cad03c6ccacb95cd2a7687a48bc69"
+    },
+    {
+      "path": "src/halcon_mcp/readers/code.py",
+      "bytes": 5135,
+      "sha256": "df44e74882ed712e6afed0c651b0092488c5d2c8daf212b931845a8daf572f3c"
+    },
+    {
+      "path": "src/halcon_mcp/readers/edit.py",
+      "bytes": 39248,
+      "sha256": "847c990037c54fefbbad2e2ba388cd1d7d20890924f04a9ba2fdf2fdcc967cbd"
+    },
+    {
+      "path": "src/halcon_mcp/readers/guides.py",
+      "bytes": 8106,
+      "sha256": "8786d14f2bbdfbd5251388da62f5e72aee8549b338565286eab9be4049733dc6"
+    },
+    {
+      "path": "src/halcon_mcp/readers/hdevelop.py",
+      "bytes": 4042,
+      "sha256": "d8171281fa74963caca3807ba0b4c9d4f81ce4d552f6dc8bf54ce93a76c617bd"
+    },
+    {
+      "path": "src/halcon_mcp/readers/html.py",
+      "bytes": 7951,
+      "sha256": "d78a7541994b26102c62c10599f57fa0c08ef8ef1ef5b57d86c59d8a0faa6f62"
+    },
+    {
+      "path": "src/halcon_mcp/readers/operators.py",
+      "bytes": 9754,
+      "sha256": "6f8b8175a8dd92a19c8e07d98eacb4ee8e37baed9111e00f41f1410179637cf7"
+    },
+    {
+      "path": "src/halcon_mcp/readers/procedures.py",
+      "bytes": 7819,
+      "sha256": "bd6a47f4242435a6988d035822c93a297a7bd29df0fc5340243a74d5e94da857"
+    },
+    {
+      "path": "src/halcon_mcp/readers/source.py",
+      "bytes": 11278,
+      "sha256": "70536c30f5adfa20223f662ad2518e695db329f16766368d1c3b2ec88cc1acab"
+    },
+    {
+      "path": "src/halcon_mcp/runtime/__init__.py",
+      "bytes": 1106,
+      "sha256": "0207c435d5dc6e702a90ae387e904a3a9d9c845ebb7a5863992ffa8c8600b823"
+    },
+    {
+      "path": "src/halcon_mcp/runtime/bootstrap.py",
+      "bytes": 10424,
+      "sha256": "ec219e4d2ce58f4366df1de81430d9c90af668eccb8a856835e2dcbfe8497114"
+    },
+    {
+      "path": "src/halcon_mcp/runtime/cancellation.py",
+      "bytes": 23653,
+      "sha256": "99499c886cb84647d25b8a24f96a64f74e9ee5589d860c4deebfcf6f0088bc9a"
+    },
+    {
+      "path": "src/halcon_mcp/runtime/contract.py",
+      "bytes": 89136,
+      "sha256": "eb74a48784c8706bb2cc2f6fc52b4b667f595f326824e3d2a75604c00d1f0719"
+    },
+    {
+      "path": "src/halcon_mcp/runtime/controller.py",
+      "bytes": 86945,
+      "sha256": "b95022494ea694a1488d9f7fb4f6ebf6d30a598da94cf21d02be69b6d4930499"
+    },
+    {
+      "path": "src/halcon_mcp/runtime/evidence.py",
+      "bytes": 31655,
+      "sha256": "08ee2684ddf7889e7b68f698b93bc1ea6b17ba5638c048090afb43f6e25707e6"
+    },
+    {
+      "path": "src/halcon_mcp/runtime/experiment.py",
+      "bytes": 17133,
+      "sha256": "cb42ecdf9d549190b56288ce6c7e8f21362db6fa364a53238029dea7cd74f1ae"
+    },
+    {
+      "path": "src/halcon_mcp/runtime/experiment_contract.py",
+      "bytes": 123335,
+      "sha256": "128fad9a0776186fa6912d2d068ca03ba3a328fa509200055caa1844c69f98a2"
+    },
+    {
+      "path": "src/halcon_mcp/runtime/inspector.py",
+      "bytes": 53683,
+      "sha256": "f840ecb34ce3304b3ceb916bd130adadc7c4a68bfd5ff31309807051e3ddc8bc"
+    },
+    {
+      "path": "src/halcon_mcp/runtime/objectives.py",
+      "bytes": 16002,
+      "sha256": "72b0486d0c16b487c13d77413a3602a95c2d8cf173cad410e6b7dfc965ba5d2c"
+    },
+    {
+      "path": "src/halcon_mcp/runtime/observe.py",
+      "bytes": 24079,
+      "sha256": "93488047d8f41fcbbb9ba3f706cb0e790ee72afe0af7286f5c8bffbe4c3bd06f"
+    },
+    {
+      "path": "src/halcon_mcp/runtime/probes.py",
+      "bytes": 34369,
+      "sha256": "84f126df432346908b62d0751b91381a974870fe1e09c8480de308cb179dd336"
+    },
+    {
+      "path": "src/halcon_mcp/runtime/sweep.py",
+      "bytes": 144822,
+      "sha256": "63e35acec219eea12df12dfbed536d6ee7dd9bd897af0b03953f9e271cb9ffdb"
+    },
+    {
+      "path": "src/halcon_mcp/runtime/tools.py",
+      "bytes": 58338,
+      "sha256": "e055f0f12b662357a025649bd2c2583be0872bd669036377338678b25c3fb825"
+    },
+    {
+      "path": "src/halcon_mcp/runtime/validation.py",
+      "bytes": 22860,
+      "sha256": "8980d797afa7920438602d437c97f42e91e21dbc3e5407c72ae80ec883ae8da7"
+    },
+    {
+      "path": "src/halcon_mcp/runtime/viewport.py",
+      "bytes": 63024,
+      "sha256": "5e92b0df8b22b54249bfe70320b47d97592cf5eff152a0705797e52a7e161ef3"
+    },
+    {
+      "path": "src/halcon_mcp/runtime/viewport_contract.py",
+      "bytes": 43432,
+      "sha256": "38e8daa64c37cba44739d6c69d157c3397020139ea6b6bbafc43c5f1cc946a10"
+    },
+    {
+      "path": "src/halcon_mcp/runtime/worker.py",
+      "bytes": 44843,
+      "sha256": "1eec233ad606a4d3e09be41628458fbb6d0ef934ac49a59e20a0b5ff9afaf66e"
+    },
+    {
+      "path": "src/halcon_mcp/runtime/worker_isolation.py",
+      "bytes": 9500,
+      "sha256": "730f396e422148b22b2774b8ca792f16c94eefc39908055b8a0fd94e567da132"
+    },
+    {
+      "path": "src/halcon_mcp/runtime/worker_probe.py",
+      "bytes": 7099,
+      "sha256": "b57942ea732fc8d50567fd0c0c608be19a09a24dc2a6576873a784c1ed4f2677"
+    },
+    {
+      "path": "src/halcon_mcp/security/__init__.py",
+      "bytes": 346,
+      "sha256": "21f53d44df7fada1b3d14dba475835d78be6dbffe701abe390cd88ad87ef2a5f"
+    },
+    {
+      "path": "src/halcon_mcp/security/paths.py",
+      "bytes": 3956,
+      "sha256": "fe54e88da6ad664f1bc71dd7d28f910dec73e7f938de895708391f78a4d3b41c"
+    },
+    {
+      "path": "src/halcon_mcp/server/__init__.py",
+      "bytes": 138,
+      "sha256": "4951cfab3909204254c7a3f014b8e5b933fd2638ae9649b2f2625ac024d735cb"
+    },
+    {
+      "path": "src/halcon_mcp/server/mcp_server.py",
+      "bytes": 8959,
+      "sha256": "1e5d9ae404f06089bef007d790de8298598a42b665638fe1e9718be401fe1d41"
+    },
+    {
+      "path": "src/halcon_mcp/server/runtime_mcp_server.py",
+      "bytes": 88112,
+      "sha256": "652ace79a2ad670502fcb74b4ac4f78856c3d357b2f8615058c11d6cdf7bbca6"
+    },
+    {
+      "path": "src/halcon_mcp/server/tools.py",
+      "bytes": 42808,
+      "sha256": "9bdb7589a0e541f6ca28b4cb7b4546a527bbd9c551de10a3a5d2245935721588"
+    },
+    {
+      "path": "src/halcon_mcp/writers/__init__.py",
+      "bytes": 557,
+      "sha256": "e42b7c7b94f59903fd36f568e9e34130864b565c0ef551d4aaf836c33509c46d"
+    },
+    {
+      "path": "src/halcon_mcp/writers/create.py",
+      "bytes": 7983,
+      "sha256": "735e89484031af843c759272eed8e73bd4104ac8f1c343a669f7983d5f2bf836"
+    },
+    {
+      "path": "src/halcon_mcp/writers/hdevelop.py",
+      "bytes": 18511,
+      "sha256": "b232423fd283099aca05bb49058409b34edfe8ad496f3d002c7b732c134890e7"
+    },
+    {
+      "path": "src/halcon_mcp/writers/validate.py",
+      "bytes": 12886,
+      "sha256": "733b0f556491e18c920ccea183e3c83fe4670cf162118536c0d79cf54b41a14d"
+    }
+  ]
+}

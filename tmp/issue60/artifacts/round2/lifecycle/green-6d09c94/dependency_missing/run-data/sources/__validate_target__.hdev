@@ -1,0 +1,26 @@
+<?xml version='1.0' encoding='utf-8'?>
+<hdevelop file_version="1.2" halcon_version="24.11.1.0">
+  <procedure name="main">
+    <interface />
+    <body />
+    <docu id="main">
+      <parameters />
+    </docu>
+  </procedure>
+  <procedure name="__runtime_validation_entry">
+    <interface>
+      <oc>
+        <par name="Check" base_type="ctrl" dimension="0" />
+      </oc>
+    </interface>
+    <body>
+      <l>import 'D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/issue60-developer-20261123/tmp/issue60/round2-temp/lifecycle-6d09c94/test_validation_failure_can_be0/runs/run_20261124T022302632520_cb3a1e77/sources/d_/Missing.hdpl'</l>
+      <l>Probe (Check)</l>
+    </body>
+    <docu id="__runtime_validation_entry">
+      <parameters>
+        <parameter id="Check" />
+      </parameters>
+    </docu>
+  </procedure>
+</hdevelop>

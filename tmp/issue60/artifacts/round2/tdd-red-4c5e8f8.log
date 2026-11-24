@@ -1,0 +1,642 @@
+FFFFFFFFFFFFF                                                            [100%]
+================================== FAILURES ===================================
+_ test_validation_failure_can_be_reclaimed[dependency_missing-Missing.hdpl-kwargs0-dependency_missing-failed-failed] _
+
+tmp_path = WindowsPath('D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/issue60-developer-20261123/tmp/issue60/round2-temp/red-4c5e8f8/test_validation_failure_can_be0')
+case = 'dependency_missing', path = 'Missing.hdpl'
+kwargs = {'procedure': 'Probe'}, kind = 'dependency_missing', state = 'failed'
+status = 'failed'
+
+    @pytest.mark.parametrize('case,path,kwargs,kind,state,status', [
+        ('dependency_missing', 'Missing.hdpl', {'procedure': 'Probe'}, 'dependency_missing', 'failed', 'failed'),
+        ('dependency_ambiguous', 'Ambiguous.hdpl', {'procedure': 'Probe'}, 'dependency_ambiguous', 'failed', 'failed'),
+        ('private', 'Private.hdpl', {'procedure': 'Probe'}, 'procedure_not_visible', 'rejected', 'rejected'),
+        ('not_found', 'Private.hdpl', {'procedure': 'Absent'}, 'procedure_not_found', 'rejected', 'rejected'),
+        ('expected_stale', 'Versions.hdpl', {'procedure': 'Probe', 'expected_sha256': '0' * 64}, 'stale_source', 'rejected', 'rejected'),
+        ('source_missing', 'absent.hdev', {}, 'invalid_request', 'rejected', 'rejected'),
+    ])
+    def test_validation_failure_can_be_reclaimed(tmp_path, case, path, kwargs, kind, state, status):
+        controller, ctx, fixtures = make_context(tmp_path)
+        try:
+            result = validate_hdevelop(ctx, str(fixtures / path), **kwargs)
+>           check_terminal(case, result, ctx, state, status, kind)
+
+tmp\issue60\round2_lifecycle_test.py:74: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+case = 'dependency_missing'
+result = {'body_verified': False, 'coverage': {'algorithm_accuracy': {'reason': '尚未请求或取得该层证据', 'status': 'UNVERIFIED'}, 'body_p...: 'UNVERIFIED'}, ...}, 'dependencies': [], 'dependency_inventory_scope': 'target_and_reachable_procedure_imports', ...}
+ctx = RuntimeToolContext(controller=<halcon_mcp.runtime.controller.RuntimeController object at 0x000001E78EFD5850>, runs_dir...0/runs'), disabled_reason=None, lock=<unlocked _thread.lock object at 0x000001E78EFB0C00>, allowed_roots=(), home=None)
+expected_state = 'failed', expected_status = 'failed'
+kind = 'dependency_missing'
+
+    def check_terminal(case, result, ctx, expected_state, expected_status, kind=None):
+        folder = OUT / case
+        save(folder / 'receipt.json', result)
+        run_dir = Path(result['run_dir'])
+        record = json.loads((run_dir / 'run.json').read_text(encoding='utf-8'))
+        owner = evidence.read_owner(run_dir)
+        plan = evidence.plan_cleanup(run_dir)
+        shutil.copytree(run_dir, folder / 'run-data', dirs_exist_ok=True)
+        save(folder / 'cleanup-preview.json', plan)
+        assert record['run_id'] == result['run_id'] and record['run_dir'] == str(run_dir)
+        assert record['status'] == result['status'] == expected_status
+        if kind:
+            failure = record['failure']
+            assert failure['kind'] == kind
+>           assert failure['details']['run_id'] == result['run_id']
+                   ^^^^^^^^^^^^^^^^^^
+E           KeyError: 'details'
+
+tmp\issue60\round2_lifecycle_test.py:49: KeyError
+_ test_validation_failure_can_be_reclaimed[dependency_ambiguous-Ambiguous.hdpl-kwargs1-dependency_ambiguous-failed-failed] _
+
+tmp_path = WindowsPath('D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/issue60-developer-20261123/tmp/issue60/round2-temp/red-4c5e8f8/test_validation_failure_can_be1')
+case = 'dependency_ambiguous', path = 'Ambiguous.hdpl'
+kwargs = {'procedure': 'Probe'}, kind = 'dependency_ambiguous', state = 'failed'
+status = 'failed'
+
+    @pytest.mark.parametrize('case,path,kwargs,kind,state,status', [
+        ('dependency_missing', 'Missing.hdpl', {'procedure': 'Probe'}, 'dependency_missing', 'failed', 'failed'),
+        ('dependency_ambiguous', 'Ambiguous.hdpl', {'procedure': 'Probe'}, 'dependency_ambiguous', 'failed', 'failed'),
+        ('private', 'Private.hdpl', {'procedure': 'Probe'}, 'procedure_not_visible', 'rejected', 'rejected'),
+        ('not_found', 'Private.hdpl', {'procedure': 'Absent'}, 'procedure_not_found', 'rejected', 'rejected'),
+        ('expected_stale', 'Versions.hdpl', {'procedure': 'Probe', 'expected_sha256': '0' * 64}, 'stale_source', 'rejected', 'rejected'),
+        ('source_missing', 'absent.hdev', {}, 'invalid_request', 'rejected', 'rejected'),
+    ])
+    def test_validation_failure_can_be_reclaimed(tmp_path, case, path, kwargs, kind, state, status):
+        controller, ctx, fixtures = make_context(tmp_path)
+        try:
+            result = validate_hdevelop(ctx, str(fixtures / path), **kwargs)
+>           check_terminal(case, result, ctx, state, status, kind)
+
+tmp\issue60\round2_lifecycle_test.py:74: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+case = 'dependency_ambiguous'
+result = {'body_verified': False, 'candidate_sources': [{'file_sha256': '4fcd4221932a7a0fbd153644bb78c63437610080f6b384389c34c0... {'reason': '实际来源尚未唯一证实', 'status': 'FAIL'}, 'execution': {'reason': '尚未请求或取得该层证据', 'status': 'UNVERIFIED'}, ...}, ...}
+ctx = RuntimeToolContext(controller=<halcon_mcp.runtime.controller.RuntimeController object at 0x000001E78F06BE30>, runs_dir...1/runs'), disabled_reason=None, lock=<unlocked _thread.lock object at 0x000001E78F0E9F80>, allowed_roots=(), home=None)
+expected_state = 'failed', expected_status = 'failed'
+kind = 'dependency_ambiguous'
+
+    def check_terminal(case, result, ctx, expected_state, expected_status, kind=None):
+        folder = OUT / case
+        save(folder / 'receipt.json', result)
+        run_dir = Path(result['run_dir'])
+        record = json.loads((run_dir / 'run.json').read_text(encoding='utf-8'))
+        owner = evidence.read_owner(run_dir)
+        plan = evidence.plan_cleanup(run_dir)
+        shutil.copytree(run_dir, folder / 'run-data', dirs_exist_ok=True)
+        save(folder / 'cleanup-preview.json', plan)
+        assert record['run_id'] == result['run_id'] and record['run_dir'] == str(run_dir)
+        assert record['status'] == result['status'] == expected_status
+        if kind:
+            failure = record['failure']
+            assert failure['kind'] == kind
+>           assert failure['details']['run_id'] == result['run_id']
+                   ^^^^^^^^^^^^^^^^^^
+E           KeyError: 'details'
+
+tmp\issue60\round2_lifecycle_test.py:49: KeyError
+_ test_validation_failure_can_be_reclaimed[private-Private.hdpl-kwargs2-procedure_not_visible-rejected-rejected] _
+
+tmp_path = WindowsPath('D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/issue60-developer-20261123/tmp/issue60/round2-temp/red-4c5e8f8/test_validation_failure_can_be2')
+case = 'private', path = 'Private.hdpl', kwargs = {'procedure': 'Probe'}
+kind = 'procedure_not_visible', state = 'rejected', status = 'rejected'
+
+    @pytest.mark.parametrize('case,path,kwargs,kind,state,status', [
+        ('dependency_missing', 'Missing.hdpl', {'procedure': 'Probe'}, 'dependency_missing', 'failed', 'failed'),
+        ('dependency_ambiguous', 'Ambiguous.hdpl', {'procedure': 'Probe'}, 'dependency_ambiguous', 'failed', 'failed'),
+        ('private', 'Private.hdpl', {'procedure': 'Probe'}, 'procedure_not_visible', 'rejected', 'rejected'),
+        ('not_found', 'Private.hdpl', {'procedure': 'Absent'}, 'procedure_not_found', 'rejected', 'rejected'),
+        ('expected_stale', 'Versions.hdpl', {'procedure': 'Probe', 'expected_sha256': '0' * 64}, 'stale_source', 'rejected', 'rejected'),
+        ('source_missing', 'absent.hdev', {}, 'invalid_request', 'rejected', 'rejected'),
+    ])
+    def test_validation_failure_can_be_reclaimed(tmp_path, case, path, kwargs, kind, state, status):
+        controller, ctx, fixtures = make_context(tmp_path)
+        try:
+            result = validate_hdevelop(ctx, str(fixtures / path), **kwargs)
+>           check_terminal(case, result, ctx, state, status, kind)
+
+tmp\issue60\round2_lifecycle_test.py:74: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+case = 'private'
+result = {'coverage': {'algorithm_accuracy': {'reason': '尚未请求或取得该层证据', 'status': 'UNVERIFIED'}, 'body_parse': {'reason': '尚未请求或..., 'kind': 'procedure_not_visible', 'message': '目标 Procedure 对外部 driver 不可见'}, 'executed': False, 'exit_status': 1, ...}
+ctx = RuntimeToolContext(controller=<halcon_mcp.runtime.controller.RuntimeController object at 0x000001E78F06A9F0>, runs_dir...2/runs'), disabled_reason=None, lock=<unlocked _thread.lock object at 0x000001E78F0C9340>, allowed_roots=(), home=None)
+expected_state = 'rejected', expected_status = 'rejected'
+kind = 'procedure_not_visible'
+
+    def check_terminal(case, result, ctx, expected_state, expected_status, kind=None):
+        folder = OUT / case
+        save(folder / 'receipt.json', result)
+        run_dir = Path(result['run_dir'])
+        record = json.loads((run_dir / 'run.json').read_text(encoding='utf-8'))
+        owner = evidence.read_owner(run_dir)
+        plan = evidence.plan_cleanup(run_dir)
+        shutil.copytree(run_dir, folder / 'run-data', dirs_exist_ok=True)
+        save(folder / 'cleanup-preview.json', plan)
+        assert record['run_id'] == result['run_id'] and record['run_dir'] == str(run_dir)
+        assert record['status'] == result['status'] == expected_status
+        if kind:
+            failure = record['failure']
+            assert failure['kind'] == kind
+            assert failure['details']['run_id'] == result['run_id']
+            assert failure['details']['run_dir'] == str(run_dir)
+>           assert result['failure'] == failure
+                   ^^^^^^^^^^^^^^^^^
+E           KeyError: 'failure'
+
+tmp\issue60\round2_lifecycle_test.py:51: KeyError
+_ test_validation_failure_can_be_reclaimed[not_found-Private.hdpl-kwargs3-procedure_not_found-rejected-rejected] _
+
+tmp_path = WindowsPath('D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/issue60-developer-20261123/tmp/issue60/round2-temp/red-4c5e8f8/test_validation_failure_can_be3')
+case = 'not_found', path = 'Private.hdpl', kwargs = {'procedure': 'Absent'}
+kind = 'procedure_not_found', state = 'rejected', status = 'rejected'
+
+    @pytest.mark.parametrize('case,path,kwargs,kind,state,status', [
+        ('dependency_missing', 'Missing.hdpl', {'procedure': 'Probe'}, 'dependency_missing', 'failed', 'failed'),
+        ('dependency_ambiguous', 'Ambiguous.hdpl', {'procedure': 'Probe'}, 'dependency_ambiguous', 'failed', 'failed'),
+        ('private', 'Private.hdpl', {'procedure': 'Probe'}, 'procedure_not_visible', 'rejected', 'rejected'),
+        ('not_found', 'Private.hdpl', {'procedure': 'Absent'}, 'procedure_not_found', 'rejected', 'rejected'),
+        ('expected_stale', 'Versions.hdpl', {'procedure': 'Probe', 'expected_sha256': '0' * 64}, 'stale_source', 'rejected', 'rejected'),
+        ('source_missing', 'absent.hdev', {}, 'invalid_request', 'rejected', 'rejected'),
+    ])
+    def test_validation_failure_can_be_reclaimed(tmp_path, case, path, kwargs, kind, state, status):
+        controller, ctx, fixtures = make_context(tmp_path)
+        try:
+            result = validate_hdevelop(ctx, str(fixtures / path), **kwargs)
+>           check_terminal(case, result, ctx, state, status, kind)
+
+tmp\issue60\round2_lifecycle_test.py:74: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+case = 'not_found'
+result = {'coverage': {'algorithm_accuracy': {'reason': '尚未请求或取得该层证据', 'status': 'UNVERIFIED'}, 'body_parse': {'reason': '尚未请求或..._not_found', 'kind': 'procedure_not_found', 'message': '目标 Procedure 缺失或重复'}, 'executed': False, 'exit_status': 1, ...}
+ctx = RuntimeToolContext(controller=<halcon_mcp.runtime.controller.RuntimeController object at 0x000001E78F06BF20>, runs_dir...3/runs'), disabled_reason=None, lock=<unlocked _thread.lock object at 0x000001E78F0E9CC0>, allowed_roots=(), home=None)
+expected_state = 'rejected', expected_status = 'rejected'
+kind = 'procedure_not_found'
+
+    def check_terminal(case, result, ctx, expected_state, expected_status, kind=None):
+        folder = OUT / case
+        save(folder / 'receipt.json', result)
+        run_dir = Path(result['run_dir'])
+        record = json.loads((run_dir / 'run.json').read_text(encoding='utf-8'))
+        owner = evidence.read_owner(run_dir)
+        plan = evidence.plan_cleanup(run_dir)
+        shutil.copytree(run_dir, folder / 'run-data', dirs_exist_ok=True)
+        save(folder / 'cleanup-preview.json', plan)
+        assert record['run_id'] == result['run_id'] and record['run_dir'] == str(run_dir)
+        assert record['status'] == result['status'] == expected_status
+        if kind:
+            failure = record['failure']
+            assert failure['kind'] == kind
+            assert failure['details']['run_id'] == result['run_id']
+            assert failure['details']['run_dir'] == str(run_dir)
+>           assert result['failure'] == failure
+                   ^^^^^^^^^^^^^^^^^
+E           KeyError: 'failure'
+
+tmp\issue60\round2_lifecycle_test.py:51: KeyError
+_ test_validation_failure_can_be_reclaimed[expected_stale-Versions.hdpl-kwargs4-stale_source-rejected-rejected] _
+
+tmp_path = WindowsPath('D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/issue60-developer-20261123/tmp/issue60/round2-temp/red-4c5e8f8/test_validation_failure_can_be4')
+case = 'expected_stale', path = 'Versions.hdpl'
+kwargs = {'expected_sha256': '0000000000000000000000000000000000000000000000000000000000000000', 'procedure': 'Probe'}
+kind = 'stale_source', state = 'rejected', status = 'rejected'
+
+    @pytest.mark.parametrize('case,path,kwargs,kind,state,status', [
+        ('dependency_missing', 'Missing.hdpl', {'procedure': 'Probe'}, 'dependency_missing', 'failed', 'failed'),
+        ('dependency_ambiguous', 'Ambiguous.hdpl', {'procedure': 'Probe'}, 'dependency_ambiguous', 'failed', 'failed'),
+        ('private', 'Private.hdpl', {'procedure': 'Probe'}, 'procedure_not_visible', 'rejected', 'rejected'),
+        ('not_found', 'Private.hdpl', {'procedure': 'Absent'}, 'procedure_not_found', 'rejected', 'rejected'),
+        ('expected_stale', 'Versions.hdpl', {'procedure': 'Probe', 'expected_sha256': '0' * 64}, 'stale_source', 'rejected', 'rejected'),
+        ('source_missing', 'absent.hdev', {}, 'invalid_request', 'rejected', 'rejected'),
+    ])
+    def test_validation_failure_can_be_reclaimed(tmp_path, case, path, kwargs, kind, state, status):
+        controller, ctx, fixtures = make_context(tmp_path)
+        try:
+            result = validate_hdevelop(ctx, str(fixtures / path), **kwargs)
+>           check_terminal(case, result, ctx, state, status, kind)
+
+tmp\issue60\round2_lifecycle_test.py:74: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+case = 'expected_stale'
+result = {'coverage': {'algorithm_accuracy': {'reason': '尚未请求或取得该层证据', 'status': 'UNVERIFIED'}, 'body_parse': {'reason': '尚未请求或...r': {'code': 'stale_source', 'kind': 'stale_source', 'message': '目标文件版本已变化'}, 'executed': False, 'exit_status': 1, ...}
+ctx = RuntimeToolContext(controller=<halcon_mcp.runtime.controller.RuntimeController object at 0x000001E78F0E60F0>, runs_dir...4/runs'), disabled_reason=None, lock=<unlocked _thread.lock object at 0x000001E78F10A240>, allowed_roots=(), home=None)
+expected_state = 'rejected', expected_status = 'rejected', kind = 'stale_source'
+
+    def check_terminal(case, result, ctx, expected_state, expected_status, kind=None):
+        folder = OUT / case
+        save(folder / 'receipt.json', result)
+        run_dir = Path(result['run_dir'])
+        record = json.loads((run_dir / 'run.json').read_text(encoding='utf-8'))
+        owner = evidence.read_owner(run_dir)
+        plan = evidence.plan_cleanup(run_dir)
+        shutil.copytree(run_dir, folder / 'run-data', dirs_exist_ok=True)
+        save(folder / 'cleanup-preview.json', plan)
+        assert record['run_id'] == result['run_id'] and record['run_dir'] == str(run_dir)
+        assert record['status'] == result['status'] == expected_status
+        if kind:
+            failure = record['failure']
+            assert failure['kind'] == kind
+            assert failure['details']['run_id'] == result['run_id']
+            assert failure['details']['run_dir'] == str(run_dir)
+>           assert result['failure'] == failure
+                   ^^^^^^^^^^^^^^^^^
+E           KeyError: 'failure'
+
+tmp\issue60\round2_lifecycle_test.py:51: KeyError
+_ test_validation_failure_can_be_reclaimed[source_missing-absent.hdev-kwargs5-invalid_request-rejected-rejected] _
+
+tmp_path = WindowsPath('D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/issue60-developer-20261123/tmp/issue60/round2-temp/red-4c5e8f8/test_validation_failure_can_be5')
+case = 'source_missing', path = 'absent.hdev', kwargs = {}
+kind = 'invalid_request', state = 'rejected', status = 'rejected'
+
+    @pytest.mark.parametrize('case,path,kwargs,kind,state,status', [
+        ('dependency_missing', 'Missing.hdpl', {'procedure': 'Probe'}, 'dependency_missing', 'failed', 'failed'),
+        ('dependency_ambiguous', 'Ambiguous.hdpl', {'procedure': 'Probe'}, 'dependency_ambiguous', 'failed', 'failed'),
+        ('private', 'Private.hdpl', {'procedure': 'Probe'}, 'procedure_not_visible', 'rejected', 'rejected'),
+        ('not_found', 'Private.hdpl', {'procedure': 'Absent'}, 'procedure_not_found', 'rejected', 'rejected'),
+        ('expected_stale', 'Versions.hdpl', {'procedure': 'Probe', 'expected_sha256': '0' * 64}, 'stale_source', 'rejected', 'rejected'),
+        ('source_missing', 'absent.hdev', {}, 'invalid_request', 'rejected', 'rejected'),
+    ])
+    def test_validation_failure_can_be_reclaimed(tmp_path, case, path, kwargs, kind, state, status):
+        controller, ctx, fixtures = make_context(tmp_path)
+        try:
+            result = validate_hdevelop(ctx, str(fixtures / path), **kwargs)
+>           check_terminal(case, result, ctx, state, status, kind)
+
+tmp\issue60\round2_lifecycle_test.py:74: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+case = 'source_missing'
+result = {'coverage': {'algorithm_accuracy': {'reason': '尚未请求或取得该层证据', 'status': 'UNVERIFIED'}, 'body_parse': {'reason': '尚未请求或...5e8f8\\test_validation_failure_can_be5\\fixtures\\absent.hdev（FileNotFoundError）'}, 'exit_status': 1, 'ok': False, ...}
+ctx = RuntimeToolContext(controller=<halcon_mcp.runtime.controller.RuntimeController object at 0x000001E78F06B0E0>, runs_dir...5/runs'), disabled_reason=None, lock=<unlocked _thread.lock object at 0x000001E78F057B00>, allowed_roots=(), home=None)
+expected_state = 'rejected', expected_status = 'rejected'
+kind = 'invalid_request'
+
+    def check_terminal(case, result, ctx, expected_state, expected_status, kind=None):
+        folder = OUT / case
+        save(folder / 'receipt.json', result)
+>       run_dir = Path(result['run_dir'])
+                       ^^^^^^^^^^^^^^^^^
+E       KeyError: 'run_dir'
+
+tmp\issue60\round2_lifecycle_test.py:38: KeyError
+_____ test_cancellation_and_timeout_can_be_reclaimed[cancelled-preflight] _____
+
+tmp_path = WindowsPath('D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/issue60-developer-20261123/tmp/issue60/round2-temp/red-4c5e8f8/test_cancellation_and_timeout_0')
+stage = 'preflight', kind = 'cancelled'
+
+    @pytest.mark.parametrize('stage', ['preflight', 'worker'])
+    @pytest.mark.parametrize('kind', ['cancelled', 'timeout'])
+    def test_cancellation_and_timeout_can_be_reclaimed(tmp_path, stage, kind):
+        controller, ctx, fixtures = make_context(tmp_path)
+        event = threading.Event()
+        timer = None
+        kwargs = {'cancel_event': event}
+        if kind == 'cancelled':
+            if stage == 'preflight':
+                event.set()
+            else:
+                timer = threading.Timer(0.5, event.set)
+                timer.start()
+        else:
+            kwargs['timeout_seconds'] = 0.000001 if stage == 'preflight' else 1.0
+        try:
+            result = validate_hdevelop(ctx, str(fixtures / 'objects.hdev'), **kwargs)
+            state = 'failed' if result.get('worker', {}).get('pid') else 'rejected'
+>           check_terminal(stage + '-' + kind, result, ctx, state, kind, kind)
+
+tmp\issue60\round2_lifecycle_test.py:97: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+case = 'preflight-cancelled'
+result = {'coverage': {'algorithm_accuracy': {'reason': '尚未请求或取得该层证据', 'status': 'UNVERIFIED'}, 'body_parse': {'reason': '尚未请求或... 'error': {'code': 'cancelled', 'kind': 'cancelled', 'message': '验证准备已取消'}, 'executed': False, 'exit_status': 130, ...}
+ctx = RuntimeToolContext(controller=<halcon_mcp.runtime.controller.RuntimeController object at 0x000001E78F0E6510>, runs_dir...0/runs'), disabled_reason=None, lock=<unlocked _thread.lock object at 0x000001E78F28C440>, allowed_roots=(), home=None)
+expected_state = 'rejected', expected_status = 'cancelled', kind = 'cancelled'
+
+    def check_terminal(case, result, ctx, expected_state, expected_status, kind=None):
+        folder = OUT / case
+        save(folder / 'receipt.json', result)
+        run_dir = Path(result['run_dir'])
+        record = json.loads((run_dir / 'run.json').read_text(encoding='utf-8'))
+        owner = evidence.read_owner(run_dir)
+        plan = evidence.plan_cleanup(run_dir)
+        shutil.copytree(run_dir, folder / 'run-data', dirs_exist_ok=True)
+        save(folder / 'cleanup-preview.json', plan)
+        assert record['run_id'] == result['run_id'] and record['run_dir'] == str(run_dir)
+>       assert record['status'] == result['status'] == expected_status
+E       AssertionError: assert 'rejected' == 'cancelled'
+E         
+E         - cancelled
+E         + rejected
+
+tmp\issue60\round2_lifecycle_test.py:45: AssertionError
+______ test_cancellation_and_timeout_can_be_reclaimed[cancelled-worker] _______
+
+tmp_path = WindowsPath('D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/issue60-developer-20261123/tmp/issue60/round2-temp/red-4c5e8f8/test_cancellation_and_timeout_1')
+stage = 'worker', kind = 'cancelled'
+
+    @pytest.mark.parametrize('stage', ['preflight', 'worker'])
+    @pytest.mark.parametrize('kind', ['cancelled', 'timeout'])
+    def test_cancellation_and_timeout_can_be_reclaimed(tmp_path, stage, kind):
+        controller, ctx, fixtures = make_context(tmp_path)
+        event = threading.Event()
+        timer = None
+        kwargs = {'cancel_event': event}
+        if kind == 'cancelled':
+            if stage == 'preflight':
+                event.set()
+            else:
+                timer = threading.Timer(0.5, event.set)
+                timer.start()
+        else:
+            kwargs['timeout_seconds'] = 0.000001 if stage == 'preflight' else 1.0
+        try:
+            result = validate_hdevelop(ctx, str(fixtures / 'objects.hdev'), **kwargs)
+            state = 'failed' if result.get('worker', {}).get('pid') else 'rejected'
+>           check_terminal(stage + '-' + kind, result, ctx, state, kind, kind)
+
+tmp\issue60\round2_lifecycle_test.py:97: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+case = 'worker-cancelled'
+result = {'body_verified': False, 'coverage': {'algorithm_accuracy': {'reason': '尚未请求或取得该层证据', 'status': 'UNVERIFIED'}, 'body_p...: 'UNVERIFIED'}, ...}, 'dependencies': [], 'dependency_inventory_scope': 'target_and_reachable_procedure_imports', ...}
+ctx = RuntimeToolContext(controller=<halcon_mcp.runtime.controller.RuntimeController object at 0x000001E78F0E6210>, runs_dir...1/runs'), disabled_reason=None, lock=<unlocked _thread.lock object at 0x000001E78F042A80>, allowed_roots=(), home=None)
+expected_state = 'failed', expected_status = 'cancelled', kind = 'cancelled'
+
+    def check_terminal(case, result, ctx, expected_state, expected_status, kind=None):
+        folder = OUT / case
+        save(folder / 'receipt.json', result)
+        run_dir = Path(result['run_dir'])
+        record = json.loads((run_dir / 'run.json').read_text(encoding='utf-8'))
+        owner = evidence.read_owner(run_dir)
+        plan = evidence.plan_cleanup(run_dir)
+        shutil.copytree(run_dir, folder / 'run-data', dirs_exist_ok=True)
+        save(folder / 'cleanup-preview.json', plan)
+        assert record['run_id'] == result['run_id'] and record['run_dir'] == str(run_dir)
+        assert record['status'] == result['status'] == expected_status
+        if kind:
+            failure = record['failure']
+            assert failure['kind'] == kind
+>           assert failure['details']['run_id'] == result['run_id']
+                   ^^^^^^^^^^^^^^^^^^
+E           KeyError: 'details'
+
+tmp\issue60\round2_lifecycle_test.py:49: KeyError
+______ test_cancellation_and_timeout_can_be_reclaimed[timeout-preflight] ______
+
+tmp_path = WindowsPath('D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/issue60-developer-20261123/tmp/issue60/round2-temp/red-4c5e8f8/test_cancellation_and_timeout_2')
+stage = 'preflight', kind = 'timeout'
+
+    @pytest.mark.parametrize('stage', ['preflight', 'worker'])
+    @pytest.mark.parametrize('kind', ['cancelled', 'timeout'])
+    def test_cancellation_and_timeout_can_be_reclaimed(tmp_path, stage, kind):
+        controller, ctx, fixtures = make_context(tmp_path)
+        event = threading.Event()
+        timer = None
+        kwargs = {'cancel_event': event}
+        if kind == 'cancelled':
+            if stage == 'preflight':
+                event.set()
+            else:
+                timer = threading.Timer(0.5, event.set)
+                timer.start()
+        else:
+            kwargs['timeout_seconds'] = 0.000001 if stage == 'preflight' else 1.0
+        try:
+            result = validate_hdevelop(ctx, str(fixtures / 'objects.hdev'), **kwargs)
+            state = 'failed' if result.get('worker', {}).get('pid') else 'rejected'
+>           check_terminal(stage + '-' + kind, result, ctx, state, kind, kind)
+
+tmp\issue60\round2_lifecycle_test.py:97: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+case = 'preflight-timeout'
+result = {'body_verified': False, 'coverage': {'algorithm_accuracy': {'reason': '尚未请求或取得该层证据', 'status': 'UNVERIFIED'}, 'body_p...: 'UNVERIFIED'}, ...}, 'dependencies': [], 'dependency_inventory_scope': 'target_and_reachable_procedure_imports', ...}
+ctx = RuntimeToolContext(controller=<halcon_mcp.runtime.controller.RuntimeController object at 0x000001E78F081400>, runs_dir...2/runs'), disabled_reason=None, lock=<unlocked _thread.lock object at 0x000001E78F11BA80>, allowed_roots=(), home=None)
+expected_state = 'failed', expected_status = 'timeout', kind = 'timeout'
+
+    def check_terminal(case, result, ctx, expected_state, expected_status, kind=None):
+        folder = OUT / case
+        save(folder / 'receipt.json', result)
+        run_dir = Path(result['run_dir'])
+        record = json.loads((run_dir / 'run.json').read_text(encoding='utf-8'))
+        owner = evidence.read_owner(run_dir)
+        plan = evidence.plan_cleanup(run_dir)
+        shutil.copytree(run_dir, folder / 'run-data', dirs_exist_ok=True)
+        save(folder / 'cleanup-preview.json', plan)
+        assert record['run_id'] == result['run_id'] and record['run_dir'] == str(run_dir)
+        assert record['status'] == result['status'] == expected_status
+        if kind:
+            failure = record['failure']
+            assert failure['kind'] == kind
+>           assert failure['details']['run_id'] == result['run_id']
+                   ^^^^^^^^^^^^^^^^^^
+E           KeyError: 'details'
+
+tmp\issue60\round2_lifecycle_test.py:49: KeyError
+_______ test_cancellation_and_timeout_can_be_reclaimed[timeout-worker] ________
+
+tmp_path = WindowsPath('D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/issue60-developer-20261123/tmp/issue60/round2-temp/red-4c5e8f8/test_cancellation_and_timeout_3')
+stage = 'worker', kind = 'timeout'
+
+    @pytest.mark.parametrize('stage', ['preflight', 'worker'])
+    @pytest.mark.parametrize('kind', ['cancelled', 'timeout'])
+    def test_cancellation_and_timeout_can_be_reclaimed(tmp_path, stage, kind):
+        controller, ctx, fixtures = make_context(tmp_path)
+        event = threading.Event()
+        timer = None
+        kwargs = {'cancel_event': event}
+        if kind == 'cancelled':
+            if stage == 'preflight':
+                event.set()
+            else:
+                timer = threading.Timer(0.5, event.set)
+                timer.start()
+        else:
+            kwargs['timeout_seconds'] = 0.000001 if stage == 'preflight' else 1.0
+        try:
+            result = validate_hdevelop(ctx, str(fixtures / 'objects.hdev'), **kwargs)
+            state = 'failed' if result.get('worker', {}).get('pid') else 'rejected'
+>           check_terminal(stage + '-' + kind, result, ctx, state, kind, kind)
+
+tmp\issue60\round2_lifecycle_test.py:97: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+case = 'worker-timeout'
+result = {'body_verified': False, 'coverage': {'algorithm_accuracy': {'reason': '尚未请求或取得该层证据', 'status': 'UNVERIFIED'}, 'body_p...: 'UNVERIFIED'}, ...}, 'dependencies': [], 'dependency_inventory_scope': 'target_and_reachable_procedure_imports', ...}
+ctx = RuntimeToolContext(controller=<halcon_mcp.runtime.controller.RuntimeController object at 0x000001E78F081340>, runs_dir...3/runs'), disabled_reason=None, lock=<unlocked _thread.lock object at 0x000001E78F054D80>, allowed_roots=(), home=None)
+expected_state = 'failed', expected_status = 'timeout', kind = 'timeout'
+
+    def check_terminal(case, result, ctx, expected_state, expected_status, kind=None):
+        folder = OUT / case
+        save(folder / 'receipt.json', result)
+        run_dir = Path(result['run_dir'])
+        record = json.loads((run_dir / 'run.json').read_text(encoding='utf-8'))
+        owner = evidence.read_owner(run_dir)
+        plan = evidence.plan_cleanup(run_dir)
+        shutil.copytree(run_dir, folder / 'run-data', dirs_exist_ok=True)
+        save(folder / 'cleanup-preview.json', plan)
+        assert record['run_id'] == result['run_id'] and record['run_dir'] == str(run_dir)
+        assert record['status'] == result['status'] == expected_status
+        if kind:
+            failure = record['failure']
+            assert failure['kind'] == kind
+>           assert failure['details']['run_id'] == result['run_id']
+                   ^^^^^^^^^^^^^^^^^^
+E           KeyError: 'details'
+
+tmp\issue60\round2_lifecycle_test.py:49: KeyError
+________________ test_protected_source_keeps_original_details _________________
+
+tmp_path = WindowsPath('D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/issue60-developer-20261123/tmp/issue60/round2-temp/red-4c5e8f8/test_protected_source_keeps_or0')
+
+    def test_protected_source_keeps_original_details(tmp_path):
+        controller, ctx, fixtures = make_context(tmp_path)
+        protected = fixtures / 'Protected.hdpl'
+        protected.write_text((fixtures / 'Private.hdpl').read_text(encoding='utf-8')
+                             .replace('<body>', '<xb/><body>'), encoding='utf-8')
+        try:
+            result = validate_hdevelop(ctx, str(protected), procedure='Probe')
+>           check_terminal('protected_source', result, ctx, 'rejected', 'rejected', 'protected_source')
+
+tmp\issue60\round2_lifecycle_test.py:111: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+case = 'protected_source'
+result = {'capability_status': 'UNSUPPORTED', 'coverage': {'algorithm_accuracy': {'reason': '尚未请求或取得该层证据', 'status': 'UNVERIFIE...ror': {'code': 'protected_source', 'kind': 'protected_source', 'message': '受保护来源的依赖与正文验证尚未核实'}, 'executed': False, ...}
+ctx = RuntimeToolContext(controller=<halcon_mcp.runtime.controller.RuntimeController object at 0x000001E78F10DAC0>, runs_dir...0/runs'), disabled_reason=None, lock=<unlocked _thread.lock object at 0x000001E78F109A80>, allowed_roots=(), home=None)
+expected_state = 'rejected', expected_status = 'rejected'
+kind = 'protected_source'
+
+    def check_terminal(case, result, ctx, expected_state, expected_status, kind=None):
+        folder = OUT / case
+        save(folder / 'receipt.json', result)
+        run_dir = Path(result['run_dir'])
+        record = json.loads((run_dir / 'run.json').read_text(encoding='utf-8'))
+        owner = evidence.read_owner(run_dir)
+        plan = evidence.plan_cleanup(run_dir)
+        shutil.copytree(run_dir, folder / 'run-data', dirs_exist_ok=True)
+        save(folder / 'cleanup-preview.json', plan)
+        assert record['run_id'] == result['run_id'] and record['run_dir'] == str(run_dir)
+        assert record['status'] == result['status'] == expected_status
+        if kind:
+            failure = record['failure']
+            assert failure['kind'] == kind
+            assert failure['details']['run_id'] == result['run_id']
+            assert failure['details']['run_dir'] == str(run_dir)
+>           assert result['failure'] == failure
+                   ^^^^^^^^^^^^^^^^^
+E           KeyError: 'failure'
+
+tmp\issue60\round2_lifecycle_test.py:51: KeyError
+_______ test_worker_stale_preserves_changed_source_and_can_be_reclaimed _______
+
+tmp_path = WindowsPath('D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/issue60-developer-20261123/tmp/issue60/round2-temp/red-4c5e8f8/test_worker_stale_preserves_ch0')
+
+    def test_worker_stale_preserves_changed_source_and_can_be_reclaimed(tmp_path):
+        controller, ctx, fixtures = make_context(tmp_path)
+        dependency = fixtures / 'concurrent' / 'Dependency.hdpl'
+        changed = dependency.read_bytes().replace(b'Check := 10', b'Check := 11')
+        timer = threading.Timer(0.7, lambda: dependency.write_bytes(changed))
+        timer.start()
+        try:
+            result = validate_hdevelop(ctx, str(fixtures / 'concurrent' / 'Target.hdpl'), procedure='Probe')
+            timer.join()
+            assert dependency.read_bytes() == changed
+>           check_terminal('worker_stale', result, ctx, 'failed', 'failed', 'stale_source')
+
+tmp\issue60\round2_lifecycle_test.py:127: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+case = 'worker_stale'
+result = {'body_verified': False, 'candidate_sources': [{'file_sha256': 'b94a87c1daa72f3fb54a97846a047f4b50a31e5571389b01b96af6... {'reason': '实际来源尚未唯一证实', 'status': 'FAIL'}, 'execution': {'reason': '尚未请求或取得该层证据', 'status': 'UNVERIFIED'}, ...}, ...}
+ctx = RuntimeToolContext(controller=<halcon_mcp.runtime.controller.RuntimeController object at 0x000001E78F081AF0>, runs_dir...0/runs'), disabled_reason=None, lock=<unlocked _thread.lock object at 0x000001E78F0D9700>, allowed_roots=(), home=None)
+expected_state = 'failed', expected_status = 'failed', kind = 'stale_source'
+
+    def check_terminal(case, result, ctx, expected_state, expected_status, kind=None):
+        folder = OUT / case
+        save(folder / 'receipt.json', result)
+        run_dir = Path(result['run_dir'])
+        record = json.loads((run_dir / 'run.json').read_text(encoding='utf-8'))
+        owner = evidence.read_owner(run_dir)
+        plan = evidence.plan_cleanup(run_dir)
+        shutil.copytree(run_dir, folder / 'run-data', dirs_exist_ok=True)
+        save(folder / 'cleanup-preview.json', plan)
+        assert record['run_id'] == result['run_id'] and record['run_dir'] == str(run_dir)
+        assert record['status'] == result['status'] == expected_status
+        if kind:
+            failure = record['failure']
+            assert failure['kind'] == kind
+>           assert failure['details']['run_id'] == result['run_id']
+                   ^^^^^^^^^^^^^^^^^^
+E           KeyError: 'details'
+
+tmp\issue60\round2_lifecycle_test.py:49: KeyError
+__________ test_successful_validation_cleanup_preserves_run_objects ___________
+
+tmp_path = WindowsPath('D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/issue60-developer-20261123/tmp/issue60/round2-temp/red-4c5e8f8/test_successful_validation_cle0')
+
+    def test_successful_validation_cleanup_preserves_run_objects(tmp_path):
+        controller, ctx, fixtures = make_context(tmp_path)
+        try:
+            ran = run_hdevelop(ctx, str(fixtures / 'objects.hdev'), capture_iconic=['Circle'])
+            assert ran['ok'] and ran['halcon_version'].startswith('24.11.')
+            for level in ('structure', 'load', 'body'):
+                result = validate_hdevelop(ctx, str(fixtures / 'objects.hdev'), validation_level=level)
+                assert result['ok']
+>               check_terminal('success-' + level, result, ctx, 'settled', 'ok')
+
+tmp\issue60\round2_lifecycle_test.py:142: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+case = 'success-structure'
+result = {'body_verified': False, 'coverage': {'algorithm_accuracy': {'reason': '尚未请求或取得该层证据', 'status': 'UNVERIFIED'}, 'body_p...: 'UNVERIFIED'}, ...}, 'dependencies': [], 'dependency_inventory_scope': 'target_and_reachable_procedure_imports', ...}
+ctx = RuntimeToolContext(controller=<halcon_mcp.runtime.controller.RuntimeController object at 0x000001E78F1271A0>, runs_dir...0/runs'), disabled_reason=None, lock=<unlocked _thread.lock object at 0x000001E78F158BC0>, allowed_roots=(), home=None)
+expected_state = 'settled', expected_status = 'ok', kind = None
+
+    def check_terminal(case, result, ctx, expected_state, expected_status, kind=None):
+        folder = OUT / case
+        save(folder / 'receipt.json', result)
+        run_dir = Path(result['run_dir'])
+        record = json.loads((run_dir / 'run.json').read_text(encoding='utf-8'))
+        owner = evidence.read_owner(run_dir)
+        plan = evidence.plan_cleanup(run_dir)
+        shutil.copytree(run_dir, folder / 'run-data', dirs_exist_ok=True)
+        save(folder / 'cleanup-preview.json', plan)
+        assert record['run_id'] == result['run_id'] and record['run_dir'] == str(run_dir)
+        assert record['status'] == result['status'] == expected_status
+        if kind:
+            failure = record['failure']
+            assert failure['kind'] == kind
+            assert failure['details']['run_id'] == result['run_id']
+            assert failure['details']['run_dir'] == str(run_dir)
+            assert result['failure'] == failure
+            assert result.get('error', failure)['details'] == failure['details']
+>       assert owner['state'] == expected_state, owner
+E       AssertionError: {'host': 'LAPTOP-OSP6QTKR', 'pid': 22040, 'run_id': 'run_20261124T013816263458_c2a8a376', 'schema_version': 1, ...}
+E       assert 'active' == 'settled'
+E         
+E         - settled
+E         + active
+
+tmp\issue60\round2_lifecycle_test.py:53: AssertionError
+=========================== short test summary info ===========================
+FAILED tmp/issue60/round2_lifecycle_test.py::test_validation_failure_can_be_reclaimed[dependency_missing-Missing.hdpl-kwargs0-dependency_missing-failed-failed]
+FAILED tmp/issue60/round2_lifecycle_test.py::test_validation_failure_can_be_reclaimed[dependency_ambiguous-Ambiguous.hdpl-kwargs1-dependency_ambiguous-failed-failed]
+FAILED tmp/issue60/round2_lifecycle_test.py::test_validation_failure_can_be_reclaimed[private-Private.hdpl-kwargs2-procedure_not_visible-rejected-rejected]
+FAILED tmp/issue60/round2_lifecycle_test.py::test_validation_failure_can_be_reclaimed[not_found-Private.hdpl-kwargs3-procedure_not_found-rejected-rejected]
+FAILED tmp/issue60/round2_lifecycle_test.py::test_validation_failure_can_be_reclaimed[expected_stale-Versions.hdpl-kwargs4-stale_source-rejected-rejected]
+FAILED tmp/issue60/round2_lifecycle_test.py::test_validation_failure_can_be_reclaimed[source_missing-absent.hdev-kwargs5-invalid_request-rejected-rejected]
+FAILED tmp/issue60/round2_lifecycle_test.py::test_cancellation_and_timeout_can_be_reclaimed[cancelled-preflight]
+FAILED tmp/issue60/round2_lifecycle_test.py::test_cancellation_and_timeout_can_be_reclaimed[cancelled-worker]
+FAILED tmp/issue60/round2_lifecycle_test.py::test_cancellation_and_timeout_can_be_reclaimed[timeout-preflight]
+FAILED tmp/issue60/round2_lifecycle_test.py::test_cancellation_and_timeout_can_be_reclaimed[timeout-worker]
+FAILED tmp/issue60/round2_lifecycle_test.py::test_protected_source_keeps_original_details
+FAILED tmp/issue60/round2_lifecycle_test.py::test_worker_stale_preserves_changed_source_and_can_be_reclaimed
+FAILED tmp/issue60/round2_lifecycle_test.py::test_successful_validation_cleanup_preserves_run_objects
+13 failed in 14.14s

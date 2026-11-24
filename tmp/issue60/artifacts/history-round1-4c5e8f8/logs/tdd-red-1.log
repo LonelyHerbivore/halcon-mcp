@@ -1,0 +1,24 @@
+F                                                                        [100%]
+================================== FAILURES ===================================
+__________________ test_exact_library_body_without_execution __________________
+
+    def test_exact_library_body_without_execution():
+        sentinel = FIX / 'executed.txt'
+        assert not sentinel.exists()
+        path = library('A.hdpl', f"open_file ('{sentinel.as_posix()}', 'output', Handle)\nclose_file (Handle)\nCheck := 101")
+        before = hashlib.sha256(path.read_bytes()).hexdigest()
+        config = RuntimeWorkerConfig(runs_dir=ROOT / 'runs', work_dir=ROOT / 'work',
+                                     allowed_roots=(FIX,),
+                                     python=Path('D:/Halcon MCP/.venv-runtime/Scripts/python.exe'))
+        with RuntimeController(config) as controller:
+            ctx = RuntimeToolContext(controller, config.runs_dir)
+            result = validate_hdevelop(ctx, str(path), procedure='Probe')
+        (ROOT / 'logs' / 'public-latest.json').write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding='utf-8')
+>       assert result['ok'], result
+E       AssertionError: {'error': {'code': 'invalid_argument', 'kind': 'invalid_argument', 'message': '¥u±µ¨ü .hdev / .hdvp¡GA.hdpl'}, 'ok': False}
+E       assert False
+
+tmp\issue60\test_issue60.py:35: AssertionError
+=========================== short test summary info ===========================
+FAILED tmp/issue60/test_issue60.py::test_exact_library_body_without_execution
+1 failed in 0.32s

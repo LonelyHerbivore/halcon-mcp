@@ -1,0 +1,104 @@
+{
+  "run_id": "run_20261124T015330429197_0f58e13d",
+  "status": "ok",
+  "exit_status": 0,
+  "script": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\stdio-value-401_driver.hdev",
+  "procedure": null,
+  "mode": "program",
+  "halcon_version": "24.11.1.0",
+  "started_at": "2026-11-24T01:53:30.431+00:00",
+  "finished_at": "2026-11-24T01:53:31.809+00:00",
+  "duration_ms": 1378.13,
+  "script_sha256": "b0c2057504fc46e9e70ab7a9de2f24d927ad2d8ed4682d815cd6356cdbfd95a0",
+  "executed_script_sha256": "b0c2057504fc46e9e70ab7a9de2f24d927ad2d8ed4682d815cd6356cdbfd95a0",
+  "executed_script": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\stdio-value-401_driver.hdev",
+  "isolated_copy": false,
+  "constants_applied": {},
+  "constants_skipped": {},
+  "inputs": [],
+  "inputs_note": "由脚本内 read_image 字面量路径静态发现，best_effort；路径来自变量或表达式时不会出现在此列表",
+  "variables": {
+    "Check": {
+      "length": 1,
+      "element_types": [
+        "int"
+      ],
+      "contains_float": false,
+      "mode": "items",
+      "offset": 0,
+      "limit": 16,
+      "returned": 1,
+      "items": [
+        401
+      ],
+      "truncated": false,
+      "next_offset": null
+    }
+  },
+  "iconic": {},
+  "failure": null,
+  "worker": {
+    "pid": 6232,
+    "restarts": 0,
+    "stdout": {
+      "available": false,
+      "note": "Worker 仍存活，stdout 未读尽"
+    },
+    "stderr_log": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\work\\worker-4bbfdd9a.stderr.log",
+    "stderr_tail": "",
+    "timing": {
+      "clock": "time.monotonic",
+      "wait_started_at_monotonic": 85494.203,
+      "wait_ended_at_monotonic": 85495.578,
+      "wait_elapsed_seconds": 1.375,
+      "post_wait_ms": 0.45
+    }
+  },
+  "sample": {
+    "limit": 16,
+    "offset": 0,
+    "mode": "items"
+  },
+  "request": {
+    "parameters": {},
+    "iconic_inputs": {},
+    "constants": {},
+    "outputs": [
+      "Check"
+    ],
+    "mapping_declared": false,
+    "capture_iconic": [],
+    "capture_control": [],
+    "timeout_seconds": 60.0
+  },
+  "source_unchanged": true,
+  "available_control_vars": [
+    "Check"
+  ],
+  "dev_calls": [],
+  "dev_closed_windows": 0,
+  "objects": {
+    "epoch": "975efe8feeb046199c9a7d160f6e0070",
+    "stored_objects": [],
+    "stored_tuples": [],
+    "store_runs": [
+      "run_20261124T015330429197_0f58e13d"
+    ],
+    "capture_errors": {}
+  },
+  "object_refs": {
+    "run_id": "run_20261124T015330429197_0f58e13d",
+    "worker_epoch": "975efe8feeb046199c9a7d160f6e0070",
+    "scope": "worker_session",
+    "iconic": [],
+    "control": [],
+    "note": "对象引用只在创建它的 Worker 进程内有效；Worker 重启/逐出/释放后 inspect_runtime 返回 object_expired，需重新运行脚本"
+  },
+  "lifetime": {
+    "run_status": "ok",
+    "inspectable": true,
+    "worker_pid": 6232
+  },
+  "ok": true,
+  "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\runs\\stdio\\run_20261124T015330429197_0f58e13d"
+}

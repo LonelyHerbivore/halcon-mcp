@@ -1,0 +1,44 @@
+{
+  "ok": false,
+  "error": {
+    "code": "stale_source",
+    "kind": "stale_source",
+    "message": "目标文件版本已变化"
+  },
+  "status": "rejected",
+  "exit_status": 1,
+  "coverage": {
+    "structure": {
+      "status": "UNVERIFIED"
+    },
+    "target_load": {
+      "status": "UNVERIFIED",
+      "reason": "尚未请求或取得该层证据"
+    },
+    "dependencies": {
+      "status": "UNVERIFIED",
+      "reason": "尚未请求或取得该层证据"
+    },
+    "body_parse": {
+      "status": "UNVERIFIED",
+      "reason": "尚未请求或取得该层证据"
+    },
+    "execution": {
+      "status": "UNVERIFIED",
+      "reason": "尚未请求或取得该层证据"
+    },
+    "algorithm_accuracy": {
+      "status": "UNVERIFIED",
+      "reason": "尚未请求或取得该层证据"
+    }
+  },
+  "target": {
+    "source_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\red-89217a9\\test_validation_failure_can_be4\\fixtures\\Versions.hdpl",
+    "procedure": "Probe",
+    "file_sha256": "45d4936f4190b5525cf2f5c91cbd30e78047d85c1b553233045202d871960e9b"
+  },
+  "run_id": "run_20261124T012731093403_93e7f4d8",
+  "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\red-89217a9\\test_validation_failure_can_be4\\runs\\run_20261124T012731093403_93e7f4d8",
+  "validation_level": "body",
+  "executed": false
+}

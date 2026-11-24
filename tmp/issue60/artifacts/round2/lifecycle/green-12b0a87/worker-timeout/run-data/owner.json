@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "state": "failed",
+  "pid": 28684,
+  "worker_pid": 30056,
+  "run_id": "run_20261124T021910574776_8ef413f4",
+  "host": "LAPTOP-OSP6QTKR",
+  "started_at": "2026-11-24T02:19:10.575+00:00",
+  "settled_at": "2026-11-24T02:19:12.413+00:00",
+  "terminal": "failed",
+  "failure": {
+    "kind": "timeout",
+    "message": "运行超过 1.0s 未完成，已强制结束 Worker 进程树",
+    "detail": "",
+    "error_code": null,
+    "error_type": null,
+    "operator": null,
+    "procedure": null,
+    "body_line": null,
+    "body_line_scheme": "procedure_body_node_index",
+    "physical_line": null,
+    "statement": null,
+    "process_alive": false,
+    "errors": [],
+    "errors_meta": {},
+    "location_source": {},
+    "details": {
+      "run_id": "run_20261124T021910574776_8ef413f4",
+      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\lifecycle-12b0a87\\test_cancellation_and_timeout_3\\runs\\run_20261124T021910574776_8ef413f4"
+    }
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "job_id": "run_20261124T015342263512_2249545c",
+  "halcon_version": "24.11.1.0",
+  "python_version": "3.12.10",
+  "pid": 32304,
+  "dev_calls": [],
+  "status": "ok",
+  "duration_ms": 1.92,
+  "variables": {
+    "Check": {
+      "length": 1,
+      "element_types": [
+        "int"
+      ],
+      "contains_float": false,
+      "mode": "items",
+      "offset": 0,
+      "limit": 16,
+      "returned": 1,
+      "items": [
+        303
+      ],
+      "truncated": false,
+      "next_offset": null
+    }
+  },
+  "available_control_vars": [
+    "Check"
+  ],
+  "dev_closed_windows": 0,
+  "objects": {
+    "epoch": "975efe8feeb046199c9a7d160f6e0070",
+    "stored_objects": [],
+    "stored_tuples": [],
+    "store_runs": [
+      "run_20261124T015338020014_1ae793e7",
+      "run_20261124T015340046601_c8fe578f",
+      "run_20261124T015342130509_eb3b1dc2",
+      "run_20261124T015342263512_2249545c"
+    ],
+    "capture_errors": {}
+  },
+  "worker_started_at": 1795485222.2685742,
+  "cwd_after": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public"
+}

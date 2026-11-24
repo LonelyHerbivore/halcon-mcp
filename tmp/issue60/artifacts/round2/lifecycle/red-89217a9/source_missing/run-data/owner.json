@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "state": "rejected",
+  "pid": 12896,
+  "worker_pid": null,
+  "run_id": "run_20261124T012731143293_d1a7c774",
+  "host": "LAPTOP-OSP6QTKR",
+  "started_at": "2026-11-24T01:27:31.144+00:00",
+  "settled_at": "2026-11-24T01:27:31.145+00:00",
+  "terminal": "rejected",
+  "failure": {
+    "kind": "invalid_request",
+    "message": "脚本不存在或不可访问: D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\red-89217a9\\test_validation_failure_can_be5\\fixtures\\absent.hdev（FileNotFoundError）",
+    "details": {
+      "target": {
+        "source_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\red-89217a9\\test_validation_failure_can_be5\\fixtures\\absent.hdev",
+        "procedure": null
+      },
+      "run_id": "run_20261124T012731143293_d1a7c774",
+      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\red-89217a9\\test_validation_failure_can_be5\\runs\\run_20261124T012731143293_d1a7c774",
+      "validation_level": "body",
+      "executed": false
+    }
+  }
+}

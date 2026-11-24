@@ -1,0 +1,20 @@
+F                                                                        [100%]
+================================== FAILURES ===================================
+_______________________ test_old_hdvp_interface_fields ________________________
+
+    def test_old_hdvp_interface_fields():
+        path = FIX / 'Probe.hdvp'
+        path.write_text(render((procedure_from_code('Probe', 'Check := 808',
+                        [{'name': 'Check', 'direction': 'out'}]),)), encoding='utf-8')
+        with RuntimeController(config()) as controller:
+            ctx = RuntimeToolContext(controller, config().runs_dir)
+            result = validate_hdevelop(ctx, str(path))
+            assert result['ok'], result
+>           assert result['input_control_params'] == []
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E           KeyError: 'input_control_params'
+
+tmp\issue60\test_extended.py:27: KeyError
+=========================== short test summary info ===========================
+FAILED tmp/issue60/test_extended.py::test_old_hdvp_interface_fields - KeyErro...
+1 failed, 2 deselected in 3.23s

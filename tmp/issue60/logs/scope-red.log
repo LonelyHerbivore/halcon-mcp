@@ -1,0 +1,22 @@
+F                                                                        [100%]
+================================== FAILURES ===================================
+________ test_unused_import_in_another_procedure_does_not_block_target ________
+
+    def test_unused_import_in_another_procedure_does_not_block_target():
+        path = FIX / 'UnusedImport.hdpl'
+        good = procedure_from_code('Good', 'Value := 1')
+        unused = procedure_from_code('Unused', "import './absent-unused.hdpl'\nMissingUnused ()")
+        text = render((good, unused)).replace('\n  <procedure', '\n  <library/>\n  <procedure', 1)
+        path.write_text(text, encoding='utf-8')
+        config = RuntimeWorkerConfig(runs_dir=ROOT / 'runs', work_dir=ROOT / 'work',
+                                     python=Path('D:/Halcon MCP/.venv-runtime/Scripts/python.exe'))
+        with RuntimeController(config) as controller:
+            result = validate_hdevelop(RuntimeToolContext(controller, config.runs_dir), str(path), procedure='Good')
+>       assert result['ok'] and result['body_verified'], result
+E       AssertionError: {'coverage': {'algorithm_accuracy': {'reason': '尚未请求或取得该层证据', 'status': 'UNVERIFIED'}, 'body_parse': {'reason': '尚未请求或...\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\absent-unused.hdpl'}, 'executed': False, ...}
+E       assert (False)
+
+tmp\issue60\test_review_findings.py:69: AssertionError
+=========================== short test summary info ===========================
+FAILED tmp/issue60/test_review_findings.py::test_unused_import_in_another_procedure_does_not_block_target
+1 failed, 3 deselected in 0.27s

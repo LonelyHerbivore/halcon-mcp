@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "state": "active",
+  "pid": 29948,
+  "worker_pid": 31192,
+  "run_id": "run_20261124T022517747224_31ab54c5",
+  "host": "LAPTOP-OSP6QTKR",
+  "started_at": "2026-11-24T02:25:17.747+00:00",
+  "settled_at": null
+}

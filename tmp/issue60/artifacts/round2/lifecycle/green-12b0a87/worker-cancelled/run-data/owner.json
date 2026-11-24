@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "state": "failed",
+  "pid": 28684,
+  "worker_pid": 26832,
+  "run_id": "run_20261124T021909093744_0e18a375",
+  "host": "LAPTOP-OSP6QTKR",
+  "started_at": "2026-11-24T02:19:09.093+00:00",
+  "settled_at": "2026-11-24T02:19:10.431+00:00",
+  "terminal": "failed",
+  "failure": {
+    "kind": "cancelled",
+    "message": "运行被调用方取消",
+    "detail": "",
+    "error_code": null,
+    "error_type": null,
+    "operator": null,
+    "procedure": null,
+    "body_line": null,
+    "body_line_scheme": "procedure_body_node_index",
+    "physical_line": null,
+    "statement": null,
+    "process_alive": false,
+    "errors": [],
+    "errors_meta": {},
+    "location_source": {},
+    "details": {
+      "run_id": "run_20261124T021909093744_0e18a375",
+      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\lifecycle-12b0a87\\test_cancellation_and_timeout_1\\runs\\run_20261124T021909093744_0e18a375"
+    }
+  }
+}

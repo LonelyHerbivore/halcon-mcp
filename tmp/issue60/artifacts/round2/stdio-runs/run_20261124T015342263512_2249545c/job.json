@@ -1,0 +1,30 @@
+{
+  "job_id": "run_20261124T015342263512_2249545c",
+  "kind": "run",
+  "script": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\execute-nested_driver.hdev",
+  "procedure": null,
+  "location_source": {
+    "executed_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\execute-nested_driver.hdev",
+    "original_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\fixtures\\public\\execute-nested_driver.hdev",
+    "isolated_copy": false,
+    "constants_rewritten": false,
+    "original_matches_executed": true,
+    "note": "错误位置首先对应实际送入 HDevEngine 的文件；original_matches_executed 为 true 时同一 physical_line 也适用于原件"
+  },
+  "parameters": {},
+  "iconic_inputs": {},
+  "outputs": [
+    "Check"
+  ],
+  "iconic": [],
+  "sample": {
+    "limit": 16,
+    "offset": 0,
+    "mode": "items"
+  },
+  "capture": {
+    "run_id": "run_20261124T015342263512_2249545c",
+    "iconic": [],
+    "control": []
+  }
+}

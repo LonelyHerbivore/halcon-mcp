@@ -1,0 +1,43 @@
+{
+  "ok": false,
+  "error": {
+    "code": "invalid_argument",
+    "kind": "invalid_argument",
+    "message": "脚本不存在或不可访问: D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\red-89217a9\\test_validation_failure_can_be5\\fixtures\\absent.hdev（FileNotFoundError）"
+  },
+  "status": "rejected",
+  "exit_status": 1,
+  "coverage": {
+    "structure": {
+      "status": "UNVERIFIED"
+    },
+    "target_load": {
+      "status": "UNVERIFIED",
+      "reason": "尚未请求或取得该层证据"
+    },
+    "dependencies": {
+      "status": "UNVERIFIED",
+      "reason": "尚未请求或取得该层证据"
+    },
+    "body_parse": {
+      "status": "UNVERIFIED",
+      "reason": "尚未请求或取得该层证据"
+    },
+    "execution": {
+      "status": "UNVERIFIED",
+      "reason": "尚未请求或取得该层证据"
+    },
+    "algorithm_accuracy": {
+      "status": "UNVERIFIED",
+      "reason": "尚未请求或取得该层证据"
+    }
+  },
+  "target": {
+    "source_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\red-89217a9\\test_validation_failure_can_be5\\fixtures\\absent.hdev",
+    "procedure": null
+  },
+  "run_id": "run_20261124T012731143293_d1a7c774",
+  "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\red-89217a9\\test_validation_failure_can_be5\\runs\\run_20261124T012731143293_d1a7c774",
+  "validation_level": "body",
+  "executed": false
+}

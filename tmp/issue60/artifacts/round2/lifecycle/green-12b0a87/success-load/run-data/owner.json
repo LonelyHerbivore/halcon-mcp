@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "state": "settled",
+  "pid": 28684,
+  "worker_pid": 32228,
+  "run_id": "run_20261124T021919559979_972b01f5",
+  "host": "LAPTOP-OSP6QTKR",
+  "started_at": "2026-11-24T02:19:19.561+00:00",
+  "settled_at": "2026-11-24T02:19:22.221+00:00",
+  "terminal": "settled"
+}

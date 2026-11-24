@@ -1,0 +1,42 @@
+{
+  "run_id": "run_20261124T014908409066_e4569a50",
+  "status": "rejected",
+  "exit_status": 1,
+  "ok": false,
+  "script": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\lifecycle-e58f7a2\\test_validation_failure_can_be3\\fixtures\\Private.hdpl",
+  "procedure": "Absent",
+  "validation_level": "body",
+  "executed": false,
+  "failure": {
+    "kind": "procedure_not_found",
+    "message": "目标 Procedure 缺失或重复",
+    "details": {
+      "target": {
+        "source_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\lifecycle-e58f7a2\\test_validation_failure_can_be3\\fixtures\\Private.hdpl",
+        "procedure": "Absent",
+        "file_sha256": "ef5131d192669975edcd2d421984c6a18d7806990b0fd38725aa6b88f2022647"
+      },
+      "run_id": "run_20261124T014908409066_e4569a50",
+      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\lifecycle-e58f7a2\\test_validation_failure_can_be3\\runs\\run_20261124T014908409066_e4569a50",
+      "validation_level": "body",
+      "executed": false
+    }
+  },
+  "error": {
+    "kind": "procedure_not_found",
+    "message": "目标 Procedure 缺失或重复",
+    "details": {
+      "target": {
+        "source_file": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\lifecycle-e58f7a2\\test_validation_failure_can_be3\\fixtures\\Private.hdpl",
+        "procedure": "Absent",
+        "file_sha256": "ef5131d192669975edcd2d421984c6a18d7806990b0fd38725aa6b88f2022647"
+      },
+      "run_id": "run_20261124T014908409066_e4569a50",
+      "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\lifecycle-e58f7a2\\test_validation_failure_can_be3\\runs\\run_20261124T014908409066_e4569a50",
+      "validation_level": "body",
+      "executed": false
+    }
+  },
+  "run_dir": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\lifecycle-e58f7a2\\test_validation_failure_can_be3\\runs\\run_20261124T014908409066_e4569a50",
+  "finished_at": "2026-11-24T01:49:08.413+00:00"
+}

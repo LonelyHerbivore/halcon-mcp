@@ -1,0 +1,25 @@
+.......F                                                                 [100%]
+================================== FAILURES ===================================
+___________ test_dependency_change_is_stale_and_keeps_current_file ____________
+
+    def test_dependency_change_is_stale_and_keeps_current_file():
+        dependency = library('concurrent/Dependency.hdpl', 'Check := 10')
+        target = library('concurrent/Target.hdpl', "import './Dependency.hdpl'\nProbe (Check)")
+        before = dependency.read_bytes()
+        modified = before.replace(b'Check := 10', b'Check := 11')
+        with RuntimeController(config()) as controller:
+            ctx = RuntimeToolContext(controller, config().runs_dir)
+            timer = threading.Timer(0.7, lambda: dependency.write_bytes(modified))
+            timer.start()
+            try:
+                result = validate_hdevelop(ctx, str(target), procedure='Probe')
+            finally:
+                timer.join()
+>           assert not result['ok'] and result['failure']['kind'] == 'stale_source', result
+                                        ^^^^^^^^^^^^^^^^^
+E           KeyError: 'failure'
+
+tmp\issue60\test_extended.py:66: KeyError
+=========================== short test summary info ===========================
+FAILED tmp/issue60/test_extended.py::test_dependency_change_is_stale_and_keeps_current_file
+1 failed, 7 passed in 30.37s

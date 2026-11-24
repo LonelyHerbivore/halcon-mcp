@@ -1,0 +1,74 @@
+{
+  "ok": true,
+  "action": "preview",
+  "entries": [
+    {
+      "path": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-temp\\red-4c5e8f8\\test_validation_failure_can_be1\\runs\\run_20261124T013805032697_3565ab9f",
+      "name": "run_20261124T013805032697_3565ab9f",
+      "state": "refused",
+      "reason": "owner_active",
+      "deletable": false,
+      "files": 7,
+      "bytes": 99725,
+      "manifest": [
+        {
+          "path": "job.json",
+          "files": 1,
+          "bytes": 11242,
+          "digest": "511dc2e29750816c5f7701cb5194076cdc5ea8b23915e1367c71915397c99351"
+        },
+        {
+          "path": "run.json",
+          "files": 1,
+          "bytes": 43760,
+          "digest": "7309f3cc28c126fe63385b4add3ae0f80e86fa7980248a1333cf1b22e1c2228b"
+        },
+        {
+          "path": "sources/__validate_target__.hdev",
+          "files": 1,
+          "bytes": 847,
+          "digest": "e2f84fd82bb4bf01ac884a65a747100eb597fae7a939dd94539f59c66a972d6b"
+        },
+        {
+          "path": "sources/d_/Ambiguous.hdpl",
+          "files": 1,
+          "bytes": 489,
+          "digest": "4fcd4221932a7a0fbd153644bb78c63437610080f6b384389c34c0cd2ddce443"
+        },
+        {
+          "path": "sources/d_/ambiguous/One.hdpl",
+          "files": 1,
+          "bytes": 451,
+          "digest": "614a17d527788fbcb3543ccbd02c141f54c8f6cf716e2030f14e053427c01663"
+        },
+        {
+          "path": "sources/d_/ambiguous/Two.hdpl",
+          "files": 1,
+          "bytes": 451,
+          "digest": "e08cdac775d29613a4d116616420875d8df3bfb1b6eb4f2bd4091760796ade14"
+        },
+        {
+          "path": "worker-result.json",
+          "files": 1,
+          "bytes": 42485,
+          "digest": "0a1a3ade871712afdee9e3db6ca938d5288a4c2697c3cb4fc3ba7e3af47840b7"
+        }
+      ],
+      "owner": {
+        "state": "active",
+        "pid": 22040,
+        "writer": "alive",
+        "worker_pid": 21380,
+        "worker": "clear",
+        "run_id": "run_20261124T013805032697_3565ab9f",
+        "settled_at": null
+      }
+    }
+  ],
+  "cleanable_count": 0,
+  "refused_count": 1,
+  "total_files": 0,
+  "total_bytes": 0,
+  "fingerprint": "459a836661d6fbfb642ef1b652db29a8c348de424fd186fea293509fcde294d1",
+  "note": "预览不删除任何文件；确认时需回传同一 fingerprint，范围变化会被拒绝"
+}

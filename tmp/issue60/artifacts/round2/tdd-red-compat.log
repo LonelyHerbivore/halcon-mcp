@@ -1,0 +1,31 @@
+F                                                                        [100%]
+================================== FAILURES ===================================
+_ test_validation_failure_can_be_reclaimed[source_missing-absent.hdev-kwargs5-invalid_request-rejected-rejected] _
+
+tmp_path = WindowsPath('D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/issue60-developer-20261123/tmp/issue60/round2-temp/red-compat/test_validation_failure_can_be0')
+case = 'source_missing', path = 'absent.hdev', kwargs = {}
+kind = 'invalid_request', state = 'rejected', status = 'rejected'
+
+    @pytest.mark.parametrize('case,path,kwargs,kind,state,status', [
+        ('dependency_missing', 'Missing.hdpl', {'procedure': 'Probe'}, 'dependency_missing', 'failed', 'failed'),
+        ('dependency_ambiguous', 'Ambiguous.hdpl', {'procedure': 'Probe'}, 'dependency_ambiguous', 'failed', 'failed'),
+        ('private', 'Private.hdpl', {'procedure': 'Probe'}, 'procedure_not_visible', 'rejected', 'rejected'),
+        ('not_found', 'Private.hdpl', {'procedure': 'Absent'}, 'procedure_not_found', 'rejected', 'rejected'),
+        ('expected_stale', 'Versions.hdpl', {'procedure': 'Probe', 'expected_sha256': '0' * 64}, 'stale_source', 'rejected', 'rejected'),
+        ('source_missing', 'absent.hdev', {}, 'invalid_request', 'rejected', 'rejected'),
+    ])
+    def test_validation_failure_can_be_reclaimed(tmp_path, case, path, kwargs, kind, state, status):
+        controller, ctx, fixtures = make_context(tmp_path)
+        try:
+            result = validate_hdevelop(ctx, str(fixtures / path), **kwargs)
+            if kind == 'invalid_request':
+>               assert result['error']['code'] == result['error']['kind'] == 'invalid_argument'
+E               AssertionError: assert 'invalid_argument' == 'invalid_request'
+E                 
+E                 - invalid_request
+E                 + invalid_argument
+
+tmp\issue60\round2_lifecycle_test.py:75: AssertionError
+=========================== short test summary info ===========================
+FAILED tmp/issue60/round2_lifecycle_test.py::test_validation_failure_can_be_reclaimed[source_missing-absent.hdev-kwargs5-invalid_request-rejected-rejected]
+1 failed, 12 deselected in 0.25s

@@ -1,0 +1,29 @@
+F                                                                        [100%]
+================================== FAILURES ===================================
+___________ test_dependency_change_is_stale_and_keeps_current_file ____________
+
+    def test_dependency_change_is_stale_and_keeps_current_file():
+        dependency = library('concurrent/Dependency.hdpl', 'Check := 10')
+        target = library('concurrent/Target.hdpl', "import './Dependency.hdpl'\nProbe (Check)")
+        before = dependency.read_bytes()
+        modified = before.replace(b'Check := 10', b'Check := 11')
+        with RuntimeController(config()) as controller:
+            ctx = RuntimeToolContext(controller, config().runs_dir)
+            timer = threading.Timer(0.7, lambda: dependency.write_bytes(modified))
+            timer.start()
+            try:
+                result = validate_hdevelop(ctx, str(target), procedure='Probe')
+            finally:
+                timer.join()
+            (ROOT / 'logs' / 'concurrent-attempt.json').write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding='utf-8')
+>           assert not result['ok'] and (result.get('failure') or result.get('error', {})).get('kind') == 'stale_source', result
+E           AssertionError: {'coverage': {'algorithm_accuracy': {'reason': '尚未请求或取得该层证据', 'status': 'UNVERIFIED'}, 'body_parse': {'reason': '尚未请求或...\\\\tmp\\\\issue60\\\\fixtures\\\\public\\\\concurrent\\\\Dependency.hdpl'"}, 'executed': False, 'exit_status': 1, ...}
+E           assert (not False and 'source_unavailable' == 'stale_source'
+E             
+E             - stale_source
+E             + source_unavailable)
+
+tmp\issue60\test_extended.py:67: AssertionError
+=========================== short test summary info ===========================
+FAILED tmp/issue60/test_extended.py::test_dependency_change_is_stale_and_keeps_current_file
+1 failed, 2 deselected in 0.98s

@@ -1,0 +1,46 @@
+F                                                                        [100%]
+================================== FAILURES ===================================
+______________ test_unselected_sibling_is_removed_from_candidate ______________
+
+tmp_path = WindowsPath('D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/issue60-developer-20261123/tmp/issue60/temp/pytest-scope-candidate-f169/test_unselected_sibling_is_rem0')
+
+    def test_unselected_sibling_is_removed_from_candidate(tmp_path: Path) -> None:
+        target = tmp_path / "entry.hdev"
+        library = tmp_path / "lib.hdpl"
+        target.write_text(
+            "<?xml version='1.0' encoding='utf-8'?>\n"
+            '<hdevelop file_version="1.2" halcon_version="24.11.1.0">\n'
+            '  <procedure name="main"><interface/><body>\n'
+            "    <l>import 'lib.hdpl'</l>\n"
+            "    <l>Good ()</l>\n"
+            "  </body></procedure>\n"
+            "</hdevelop>\n",
+            encoding="utf-8",
+        )
+        library.write_text(
+            "<?xml version='1.0' encoding='utf-8'?>\n"
+            '<hdevelop file_version="1.2" halcon_version="24.11.1.0">\n'
+            "  <library/>\n"
+            '  <procedure name="Good"><interface/><body><l>return ()</l></body></procedure>\n'
+            '  <procedure name="Bad"><interface/><body><l>import "missing.hdpl"</l></body></procedure>\n'
+            "</hdevelop>\n",
+            encoding="utf-8",
+        )
+        result = prepare_validation(
+            target, tmp_path / "snapshot", "main", None, "body",
+            lambda path: None, None, 10**9,
+        )
+        candidate = Path(result["dependencies"][0]["candidate_file"])
+>       assert 'name="Bad"' not in candidate.read_text(encoding="utf-8")
+E       assert 'name="Bad"' not in '<?xml versi.../hdevelop>\n'
+E         
+E         'name="Bad"' is contained here:
+E           procedure name="Bad"><interface/><body><l>import "missing.hdpl"</l></body></procedure>
+E         ?           ++++++++++
+E           </hdevelop>
+
+tmp\issue60\scope_compare_test.py:33: AssertionError
+=========================== short test summary info ===========================
+FAILED tmp/issue60/scope_compare_test.py::test_unselected_sibling_is_removed_from_candidate
+1 failed in 0.26s
+exit_code=1
