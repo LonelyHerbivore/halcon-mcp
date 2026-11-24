@@ -1,6 +1,6 @@
 # Issue #60 F1–F4 修复交付报告
 
-林爷，F1–F4 产品修复、最终真实验收及双轴复核均已完成；任务按 **failed** 结算，原因是临时 Python 源码清理受自动审批阻塞，任务根仍有 **593 个 `.py` 文件**。这些文件已经逐项计算 SHA-256、归档并从 ZIP 回读核验，删除操作均未执行。详见 `repair-evidence/cleanup-blocker.json`。
+林爷，F1–F4 产品修复、最终真实验收及双轴复核均已完成；本次清理重试结果为 **succeeded**。协调者依据您的直接授权完成精确清单内 **593 个临时 `.py` 文件**的删除，本 worker 独立核验全部目标已删除、任务根剩余临时 `.py` 为 **0**，归档和原始证据保持完整。上一 Dispatch 的 **failed** 结算及两轮自动审批拒绝均保留历史原义；本次结果见 `repair-evidence/cleanup-verification-ctx_ec360ad8fbcc.json`。
 
 ## 身份与范围
 
@@ -8,14 +8,18 @@
 |---|---|
 | 工作树 | `D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/issue60-developer-repair-20261124` |
 | 分支 | `LonelyHerbivore/issue60-developer-repair-20261124` |
-| Task / Dispatch | `task_f9f977e9e708` / `ctx_2886dd818e7d` |
-| 本 worker / 协调者 | `term_276147ac-f312-436e-bf6c-0fe946b1523b` / `term_1ff387c3-9473-4e8c-a84c-410c2201a183` |
+| 当前 Task / Dispatch | `task_f9f977e9e708` / `ctx_ec360ad8fbcc` |
+| 本 worker / 协调者 | `term_230b98b4-afe4-4288-a8c6-1fbda8729a93` / `term_1ff387c3-9473-4e8c-a84c-410c2201a183` |
+| 历史 failed Dispatch / worker | `ctx_2886dd818e7d` / `term_276147ac-f312-436e-bf6c-0fe946b1523b` |
 | 固定起点 | `43df4e94cca639aafdfe85c8f761d29e3fee9540` |
 | Reviewer 审核旧产品 | `6d09c94f9b46c346488616905659c42f7eb08312` |
 | 第一产品修复提交 | `17133f768c317c15ebf92049f1ee4e2406c34b12` |
 | 最终 tested_product_commit | `86d26a4ddff0429e635edf19e386b558900907fe` |
 | 固定旧源码比较基线 | `4c5e8f8dd8380e71777c8954e9b637e8a17c975e` |
 | 测试与证据提交 | `4ad5d316a1162d19384b70f7d718ba7e1ffe3ff1`；身份关联见 `issue60-repair-delivery.json` |
+| 上次交付 HEAD | `d311b9dd1b0de8a046d7a4628d01418b63fcd10f` |
+| 本次清理证据提交 | `a22e8e6f9bbf0489ac4073ac95597219c84db1f5` |
+| 本次最终交付提交 | 包含本报告和更新后 `issue60-repair-delivery.json` 的 Git 提交，由 Git 查询以避免自身 SHA 循环 |
 
 修改范围为本票 6 个产品文件及本树 D 盘测试、报告、证据。Reviewer 工作树、协调者根工作树、main、共享 F 盘 Runtime 和 HALCON 安装均只读使用。未使用 stash；未调用 implement-spec。
 
@@ -77,7 +81,7 @@
 - validation 的加载与正文解析证据来自 HDevEngine；执行由显式 run_hdevelop 另行测试。单引号转义字符串正文通过；双引号表达式保留 HDevEngine 的 program_syntax 拒绝。
 - 本轮未建立图像算法 Golden，`algorithm_accuracy=UNVERIFIED`。
 
-## 归档、恢复审计与清理阻塞
+## 归档、恢复审计与清理结算
 
 归档均位于本树 `tmp/issue60/repair-evidence/`：
 
@@ -93,10 +97,18 @@
 
 清理授权根为 **`D:/Halcon MCP/tmp/issue60-developer-repair-20261124`**。精确目标清单为 `repair-evidence/temporary-python-deletion-plan.json`，593 项均含相对路径、bytes、SHA、创建来源及已核验归档身份；其中 588 项与本轮解包或测试生成的可信来源逐项匹配，5 项为本轮创建的环境采集、最终启动、归档辅助及两份补充测试。具体来源信息见 `temporary-python-provenance.json`。
 
-自动审批先拒绝递归删除，又拒绝按精确清单删除，理由为需要具体删除确认或可验证的本会话创建记录；后续将会话创建记录写入证据目录也被拒绝。拒绝原因原文与执行状态保存在 `cleanup-blocker.json`。成功执行的归档器已经移除删除逻辑；本轮删除数 **0**，任务根剩余 **593**，本树 `tmp/issue60` 的解包 `.py` 为 **0**，清理状态 **BLOCKED**。协调者已要求保留现场，停止删除重试及会话记录持久化。
+上一 Dispatch 的自动审批先拒绝递归删除，又拒绝按精确清单删除，理由为需要具体删除确认或可验证的本会话创建记录；后续将会话创建记录写入证据目录也被拒绝。拒绝原因原文与执行状态保存在 `cleanup-blocker.json`。当时删除数 **0**、任务根剩余 **593**、清理状态 **BLOCKED**，协调者要求保留现场并按 **failed** 结算；这些历史记录原样保留。
+
+本次 Dispatch 先完整核验 593 个目标的唯一性、`.py` 扩展名、各级路径无重解析点、真实路径位于授权根、普通文件且硬链接数为 1，并逐项匹配原件、清单与 ZIP 的 bytes/SHA。首轮预检在额外原件快照遇到 pytest 目录别名时主动停止，删除数为 0；随后记录别名并跳过链接遍历，完整重核通过。预检回执为 `cleanup-preflight-ctx_ec360ad8fbcc.json`。本 worker 的精确删除命令仍被自动审批拒绝，理由为协调者转述授权需由用户直接确认，命令执行数为 0；原文见 `cleanup-approval-rejection-ctx_ec360ad8fbcc.json`。
+
+协调者随后在收到您直接授权的会话中，通过正常审批执行同一清单，实际删除 **593** 项、目录删除 **0**。原始执行回执位于 `D:/Halcon MCP/tmp/issue60-authorized-cleanup-execution-20261124.json`，已逐字节复制至本树 `repair-evidence/authorized-cleanup-execution-20261124.json`，来源和副本 SHA 均为 `fdfefc1306b9920016546e404ed7fce20ffc7fcf8243f0de5df873e89e7d4e5e`。
+
+本 worker 在 **2026-11-24 06:14 UTC** 独立核验：593 个精确目标全部不存在，任务根及本树 `tmp/issue60` 剩余普通 `.py` 均为 **0**；任务根 **10,138** 个保留文件、**1,411** 个目录别名和本树 **1,425** 个原始证据文件逐项保持，旧证据索引 **55** 项保持原字节身份。临时源码 ZIP 的 SHA 仍为 `e272b0964f7b267fc90b7d1662d12cc57f59af4fd84a7e66819249f762cd6e02`；57 个产品来源仍与最终验收身份匹配，`src` / `README.md` 相对 `86d26a4` 的差异为空。本次清理状态 **COMPLETED**，独立回执 `cleanup-verification-ctx_ec360ad8fbcc.json` 的 SHA 为 `103e863da601ddb4f9b965df4da39620ab349b05ed8587bb14f5f371b004fa5d`。
+
+本次重试按协调者增量要求仅完成精确清理和证据结算，产品验收沿用 `final-86d26a4/` 的真实结果。原清单、归档、日志、样本、来源记录和历史拒绝保持原始含义；更新后的证据索引收录 **59** 项，新增的四份清理证据均在其中。
 
 ## 交付与后续核验
 
-测试及证据提交身份由 `issue60-repair-delivery.json` 关联到 tested_product_commit；报告与身份提交保持源码相同。最终提交 SHA 从包含该身份文件的 Git 提交读取，避免在文件内嵌入自身提交 SHA。结算前核对产品逐项身份及工作树状态，并按正式 Orca 协议发送一次 `worker_done outcome=failed`，随后保持 terminal idle。
+测试及证据提交身份由 `issue60-repair-delivery.json` 关联到 tested_product_commit；清理证据提交为 `a22e8e6f9bbf0489ac4073ac95597219c84db1f5`，报告与身份提交保持源码相同。最终提交 SHA 使用 `git log -1 --format=%H -- tmp/issue60/issue60-repair-delivery.json` 读取，避免在文件内嵌入自身提交 SHA。结算前再次核对产品逐项身份、证据索引、清理归零及工作树状态，按正式 Orca 协议发送一次当前 Dispatch 的 `worker_done outcome=succeeded`，随后保持 terminal idle。
 
-待处理项为上述精确清单的清理审批及全新独立 Reviewer 验收；本轮产品和测试结果已形成可审阅交付。
+产品、测试及清理证据已形成可审阅交付；下一步由协调者安排全新独立 Reviewer 验收。
