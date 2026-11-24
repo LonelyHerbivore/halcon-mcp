@@ -555,12 +555,28 @@ class RuntimeController:
                     job, run_dir=run_dir, timeout_seconds=request.timeout_seconds,
                     cancel_event=cancel_event, deadline_at=deadline,
                 )
+            except OSError as exc:
+                outcome = {
+                    "status": STATUS_FAILED, "result": None, "duration_ms": 0,
+                    "worker": {"pid": isolated._worker.proc.pid if isolated._worker else isolated.last_worker_pid},
+                    "failure": RuntimeFailure(
+                        kind="validation_dispatch_failed", message=str(exc),
+                        details={"error_type": type(exc).__name__, "errno": exc.errno},
+                    ),
+                }
             finally:
                 isolated.close()
-            outcome["worker"].update(isolation="dedicated_process", recycled=True,
-                                     top_pid_alive_after=_pid_alive(outcome["worker"].get("pid") or 0))
+            alive = _pid_alive(outcome["worker"].get("pid") or 0)
+            outcome["worker"].update(isolation="dedicated_process", recycled=not alive,
+                                     top_pid_alive_after=alive)
         payload = outcome["result"] or {}
         status = outcome["status"]
+        validation_terminal = request.validation_level == "structure" or outcome["worker"]["recycled"]
+        if not validation_terminal and status == STATUS_OK:
+            status = STATUS_FAILED
+            outcome["failure"] = RuntimeFailure(
+                kind="worker_cleanup_failed", message="验证 Worker 退出尚未确认，证据目录继续受保护",
+            )
         stale = changed_sources([prepared["target"], *prepared["dependencies"]], prepared["imports"])
         if stale:
             status = STATUS_FAILED
@@ -610,7 +626,7 @@ class RuntimeController:
             failure_details.update(run_id=run_id, run_dir=str(run_dir))
             failure_payload["details"] = failure_details
             result["failure"] = failure_payload
-        self._finish_run_record(run_dir, result, validation_terminal=True)
+        self._finish_run_record(run_dir, result, validation_terminal=validation_terminal)
         self._attach_owner_note(result)
         return result
 
@@ -1413,6 +1429,9 @@ class RuntimeController:
             worker_info["kill"]["started_at_monotonic"] = round(kill_started_monotonic, 3)
             worker_info["kill"]["ended_at_monotonic"] = round(time.monotonic(), 3)
 
+        if job.get("kind") == "validate" and worker_info.get("kill", {}).get("tree_stopped") is False:
+            # 验证 Worker 杀树未确认时保留句柄，finally close 仍可再次收尾。
+            self._worker = worker
         worker_info["restarts"] = self._restarts
         worker_info["stdout"] = _drain_stdout(worker)
         worker_info["stderr_log"] = str(worker.stderr_path)
