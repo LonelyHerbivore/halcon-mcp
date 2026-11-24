@@ -103,8 +103,7 @@ class ActiveExperiment:
         """把本次实验 Worker 的 PID / epoch 写进归属表。"""
         # validate_hdevelop 在主 Controller 内创建独占 Controller；优先观察它，
         # 避免把普通 run 的 Worker 归到验证实验名下。
-        observed = (getattr(controller, "_validation_controller", None)
-                    if self.kind == "validation" else controller)
+        observed = _experiment_controller(controller, self.kind)
         worker = getattr(observed, "_worker", None)
         pid = getattr(getattr(worker, "proc", None), "pid", None)
         if not isinstance(pid, int):
@@ -119,6 +118,11 @@ class ActiveExperiment:
         if isinstance(run_id, str):
             fields["run_id"] = run_id
         self._registry.update(self.experiment_id, **fields)
+
+
+def _experiment_controller(controller: Any, kind: str) -> Any:
+    """验证归属只读取专用 Controller，其余实验复用会话 Controller。"""
+    return getattr(controller, "_validation_controller", None) if kind == "validation" else controller
 
 
 def _begin_cleanup(registry: ExperimentRegistry, experiment_id: str) -> None:
@@ -1043,9 +1047,9 @@ class _Ownership:
 
         取消/断连证据的核对点：调用方在取消前记下这个 PID，清理后复核它已不存在。
         """
-        controller = self._controller
-        if self._active is not None and self._active.kind == "validation":
-            controller = getattr(controller, "_validation_controller", None)
+        controller = _experiment_controller(
+            self._controller, self._active.kind if self._active is not None else ""
+        )
         worker = getattr(controller, "_worker", None)
         proc = getattr(worker, "proc", None)
         pid = getattr(proc, "pid", None)
@@ -1055,9 +1059,9 @@ class _Ownership:
 
     def _live_worker_epoch(self) -> str | None:
         """当前 Worker 的 epoch：重启后变化，用于向调用方说明旧引用为何失效。"""
-        controller = self._controller
-        if self._active is not None and self._active.kind == "validation":
-            controller = getattr(controller, "_validation_controller", None)
+        controller = _experiment_controller(
+            self._controller, self._active.kind if self._active is not None else ""
+        )
         worker = getattr(controller, "_worker", None)
         epoch = getattr(worker, "epoch", None)
         return epoch if isinstance(epoch, str) else None
@@ -1221,7 +1225,8 @@ class _Ownership:
         if isinstance(worker, dict) and worker.get("isolation") == "dedicated_process":
             self.registry.merge_cleanup(
                 active.experiment_id, started=True, finished=True, finished_at=_now(),
-                tree_stopped=worker.get("recycled"),
+                tree_stopped=(None if worker.get("top_pid_alive_after") is None
+                              else worker.get("recycled")),
                 detail={"worker_pid": pid, "top_pid_alive_after": worker.get("top_pid_alive_after")},
             )
 
@@ -1258,11 +1263,9 @@ class _Ownership:
         之后换上的新树，与本实验无关。
         """
         record = self.registry.get(active.experiment_id)
-        pid = (
-            getattr(record, "worker_pid", None)
-            or active.worker_pid
-            or getattr(self._controller, "last_worker_pid", None)
-        )
+        pid = getattr(record, "worker_pid", None) or active.worker_pid
+        if pid is None and active.kind != "validation":
+            pid = getattr(self._controller, "last_worker_pid", None)
         return {"worker_pid": pid, "tree_stopped": _tree_stopped(pid)}
 
     def _settle(
@@ -1434,7 +1437,8 @@ class _Ownership:
                 # 每条记录核对**它自己**那棵树的 PID：实验可能在清理前就已被取消
                 # 线程回收，顶层句柄已经没了，但记录里的 PID 才是要复核的对象。
                 per_record = dict(evidence)
-                own_pid = record.worker_pid if record.worker_pid is not None else pid
+                own_pid = (record.worker_pid if record.worker_pid is not None
+                           or record.kind == "validation" else pid)
                 per_record["worker_pid"] = own_pid
                 # 结论必须绑定**同一棵树**：只有记录里已确认退出的 PID 与本次
                 # 复核的 PID 相同，才复用既有 True。PID 换了就是另一棵树（取消后
