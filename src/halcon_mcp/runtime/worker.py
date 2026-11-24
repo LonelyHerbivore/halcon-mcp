@@ -47,6 +47,7 @@ from halcon_mcp.runtime.contract import (  # noqa: E402
     KIND_UNKNOWN,
     STATUS_FAILED,
     STATUS_OK,
+    ContractError,
     classify_runtime_error,
     describe_diagnostic_error,
     describe_value,
@@ -652,7 +653,6 @@ def _validate(job: dict[str, Any], script: Path, script_text: str) -> dict[str, 
     try:
         validation = job.get("validation")
         if validation:
-            from halcon_mcp.runtime.contract import ContractError
             from halcon_mcp.runtime.validation import verify_candidate_snapshot
 
             payload.update({key: validation[key] for key in (

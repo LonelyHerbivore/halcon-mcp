@@ -419,10 +419,16 @@ def validate_hdevelop(
             if exc.kind in ("protected_source", "dependency_unresolved", "semantic_unsupported", "source_encoding_unsupported"):
                 layers["body_parse"] = {"status": "UNSUPPORTED", "reason": str(exc)}
             status = exc.kind if exc.kind in ("cancelled", "timeout") else "rejected"
-            return _error("invalid_argument" if exc.kind == "invalid_request" else exc.kind,
-                          str(exc), status=status,
-                          exit_status={"cancelled": 130, "timeout": 124}.get(status, 1),
-                          coverage=layers, **exc.details)
+            failure = {"kind": exc.kind, "message": str(exc), "details": dict(exc.details)}
+            if exc.field is not None:
+                failure["field"] = exc.field
+            result = _error("invalid_argument" if exc.kind == "invalid_request" else exc.kind,
+                            str(exc), status=status,
+                            exit_status={"cancelled": 130, "timeout": 124}.get(status, 1),
+                            coverage=layers, **exc.details)
+            result["failure"] = failure
+            result["error"].update(failure)
+            return result
 
 
 def run_hdevelop(

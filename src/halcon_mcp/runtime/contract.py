@@ -1119,7 +1119,7 @@ class RuntimeFailure:
             "process_alive": self.process_alive,
             "errors": [dict(item) for item in self.errors],
             "errors_meta": dict(self.errors_meta),
-            "details": dict(self.details),
+            **({"details": dict(self.details)} if self.details else {}),
             "location_source": dict(self.location_source),
         }
 

@@ -481,7 +481,7 @@ class RuntimeController:
         # 的 run_id/run_dir，清理侧也不会看到没有终态的 active 目录。
         run_id = new_run_id()
         run_dir = self._prepare_run_dir(run_id)
-        script = Path(request.script).expanduser().resolve(strict=False)
+        script = request.script
         try:
             script = _resolve_script(request.script, library=True)
             self._check_allowed(script)
@@ -1154,10 +1154,11 @@ class RuntimeController:
             failure["field"] = exc.field
         if exc.details:
             failure["details"] = dict(exc.details)
+        status = exc.kind if exc.kind in (STATUS_CANCELLED, STATUS_TIMEOUT) else STATUS_REJECTED
         record: dict[str, Any] = {
             "run_id": run_dir.name,
-            "status": STATUS_REJECTED,
-            "exit_status": STATUS_EXIT_CODES[STATUS_REJECTED],
+            "status": status,
+            "exit_status": STATUS_EXIT_CODES[status],
             "ok": False,
             "script": str(script),
             "procedure": request.procedure,
@@ -1171,14 +1172,15 @@ class RuntimeController:
         try:
             _write_json(run_dir / "run.json", record)
         except (OSError, ValueError) as write_exc:
-            record["evidence_write_error"] = {
+            exc.details["evidence_write_error"] = {
                 "kind": "evidence_write_failed",
                 "message": f"预检拒绝回执写入失败: {type(write_exc).__name__}: {write_exc}",
                 "run_dir": str(run_dir),
             }
+            return
         terminal = evidence.mark_rejected(run_dir, failure=failure)
         if not terminal.get("written"):
-            record["owner_write_error"] = terminal.get("error")
+            exc.details["owner_write_error"] = terminal.get("error")
         self._owner_write = terminal
 
     def _finish_run_record(
