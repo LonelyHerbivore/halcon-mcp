@@ -1,0 +1,51 @@
+.......F                                                                 [100%]
+================================== FAILURES ===================================
+______________ test_live_validation_status_uses_dedicated_worker ______________
+
+tmp_path = WindowsPath('D:/Halcon MCP/tmp/issue60-developer-repair-20261124/repair-followup-green-live/test_live_validation_status_us0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x0000025719CBBA40>
+
+    def test_live_validation_status_uses_dedicated_worker(tmp_path, monkeypatch):
+        import time
+        root = tmp_path / 'stdio-live'
+        for name in ('logs', 'artifacts', 'fixtures'):
+            (root / name).mkdir(parents=True)
+        monkeypatch.setattr(stdio_client, 'ROOT', root)
+        script = root / 'fixtures/objects.hdev'
+        script.write_text(render_program(statements=('gen_circle (Circle, 20, 30, 4)',)), encoding='utf-8')
+        client = stdio_client.Client()
+        samples, result = [], None
+        try:
+            retained = client.call('run_hdevelop', {'path': str(script), 'capture_iconic': ['Circle']})
+            client.sequence += 1
+            request_id = client.sequence
+            client.send({'jsonrpc': '2.0', 'id': request_id, 'method': 'tools/call',
+                         'params': {'name': 'validate_hdevelop', 'arguments': {'path': str(script)}}})
+            deadline = time.monotonic() + 40
+            while result is None and time.monotonic() < deadline:
+                client.sequence += 1
+                status_id = client.sequence
+                client.send({'jsonrpc': '2.0', 'id': status_id, 'method': 'tools/call',
+                             'params': {'name': 'get_experiment_status', 'arguments': {}}})
+                while True:
+                    response = client.responses.get(timeout=40)
+                    if response.get('id') == request_id:
+                        result = json.loads(response['result']['content'][0]['text'])
+                    if response.get('id') == status_id:
+                        samples.append(json.loads(response['result']['content'][0]['text']))
+                        break
+                time.sleep(0.05)
+            assert result and result['ok']
+            own = [s for s in samples if s['active_experiment'] and s['worker_pid']]
+            assert own, samples
+            for status in own:
+                record = next(r for r in status['experiments'] if r['experiment_id'] == status['active_experiment'])
+                assert status['worker_pid'] == result['worker']['pid'] != retained['worker']['pid']
+                assert status['worker_epoch'] == result['environment']['worker_epoch']
+>               assert record['worker_pid'] == result['worker']['pid']
+E               assert None == 4324
+
+..\..\..\issue60-developer-repair-20261124\reviewer-repro\work\test_repair_followup.py:147: AssertionError
+=========================== short test summary info ===========================
+FAILED ..\..\..\issue60-developer-repair-20261124\reviewer-repro\work\test_repair_followup.py::test_live_validation_status_uses_dedicated_worker
+1 failed, 7 passed in 22.53s

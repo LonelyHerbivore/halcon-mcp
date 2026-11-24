@@ -1,0 +1,876 @@
+{
+  "processes": [
+    {
+      "pid": 468,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 472,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 1308,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 2560,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 2612,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 2632,
+      "state": "dead",
+      "earlier_state": null,
+      "probe_pid": 27792
+    },
+    {
+      "pid": 3664,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 3760,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 4088,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 4324,
+      "state": "dead",
+      "earlier_state": null,
+      "probe_pid": 27792
+    },
+    {
+      "pid": 4552,
+      "state": "dead",
+      "earlier_state": null,
+      "probe_pid": 27792
+    },
+    {
+      "pid": 4576,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 4584,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 4688,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 4744,
+      "state": "dead",
+      "earlier_state": null,
+      "probe_pid": 27792
+    },
+    {
+      "pid": 5036,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 5920,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 6008,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 6192,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 6520,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 6640,
+      "state": "dead",
+      "earlier_state": null,
+      "probe_pid": 27792
+    },
+    {
+      "pid": 6804,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 6980,
+      "state": "alive",
+      "earlier_state": "dead",
+      "probe_pid": 27792,
+      "current_image": "C:\\Users\\asus\\AppData\\Local\\Programs\\orca\\resources\\bin\\orca.exe",
+      "current_created_utc": "2026-11-24T05:20:35.943689+00:00",
+      "pid_reuse_confirmed": true
+    },
+    {
+      "pid": 6996,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 7372,
+      "state": "dead",
+      "earlier_state": null,
+      "probe_pid": 27792
+    },
+    {
+      "pid": 7444,
+      "state": "dead",
+      "earlier_state": null,
+      "probe_pid": 27792
+    },
+    {
+      "pid": 7480,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 7552,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 7668,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 7804,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 7824,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 7844,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 8068,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 8384,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 9020,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 9580,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 10324,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 10468,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 10768,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 10972,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 10988,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 11196,
+      "state": "dead",
+      "earlier_state": null,
+      "probe_pid": 27792
+    },
+    {
+      "pid": 11424,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 12336,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 12528,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 12768,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 12884,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 13032,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 13096,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 13288,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 13484,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 13720,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 13748,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 14120,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 14288,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 14980,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 15340,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 15540,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 15544,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 15596,
+      "state": "dead",
+      "earlier_state": null,
+      "probe_pid": 27792
+    },
+    {
+      "pid": 15860,
+      "state": "dead",
+      "earlier_state": null,
+      "probe_pid": 27792
+    },
+    {
+      "pid": 16104,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 16464,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 16496,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 16512,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 17580,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 17664,
+      "state": "dead",
+      "earlier_state": null,
+      "probe_pid": 27792
+    },
+    {
+      "pid": 20496,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 20516,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 21456,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 21748,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 22920,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 23596,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 23860,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 24052,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 24432,
+      "state": "dead",
+      "earlier_state": null,
+      "probe_pid": 27792
+    },
+    {
+      "pid": 24468,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 24696,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 24708,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 25420,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 25444,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 25504,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 25520,
+      "state": "dead",
+      "earlier_state": null,
+      "probe_pid": 27792
+    },
+    {
+      "pid": 25612,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 25616,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 25856,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 25908,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 25964,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 25988,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 26164,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 26212,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 26228,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 26264,
+      "state": "dead",
+      "earlier_state": null,
+      "probe_pid": 27792
+    },
+    {
+      "pid": 26676,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 26688,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 26732,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 27292,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 27336,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 27464,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 27524,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 27704,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 28012,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 28252,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 28464,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 28708,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 28808,
+      "state": "dead",
+      "earlier_state": null,
+      "probe_pid": 27792
+    },
+    {
+      "pid": 28848,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 28928,
+      "state": "dead",
+      "earlier_state": null,
+      "probe_pid": 27792
+    },
+    {
+      "pid": 29000,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 29244,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 29256,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 29508,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 29564,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 29692,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 29768,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 29864,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 30068,
+      "state": "dead",
+      "earlier_state": null,
+      "probe_pid": 27792
+    },
+    {
+      "pid": 30168,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 30336,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 30344,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 30412,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 30416,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 30636,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 30684,
+      "state": "dead",
+      "earlier_state": null,
+      "probe_pid": 27792
+    },
+    {
+      "pid": 30816,
+      "state": "dead",
+      "earlier_state": null,
+      "probe_pid": 27792
+    },
+    {
+      "pid": 30884,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 31232,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 31640,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 31724,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 31748,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 31836,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 31960,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 31964,
+      "state": "dead",
+      "earlier_state": null,
+      "probe_pid": 27792
+    },
+    {
+      "pid": 32004,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 32008,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 32096,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 32204,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 32212,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 32280,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 32320,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 32436,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 32500,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 32664,
+      "state": "dead",
+      "earlier_state": "dead",
+      "probe_pid": 27792
+    },
+    {
+      "pid": 32684,
+      "state": "dead",
+      "earlier_state": null,
+      "probe_pid": 27792
+    }
+  ],
+  "process_count": 144,
+  "alive": 1,
+  "unknown": 0,
+  "reused_alive": 1,
+  "method": "只读 Win32 进程句柄及创建时间；保留先前 dead 后再次 alive 的 PID 复用证据；未终止进程"
+}

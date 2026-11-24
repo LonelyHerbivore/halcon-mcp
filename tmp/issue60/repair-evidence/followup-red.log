@@ -1,0 +1,34 @@
+....F                                                                    [100%]
+================================== FAILURES ===================================
+____________ test_validation_history_has_own_status_epoch_cleanup _____________
+
+tmp_path = WindowsPath('D:/Halcon MCP/tmp/issue60-developer-repair-20261124/repair-followup-red/test_validation_history_has_ow0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x000002AA34A596A0>
+
+    def test_validation_history_has_own_status_epoch_cleanup(tmp_path, monkeypatch):
+        root = tmp_path / 'stdio-identity'
+        for name in ('logs', 'artifacts', 'fixtures'):
+            (root / name).mkdir(parents=True)
+        monkeypatch.setattr(stdio_client, 'ROOT', root)
+        valid, invalid = root / 'fixtures/valid.hdev', root / 'fixtures/invalid.hdev'
+        valid.write_text(render_program(statements=('gen_circle (Circle, 20, 30, 4)',)), encoding='utf-8')
+        invalid.write_text(render_program(statements=('invalid_issue60_operator (Value)',)), encoding='utf-8')
+        client = stdio_client.Client()
+        try:
+            run = client.call('run_hdevelop', {'path': str(valid), 'capture_iconic': ['Circle']})
+            result = client.call('validate_hdevelop', {'path': str(invalid)})
+            assert not result['ok'] and result['worker']['pid'] != run['worker']['pid']
+            status = client.call('get_experiment_status', {'include_history': True})
+            record = next(r for r in status['experiments'] if r.get('run_id') == result['run_id'])
+            payload = {'run': run, 'validation': result, 'status': status, 'record': record}
+            (root / 'artifacts/identity.json').write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding='utf-8')
+>           assert record['status'] == result['status'] == 'failed'
+E           AssertionError: assert 'ok' == 'failed'
+E             
+E             - failed
+E             + ok
+
+..\..\..\issue60-developer-repair-20261124\reviewer-repro\work\test_repair_followup.py:72: AssertionError
+=========================== short test summary info ===========================
+FAILED ..\..\..\issue60-developer-repair-20261124\reviewer-repro\work\test_repair_followup.py::test_validation_history_has_own_status_epoch_cleanup
+1 failed, 4 passed in 13.25s

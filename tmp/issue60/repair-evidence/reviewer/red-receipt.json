@@ -1,0 +1,23 @@
+{
+  "exit_code": 1,
+  "command": [
+    "D:\\Halcon MCP\\.venv\\Scripts\\python.exe",
+    "-m",
+    "pytest",
+    "-c",
+    "D:\\Halcon MCP\\tmp\\issue60-developer-repair-20261124\\reviewer-repro\\review.ini",
+    "--confcutdir",
+    "D:\\Halcon MCP\\tmp\\issue60-developer-repair-20261124\\reviewer-repro\\work",
+    "-p",
+    "no:cacheprovider",
+    "D:\\Halcon MCP\\tmp\\issue60-developer-repair-20261124\\reviewer-repro\\work\\test_independent.py",
+    "D:\\Halcon MCP\\tmp\\issue60-developer-repair-20261124\\reviewer-repro\\work\\test_followup.py",
+    "-q",
+    "--basetemp",
+    "D:\\Halcon MCP\\tmp\\issue60-developer-repair-20261124\\reviewer-artifacts\\pde85"
+  ],
+  "source_root": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-repair-20261124",
+  "artifact_root": "D:\\Halcon MCP\\tmp\\issue60-developer-repair-20261124\\reviewer-artifacts",
+  "expected_on_6d09c94": "7 failed, 12 passed; four verified product defects",
+  "log": "D:\\Halcon MCP\\tmp\\issue60-developer-repair-20261124\\reviewer-artifacts\\logs\\reproduction.log"
+}
