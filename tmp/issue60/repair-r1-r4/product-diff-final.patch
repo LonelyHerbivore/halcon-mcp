@@ -1,0 +1,137 @@
+diff --git a/src/halcon_mcp/runtime/controller.py b/src/halcon_mcp/runtime/controller.py
+index 182aae6..674cb86 100644
+--- a/src/halcon_mcp/runtime/controller.py
++++ b/src/halcon_mcp/runtime/controller.py
+@@ -72,6 +72,7 @@ from halcon_mcp.runtime.contract import (
+     rewrite_constants,
+     snapshot_hashes,
+ )
++from halcon_mcp.writers.hdevelop import HDevelopWriteError
+ 
+ DEFAULT_HALCON_BIN = Path(
+     r"F:\Halcon24\MVTec\HALCON-24.11-Progress-Steady\bin\x64-win64"
+@@ -309,16 +310,16 @@ def _pid_alive(pid: int) -> bool | None:
+         except (OSError, subprocess.SubprocessError):
+             return None
+         output = proc.stdout.strip()
+-        if proc.returncode != 0 or not output:
++        if proc.returncode != 0 or not output or proc.stderr.strip():
+             return None
+         lowered = output.casefold()
+         if "error" in lowered or "denied" in lowered or "unavailable" in lowered:
+             return None
+-        if "info: no tasks are running" in lowered:
+-            return False
++        # 本地化提示仅作查询回执；退出须由原生同步句柄证实，冲突保持未知。
++        state = evidence.pid_state(pid)
+         if any(str(pid) == token for line in output.splitlines() for token in line.split()):
+-            return True
+-        return None
++            return None if state == "dead" else True
++        return False if state == "dead" else None
+     try:
+         os.kill(pid, 0)
+     except ProcessLookupError:
+@@ -510,9 +511,12 @@ class RuntimeController:
+                                           request.expected_sha256, request.validation_level,
+                                           self._check_allowed, cancel_event, deadline,
+                                           source_identities=source_identities)
+-        except (OSError, ContractError) as exc:
++        except (OSError, ContractError, HDevelopWriteError) as exc:
+             if isinstance(exc, OSError):
+                 exc = ContractError(str(exc), kind="source_unavailable")
++            elif isinstance(exc, HDevelopWriteError):
++                exc = ContractError(str(exc), kind="candidate_generation_failed",
++                                    details={"error_type": type(exc).__name__, "location": exc.location})
+             if (exc.kind == "program_format" and script.suffix.lower() == ".hdev"
+                     and request.validation_level != "structure" and request.procedure in (None, "main")):
+                 try:
+diff --git a/src/halcon_mcp/runtime/validation.py b/src/halcon_mcp/runtime/validation.py
+index c202942..c4e0d7b 100644
+--- a/src/halcon_mcp/runtime/validation.py
++++ b/src/halcon_mcp/runtime/validation.py
+@@ -253,8 +253,7 @@ def _write_snapshot(documents: dict[Path, Any], edges: list[dict[str, Any]],
+                 raise ContractError("import 编码暂未支持重定位", kind="dependency_unresolved")
+             _, start, end, _ = document.element_spans[id(node)]
+             path = _snapshot_path(folder, Path(edge["import_path"]), roots)
+-            literal = path.as_posix().replace("'", "\\'")
+-            text = f"import '{literal}'".replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
++            text = f'import "{path.as_posix()}"'.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+             patches.append((start, end, text.encode("utf-8")))
+         raw = document.raw
+         for start, end, replacement in sorted(patches, reverse=True):
+@@ -357,7 +356,7 @@ def prepare_validation(script: Path, folder: Path, procedure: str | None,
+         "halcon_validation_encoding_supported": encoding_supported}
+     if script.suffix.lower() != ".hdev":
+         driver = folder / "__validate_target__.hdev"
+-        statement = f"import '{candidate.as_posix()}'"
++        statement = f'import "{candidate.as_posix()}"'
+         if level == "load":
+             text = render_program(statements=(statement,))
+         else:
+diff --git a/src/halcon_mcp/runtime/worker.py b/src/halcon_mcp/runtime/worker.py
+index 8c6472c..0f23a1f 100644
+--- a/src/halcon_mcp/runtime/worker.py
++++ b/src/halcon_mcp/runtime/worker.py
+@@ -648,6 +648,8 @@ def _validate(job: dict[str, Any], script: Path, script_text: str) -> dict[str,
+     ha = _halcon()
+     started = time.perf_counter()
+     payload: dict[str, Any] = {}
++    target_loading = False
++    program_loaded = False
+     cwd_before = os.getcwd()
+     relative_path_used = not Path(job["script"]).is_absolute()
+     try:
+@@ -674,23 +676,25 @@ def _validate(job: dict[str, Any], script: Path, script_text: str) -> dict[str,
+                 engine.set_procedure_path("")
+                 payload["environment"]["initial_available_procedures"] = list(engine.get_procedure_names() or [])
+                 payload["environment"]["initial_loaded_procedures"] = list(engine.get_loaded_procedure_names() or [])
++                import_only = level == "load" and script.suffix.lower() != ".hdev"
++                target_loading = not import_only
+                 program = _load_program(ha, Path(validation["engine_file"]))
++                program_loaded = True
+                 if validation.get("structural_failure"):
++                    target_loading = False
+                     raise ContractError("共享源码结构校验失败；HALCON 加载回执仅作诊断", kind="program_format")
+                 if validation.get("driver_procedure"):
+-                    wrapper = ha.HDevProcedure.load_local(program, validation["driver_procedure"])
+-                    native_used = list(wrapper.get_used_procedure_names() or [])
++                    loaded_target = ha.HDevProcedure.load_local(program, validation["driver_procedure"])
++                elif script.suffix.lower() == ".hdev" and job["procedure"] != "main":
++                    loaded_target = ha.HDevProcedure.load_local(program, job["procedure"])
+                 else:
+-                    if script.suffix.lower() == ".hdev" and job["procedure"] != "main":
+-                        selected = ha.HDevProcedure.load_local(program, job["procedure"])
+-                        native_used = list(selected.get_used_procedure_names() or [])
+-                    else:
+-                        native_used = list(program.get_used_procedure_names() or [])
+-                import_only = level == "load" and script.suffix.lower() != ".hdev"
++                    loaded_target = program
+                 payload["coverage"]["target_load"] = {
+                     "status": "UNVERIFIED" if import_only else "PASS",
+                     "evidence": "import_statement_load_only" if import_only else "HDevProgram.load",
+                     "scope": "driver_import_declaration" if import_only else "requested_target"}
++                target_loading = False
++                native_used = list(loaded_target.get_used_procedure_names() or [])
+                 payload["used_procedures"] = [name for name in native_used
+                                               if name != validation.get("driver_procedure")]
+                 payload["local_procedures"] = list(program.get_local_procedure_names() or [])
+@@ -762,13 +766,13 @@ def _validate(job: dict[str, Any], script: Path, script_text: str) -> dict[str,
+             loaded=True,
+         )
+     except Exception as exc:
+-        if "coverage" in payload:
+-            payload["coverage"]["target_load"] = {"status": "FAIL", "reason": "HALCON 加载或来源核验失败"}
+-            payload["coverage"]["body_parse"] = {"status": "UNVERIFIED", "reason": "加载未完成"}
+-            payload["body_verified"] = False
++        if "coverage" in payload and target_loading:
++            payload["coverage"]["target_load"] = {"status": "FAIL", "reason": "HALCON 目标加载失败"}
++        if getattr(exc, "kind", None) == "stale_source":
++            payload["snapshot_verified"] = False
+         payload.update(
+             status=STATUS_FAILED,
+-            loaded=False,
++            loaded=program_loaded,
+             duration_ms=round((time.perf_counter() - started) * 1000, 2),
+             failure=_failure_from_exception(
+                 exc,
