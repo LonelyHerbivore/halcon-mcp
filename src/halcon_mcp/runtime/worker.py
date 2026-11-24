@@ -684,19 +684,17 @@ def _validate(job: dict[str, Any], script: Path, script_text: str) -> dict[str, 
                     target_loading = False
                     raise ContractError("共享源码结构校验失败；HALCON 加载回执仅作诊断", kind="program_format")
                 if validation.get("driver_procedure"):
-                    wrapper = ha.HDevProcedure.load_local(program, validation["driver_procedure"])
-                    native_used = list(wrapper.get_used_procedure_names() or [])
+                    loaded_target = ha.HDevProcedure.load_local(program, validation["driver_procedure"])
+                elif script.suffix.lower() == ".hdev" and job["procedure"] != "main":
+                    loaded_target = ha.HDevProcedure.load_local(program, job["procedure"])
                 else:
-                    if script.suffix.lower() == ".hdev" and job["procedure"] != "main":
-                        selected = ha.HDevProcedure.load_local(program, job["procedure"])
-                        native_used = list(selected.get_used_procedure_names() or [])
-                    else:
-                        native_used = list(program.get_used_procedure_names() or [])
+                    loaded_target = program
                 payload["coverage"]["target_load"] = {
                     "status": "UNVERIFIED" if import_only else "PASS",
                     "evidence": "import_statement_load_only" if import_only else "HDevProgram.load",
                     "scope": "driver_import_declaration" if import_only else "requested_target"}
                 target_loading = False
+                native_used = list(loaded_target.get_used_procedure_names() or [])
                 payload["used_procedures"] = [name for name in native_used
                                               if name != validation.get("driver_procedure")]
                 payload["local_procedures"] = list(program.get_local_procedure_names() or [])
