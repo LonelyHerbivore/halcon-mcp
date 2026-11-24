@@ -1,0 +1,24 @@
+{
+  "tested_product_commit": "6d09c94f9b46c346488616905659c42f7eb08312",
+  "evidence_test_commit": "a814d020672fad5ecfe9ae8a8293c26a622f4da2",
+  "verification_root": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-unpack-verification\\6e843e274472",
+  "source": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\issue60-round2-evidence.zip",
+  "manifest_count": 2,
+  "manifest_payload_files": 1362,
+  "indexed_total_files": 1364,
+  "missing": 0,
+  "sha_mismatches": 0,
+  "bytes_mismatches": 0,
+  "unindexed_files": 0,
+  "historical_directories_verified": [
+    "artifacts/history-38b7-pre-repair",
+    "artifacts/history-f169-pre-repair",
+    "artifacts/history-reviewer-round2",
+    "artifacts/history-round1-4c5e8f8"
+  ],
+  "zip_sha256": "cdacbb1cf25e5d8dd89c94345506ff6706c8ef472a17a7db6194bfc091f51bb5",
+  "index_sha256": "049caf6399578417e4441bbeeb073bccf2e3efb92711f9fbf37bebf27b6ce9ee",
+  "manifest_sha256": "56408da2ffe476215203d33393ded3f98eca38ce53dcee7709fcf5a71402226d",
+  "manifest_alias_sha256": "56408da2ffe476215203d33393ded3f98eca38ce53dcee7709fcf5a71402226d",
+  "outcome": "succeeded"
+}
