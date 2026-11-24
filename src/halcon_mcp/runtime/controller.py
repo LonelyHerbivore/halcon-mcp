@@ -306,7 +306,7 @@ def _pid_alive(pid: int) -> bool:
                 check=False,
                 timeout=30,
             )
-            return str(pid) in proc.stdout
+            return proc.returncode != 0 or str(pid) in proc.stdout
         return True  # 探测失败时保守地说「可能还活着」，不伪造 pid_dead
     try:
         os.kill(pid, 0)
