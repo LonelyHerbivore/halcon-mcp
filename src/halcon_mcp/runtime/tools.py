@@ -427,7 +427,9 @@ def validate_hdevelop(
                             exit_status={"cancelled": 130, "timeout": 124}.get(status, 1),
                             coverage=layers, **exc.details)
             result["failure"] = failure
-            result["error"].update(failure)
+            result["error"]["details"] = dict(exc.details)
+            if exc.field is not None:
+                result["error"]["field"] = exc.field
             return result
 
 
