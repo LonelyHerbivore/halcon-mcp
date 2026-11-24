@@ -15,7 +15,7 @@
 | 第一产品修复提交 | `17133f768c317c15ebf92049f1ee4e2406c34b12` |
 | 最终 tested_product_commit | `86d26a4ddff0429e635edf19e386b558900907fe` |
 | 固定旧源码比较基线 | `4c5e8f8dd8380e71777c8954e9b637e8a17c975e` |
-| 测试与证据提交 | 提交后由 `issue60-repair-delivery.json` 记录完整 SHA |
+| 测试与证据提交 | `4ad5d316a1162d19384b70f7d718ba7e1ffe3ff1`；身份关联见 `issue60-repair-delivery.json` |
 
 修改范围为本票 6 个产品文件及本树 D 盘测试、报告、证据。Reviewer 工作树、协调者根工作树、main、共享 F 盘 Runtime 和 HALCON 安装均只读使用。未使用 stash；未调用 implement-spec。
 

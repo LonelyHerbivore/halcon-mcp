@@ -1,0 +1,47 @@
+{
+  "task_id": "task_f9f977e9e708",
+  "dispatch_id": "ctx_2886dd818e7d",
+  "branch": "LonelyHerbivore/issue60-developer-repair-20261124",
+  "fixed_point": "43df4e94cca639aafdfe85c8f761d29e3fee9540",
+  "tested_product_commit": "86d26a4ddff0429e635edf19e386b558900907fe",
+  "product_commits": [
+    "17133f768c317c15ebf92049f1ee4e2406c34b12",
+    "86d26a4ddff0429e635edf19e386b558900907fe"
+  ],
+  "test_evidence_commit": "4ad5d316a1162d19384b70f7d718ba7e1ffe3ff1",
+  "final_delivery_identity": "包含本文件的 Git 提交；使用 git log -1 --format=%H -- tmp/issue60/issue60-repair-delivery.json 获取",
+  "source_unchanged_since_tested_product": true,
+  "report_path": "tmp/issue60/issue60-repair-report.md",
+  "report_sha256": "9edd62ee67515be265da796096ffcab1bda1e8a56f2956b73ab7a4c583ca2136",
+  "evidence_manifest": "tmp/issue60/repair-evidence/evidence-manifest.json",
+  "evidence_manifest_sha256": "54a0d0b8f750c8dfbfea7c12827c35bad7267b05851e935f72b2b5da12905bd7",
+  "results": {
+    "reviewer_and_followup_passed": 29,
+    "halcon_directed_passed": 14,
+    "lifecycle_passed": 16,
+    "stdio_passed": 31,
+    "legacy_current": {
+      "passed": 226,
+      "failed": 3,
+      "skipped": 1
+    },
+    "legacy_baseline": {
+      "commit": "4c5e8f8dd8380e71777c8954e9b637e8a17c975e",
+      "passed": 226,
+      "failed": 3,
+      "skipped": 1
+    },
+    "standards_remaining": 0,
+    "spec_remaining": 0
+  },
+  "cleanup_status": "BLOCKED",
+  "remaining_task_python": 593,
+  "remaining_repository_tmp_python": 0,
+  "exact_cleanup_plan": "tmp/issue60/repair-evidence/temporary-python-deletion-plan.json",
+  "source_provenance": "tmp/issue60/repair-evidence/temporary-python-provenance.json",
+  "archive_sha256": "e272b0964f7b267fc90b7d1662d12cc57f59af4fd84a7e66819249f762cd6e02",
+  "fresh_directory_restore_audit": "tmp/issue60/repair-evidence/fresh-directory-restore-audit.json",
+  "fresh_restore_runtime_reexecuted": false,
+  "outcome": "failed",
+  "failure_reason": "临时源码归零清理受自动审批阻塞，协调者已要求保留现场"
+}
