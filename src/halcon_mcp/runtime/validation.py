@@ -213,6 +213,8 @@ def snapshot_sources(script: Path, folder: Path, check_allowed: Callable[[Path],
                               "resolution_error": resolution_error,
                               "candidate_sources": [], "scope": "unselected_procedure",
                               "resolved": resolved_path is not None, "rebase": False})
+    edges = [edge for edge in edges if edge["scope"] != "unselected_procedure"
+             or edge["procedure"] not in selected.get(Path(edge["source_file"]), set())]
     return documents, edges, selected, calls
 
 
