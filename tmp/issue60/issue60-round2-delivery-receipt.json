@@ -1,0 +1,87 @@
+{
+  "schema_version": 1,
+  "task_id": "task_855dc285869b",
+  "dispatch_id": "ctx_6eaaa63b74ae",
+  "worker": "term_67b69d2c-fd9b-420a-b325-7ad7edaa9b76",
+  "run_id": "run_d6287a5c344c",
+  "outcome": "succeeded",
+  "tested_product_commit": "6d09c94f9b46c346488616905659c42f7eb08312",
+  "product_commit": "6d09c94f9b46c346488616905659c42f7eb08312",
+  "evidence_test_commit": "a814d020672fad5ecfe9ae8a8293c26a622f4da2",
+  "evidence_package_commit": "2fb0e01043cdb03f7ed3feb66cee54807de35b81",
+  "delivery_snapshot_commit": "2fb0e01043cdb03f7ed3feb66cee54807de35b81",
+  "final_identity_commit_meaning": "包含本文件及issue60-round2-report.md的提交；确切SHA由正式Orca worker_done及会话最终回执给出，避免自引用",
+  "report": "issue60-round2-report.md",
+  "report_sha256": "86d38d4e2b574a9d7a55045577398e2b1b599aa80698f0dc9f43108b44484d54",
+  "delivery_root": "issue60-round2-evidence.zip的解包根",
+  "delivery_boundary": [
+    "artifacts/**",
+    "logs/**",
+    "fixtures/**"
+  ],
+  "package_bytes": 7866977,
+  "unpack_audit": {
+    "tested_product_commit": "6d09c94f9b46c346488616905659c42f7eb08312",
+    "evidence_test_commit": "a814d020672fad5ecfe9ae8a8293c26a622f4da2",
+    "verification_root": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\round2-unpack-verification\\6e843e274472",
+    "source": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-20261123\\tmp\\issue60\\issue60-round2-evidence.zip",
+    "manifest_count": 2,
+    "manifest_payload_files": 1362,
+    "indexed_total_files": 1364,
+    "missing": 0,
+    "sha_mismatches": 0,
+    "bytes_mismatches": 0,
+    "unindexed_files": 0,
+    "historical_directories_verified": [
+      "artifacts/history-38b7-pre-repair",
+      "artifacts/history-f169-pre-repair",
+      "artifacts/history-reviewer-round2",
+      "artifacts/history-round1-4c5e8f8"
+    ],
+    "zip_sha256": "cdacbb1cf25e5d8dd89c94345506ff6706c8ef472a17a7db6194bfc091f51bb5",
+    "index_sha256": "049caf6399578417e4441bbeeb073bccf2e3efb92711f9fbf37bebf27b6ce9ee",
+    "manifest_sha256": "56408da2ffe476215203d33393ded3f98eca38ce53dcee7709fcf5a71402226d",
+    "manifest_alias_sha256": "56408da2ffe476215203d33393ded3f98eca38ce53dcee7709fcf5a71402226d",
+    "outcome": "succeeded"
+  },
+  "all_indexed_files_git_tracked": 1364,
+  "committed_package_bytes_verified": true,
+  "actual_source_matches_git": 57,
+  "validation": {
+    "halcon_version": "24.11.1.0",
+    "lifecycle_passed": 16,
+    "directed_passed": 14,
+    "stdio_passed": 31,
+    "validation_workers": 16,
+    "live_validation_worker_pids": [],
+    "legacy": {
+      "passed": 226,
+      "failed": 3,
+      "skipped": 1,
+      "same_failures_as_baseline": true
+    },
+    "standards_remaining": 0,
+    "spec_remaining": 0,
+    "ruff": 0,
+    "mypy": 0,
+    "compileall": 0,
+    "algorithm_accuracy": "UNVERIFIED"
+  },
+  "temporary_source_cleanup": {
+    "initial_archive_count": 189,
+    "final_archive_count": 118,
+    "final_verified_and_deleted": 118,
+    "remaining_python_sources": 0
+  },
+  "history_observations": {
+    "reviewer_old_manifest_declared": 145,
+    "reviewer_present": 40,
+    "reviewer_missing": 105,
+    "developer_initial_matching": 145,
+    "round1_archived_old_sha_matching": 136,
+    "early_overwritten_historical_logs": 9
+  },
+  "tdd_deviation": "初版89217a9先于新增专项；4c5e8f8红灯是后来补充回归，后续真正红绿保留",
+  "final_delivery_head_record": "正式Orca worker_done及会话最终回执",
+  "external_publication": "none"
+}
