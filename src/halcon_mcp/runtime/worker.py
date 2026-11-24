@@ -648,6 +648,8 @@ def _validate(job: dict[str, Any], script: Path, script_text: str) -> dict[str, 
     ha = _halcon()
     started = time.perf_counter()
     payload: dict[str, Any] = {}
+    target_loading = False
+    program_loaded = False
     cwd_before = os.getcwd()
     relative_path_used = not Path(job["script"]).is_absolute()
     try:
@@ -674,8 +676,12 @@ def _validate(job: dict[str, Any], script: Path, script_text: str) -> dict[str, 
                 engine.set_procedure_path("")
                 payload["environment"]["initial_available_procedures"] = list(engine.get_procedure_names() or [])
                 payload["environment"]["initial_loaded_procedures"] = list(engine.get_loaded_procedure_names() or [])
+                import_only = level == "load" and script.suffix.lower() != ".hdev"
+                target_loading = not import_only
                 program = _load_program(ha, Path(validation["engine_file"]))
+                program_loaded = True
                 if validation.get("structural_failure"):
+                    target_loading = False
                     raise ContractError("共享源码结构校验失败；HALCON 加载回执仅作诊断", kind="program_format")
                 if validation.get("driver_procedure"):
                     wrapper = ha.HDevProcedure.load_local(program, validation["driver_procedure"])
@@ -686,11 +692,11 @@ def _validate(job: dict[str, Any], script: Path, script_text: str) -> dict[str, 
                         native_used = list(selected.get_used_procedure_names() or [])
                     else:
                         native_used = list(program.get_used_procedure_names() or [])
-                import_only = level == "load" and script.suffix.lower() != ".hdev"
                 payload["coverage"]["target_load"] = {
                     "status": "UNVERIFIED" if import_only else "PASS",
                     "evidence": "import_statement_load_only" if import_only else "HDevProgram.load",
                     "scope": "driver_import_declaration" if import_only else "requested_target"}
+                target_loading = False
                 payload["used_procedures"] = [name for name in native_used
                                               if name != validation.get("driver_procedure")]
                 payload["local_procedures"] = list(program.get_local_procedure_names() or [])
@@ -762,13 +768,13 @@ def _validate(job: dict[str, Any], script: Path, script_text: str) -> dict[str, 
             loaded=True,
         )
     except Exception as exc:
-        if "coverage" in payload:
-            payload["coverage"]["target_load"] = {"status": "FAIL", "reason": "HALCON 加载或来源核验失败"}
-            payload["coverage"]["body_parse"] = {"status": "UNVERIFIED", "reason": "加载未完成"}
-            payload["body_verified"] = False
+        if "coverage" in payload and target_loading:
+            payload["coverage"]["target_load"] = {"status": "FAIL", "reason": "HALCON 目标加载失败"}
+        if getattr(exc, "kind", None) == "stale_source":
+            payload["snapshot_verified"] = False
         payload.update(
             status=STATUS_FAILED,
-            loaded=False,
+            loaded=program_loaded,
             duration_ms=round((time.perf_counter() - started) * 1000, 2),
             failure=_failure_from_exception(
                 exc,

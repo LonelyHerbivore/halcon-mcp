@@ -72,6 +72,7 @@ from halcon_mcp.runtime.contract import (
     rewrite_constants,
     snapshot_hashes,
 )
+from halcon_mcp.writers.hdevelop import HDevelopWriteError
 
 DEFAULT_HALCON_BIN = Path(
     r"F:\Halcon24\MVTec\HALCON-24.11-Progress-Steady\bin\x64-win64"
@@ -309,16 +310,16 @@ def _pid_alive(pid: int) -> bool | None:
         except (OSError, subprocess.SubprocessError):
             return None
         output = proc.stdout.strip()
-        if proc.returncode != 0 or not output:
+        if proc.returncode != 0 or not output or proc.stderr.strip():
             return None
         lowered = output.casefold()
         if "error" in lowered or "denied" in lowered or "unavailable" in lowered:
             return None
-        if "info: no tasks are running" in lowered:
-            return False
+        # 本地化提示仅作查询回执；退出须由原生同步句柄证实，冲突保持未知。
+        state = evidence.pid_state(pid)
         if any(str(pid) == token for line in output.splitlines() for token in line.split()):
-            return True
-        return None
+            return None if state == "dead" else True
+        return False if state == "dead" else None
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -510,9 +511,12 @@ class RuntimeController:
                                           request.expected_sha256, request.validation_level,
                                           self._check_allowed, cancel_event, deadline,
                                           source_identities=source_identities)
-        except (OSError, ContractError) as exc:
+        except (OSError, ContractError, HDevelopWriteError) as exc:
             if isinstance(exc, OSError):
                 exc = ContractError(str(exc), kind="source_unavailable")
+            elif isinstance(exc, HDevelopWriteError):
+                exc = ContractError(str(exc), kind="candidate_generation_failed",
+                                    details={"error_type": type(exc).__name__, "location": exc.location})
             if (exc.kind == "program_format" and script.suffix.lower() == ".hdev"
                     and request.validation_level != "structure" and request.procedure in (None, "main")):
                 try:

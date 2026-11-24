@@ -253,8 +253,7 @@ def _write_snapshot(documents: dict[Path, Any], edges: list[dict[str, Any]],
                 raise ContractError("import 编码暂未支持重定位", kind="dependency_unresolved")
             _, start, end, _ = document.element_spans[id(node)]
             path = _snapshot_path(folder, Path(edge["import_path"]), roots)
-            literal = path.as_posix().replace("'", "\\'")
-            text = f"import '{literal}'".replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+            text = f'import "{path.as_posix()}"'.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
             patches.append((start, end, text.encode("utf-8")))
         raw = document.raw
         for start, end, replacement in sorted(patches, reverse=True):
@@ -357,7 +356,7 @@ def prepare_validation(script: Path, folder: Path, procedure: str | None,
         "halcon_validation_encoding_supported": encoding_supported}
     if script.suffix.lower() != ".hdev":
         driver = folder / "__validate_target__.hdev"
-        statement = f"import '{candidate.as_posix()}'"
+        statement = f'import "{candidate.as_posix()}"'
         if level == "load":
             text = render_program(statements=(statement,))
         else:
