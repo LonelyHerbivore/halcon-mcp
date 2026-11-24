@@ -79,6 +79,7 @@ def snapshot_sources(script: Path, folder: Path, check_allowed: Callable[[Path],
     edges: list[dict[str, Any]] = []
     calls: list[dict[str, Any]] = []
     selected: dict[Path, set[str]] = {}
+    source_hashes = source_identities if source_identities is not None else {}
     pending: list[tuple[Path, set[str]]] = [(script, {root_procedure} if root_procedure else set())]
     total = 0
 
@@ -96,8 +97,7 @@ def snapshot_sources(script: Path, folder: Path, check_allowed: Callable[[Path],
         total += len(raw)
         if total > MAX_SNAPSHOT_BYTES:
             raise ContractError("源码快照超过 32 MiB", kind="source_limit")
-        if source_identities is not None:
-            source_identities[source] = hashlib.sha256(raw).hexdigest()
+        source_hashes[source] = hashlib.sha256(raw).hexdigest()
         try:
             document = parse_source(raw)
         except SourceError as exc:
@@ -174,12 +174,16 @@ def snapshot_sources(script: Path, folder: Path, check_allowed: Callable[[Path],
                         "status": "PASS" if files else "UNVERIFIED",
                         "reason": "snapshot_candidates" if files else "missing_or_empty_import_declaration",
                         "candidate_sources": [str(p) for p in files],
+                        "candidate_identities": [],
                         "scope": "reachable", "resolved": True,
                         "rebase": Path(found[1].strip("'\"")).is_absolute() or "%" in found[1]}
                 edges.append(edge)
                 imported_names: dict[str, list[Path]] = {}
                 for candidate in files:
                     loaded_candidate = read_document(candidate, strict=False)
+                    edge["candidate_identities"].append({
+                        "source_file": str(candidate), "file_sha256": source_hashes[candidate],
+                    })
                     if loaded_candidate is None:
                         continue
                     candidate_doc, _ = loaded_candidate
@@ -280,7 +284,13 @@ def _write_snapshot(documents: dict[Path, Any], edges: list[dict[str, Any]],
 def changed_sources(identities: list[dict[str, Any]],
                     imports: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     changed = []
-    for identity in identities:
+    sources = {(identity["source_file"], identity["file_sha256"]): identity for identity in identities}
+    for edge in imports or []:
+        if edge.get("scope", "reachable") == "reachable":
+            for identity in edge.get("candidate_identities", []):
+                # 同一路径可在准备期间读到多个版本，逐一保留以识别来源变化。
+                sources.setdefault((identity["source_file"], identity["file_sha256"]), identity)
+    for identity in sources.values():
         try:
             actual = file_sha256(Path(identity["source_file"]))
         except OSError:

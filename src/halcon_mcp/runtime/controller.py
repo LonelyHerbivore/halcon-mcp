@@ -1279,7 +1279,7 @@ class RuntimeController:
                     "run_dir": str(run_dir),
                 }
             return
-        terminal = evidence.mark_rejected(run_dir, failure=failure)
+        terminal = evidence.mark_rejected(run_dir, failure=failure, worker_started=False)
         self._owner_write = terminal
         if not terminal.get("written") and isinstance(exc, ContractError):
             exc.details["owner_write_error"] = terminal.get("error")

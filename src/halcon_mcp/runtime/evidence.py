@@ -268,7 +268,7 @@ def mark_settled(
 
 def mark_rejected(
     directory: Path, *, failure: Mapping[str, Any] | None = None,
-    worker_pid: int | None = None,
+    worker_pid: int | None = None, worker_started: bool | None = None,
 ) -> dict[str, Any]:
     """记录预检失败终态，保留结构化错误并让目录可由清理侧回收。
 
@@ -280,6 +280,8 @@ def mark_rejected(
         "settled_at": _now_iso(),
         "terminal": "rejected",
     }
+    if worker_started is False:
+        changes["worker_pending"] = False
     if failure is not None:
         changes["failure"] = dict(failure)
     return _update_owner(directory, changes, worker_pid=worker_pid)
