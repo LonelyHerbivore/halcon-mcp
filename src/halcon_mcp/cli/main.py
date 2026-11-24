@@ -1738,6 +1738,14 @@ def _explain_cleanup(result: dict[str, Any]) -> None:
             "paths": [item["path"] for item in result["failed"]],
             "reasons": sorted({str(item["reason"]) for item in result["failed"]}),
         }
+    elif result.get("skipped") and result.get("removed_count"):
+        result["error"] = {
+            "code": "cleanup_partial",
+            "kind": "cleanup_partial",
+            "message": "部分选中的记录受保护而保留；已删除的记录保持删除结果",
+            "paths": [item["path"] for item in result["skipped"]],
+            "reasons": sorted({str(item["reason"]) for item in result["skipped"]}),
+        }
     elif not result.get("removed_count"):
         result["error"] = {
             "code": "cleanup_nothing_removed",
@@ -1807,8 +1815,8 @@ def _evidence_clean(args: argparse.Namespace, config: AppConfig) -> int:
             )
         elif result.get("skipped"):
             _err("未删除任何记录：全部候选都被保护性拒绝（上面列出的原因）")
-    # 一条都没删成功（全部被拒绝）或有删除失败，都是失败退出，便于脚本区分。
-    return 0 if result.get("removed_count") and not result.get("failed") else 1
+    # 部分跳过、删除失败与全部拒绝均按共享清理结果失败退出。
+    return 0 if result.get("ok") and result.get("removed_count") else 1
 
 
 def _cmd_runtime_inspect(ctx: Any, args: argparse.Namespace) -> dict[str, Any]:

@@ -219,7 +219,8 @@ def _write_json_atomic(path: Path, payload: Mapping[str, Any]) -> None:
 
 
 def mark_active(
-    directory: Path, *, run_id: str | None = None, worker_pid: int | None = None
+    directory: Path, *, run_id: str | None = None, worker_pid: int | None = None,
+    worker_pending: bool = False,
 ) -> dict[str, Any]:
     """在记录目录写 ``owner.json``，声明本进程正在写入。
 
@@ -240,6 +241,8 @@ def mark_active(
         "started_at": _now_iso(),
         "settled_at": None,
     }
+    if worker_pending:
+        payload["worker_pending"] = True
     try:
         Path(directory).mkdir(parents=True, exist_ok=True)
         _write_json_atomic(Path(directory) / OWNER_FILE, payload)
@@ -298,11 +301,10 @@ def mark_failed(
 
 
 def mark_run_finished(directory: Path, *, worker_pid: int | None = None) -> dict[str, Any]:
-    """运行已走完（``run.json`` 落盘），记录 Worker 身份并**保持 active**。
+    """补记 Worker 身份并保持当前所有权状态，允许在派发前登记。
 
-    Controller 可能仍开着：同一次会话还会继续追加产物或读取证据，写入者本身
-    仍持有这份记录。``active`` 的语义就是「持有者进程存活」，因此这里不改状态，
-    只补记 Worker PID；等进程退出后由 :func:`owner_verdict` 按存活证据判定。
+    Worker 或写入者仍可能使用证据，只有明确终态才解除保护；最终 run.json
+    写失败时也保留已登记身份，更新失败则保留原有 worker_pending 未知状态。
     """
     return _update_owner(directory, {}, worker_pid=worker_pid)
 
@@ -325,6 +327,7 @@ def _update_owner(
     payload.update(changes)
     if worker_pid is not None:
         payload["worker_pid"] = worker_pid
+        payload["worker_pending"] = False
     try:
         _write_json_atomic(path, payload)
     except OSError as exc:
@@ -373,6 +376,8 @@ def worker_verdict(owner: Mapping[str, Any]) -> str:
     因此「写完了」不足以证明可以删。空 ``worker_pid`` 视为没有 Worker 依赖
     （例如纯落盘的 compare）；非法值与探测失败一律按 ``unknown`` 保守处理。
     """
+    if owner.get("worker_pending"):
+        return "unknown"
     return _pid_verdict(owner.get("worker_pid"), missing="clear")
 
 

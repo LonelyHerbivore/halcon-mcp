@@ -184,12 +184,12 @@ CLI 对应 `runtime validate library.hdpl --procedure Probe --validation-level b
 - 回执分别提供 `coverage.structure/target_load/dependencies/body_parse/execution/algorithm_accuracy`；
   `body_verified` 仅表示本次正文解析证据。执行与算法精度保持 `UNVERIFIED`，运行须显式请求 `run_hdevelop`。
 
-每次 HALCON 验证使用独占新 Worker，结束即回收，既有运行 Worker 的对象引用保持原生命周期。
+每次 HALCON 验证使用独占新 Worker，结束即回收，既有运行 Worker 的对象引用保持原生命周期。派发前登记 Worker 身份，最终记录写失败仍保留保护；身份登记或退出状态未知时继续保守保留证据。CLI 清理若部分记录受保护而跳过，返回退出码 1 与 `error.kind=cleanup_partial`。
 目标与可达显式 import 清单复制到保留相对布局的独立快照；绝对路径和环境变量 import 定点重定位到该快照。
-快照按目标 Procedure 及静态可识别调用的可达过程收集，`dependency_inventory_scope` 披露为 `target_and_reachable_procedure_imports`；原生 used names 再对候选来源做唯一绑定。
+快照按目标 Procedure 及静态可识别调用的可达过程收集，`dependency_inventory_scope` 披露为 `target_and_reachable_procedure_imports`；每个调用按所在过程和行序解析 import，原生 used names 再核对该调用的来源绑定。
 目标或可达过程中的未知路径表达式、保护或未知行为语义仍可能使验证准备返回 `UNSUPPORTED`，这类情形保留未验证结论；无关兄弟过程会从候选快照裁剪。
 回执包含原文件/候选文件 SHA、import 来源、原生 used names 和实际 HALCON/Python 环境；
-依赖条目明确为快照候选；原生 used name 有多个文件候选时返回 `dependency_ambiguous`，保留候选且停止通过判定。
+依赖条目明确为快照候选；import 仅在所在过程的声明以下生效，后续声明可覆盖同名来源。`dependency_bindings` 保留调用位置及来源 SHA；同一调用仍有多个文件候选时返回 `dependency_ambiguous`，保留候选且停止通过判定。
 仅支持可可靠解释的常量路径 import 与 UTF-8 源码；不可见目标、未知表达式、未知行为语义和保护限制返回结构化结果。
 缺失或空 import 声明保留 `UNVERIFIED`，原生目标调用确实依赖该缺失来源时返回 `dependency_missing`。
 库的 driver 使用同接口局部 wrapper，支持 iconic/control 输入输出与向量接口，加载过程始终保持零执行。

@@ -46,20 +46,13 @@ def _import_path(text: str, parent: Path) -> Path:
                             details={"dependency_source": str(parent / path)}) from exc
 
 
-def _called_names(procedure: SourceProcedure) -> set[str]:
-    """提取可用于候选筛选的过程调用名；最终绑定仍由 HDevEngine 证明。"""
+def _called_names(text: str) -> set[str]:
+    """提取单行调用名，保留 import 与调用的词法位置供原生名称核验。"""
     control_words = {"if", "else", "elseif", "for", "while", "repeat", "switch", "try"}
-    names: set[str] = set()
-    for line in procedure.lines:
-        if line.kind != "statement":
-            continue
-        # 字符串里的 ``Foo()`` 只是数据，不能扩大可达 Procedure 闭包。
-        code = re.sub(r"'(?:\\.|''|[^'\\])*'|\"(?:\\.|\"\"|[^\"\\])*\"", " ", line.text)
-        names.update(
-            name for name in re.findall(r"(?<![A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)\s*\(", code)
-            if name.casefold() not in control_words
-        )
-    return names
+    # 字符串里的 ``Foo()`` 只是数据，不能扩大可达 Procedure 闭包。
+    code = re.sub(r"'(?:\\.|''|[^'\\])*'|\"(?:\\.|\"\"|[^\"\\])*\"", " ", text)
+    return {name for name in re.findall(r"(?<![A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)\s*\(", code)
+            if name.casefold() not in control_words}
 
 
 def _candidate_files(imported: Path) -> list[Path]:
@@ -80,10 +73,11 @@ def snapshot_sources(script: Path, folder: Path, check_allowed: Callable[[Path],
                      cancel_event: Any, deadline: float, *,
                      root_procedure: str | None = None,
                      resolve_imports: bool = True,
-                     source_identities: dict[Path, str] | None = None) -> tuple[dict[Path, Any], list[dict[str, Any]], dict[Path, set[str]]]:
+                     source_identities: dict[Path, str] | None = None) -> tuple[dict[Path, Any], list[dict[str, Any]], dict[Path, set[str]], list[dict[str, Any]]]:
     """冻结目标过程可达的 import 闭包，避免无关过程污染验证结果。"""
     documents: dict[Path, Any] = {}
     edges: list[dict[str, Any]] = []
+    calls: list[dict[str, Any]] = []
     selected: dict[Path, set[str]] = {}
     pending: list[tuple[Path, set[str]]] = [(script, {root_procedure} if root_procedure else set())]
     total = 0
@@ -153,12 +147,21 @@ def snapshot_sources(script: Path, folder: Path, check_allowed: Callable[[Path],
                                     details={"source_file": str(source),
                                              "procedure": proc.name,
                                              "semantic_warnings": list(proc.semantic_warnings)})
-            for local_name in _called_names(proc) & set(names):
-                if local_name not in selected[source]:
-                    pending.append((source, {local_name}))
+            # 每个过程从本文件定义开始；import 只改变所在过程后续调用的来源。
+            scope = {name: [source] for name in names}
             for line in proc.lines:
-                found = re.fullmatch(r"\s*import\s+(.+?)\s*", line.text, re.DOTALL) if line.kind == "statement" else None
+                if line.kind != "statement":
+                    continue
+                found = re.fullmatch(r"\s*import\s+(.+?)\s*", line.text, re.DOTALL)
                 if not found:
+                    for called in sorted(_called_names(line.text)):
+                        candidates = scope.get(called, [])
+                        calls.append({"source_file": str(source), "procedure": proc.name,
+                                      "body_line": line.body_line, "called_procedure": called,
+                                      "candidate_sources": [str(p) for p in candidates]})
+                        for candidate in candidates:
+                            if called not in selected.get(candidate, set()):
+                                pending.append((candidate, {called}))
                     continue
                 imported = _import_path(found[1], source.parent)
                 check_allowed(imported)
@@ -174,18 +177,16 @@ def snapshot_sources(script: Path, folder: Path, check_allowed: Callable[[Path],
                         "scope": "reachable", "resolved": True,
                         "rebase": Path(found[1].strip("'\"")).is_absolute() or "%" in found[1]}
                 edges.append(edge)
-                calls = _called_names(proc)
+                imported_names: dict[str, list[Path]] = {}
                 for candidate in files:
                     loaded_candidate = read_document(candidate, strict=False)
                     if loaded_candidate is None:
                         continue
                     candidate_doc, _ = loaded_candidate
-                    candidate_names = {item.name for item in candidate_doc.procedures}
-                    requested_names = calls & candidate_names
-                    if not requested_names and candidate.stem in calls and candidate.stem in candidate_names:
-                        requested_names = {candidate.stem}
-                    if requested_names:
-                        pending.append((candidate, requested_names))
+                    for item in candidate_doc.procedures:
+                        if item.visibility != "private":
+                            imported_names.setdefault(item.name, []).append(candidate)
+                scope.update(imported_names)
         for proc in document.procedures:
             if proc.name in selected[source]:
                 continue
@@ -212,7 +213,7 @@ def snapshot_sources(script: Path, folder: Path, check_allowed: Callable[[Path],
                               "resolution_error": resolution_error,
                               "candidate_sources": [], "scope": "unselected_procedure",
                               "resolved": resolved_path is not None, "rebase": False})
-    return documents, edges, selected
+    return documents, edges, selected, calls
 
 
 def coverage(level: str) -> dict[str, Any]:
@@ -310,7 +311,7 @@ def prepare_validation(script: Path, folder: Path, procedure: str | None,
                        source_identities: dict[Path, str] | None = None) -> dict[str, Any]:
     """先锁定文件与过程，再生成独占候选；原件始终只读。"""
     name = procedure or ("main" if script.suffix.lower() == ".hdev" else script.stem)
-    documents, edges, selected_names = snapshot_sources(
+    documents, edges, selected_names, calls = snapshot_sources(
         script, folder, check_allowed, cancel_event, deadline,
         root_procedure=name, resolve_imports=level != "structure",
         source_identities=source_identities)
@@ -339,7 +340,8 @@ def prepare_validation(script: Path, folder: Path, procedure: str | None,
                                         "interface": target.interface, "parameters": list(target.parameters),
                                         "visibility": target.visibility, "locked": target.locked},
               "dependencies": [item for item in identities if item is not target_identity],
-              "imports": edges, "dependency_inventory_scope": "target_and_reachable_procedure_imports",
+              "imports": edges, "source_calls": calls,
+              "dependency_inventory_scope": "target_and_reachable_procedure_imports",
               "coverage": coverage(level),
               "validation_level": level, "body_verified": False, "executed": False,
               "candidate": str(candidate), "engine_file": str(candidate),

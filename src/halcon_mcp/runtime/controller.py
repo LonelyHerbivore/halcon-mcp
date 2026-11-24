@@ -597,7 +597,11 @@ class RuntimeController:
                 if self._validation_controller is isolated:
                     self._validation_controller = None
             pid = outcome["worker"].get("pid") or 0
-            alive = _pid_alive(pid)
+            try:
+                alive = _pid_alive(pid)
+            except Exception as exc:
+                alive = None
+                outcome["worker"]["exit_probe_error"] = f"{type(exc).__name__}: {exc}"
             outcome["worker"].update(isolation="dedicated_process", recycled=alive is False,
                                      top_pid_alive_after=alive)
         payload = outcome["result"] or {}
@@ -1148,7 +1152,7 @@ class RuntimeController:
         # Ticket #10：先声明所有权再派发作业，写入中的记录不能被清理。
         # 写失败不阻断执行（所有权是清理保护、不是运行前提），但要在回执里
         # 如实披露：清理侧会按「owner 未知」保守拒绝这份记录。
-        self._owner_write = evidence.mark_active(run_dir, run_id=run_id)
+        self._owner_write = evidence.mark_active(run_dir, run_id=run_id, worker_pending=True)
         return run_dir
 
     def _attach_owner_note(self, result: dict[str, Any]) -> None:
@@ -1239,6 +1243,8 @@ class RuntimeController:
         以维护对象引用和后续 inspect 的生命周期契约。
         """
         run_json = run_dir / "run.json"
+        worker_pid = evidence.worker_pid_from(result)
+        identity_write = evidence.mark_run_finished(run_dir, worker_pid=worker_pid)
         try:
             _write_json(run_json, result)
         except (OSError, ValueError) as exc:
@@ -1258,9 +1264,13 @@ class RuntimeController:
                 ),
                 "run_dir": str(run_dir),
             }
+            if not identity_write.get("written"):
+                result["owner"] = {
+                    "written": False, "error": identity_write.get("error"),
+                    "note": "Worker 身份更新失败；原有待登记状态继续保护证据",
+                }
             return
         result["run_json"] = str(run_json)
-        worker_pid = evidence.worker_pid_from(result)
         if validation_terminal:
             failure = result.get("failure") or result.get("error")
             if result.get("status") == STATUS_OK:
@@ -1352,6 +1362,11 @@ class RuntimeController:
             }
         worker_info["pid"] = worker.proc.pid
         worker_info["epoch"] = worker.epoch
+        if job.get("kind") in ("run", "validate"):
+            # 在派发前登记；更新失败时初始 worker_pending 继续保护未知 Worker。
+            write = evidence.mark_run_finished(run_dir, worker_pid=worker.proc.pid)
+            if not write.get("written"):
+                worker_info["owner_write_error"] = write.get("error")
         request_line = json.dumps(
             {"job_id": job["job_id"], "job_path": str(job_path), "result_path": str(result_path)},
             ensure_ascii=False,
