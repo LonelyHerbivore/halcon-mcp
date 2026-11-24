@@ -276,6 +276,26 @@
       "path": "worker-exit-audit.json",
       "sha256": "de551e0a6597dc1a19a83c8a871270a875137113e3f0f346e056787d7b5ed9d4",
       "bytes": 7284
+    },
+    {
+      "path": "authorized-cleanup-execution-20261124.json",
+      "sha256": "fdfefc1306b9920016546e404ed7fce20ffc7fcf8243f0de5df873e89e7d4e5e",
+      "bytes": 142750
+    },
+    {
+      "path": "cleanup-approval-rejection-ctx_ec360ad8fbcc.json",
+      "sha256": "42ba6093d8afe470ab1989e141ed28a2332e63aaaf01add5f07f002fb1fd207e",
+      "bytes": 1574
+    },
+    {
+      "path": "cleanup-preflight-ctx_ec360ad8fbcc.json",
+      "sha256": "4d4490ea22f13cdcdd5eae11b54e3690bd201933c121f03dff17b7b7c8070fcb",
+      "bytes": 3672535
+    },
+    {
+      "path": "cleanup-verification-ctx_ec360ad8fbcc.json",
+      "sha256": "103e863da601ddb4f9b965df4da39620ab349b05ed8587bb14f5f371b004fa5d",
+      "bytes": 71947
     }
   ]
 }
