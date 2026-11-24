@@ -1,0 +1,128 @@
+[
+  {
+    "path": "repair-reproduction.zip",
+    "source": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\reproduction\\v2\\repair-reproduction.zip",
+    "sha256": "2939cd11f28ee67d9dc298bbeb76184127d911360b98891770e42e27dce7b10b",
+    "bytes": 586718
+  },
+  {
+    "path": "minimal-reproduction.zip",
+    "source": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\reproduction\\v2\\minimal-reproduction.zip",
+    "sha256": "6faa2a4a840c2a0aa39c299789aef08cc872f8a930947c0527c408ddb1c9bf53",
+    "bytes": 20522
+  },
+  {
+    "path": "REPRODUCE.md",
+    "source": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\reproduction\\v2\\staging\\REPRODUCE.md",
+    "sha256": "de0f49689512322e250485f0f85c3cd58212e5cc8bd606b3621241ad8862d2e4",
+    "bytes": 1977
+  },
+  {
+    "path": "contract-corrections.json",
+    "source": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\reproduction\\v2\\staging\\contract-corrections.json",
+    "sha256": "d5b83f2e6a59d0c8d4466404ed19801980be1264f0ef924640d39f296854470b",
+    "bytes": 1244
+  },
+  {
+    "path": "execution-evidence.zip",
+    "source": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\artifacts\\execution-evidence.zip",
+    "sha256": "c680442e34837f9b07216bd7f6dc049e9f14608b3daaa0be8b1fd289c1aa2511",
+    "bytes": 35649399
+  },
+  {
+    "path": "execution-member-manifest.json",
+    "source": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\artifacts\\execution-member-manifest.json",
+    "sha256": "de93cf5d6bb38a23f9fe7a1ec34cad585788c83a004c1578df5cd64010f30a9e",
+    "bytes": 2693635
+  },
+  {
+    "path": "temporary-python-sources.zip",
+    "source": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\artifacts\\temporary-python-sources.zip",
+    "sha256": "5c0a5b0dc06b76cf8b4ebba863ff18f454a16ab84e3357721b0048ebd2a068ef",
+    "bytes": 2729909
+  },
+  {
+    "path": "temporary-source-cleanup-plan.json",
+    "source": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\artifacts\\temporary-source-cleanup-plan.json",
+    "sha256": "92d7fb85e44d6c3c42f07bfef76b6156ce76d31f44bb0c913271e452e12c0f19",
+    "bytes": 2151352
+  },
+  {
+    "path": "temporary-source-cleanup-receipt.json",
+    "source": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\artifacts\\temporary-source-cleanup-receipt.json",
+    "sha256": "3e25477d60b89290fe907a592cd522f14109eb625e459b404b19d8b0e127aecf",
+    "bytes": 407673
+  },
+  {
+    "path": "worker-exit-audit.json",
+    "source": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\artifacts\\worker-exit-audit.json",
+    "sha256": "e43a2fad91a23c6cb5f15245a6a3aa15d98e7a6278df8e34088f419abf866488",
+    "bytes": 923001
+  },
+  {
+    "path": "reproduction-member-manifest.json",
+    "source": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\artifacts\\reproduction-member-manifest-v2.json",
+    "sha256": "afcbbfb7b8b7dd2a97e0f3520d076103c0040c9abe952cf9c08532538aab5a30",
+    "bytes": 6022
+  },
+  {
+    "path": "product-source.zip",
+    "source": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\artifacts\\product-source.zip",
+    "sha256": "9fafc2a4c22096dbac19531b4b3da36b61fce08c2377e00a356e43c377f7c86e",
+    "bytes": 480321
+  },
+  {
+    "path": "product-source-identity.json",
+    "source": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\artifacts\\product-source-identity.json",
+    "sha256": "4249bcf9b81fd26cc860714c605f29d16f01a12d733d9e55bb76f7736d21521f",
+    "bytes": 10472
+  },
+  {
+    "path": "product-diff.patch",
+    "source": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\artifacts\\product-diff.patch",
+    "sha256": "020c44d502e7ec0990dc21a8916f981965dffadf160edc861bc9b48a9f5a14c9",
+    "bytes": 96073
+  },
+  {
+    "path": "round-diff.patch",
+    "source": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\artifacts\\round-diff.patch",
+    "sha256": "2720a68e03e7f8fffd7b3f43223067ffcbbaffab9a566d2f25aa856195876b76",
+    "bytes": 21718
+  },
+  {
+    "path": "product-commits.txt",
+    "source": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\artifacts\\review\\commits-final.txt",
+    "sha256": "011eb2656a497dea0da214afefbddf5239d6a8cb71ed33737ab2ab75e3eace99",
+    "bytes": 2065
+  },
+  {
+    "path": "legacy-comparison.json",
+    "source": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\f2\\inherited\\legacy-comparison.json",
+    "sha256": "3a0c3dbb723138bd55811895aeefb807dfb7b335e90bb44a7355564adcb825e6",
+    "bytes": 2276
+  },
+  {
+    "path": "final-entry-verification.json",
+    "source": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\artifacts\\final-entry-verification.json",
+    "sha256": "747c3564368f70692549eddb5aaa9c18ad88dab0e6e8a35bb7ab4f2ce305e161",
+    "bytes": 39424
+  },
+  {
+    "path": "import-official-evidence.json",
+    "source": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\artifacts\\import-official-current.json",
+    "sha256": "4715c36623928dbb186fea45652a97d3c44bf95222f83dbeb4471bc567d90734",
+    "bytes": 1571
+  },
+  {
+    "path": "issue60-spec.md",
+    "source": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\artifacts\\issue60-spec.md",
+    "sha256": "533e799b301d7d009790879a32373769cacd578f7a97d96727cffc414a1050a8",
+    "bytes": 1602
+  },
+  {
+    "path": "issue57-spec.md",
+    "source": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\artifacts\\issue57-spec.md",
+    "sha256": "8129294fd3220d16649d32205db42745e9b17d03bab6b33b5754ec3aeab216ba",
+    "bytes": 21044
+  }
+]

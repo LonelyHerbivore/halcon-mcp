@@ -1,0 +1,30 @@
+[
+  {
+    "member": "test-sources-round3/test_extended.py",
+    "original": {
+      "path": "test-sources-round3/test_extended.py",
+      "bytes": 3885,
+      "sha256": "8a28e2ffad6dd96c578309d4b6403419dc8b53ed3713d529a63da59ea81138e8"
+    },
+    "corrected": {
+      "path": "test-sources-round3/test_extended.py",
+      "bytes": 4166,
+      "sha256": "e1f8402324136d85523f545e2f26e8319d1856d8213fa60336f726a5a59d130f"
+    },
+    "reason": "官方 import 词法行序语义与真实原生 AB/BA、双调用运行值证明每个调用来源唯一；补充同目录多候选反例继续拒绝"
+  },
+  {
+    "member": "test-sources-round3/test_review_findings.py",
+    "original": {
+      "path": "test-sources-round3/test_review_findings.py",
+      "bytes": 6800,
+      "sha256": "2478a018eb12351ae174f6013b2cd74b4326dcb65725f7b7e369f95cbb92eecb"
+    },
+    "corrected": {
+      "path": "test-sources-round3/test_review_findings.py",
+      "bytes": 7217,
+      "sha256": "7b0c14c83d9ad38aca90ee4988f4fa52ec0de7ae33931348f9a095b9dcdbfa7c"
+    },
+    "reason": "官方 import 词法行序语义与真实原生 AB/BA、双调用运行值证明每个调用来源唯一；补充同目录多候选反例继续拒绝"
+  }
+]

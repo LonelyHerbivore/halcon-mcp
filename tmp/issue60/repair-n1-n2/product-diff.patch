@@ -1,0 +1,1767 @@
+diff --git a/README.md b/README.md
+index 1a5b13d..cfc0f73 100644
+--- a/README.md
++++ b/README.md
+@@ -170,6 +170,31 @@ Procedure 清单、Public/Private、有序四类参数和文本文档；位置
+ `body_verified=false`；库内正文仍须用独立 `.hdev` driver import 后实际调用验证。
+ 运行继续经显式 `run_hdevelop` 请求。新文件创建的 `.hdev/.hdvp` 旧调用保持可用。
+ 
++### 按确切文件与 Procedure 验证（#60）
++
++`validate_hdevelop(path=..., procedure="Probe", validation_level="body", expected_sha256=...)`
++支持 `.hdev/.hdvp/.hdpl`；旧 `path` 调用继续可用（`.hdev` 默认 `main`，库默认文件主名）。
++CLI 对应 `runtime validate library.hdpl --procedure Probe --validation-level body --json`。
++`expected_sha256` 可省略；提供时须与已保存目标快照一致。
++
++- `structure` 使用共用源码模型检查结构；该层无需启动 HALCON Worker。
++- `load` 对库只加载精确 import 声明，目标正文与真实目标加载保持 `UNVERIFIED`。
++- 默认 `body` 生成带目标调用语句的 driver，由真实 HDevEngine 非执行加载解析目标及原生可达过程。
++  `.hdev` 的指定本地过程通过程序文件绑定后加载，仍受整程序加载要求约束。
++- 回执分别提供 `coverage.structure/target_load/dependencies/body_parse/execution/algorithm_accuracy`；
++  `body_verified` 仅表示本次正文解析证据。执行与算法精度保持 `UNVERIFIED`，运行须显式请求 `run_hdevelop`。
++
++每次 HALCON 验证使用独占新 Worker，结束即回收，既有运行 Worker 的对象引用保持原生命周期。派发前登记 Worker 身份，最终记录写失败仍保留保护；身份登记或退出状态未知时继续保守保留证据。CLI 清理若部分记录受保护而跳过，返回退出码 1 与 `error.kind=cleanup_partial`。
++目标与可达显式 import 清单复制到保留相对布局的独立快照；绝对路径和环境变量 import 定点重定位到该快照。
++快照按目标 Procedure 及静态可识别调用的可达过程收集，`dependency_inventory_scope` 披露为 `target_and_reachable_procedure_imports`；每个调用按所在过程和行序解析 import，原生 used names 再核对该调用的来源绑定。
++目标或可达过程中的未知路径表达式、保护或未知行为语义仍可能使验证准备返回 `UNSUPPORTED`，这类情形保留未验证结论；无关兄弟过程会从候选快照裁剪。
++回执包含原文件/候选文件 SHA、import 来源、原生 used names 和实际 HALCON/Python 环境；
++依赖条目明确为快照候选；import 仅在所在过程的声明以下生效，后续声明可覆盖同名来源。`dependency_bindings` 保留调用位置及来源 SHA；同一调用仍有多个文件候选时返回 `dependency_ambiguous`，保留候选且停止通过判定。
++仅支持可可靠解释的常量路径 import 与 UTF-8 源码；不可见目标、未知表达式、未知行为语义和保护限制返回结构化结果。
++缺失或空 import 声明保留 `UNVERIFIED`，原生目标调用确实依赖该缺失来源时返回 `dependency_missing`。
++库的 driver 使用同接口局部 wrapper，支持 iconic/control 输入输出与向量接口，加载过程始终保持零执行。
++原件及依赖在准备后、验证后复核；变更返回 `stale_source`。此入口只验证已保存文件。
++
+ ## v1 范围
+ - Windows x64，HALCON 24.11.x，HDevelop
+ - 本地 stdio MCP Server；官方知识本地优先，MVTec 官方在线来源补充
+diff --git a/src/halcon_mcp/cli/main.py b/src/halcon_mcp/cli/main.py
+index 98e48b0..e659563 100644
+--- a/src/halcon_mcp/cli/main.py
++++ b/src/halcon_mcp/cli/main.py
+@@ -203,12 +203,14 @@ def build_parser() -> argparse.ArgumentParser:
+     )
+ 
+     runtime_validate = runtime_sub.add_parser(
+-        "validate", help="只加载 .hdev/.hdvp，由 HALCON 判定格式与语法（不执行）"
++        "validate", help="指定 .hdev/.hdvp/.hdpl 文件及过程，分层验证（不执行）"
+     )
+-    runtime_validate.add_argument("path", type=Path, help="待加载的 .hdev/.hdvp（绝对路径最稳）")
++    runtime_validate.add_argument("path", type=Path, help="待验证的 .hdev/.hdvp/.hdpl")
+     runtime_validate.add_argument(
+-        "--procedure", default=None, help=".hdvp 的 procedure 名（默认文件 stem）"
++        "--procedure", default=None, help="目标过程名（hdev 默认 main，库默认文件 stem）"
+     )
++    runtime_validate.add_argument("--validation-level", choices=("structure", "load", "body"), default="body")
++    runtime_validate.add_argument("--expected-sha256", default=None)
+     runtime_validate.add_argument("--timeout", type=float, default=None, help="超时秒数")
+     runtime_validate.add_argument("--runtime-python", type=Path, default=None)
+     runtime_validate.add_argument("--runs-dir", type=Path, default=None)
+@@ -1505,6 +1507,8 @@ def cmd_runtime(args: argparse.Namespace) -> int:
+                 str(args.path),
+                 procedure=args.procedure,
+                 timeout_seconds=args.timeout,
++                validation_level=args.validation_level,
++                expected_sha256=args.expected_sha256,
+             )
+         elif args.runtime_action == "inspect":
+             payload = _cmd_runtime_inspect(ctx, args)
+@@ -1734,6 +1738,14 @@ def _explain_cleanup(result: dict[str, Any]) -> None:
+             "paths": [item["path"] for item in result["failed"]],
+             "reasons": sorted({str(item["reason"]) for item in result["failed"]}),
+         }
++    elif result.get("skipped") and result.get("removed_count"):
++        result["error"] = {
++            "code": "cleanup_partial",
++            "kind": "cleanup_partial",
++            "message": "部分选中的记录受保护而保留；已删除的记录保持删除结果",
++            "paths": [item["path"] for item in result["skipped"]],
++            "reasons": sorted({str(item["reason"]) for item in result["skipped"]}),
++        }
+     elif not result.get("removed_count"):
+         result["error"] = {
+             "code": "cleanup_nothing_removed",
+@@ -1803,8 +1815,8 @@ def _evidence_clean(args: argparse.Namespace, config: AppConfig) -> int:
+             )
+         elif result.get("skipped"):
+             _err("未删除任何记录：全部候选都被保护性拒绝（上面列出的原因）")
+-    # 一条都没删成功（全部被拒绝）或有删除失败，都是失败退出，便于脚本区分。
+-    return 0 if result.get("removed_count") and not result.get("failed") else 1
++    # 部分跳过、删除失败与全部拒绝均按共享清理结果失败退出。
++    return 0 if result.get("ok") and result.get("removed_count") else 1
+ 
+ 
+ def _cmd_runtime_inspect(ctx: Any, args: argparse.Namespace) -> dict[str, Any]:
+diff --git a/src/halcon_mcp/runtime/cancellation.py b/src/halcon_mcp/runtime/cancellation.py
+index c34276c..fac96e9 100644
+--- a/src/halcon_mcp/runtime/cancellation.py
++++ b/src/halcon_mcp/runtime/cancellation.py
+@@ -302,6 +302,7 @@ class ExperimentRecord:
+     # 运行期可观测字段：Worker PID 让调用方核对「整棵进程树确实退出」；
+     # cleanup 记录清理是否开始、是否确认进程树停止。
+     worker_pid: int | None = None
++    worker_epoch: str | None = None
+     run_id: str | None = None
+     cleanup: dict[str, Any] | None = None
+     result: dict[str, Any] | None = None
+@@ -484,6 +485,7 @@ class ExperimentRegistry:
+                     finished_at=raw.get("finished_at"),
+                     stop=raw.get("stop") if isinstance(raw.get("stop"), dict) else None,
+                     worker_pid=raw.get("worker_pid") if isinstance(raw.get("worker_pid"), int) else None,
++                    worker_epoch=raw.get("worker_epoch") if isinstance(raw.get("worker_epoch"), str) else None,
+                     run_id=raw.get("run_id") if isinstance(raw.get("run_id"), str) else None,
+                     cleanup=raw.get("cleanup") if isinstance(raw.get("cleanup"), dict) else None,
+                     result=raw.get("result") if isinstance(raw.get("result"), dict) else None,
+diff --git a/src/halcon_mcp/runtime/contract.py b/src/halcon_mcp/runtime/contract.py
+index 32e3b24..4a100f6 100644
+--- a/src/halcon_mcp/runtime/contract.py
++++ b/src/halcon_mcp/runtime/contract.py
+@@ -144,10 +144,12 @@ class ContractError(ValueError):
+         *,
+         kind: str = KIND_INVALID_REQUEST,
+         field: str | None = None,
++        details: dict[str, Any] | None = None,
+     ) -> None:
+         super().__init__(message)
+         self.kind = kind
+         self.field = field
++        self.details = details or {}
+ 
+ 
+ def _text(exc: BaseException) -> str:
+@@ -939,9 +941,17 @@ class ValidateRequest:
+     script: Path
+     procedure: str | None = None
+     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS
++    validation_level: str = "body"
++    expected_sha256: str | None = None
+ 
+     def __post_init__(self) -> None:
+         _check_timeout(self.timeout_seconds)
++        if self.validation_level not in ("structure", "load", "body"):
++            raise ContractError("validation_level 须为 structure/load/body；执行请显式调用 run_hdevelop")
++        if self.procedure is not None and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", self.procedure):
++            raise ContractError("procedure 须为有效过程名称")
++        if self.expected_sha256 is not None and not re.fullmatch(r"[0-9a-f]{64}", self.expected_sha256):
++            raise ContractError("expected_sha256 须为小写 SHA256")
+ 
+ 
+ @dataclass(frozen=True)
+@@ -1088,6 +1098,8 @@ class RuntimeFailure:
+     # 旧标量字段保持既有语义（只映射主错误），新字段逐条给出 Procedure/物理行。
+     errors: tuple[dict[str, Any], ...] = ()
+     errors_meta: dict[str, Any] = field(default_factory=dict)
++    # 生命周期/来源上下文（例如 validate 的 run_id/run_dir）不能丢在文本消息里。
++    details: dict[str, Any] = field(default_factory=dict)
+     # 位置归属：执行可能发生在 constants 改写后的隔离副本上，必须说明是哪一份。
+     location_source: dict[str, Any] = field(default_factory=dict)
+ 
+@@ -1107,6 +1119,7 @@ class RuntimeFailure:
+             "process_alive": self.process_alive,
+             "errors": [dict(item) for item in self.errors],
+             "errors_meta": dict(self.errors_meta),
++            **({"details": dict(self.details)} if self.details else {}),
+             "location_source": dict(self.location_source),
+         }
+ 
+@@ -1133,6 +1146,9 @@ class RuntimeFailure:
+             errors_meta=dict(raw.get("errors_meta") or {})
+             if isinstance(raw.get("errors_meta"), Mapping)
+             else {},
++            details=dict(raw.get("details") or {})
++            if isinstance(raw.get("details"), Mapping)
++            else {},
+             location_source=dict(raw.get("location_source") or {})
+             if isinstance(raw.get("location_source"), Mapping)
+             else {},
+diff --git a/src/halcon_mcp/runtime/controller.py b/src/halcon_mcp/runtime/controller.py
+index 269b4f1..8cf3639 100644
+--- a/src/halcon_mcp/runtime/controller.py
++++ b/src/halcon_mcp/runtime/controller.py
+@@ -34,7 +34,7 @@ import threading
+ import time
+ import uuid
+ from collections.abc import Callable, Iterator, Mapping
+-from dataclasses import dataclass
++from dataclasses import dataclass, field
+ from datetime import UTC
+ from pathlib import Path
+ from typing import Any
+@@ -72,6 +72,7 @@ from halcon_mcp.runtime.contract import (
+     rewrite_constants,
+     snapshot_hashes,
+ )
++from halcon_mcp.writers.hdevelop import HDevelopWriteError
+ 
+ DEFAULT_HALCON_BIN = Path(
+     r"F:\Halcon24\MVTec\HALCON-24.11-Progress-Steady\bin\x64-win64"
+@@ -291,12 +292,12 @@ def _kill_tree(proc: subprocess.Popen[bytes], *, timeout: float = 10.0) -> dict[
+     return evidence
+ 
+ 
+-def _pid_alive(pid: int) -> bool:
+-    """PID 是否仍存活。Windows 用 tasklist（不引入 psutil），POSIX 用 ``os.kill``。"""
++def _pid_alive(pid: int) -> bool | None:
++    """PID 是否存活；Windows 探测失败或结果不完整时返回 ``None``。"""
+     if pid <= 0:
+         return False
+     if os.name == "nt":
+-        with contextlib.suppress(OSError, subprocess.SubprocessError):
++        try:
+             proc = subprocess.run(
+                 ["tasklist", "/FI", f"PID eq {pid}", "/NH"],
+                 capture_output=True,
+@@ -306,14 +307,27 @@ def _pid_alive(pid: int) -> bool:
+                 check=False,
+                 timeout=30,
+             )
+-            return str(pid) in proc.stdout
+-        return True  # 探测失败时保守地说「可能还活着」，不伪造 pid_dead
++        except (OSError, subprocess.SubprocessError):
++            return None
++        output = proc.stdout.strip()
++        if proc.returncode != 0 or not output or proc.stderr.strip():
++            return None
++        lowered = output.casefold()
++        if "error" in lowered or "denied" in lowered or "unavailable" in lowered:
++            return None
++        # 本地化提示仅作查询回执；退出须由原生同步句柄证实，冲突保持未知。
++        state = evidence.pid_state(pid)
++        if any(str(pid) == token for line in output.splitlines() for token in line.split()):
++            return None if state == "dead" else True
++        return False if state == "dead" else None
+     try:
+         os.kill(pid, 0)
+     except ProcessLookupError:
+         return False
+     except PermissionError:
+         return True
++    except OSError:
++        return None
+     return True
+ 
+ 
+@@ -364,6 +378,7 @@ class RuntimeWorkerConfig:
+ class _WorkerProcess:
+     proc: subprocess.Popen[bytes]
+     stderr_path: Path
++    epoch: str = field(default_factory=lambda: uuid.uuid4().hex)
+ 
+     def alive(self) -> bool:
+         return self.proc.poll() is None
+@@ -387,6 +402,9 @@ class RuntimeController:
+         self._restarts = 0
+         self._on_event = on_event
+         self._closed = False
++        # 验证使用独占控制器；归属探针需要看到它，而不是普通 run 的 Worker。
++        self._validation_controller: RuntimeController | None = None
++        self._validation_run_id: str | None = None
+         # Ticket #8：最后一次被结束的 Worker 顶层 PID。取消/断连清理之后 ``_worker``
+         # 已被丢弃，调用方仍要核对「那棵进程树确实退出」，因此把 PID 留一份。
+         self.last_worker_pid: int | None = None
+@@ -419,6 +437,9 @@ class RuntimeController:
+         else:
+             kwargs["start_new_session"] = True
+         handle = stderr_path.open("wb")
++        epoch = uuid.uuid4().hex
++        env = dll_env()
++        env["HALCON_MCP_WORKER_EPOCH"] = epoch
+         try:
+             with _external_python_dll_path():
+                 proc = subprocess.Popen(
+@@ -427,7 +448,7 @@ class RuntimeController:
+                     stdout=subprocess.PIPE,
+                     stderr=handle,
+                     cwd=str(work_dir),
+-                    env=dll_env(),
++                    env=env,
+                     **creation,
+                     **kwargs,
+                 )
+@@ -437,7 +458,7 @@ class RuntimeController:
+         finally:
+             with contextlib.suppress(Exception):
+                 handle.close()
+-        self._worker = _WorkerProcess(proc=proc, stderr_path=stderr_path)
++        self._worker = _WorkerProcess(proc=proc, stderr_path=stderr_path, epoch=epoch)
+         return self._worker
+ 
+     def close(self) -> None:
+@@ -470,27 +491,135 @@ class RuntimeController:
+         self, request: ValidateRequest, *, cancel_event: Any = None
+     ) -> dict[str, Any]:
+         """``validate_hdevelop``：只加载不执行。"""
+-        script = _resolve_script(request.script)
+-        self._check_allowed(script)
++        from halcon_mcp.runtime.validation import (
++            changed_sources,
++            format_failure_candidate,
++            prepare_validation,
++        )
++
++        deadline = time.monotonic() + request.timeout_seconds
++        # 先建立运行记录，再解析目标路径；这样所有预检 ContractError 都有可追溯
++        # 的 run_id/run_dir，清理侧也不会看到没有终态的 active 目录。
+         run_id = new_run_id()
+         run_dir = self._prepare_run_dir(run_id)
+-        script_sha = file_sha256(script)
++        script = request.script
++        source_identities: dict[Path, str] = {}
++        try:
++            script = _resolve_script(request.script, library=True)
++            self._check_allowed(script)
++            prepared = prepare_validation(script, run_dir / "sources", request.procedure,
++                                          request.expected_sha256, request.validation_level,
++                                          self._check_allowed, cancel_event, deadline,
++                                          source_identities=source_identities)
++        except (OSError, ContractError, HDevelopWriteError) as exc:
++            if isinstance(exc, OSError):
++                exc = ContractError(str(exc), kind="source_unavailable")
++            elif isinstance(exc, HDevelopWriteError):
++                exc = ContractError(str(exc), kind="candidate_generation_failed",
++                                    details={"error_type": type(exc).__name__, "location": exc.location})
++            if (exc.kind == "program_format" and script.suffix.lower() == ".hdev"
++                    and request.validation_level != "structure" and request.procedure in (None, "main")):
++                try:
++                    prepared = format_failure_candidate(
++                        script, run_dir / "sources", request.validation_level,
++                        request.expected_sha256,
++                    )
++                except (OSError, ContractError) as candidate_exc:
++                    if isinstance(candidate_exc, OSError):
++                        candidate_exc = ContractError(str(candidate_exc), kind="source_unavailable")
++                    self._annotate_validation_error(
++                        candidate_exc, run_id=run_id, run_dir=run_dir,
++                        script=script, request=request, source_sha=source_identities.get(script),
++                    )
++                    self._finish_validation_rejection(run_dir, request, script, candidate_exc)
++                    raise candidate_exc
++            else:
++                self._annotate_validation_error(
++                    exc, run_id=run_id, run_dir=run_dir,
++                    script=script, request=request, source_sha=source_identities.get(script),
++                )
++                self._finish_validation_rejection(run_dir, request, script, exc)
++                raise exc
++        script_sha = prepared["target"]["file_sha256"]
++        stale = changed_sources([prepared["target"], *prepared["dependencies"]], prepared["imports"])
++        if stale:
++            stale_exc = ContractError(
++                f"验证准备期间来源变化: {stale}", kind="stale_source",
++                details={"stale_sources": stale},
++            )
++            self._annotate_validation_error(
++                stale_exc, run_id=run_id, run_dir=run_dir,
++                script=script, request=request, source_sha=source_identities.get(script),
++            )
++            self._finish_validation_rejection(run_dir, request, script, stale_exc)
++            raise stale_exc
++        candidate = Path(prepared["candidate"])
+         job = {
+             "job_id": run_id,
+             "kind": "validate",
+-            "script": str(script),
+-            "procedure": request.procedure,
+-            # Ticket #38：校验直接读原件，位置与原件一一对应。
+-            "location_source": _location_source(script, script, constants_changed=False),
++            "script": str(candidate),
++            "procedure": prepared["target"]["procedure"],
++            "validation": prepared,
++            "location_source": {
++                "executed_file": prepared["engine_file"], "original_file": str(script),
++                "target_candidate_file": str(candidate), "isolated_copy": True,
++                "constants_rewritten": False,
++                "original_matches_executed": prepared["engine_file"] == str(candidate)
++                and prepared["target"]["candidate_sha256"] == script_sha,
++                "candidate_sources": [prepared["target"], *prepared["dependencies"]],
++                "note": "位置首先属于实际加载源码；driver 与跨文件错误归属待可确认来源后披露",
++            },
+         }
+-        outcome = self._dispatch(
+-            job,
+-            run_dir=run_dir,
+-            timeout_seconds=request.timeout_seconds,
+-            cancel_event=cancel_event,
+-        )
++        if request.validation_level == "structure":
++            outcome: dict[str, Any] = {"status": STATUS_OK, "result": prepared,
++                                       "duration_ms": 0, "worker": {"started": False}}
++        else:
++            # 验证独占新进程，归属探针与运行 Worker 的对象引用保持隔离。
++            isolated = RuntimeController(self.config)
++            isolated._validation_run_id = run_id
++            self._validation_controller = isolated
++            try:
++                outcome = isolated._dispatch(
++                    job, run_dir=run_dir, timeout_seconds=request.timeout_seconds,
++                    cancel_event=cancel_event, deadline_at=deadline,
++                )
++            except OSError as exc:
++                outcome = {
++                    "status": STATUS_FAILED, "result": None, "duration_ms": 0,
++                    "worker": {"pid": isolated._worker.proc.pid if isolated._worker else isolated.last_worker_pid},
++                    "failure": RuntimeFailure(
++                        kind="validation_dispatch_failed", message=str(exc),
++                        details={"error_type": type(exc).__name__, "errno": exc.errno},
++                    ),
++                }
++            finally:
++                isolated.close()
++                if self._validation_controller is isolated:
++                    self._validation_controller = None
++            pid = outcome["worker"].get("pid") or 0
++            try:
++                alive = _pid_alive(pid)
++            except Exception as exc:
++                alive = None
++                outcome["worker"]["exit_probe_error"] = f"{type(exc).__name__}: {exc}"
++            outcome["worker"].update(isolation="dedicated_process", recycled=alive is False,
++                                     top_pid_alive_after=alive)
+         payload = outcome["result"] or {}
+         status = outcome["status"]
++        validation_terminal = request.validation_level == "structure" or outcome["worker"]["recycled"]
++        if not validation_terminal and status == STATUS_OK:
++            status = STATUS_FAILED
++            outcome["failure"] = RuntimeFailure(
++                kind="worker_cleanup_failed", message="验证 Worker 退出尚未确认，证据目录继续受保护",
++            )
++        stale = changed_sources([prepared["target"], *prepared["dependencies"]], prepared["imports"])
++        if stale:
++            status = STATUS_FAILED
++            outcome["failure"] = RuntimeFailure(
++                kind="stale_source", message="验证期间来源变化",
++                details={"stale_sources": stale},
++            )
++            payload["stale_sources"] = stale
+         result: dict[str, Any] = {
+             "run_id": run_id,
+             "status": status,
+@@ -502,10 +631,16 @@ class RuntimeController:
+             "duration_ms": outcome["duration_ms"],
+             "kind": payload.get("kind"),
+             "procedures": payload.get("procedures", []),
+-            "loaded": payload.get("loaded", status == STATUS_OK),
++            "loaded": payload.get("loaded", status == STATUS_OK and request.validation_level != "structure"),
+             "worker": outcome["worker"],
+             "run_dir": str(run_dir),
+         }
++        for key in ("target", "dependencies", "coverage", "validation_level", "body_verified", "executed", "imports"):
++            result[key] = payload.get(key, prepared[key])
++        result["dependency_inventory_scope"] = prepared.get("dependency_inventory_scope", "unavailable")
++        for key in ("environment", "stale_sources", "dependency_bindings", "snapshot_verified", "candidate_sources"):
++            if key in payload:
++                result[key] = payload[key]
+         for key in (
+             "control_var_names",
+             "used_procedures",
+@@ -513,15 +648,20 @@ class RuntimeController:
+             "entry_procedure",
+             "input_control_params",
+             "output_control_params",
+-            "cwd_restore",
++            "cwd_restore",
+         ):
+             if key in payload:
+                 result[key] = payload[key]
+         if status != STATUS_OK:
+-            result["failure"] = (outcome.get("failure") or RuntimeFailure(
++            failure = outcome.get("failure") or RuntimeFailure(
+                 kind=KIND_UNKNOWN, message="未取得 Worker 结果"
+-            )).as_dict()
+-        self._finish_run_record(run_dir, result)
++            )
++            failure_payload = failure.as_dict()
++            failure_details = dict(failure_payload.get("details") or {})
++            failure_details.update(run_id=run_id, run_dir=str(run_dir))
++            failure_payload["details"] = failure_details
++            result["failure"] = failure_payload
++        self._finish_run_record(run_dir, result, validation_terminal=validation_terminal)
+         self._attach_owner_note(result)
+         return result
+ 
+@@ -1012,7 +1152,7 @@ class RuntimeController:
+         # Ticket #10：先声明所有权再派发作业，写入中的记录不能被清理。
+         # 写失败不阻断执行（所有权是清理保护、不是运行前提），但要在回执里
+         # 如实披露：清理侧会按「owner 未知」保守拒绝这份记录。
+-        self._owner_write = evidence.mark_active(run_dir, run_id=run_id)
++        self._owner_write = evidence.mark_active(run_dir, run_id=run_id, worker_pending=True)
+         return run_dir
+ 
+     def _attach_owner_note(self, result: dict[str, Any]) -> None:
+@@ -1029,14 +1169,84 @@ class RuntimeController:
+             ),
+         }
+ 
+-    def _finish_run_record(self, run_dir: Path, result: dict[str, Any]) -> None:
++    def _annotate_validation_error(
++        self, exc: ContractError, *, run_id: str, run_dir: Path,
++        script: Path, request: ValidateRequest, source_sha: str | None = None,
++    ) -> None:
++        """复用已授权且限额读取取得的身份，补齐本次验证的运行信息。"""
++        details = dict(exc.details)
++        target = details.get("target")
++        target_details = dict(target) if isinstance(target, Mapping) else {}
++        target_details.setdefault("source_file", str(script))
++        target_details.setdefault("procedure", request.procedure)
++        details["target"] = target_details
++        details["run_id"] = run_id
++        details["run_dir"] = str(run_dir)
++        details.setdefault("validation_level", request.validation_level)
++        details.setdefault("executed", False)
++        if source_sha is not None:
++            target_details.setdefault("file_sha256", source_sha)
++        exc.details.clear()
++        exc.details.update(details)
++
++    def _finish_validation_rejection(
++        self, run_dir: Path, request: ValidateRequest, script: Path, exc: ContractError
++    ) -> None:
++        """保留预检拒绝回执，并把 ``active`` 所有权转为可回收终态。
++
++        ``prepare_validation`` 在 Worker 启动前可能因来源、保护或依赖歧义拒绝请求；
++        此时仍已有运行目录和 ``owner.json``，直接抛异常会留下无法识别的 active 残留。
++        先写入包含原始错误与定位信息的 ``run.json``，再写 ``rejected`` owner，确保
++        清理侧能按终态回收；任一证据写失败都只附加诊断，不覆盖原始 ContractError。
++        """
++        failure: dict[str, Any] = {"kind": exc.kind, "message": str(exc)}
++        if exc.field is not None:
++            failure["field"] = exc.field
++        if exc.details:
++            failure["details"] = dict(exc.details)
++        status = exc.kind if exc.kind in (STATUS_CANCELLED, STATUS_TIMEOUT) else STATUS_REJECTED
++        record: dict[str, Any] = {
++            "run_id": run_dir.name,
++            "status": status,
++            "exit_status": STATUS_EXIT_CODES[status],
++            "ok": False,
++            "script": str(script),
++            "procedure": request.procedure,
++            "validation_level": request.validation_level,
++            "executed": False,
++            "failure": failure,
++            "error": failure,
++            "run_dir": str(run_dir),
++            "finished_at": _now(),
++        }
++        try:
++            _write_json(run_dir / "run.json", record)
++        except (OSError, ValueError) as write_exc:
++            exc.details["evidence_write_error"] = {
++                "kind": "evidence_write_failed",
++                "message": f"预检拒绝回执写入失败: {type(write_exc).__name__}: {write_exc}",
++                "run_dir": str(run_dir),
++            }
++            return
++        terminal = evidence.mark_rejected(run_dir, failure=failure)
++        if not terminal.get("written"):
++            exc.details["owner_write_error"] = terminal.get("error")
++        self._owner_write = terminal
++
++    def _finish_run_record(
++        self, run_dir: Path, result: dict[str, Any], *, validation_terminal: bool = False
++    ) -> None:
+         """落盘 ``run.json`` 并收尾所有权；写失败不抛出，如实写进回执。
+ 
+-        已取得的运行结果必须留在回执里（Ticket #10 AC5）：磁盘写满时抛异常会
+-        把整次实验结果一起丢掉。写失败时明确列出已写成/缺失的文件与恢复方式，
+-        并提示残留记录是 ``active``，清理需要显式 ``--force-stale``。
++        验证使用独占 Worker，``validation_terminal`` 表示该目录已完成写入，成功
++        标为 terminal settled，失败标为 failed/rejected；普通 run 仍保留 active，
++        以维护对象引用和后续 inspect 的生命周期契约。
+         """
+         run_json = run_dir / "run.json"
++        worker_pid = evidence.worker_pid_from(result)
++        identity_write = evidence.mark_run_finished(
++            run_dir, worker_pid=worker_pid, worker_started=result.get("worker", {}).get("started")
++        )
+         try:
+             _write_json(run_json, result)
+         except (OSError, ValueError) as exc:
+@@ -1056,11 +1266,25 @@ class RuntimeController:
+                 ),
+                 "run_dir": str(run_dir),
+             }
++            if not identity_write.get("written"):
++                result["owner"] = {
++                    "written": False, "error": identity_write.get("error"),
++                    "note": "Worker 身份更新失败；原有待登记状态继续保护证据",
++                }
+             return
+         result["run_json"] = str(run_json)
+-        write = evidence.mark_run_finished(
+-            run_dir, worker_pid=evidence.worker_pid_from(result)
+-        )
++        if validation_terminal:
++            failure = result.get("failure") or result.get("error")
++            if result.get("status") == STATUS_OK:
++                write = evidence.mark_settled(
++                    run_dir, worker_pid=worker_pid, terminal=True
++                )
++            elif result.get("status") == STATUS_REJECTED:
++                write = evidence.mark_rejected(run_dir, failure=failure, worker_pid=worker_pid)
++            else:
++                write = evidence.mark_failed(run_dir, failure=failure, worker_pid=worker_pid)
++        else:
++            write = evidence.mark_run_finished(run_dir, worker_pid=worker_pid)
+         if not write.get("written"):
+             result["owner"] = {
+                 "written": False,
+@@ -1116,6 +1340,7 @@ class RuntimeController:
+             # 此时同样回报阻塞等待前的读数，否则上层只能看到派发前的旧值，把
+             # 「总截止已到」记成普通的环境不可用。没有截止时不加这个块。
+             start_worker: dict[str, Any] = {
++                "started": False,
+                 "start_error": str(exc),
+                 "restarts": self._restarts,
+             }
+@@ -1139,6 +1364,12 @@ class RuntimeController:
+                 "duration_ms": round((time.perf_counter() - started) * 1000, 2),
+             }
+         worker_info["pid"] = worker.proc.pid
++        worker_info["epoch"] = worker.epoch
++        if job.get("kind") in ("run", "validate"):
++            # 在派发前登记；更新失败时初始 worker_pending 继续保护未知 Worker。
++            write = evidence.mark_run_finished(run_dir, worker_pid=worker.proc.pid)
++            if not write.get("written"):
++                worker_info["owner_write_error"] = write.get("error")
+         request_line = json.dumps(
+             {"job_id": job["job_id"], "job_path": str(job_path), "result_path": str(result_path)},
+             ensure_ascii=False,
+@@ -1247,6 +1478,10 @@ class RuntimeController:
+             worker_info["kill"]["started_at_monotonic"] = round(kill_started_monotonic, 3)
+             worker_info["kill"]["ended_at_monotonic"] = round(time.monotonic(), 3)
+ 
++        if (job.get("kind") == "validate" and "kill" in worker_info
++                and worker_info["kill"].get("tree_stopped") is not True):
++            # 验证 Worker 杀树未确认时保留句柄，finally close 仍可再次收尾。
++            self._worker = worker
+         worker_info["restarts"] = self._restarts
+         worker_info["stdout"] = _drain_stdout(worker)
+         worker_info["stderr_log"] = str(worker.stderr_path)
+@@ -1288,9 +1523,12 @@ class RuntimeController:
+             return {"pid": None}
+         self.last_worker_pid = worker.proc.pid
+         evidence = _kill_tree(worker.proc)
+-        # 取消/断连清理要能核对「整棵进程树确实退出」：进程句柄返回码 + PID 存活复核。
+-        evidence["tree_stopped"] = worker.proc.poll() is not None and not _pid_alive(worker.proc.pid)
+-        evidence["top_pid_alive_after"] = _pid_alive(worker.proc.pid)
++        # 取消/断连清理要能核对「整棵进程树确实退出」；探测未知时保留保护。
++        state = _pid_alive(worker.proc.pid)
++        evidence["tree_stopped"] = (
++            None if state is None else worker.proc.poll() is not None and state is False
++        )
++        evidence["top_pid_alive_after"] = state
+         self._restarts += 1
+         return evidence
+ 
+@@ -1407,11 +1645,12 @@ def _with_alive(failure: RuntimeFailure, alive: bool) -> RuntimeFailure:
+         process_alive=alive,
+         errors=failure.errors,
+         errors_meta=failure.errors_meta,
++        details=failure.details,
+         location_source=failure.location_source,
+     )
+ 
+ 
+-def _resolve_script(path: Path) -> Path:
++def _resolve_script(path: Path, *, library: bool = False) -> Path:
+     """把路径绝对化并做最小可用性检查（M8 D1：绝不用相对路径执行）。"""
+     try:
+         resolved = path.expanduser().resolve(strict=True)
+@@ -1419,8 +1658,9 @@ def _resolve_script(path: Path) -> Path:
+         raise ContractError(f"脚本不存在或不可访问: {path}（{type(exc).__name__}）") from exc
+     if not resolved.is_file():
+         raise ContractError(f"脚本不是普通文件: {resolved}")
+-    if resolved.suffix.lower() not in (".hdev", ".hdvp"):
+-        raise ContractError(f"只接受 .hdev / .hdvp：{resolved.name}")
++    suffixes = (".hdev", ".hdvp", ".hdpl") if library else (".hdev", ".hdvp")
++    if resolved.suffix.lower() not in suffixes:
++        raise ContractError(f"只接受 {' / '.join(suffixes)}：{resolved.name}")
+     return resolved
+ 
+ 
+diff --git a/src/halcon_mcp/runtime/evidence.py b/src/halcon_mcp/runtime/evidence.py
+index 9ca8c10..a2c6166 100644
+--- a/src/halcon_mcp/runtime/evidence.py
++++ b/src/halcon_mcp/runtime/evidence.py
+@@ -38,9 +38,12 @@ MIN_FREE_ENV = "HALCON_MCP_MIN_FREE_BYTES"
+ ERROR_DISK_SPACE = "disk_space_insufficient"
+ ERROR_DISK_UNKNOWN = "disk_space_unknown"
+ 
+-# 所有权状态：持有者存活（active）/ 已收尾（settled）；是否可清理由存活证据决定。
++# 所有权状态：写入中（active）/ 正常收尾（settled）/ 预检终态（rejected、failed）。
++# 预检终态已经保证不会再追加材料，因此当前 Runtime 进程仍存活也可回收。
+ OWNER_ACTIVE = "active"
+ OWNER_SETTLED = "settled"
++OWNER_REJECTED = "rejected"
++OWNER_FAILED = "failed"
+ OWNER_FILE = "owner.json"
+ 
+ 
+@@ -216,7 +219,8 @@ def _write_json_atomic(path: Path, payload: Mapping[str, Any]) -> None:
+ 
+ 
+ def mark_active(
+-    directory: Path, *, run_id: str | None = None, worker_pid: int | None = None
++    directory: Path, *, run_id: str | None = None, worker_pid: int | None = None,
++    worker_pending: bool = False,
+ ) -> dict[str, Any]:
+     """在记录目录写 ``owner.json``，声明本进程正在写入。
+ 
+@@ -237,6 +241,8 @@ def mark_active(
+         "started_at": _now_iso(),
+         "settled_at": None,
+     }
++    if worker_pending:
++        payload["worker_pending"] = True
+     try:
+         Path(directory).mkdir(parents=True, exist_ok=True)
+         _write_json_atomic(Path(directory) / OWNER_FILE, payload)
+@@ -245,28 +251,65 @@ def mark_active(
+     return {"written": True, "owner": payload}
+ 
+ 
+-def mark_settled(directory: Path, *, worker_pid: int | None = None) -> dict[str, Any]:
+-    """把所有权标记改为 ``settled``：写入者已收尾这份记录（sweep 结束、测试夹具）。
++def mark_settled(
++    directory: Path, *, worker_pid: int | None = None, terminal: bool = False
++) -> dict[str, Any]:
++    """把所有权标记改为 ``settled``。
+ 
+-    ``worker_pid`` 给定时覆盖写入阶段记录的值：同一次运行可能重启过 Worker，
+-    以**最后一次**执行它为完成的那个为准。``settled`` 只是「不再有新增写入」，
+-    能否清理仍由 :func:`owner_verdict` 按写入者与 Worker 的存活证据判定。
++    ``terminal=True`` 用于验证证据：``run.json`` 已完整写出且后续不会追加材料，
++    即使创建它的 Runtime 进程仍存活也可直接回收。默认值保持 sweep/旧调用的
++    保守语义，仍由 :func:`owner_verdict` 核对写入者与 Worker 的存活证据。
+     """
+-    return _update_owner(
+-        directory,
+-        {"state": OWNER_SETTLED, "settled_at": _now_iso()},
+-        worker_pid=worker_pid,
+-    )
++    changes: dict[str, Any] = {"state": OWNER_SETTLED, "settled_at": _now_iso()}
++    if terminal:
++        changes["terminal"] = "settled"
++    return _update_owner(directory, changes, worker_pid=worker_pid)
++
++
++def mark_rejected(
++    directory: Path, *, failure: Mapping[str, Any] | None = None,
++    worker_pid: int | None = None,
++) -> dict[str, Any]:
++    """记录预检失败终态，保留结构化错误并让目录可由清理侧回收。
++
++    ``validate`` 在启动 Worker 前拒绝请求时，目录不会再追加任何材料；使用独立的
++    ``rejected`` 状态避免把它伪装成正常成功，也避免留下 ``active`` 所有者阻塞清理。
++    """
++    changes: dict[str, Any] = {
++        "state": OWNER_REJECTED,
++        "settled_at": _now_iso(),
++        "terminal": "rejected",
++    }
++    if failure is not None:
++        changes["failure"] = dict(failure)
++    return _update_owner(directory, changes, worker_pid=worker_pid)
++
+ 
++def mark_failed(
++    directory: Path, *, failure: Mapping[str, Any] | None = None,
++    worker_pid: int | None = None,
++) -> dict[str, Any]:
++    """记录已知失败终态；与 ``rejected`` 一样可被清理侧识别。"""
++    changes: dict[str, Any] = {
++        "state": OWNER_FAILED,
++        "settled_at": _now_iso(),
++        "terminal": "failed",
++    }
++    if failure is not None:
++        changes["failure"] = dict(failure)
++    return _update_owner(directory, changes, worker_pid=worker_pid)
+ 
+-def mark_run_finished(directory: Path, *, worker_pid: int | None = None) -> dict[str, Any]:
+-    """运行已走完（``run.json`` 落盘），记录 Worker 身份并**保持 active**。
+ 
+-    Controller 可能仍开着：同一次会话还会继续追加产物或读取证据，写入者本身
+-    仍持有这份记录。``active`` 的语义就是「持有者进程存活」，因此这里不改状态，
+-    只补记 Worker PID；等进程退出后由 :func:`owner_verdict` 按存活证据判定。
++def mark_run_finished(
++    directory: Path, *, worker_pid: int | None = None, worker_started: bool | None = None
++) -> dict[str, Any]:
++    """补记 Worker 身份并保持当前所有权状态，允许在派发前登记。
++
++    Worker 或写入者仍可能使用证据，只有明确终态才解除保护；最终 run.json
++    写失败时也保留已登记身份，更新失败则保留原有 worker_pending 未知状态。
+     """
+-    return _update_owner(directory, {}, worker_pid=worker_pid)
++    changes = {"worker_pending": False} if worker_started is False else {}
++    return _update_owner(directory, changes, worker_pid=worker_pid)
+ 
+ 
+ def _update_owner(
+@@ -287,6 +330,7 @@ def _update_owner(
+     payload.update(changes)
+     if worker_pid is not None:
+         payload["worker_pid"] = worker_pid
++        payload["worker_pending"] = False
+     try:
+         _write_json_atomic(path, payload)
+     except OSError as exc:
+@@ -335,6 +379,8 @@ def worker_verdict(owner: Mapping[str, Any]) -> str:
+     因此「写完了」不足以证明可以删。空 ``worker_pid`` 视为没有 Worker 依赖
+     （例如纯落盘的 compare）；非法值与探测失败一律按 ``unknown`` 保守处理。
+     """
++    if owner.get("worker_pending"):
++        return "unknown"
+     return _pid_verdict(owner.get("worker_pid"), missing="clear")
+ 
+ 
+@@ -380,14 +426,24 @@ def owner_verdict(owner: Mapping[str, Any] | None, *, force_stale: bool) -> tupl
+        ``force_stale`` 也不解除：它只解已证明结束的陈旧标记）；
+     7. ``settled`` 且任一 PID 状态未知 → ``owner_unknown``；
+     8. ``settled`` 且写入者与 Worker 都已退出 → ``cleanable``（**不需要**
+-       ``force_stale``：它只用于 ``active`` 已证明死亡的残留）。
++       ``force_stale``：它只用于 ``active`` 已证明死亡的残留）；验证目录额外使用
++       ``terminal=settled`` 标记，run.json 写完后直接可回收；
++    9. ``rejected`` / ``failed`` 已写入终态 → ``cleanable``（预检保证不会再追加材料，
++       即使创建它的 Runtime 进程仍存活也不阻塞回收）。
+ 
+-    写入者身份缺失（老记录没有 ``pid``）按未知处理：无法证明它已退出。
++    写入者身份缺失（老记录没有 ``pid``）按未知处理：无法证明它已退出；预检终态除外，
++    因为终态本身证明后续不会再写入。
+     """
+     if not owner:
+         return "refused", "owner_unknown"
+     state = str(owner.get("state") or "")
++    if state in (OWNER_REJECTED, OWNER_FAILED):
++        return "cleanable", f"owner_{state}"
+     if state == OWNER_SETTLED:
++        # 验证证据写入已完成且验证 Worker 独占回收；terminal 标记证明后续
++        # 不会再追加材料，和仍可持有对象的普通 settled 运行记录语义不同。
++        if owner.get("terminal") == "settled":
++            return "cleanable", "owner_settled"
+         writers = writer_verdict(owner)
+         if writers == "alive":
+             return "refused", "owner_writer_alive"
+@@ -683,8 +739,8 @@ def execute_cleanup(
+         reclaimed += int(entry["bytes"])
+ 
+     return {
+-        # 有删除失败即整批不算成功：成功只是一部分，如实返回 False。
+-        "ok": not failed,
++        # 跳过受保护目录或删除失败时，清理请求尚未完成。
++        "ok": not failed and not skipped,
+         "action": "cleanup",
+         "removed": removed,
+         "skipped": skipped,
+diff --git a/src/halcon_mcp/runtime/tools.py b/src/halcon_mcp/runtime/tools.py
+index ea70299..f9c8c5b 100644
+--- a/src/halcon_mcp/runtime/tools.py
++++ b/src/halcon_mcp/runtime/tools.py
+@@ -381,8 +381,10 @@ def validate_hdevelop(
+     timeout_seconds: float | None = None,
+     *,
+     cancel_event: Any = None,
++    validation_level: str = "body",
++    expected_sha256: str | None = None,
+ ) -> dict[str, Any]:
+-    """只加载 HDevelop 文件，返回结构/语法结论，**不执行**任何语句。
++    """按文件与过程做分层验证，返回快照身份，**不执行**任何语句。
+ 
+     ``cancel_event``（Ticket #8）：MCP 客户端发 ``notifications/cancelled`` 时
+     服务端把它桥接成取消信号；控制器在等待 Worker 的轮询里检查它，命中即结束
+@@ -395,8 +397,10 @@ def validate_hdevelop(
+     try:
+         request = ValidateRequest(
+             script=Path(path).expanduser(),
+-            procedure=procedure or None,
+-            timeout_seconds=float(timeout_seconds or DEFAULT_TIMEOUT_SECONDS),
++            procedure=procedure,
++            timeout_seconds=float(DEFAULT_TIMEOUT_SECONDS if timeout_seconds is None else timeout_seconds),
++            validation_level=validation_level,
++            expected_sha256=expected_sha256,
+         )
+     except (ContractError, ValueError, TypeError) as exc:
+         return _error("invalid_argument", str(exc))
+@@ -408,7 +412,25 @@ def validate_hdevelop(
+         try:
+             return ctx.controller.validate(request, cancel_event=cancel_event)
+         except ContractError as exc:
+-            return _error("invalid_argument", str(exc))
++            from halcon_mcp.runtime.validation import coverage
++
++            layers = coverage(validation_level)
++            layers["structure"] = {"status": "FAIL" if exc.kind == "program_format" else "UNVERIFIED"}
++            if exc.kind in ("protected_source", "dependency_unresolved", "semantic_unsupported", "source_encoding_unsupported"):
++                layers["body_parse"] = {"status": "UNSUPPORTED", "reason": str(exc)}
++            status = exc.kind if exc.kind in ("cancelled", "timeout") else "rejected"
++            failure = {"kind": exc.kind, "message": str(exc), "details": dict(exc.details)}
++            if exc.field is not None:
++                failure["field"] = exc.field
++            result = _error("invalid_argument" if exc.kind == "invalid_request" else exc.kind,
++                            str(exc), status=status,
++                            exit_status={"cancelled": 130, "timeout": 124}.get(status, 1),
++                            coverage=layers, **exc.details)
++            result["failure"] = failure
++            result["error"]["details"] = dict(exc.details)
++            if exc.field is not None:
++                result["error"]["field"] = exc.field
++            return result
+ 
+ 
+ def run_hdevelop(
+diff --git a/src/halcon_mcp/runtime/validation.py b/src/halcon_mcp/runtime/validation.py
+new file mode 100644
+index 0000000..045b3e9
+--- /dev/null
++++ b/src/halcon_mcp/runtime/validation.py
+@@ -0,0 +1,418 @@
++"""指定文件验证：共享源码模型、稳定候选与非执行 driver。"""
++from __future__ import annotations
++
++import hashlib
++import os
++import re
++import time
++from collections.abc import Callable
++from pathlib import Path
++from typing import Any
++
++from halcon_mcp.readers.source import SourceError, SourceProcedure, parse_source
++from halcon_mcp.runtime.contract import ContractError, file_sha256
++from halcon_mcp.writers.hdevelop import procedure_from_code, render_program
++
++MAX_SOURCE_BYTES = 8 * 1024 * 1024
++MAX_DEPENDENCY_FILES = 128
++MAX_SNAPSHOT_BYTES = 32 * 1024 * 1024
++
++
++def _snapshot_path(folder: Path, source: Path, roots: dict[str, Path]) -> Path:
++    drive = source.drive.casefold()
++    prefix = re.sub(r"[^A-Za-z0-9_-]", "_", drive) or "root"
++    return folder / prefix / source.relative_to(roots[drive])
++
++
++def _import_path(text: str, parent: Path) -> Path:
++    value = text.strip()
++    if value[:1] in ("'", '"'):
++        if len(value) < 2 or value[-1] != value[0] or value[0] in value[1:-1]:
++            raise ContractError("import 常量表达式尚未可靠解释", kind="dependency_unresolved")
++        value = value[1:-1]
++    elif any(c.isspace() for c in value) or any(c in value for c in "'\"()+"):
++        raise ContractError("import 表达式尚未可靠解释", kind="dependency_unresolved")
++    def expand(match: re.Match[str]) -> str:
++        name = match[1]
++        if name not in os.environ:
++            raise ContractError(f"import 环境变量未定义: {name}", kind="dependency_unresolved")
++        return os.environ[name]
++    value = re.sub(r"%([^%]+)%", expand, value)
++    path = Path(value)
++    try:
++        return (path if path.is_absolute() else parent / path).resolve(strict=False)
++    except (OSError, RuntimeError) as exc:
++        raise ContractError(f"import 路径无法可靠解析: {parent / path}", kind="dependency_unresolved",
++                            details={"dependency_source": str(parent / path)}) from exc
++
++
++def _called_names(text: str) -> set[str]:
++    """提取单行调用名，保留 import 与调用的词法位置供原生名称核验。"""
++    control_words = {"if", "else", "elseif", "for", "while", "repeat", "switch", "try"}
++    # 字符串里的 ``Foo()`` 只是数据，不能扩大可达 Procedure 闭包。
++    code = re.sub(r"'(?:\\.|''|[^'\\])*'|\"(?:\\.|\"\"|[^\"\\])*\"", " ", text)
++    return {name for name in re.findall(r"(?<![A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)\s*\(", code)
++            if name.casefold() not in control_words}
++
++
++def _candidate_files(imported: Path) -> list[Path]:
++    if imported.is_dir():
++        files = []
++        for count, item in enumerate(imported.iterdir(), 1):
++            if count > 4096:
++                raise ContractError("import 目录超过 4096 个目录项", kind="source_limit")
++            if item.suffix.lower() in (".hdvp", ".hdpl") and item.is_file():
++                files.append(item.resolve(strict=True))
++                if len(files) > MAX_DEPENDENCY_FILES:
++                    raise ContractError("import 目录超过文件限额", kind="source_limit")
++        return sorted(files)
++    return [imported] if imported.is_file() else []
++
++
++def snapshot_sources(script: Path, folder: Path, check_allowed: Callable[[Path], None],
++                     cancel_event: Any, deadline: float, *,
++                     root_procedure: str | None = None,
++                     resolve_imports: bool = True,
++                     source_identities: dict[Path, str] | None = None) -> tuple[dict[Path, Any], list[dict[str, Any]], dict[Path, set[str]], list[dict[str, Any]]]:
++    """冻结目标过程可达的 import 闭包，避免无关过程污染验证结果。"""
++    documents: dict[Path, Any] = {}
++    edges: list[dict[str, Any]] = []
++    calls: list[dict[str, Any]] = []
++    selected: dict[Path, set[str]] = {}
++    pending: list[tuple[Path, set[str]]] = [(script, {root_procedure} if root_procedure else set())]
++    total = 0
++
++    def read_document(source: Path, *, strict: bool = True) -> tuple[Any, bytes] | None:
++        nonlocal total
++        if source in documents:
++            return documents[source], documents[source].raw
++        check_allowed(source)
++        if len(documents) >= MAX_DEPENDENCY_FILES:
++            raise ContractError("源码快照超过 128 个文件", kind="source_limit")
++        with source.open("rb") as stream:
++            raw = stream.read(MAX_SOURCE_BYTES + 1)
++        if len(raw) > MAX_SOURCE_BYTES:
++            raise ContractError("源码超过单文件 8 MiB", kind="source_limit")
++        total += len(raw)
++        if total > MAX_SNAPSHOT_BYTES:
++            raise ContractError("源码快照超过 32 MiB", kind="source_limit")
++        if source_identities is not None:
++            source_identities[source] = hashlib.sha256(raw).hexdigest()
++        try:
++            document = parse_source(raw)
++        except SourceError as exc:
++            if not strict:
++                return None
++            raise ContractError(f"来源格式无法解析: {source}", kind="program_format",
++                                details={"source_file": str(source)}) from exc
++        documents[source] = document
++        if sum(len(doc.procedures) for doc in documents.values()) > 1024:
++            raise ContractError("快照超过 1024 个过程", kind="source_limit")
++        return document, raw
++
++    while pending:
++        if cancel_event is not None and cancel_event.is_set():
++            raise ContractError("验证准备已取消", kind="cancelled")
++        if time.monotonic() >= deadline:
++            raise ContractError("验证准备超过截止", kind="timeout")
++        source, requested = pending.pop()
++        loaded = read_document(source)
++        if loaded is None:
++            continue
++        document, raw = loaded
++        names = [proc.name for proc in document.procedures]
++        wanted = (set(names) if not requested else set(requested)) & set(names)
++        fresh = wanted - selected.setdefault(source, set())
++        if not fresh:
++            continue
++        selected[source].update(fresh)
++        if not resolve_imports:
++            continue
++        try:
++            raw.decode("utf-8-sig")
++        except UnicodeDecodeError as exc:
++            raise ContractError("非 UTF-8 源码的 HALCON 验证尚未支持", kind="source_encoding_unsupported",
++                                details={"source_file": str(source)}) from exc
++        selected_procedures = [proc for proc in document.procedures if proc.name in fresh]
++        if any(proc.locked for proc in selected_procedures):
++            raise ContractError("受保护来源的依赖与正文验证尚未核实", kind="protected_source",
++                                details={"source_file": str(source), "capability_status": "UNSUPPORTED"})
++        selected_names = [proc.name for proc in selected_procedures]
++        if len(selected_names) != len(set(selected_names)):
++            raise ContractError("来源含同名目标 Procedure", kind="procedure_ambiguous",
++                                details={"source_file": str(source), "procedure_names": selected_names})
++        for proc in selected_procedures:
++            if proc.semantic_warnings:
++                raise ContractError("目标 Procedure 包含未可靠解释的语义", kind="semantic_unsupported",
++                                    details={"source_file": str(source),
++                                             "procedure": proc.name,
++                                             "semantic_warnings": list(proc.semantic_warnings)})
++            # 每个过程从本文件定义开始；import 只改变所在过程后续调用的来源。
++            scope = {name: [source] for name in names}
++            for line in proc.lines:
++                if line.kind != "statement":
++                    continue
++                found = re.fullmatch(r"\s*import\s+(.+?)\s*", line.text, re.DOTALL)
++                if not found:
++                    for called in sorted(_called_names(line.text)):
++                        candidates = scope.get(called, [])
++                        calls.append({"source_file": str(source), "procedure": proc.name,
++                                      "body_line": line.body_line, "called_procedure": called,
++                                      "candidate_sources": [str(p) for p in candidates]})
++                        for candidate in candidates:
++                            if called not in selected.get(candidate, set()):
++                                pending.append((candidate, {called}))
++                    continue
++                imported = _import_path(found[1], source.parent)
++                check_allowed(imported)
++                files = _candidate_files(imported)
++                if len(edges) >= 256:
++                    raise ContractError("快照超过 256 个 import 声明", kind="source_limit")
++                edge = {"source_file": str(source), "procedure": proc.name,
++                        "body_line": line.body_line, "import_path": str(imported),
++                        "directory": imported.is_dir(), "import_expression": found[1],
++                        "status": "PASS" if files else "UNVERIFIED",
++                        "reason": "snapshot_candidates" if files else "missing_or_empty_import_declaration",
++                        "candidate_sources": [str(p) for p in files],
++                        "scope": "reachable", "resolved": True,
++                        "rebase": Path(found[1].strip("'\"")).is_absolute() or "%" in found[1]}
++                edges.append(edge)
++                imported_names: dict[str, list[Path]] = {}
++                for candidate in files:
++                    loaded_candidate = read_document(candidate, strict=False)
++                    if loaded_candidate is None:
++                        continue
++                    candidate_doc, _ = loaded_candidate
++                    for item in candidate_doc.procedures:
++                        if item.visibility != "private":
++                            imported_names.setdefault(item.name, []).append(candidate)
++                scope.update(imported_names)
++    for source, document in documents.items():
++        if not resolve_imports or not selected.get(source):
++            continue
++        for proc in document.procedures:
++            if proc.name in selected[source]:
++                continue
++            for line in proc.lines:
++                found = (re.fullmatch(r"\s*import\s+(.+?)\s*", line.text, re.DOTALL)
++                         if line.kind == "statement" else None)
++                if not found:
++                    continue
++                resolved_path: Path | None
++                resolution_error: str | None = None
++                try:
++                    resolved_path = _import_path(found[1], source.parent)
++                except ContractError as exc:
++                    resolved_path = None
++                    resolution_error = exc.kind
++                if len(edges) >= 256:
++                    raise ContractError("快照超过 256 个 import 声明", kind="source_limit")
++                edges.append({"source_file": str(source), "procedure": proc.name,
++                              "body_line": line.body_line,
++                              "import_path": str(resolved_path) if resolved_path else None,
++                              "directory": bool(resolved_path and resolved_path.is_dir()),
++                              "import_expression": found[1], "status": "UNVERIFIED",
++                              "reason": "unselected_procedure_declaration",
++                              "resolution_error": resolution_error,
++                              "candidate_sources": [], "scope": "unselected_procedure",
++                              "resolved": resolved_path is not None, "rebase": False})
++    return documents, edges, selected, calls
++
++
++def coverage(level: str) -> dict[str, Any]:
++    return {name: {"status": "UNVERIFIED", "reason": "尚未请求或取得该层证据"}
++            for name in ("structure", "target_load", "dependencies", "body_parse",
++                         "execution", "algorithm_accuracy")}
++
++
++def _write_snapshot(documents: dict[Path, Any], edges: list[dict[str, Any]],
++                    selected: dict[Path, set[str]], folder: Path) -> list[dict[str, Any]]:
++    identities = []
++    reachable = [source for source in documents if selected.get(source)]
++    active_edges = [edge for edge in edges if edge.get("scope", "reachable") == "reachable"]
++    paths = [*reachable, *(Path(edge["import_path"]) for edge in active_edges)]
++    roots = {drive: Path(os.path.commonpath([str(p.parent) for p in paths if p.drive.casefold() == drive]))
++             for drive in {p.drive.casefold() for p in paths}}
++    for source in reachable:
++        document = documents[source]
++        patches = []
++        for element in document.root.findall("procedure"):
++            if element.get("name") in selected[source]:
++                continue
++            span = document.element_spans.get(id(element))
++            if span is None:
++                raise ContractError("Procedure 编码暂未支持裁剪", kind="semantic_unsupported")
++            patches.append((span[0], span[3], b""))
++        for edge in (e for e in active_edges if e["source_file"] == str(source)):
++            relative = edge["import_expression"].strip("'\"")
++            mapped = _snapshot_path(folder, Path(edge["import_path"]), roots)
++            if not edge["rebase"] and (_snapshot_path(folder, source, roots).parent / relative).resolve() == mapped:
++                continue
++            edge["rebase"] = True
++            elements = [p for p in document.root.findall("procedure") if p.get("name") == edge["procedure"]]
++            if len(elements) != 1:
++                raise ContractError("import 所在过程有歧义", kind="dependency_ambiguous")
++            node = list(elements[0].find("body"))[edge["body_line"] - 1]
++            if id(node) not in document.element_spans:
++                raise ContractError("import 编码暂未支持重定位", kind="dependency_unresolved")
++            _, start, end, _ = document.element_spans[id(node)]
++            path = _snapshot_path(folder, Path(edge["import_path"]), roots)
++            text = f'import "{path.as_posix()}"'.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
++            patches.append((start, end, text.encode("utf-8")))
++        raw = document.raw
++        for start, end, replacement in sorted(patches, reverse=True):
++            raw = raw[:start] + replacement + raw[end:]
++        candidate = _snapshot_path(folder, source, roots)
++        candidate.parent.mkdir(parents=True, exist_ok=True)
++        candidate.write_bytes(raw)
++        identities.append({"source_file": str(source), "file_sha256": document.file_sha256,
++                           "candidate_file": str(candidate), "candidate_sha256": file_sha256(candidate),
++                           "procedures": [{"name": p.name, "visibility": p.visibility, "locked": p.locked}
++                                          for p in document.procedures],
++                           "candidate_procedures": [{"name": p.name, "visibility": p.visibility,
++                                                     "locked": p.locked}
++                                                    for p in document.procedures
++                                                    if p.name in selected[source]],
++                           "role": "reachable_import_snapshot"})
++    return identities
++
++
++def changed_sources(identities: list[dict[str, Any]],
++                    imports: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
++    changed = []
++    for identity in identities:
++        try:
++            actual = file_sha256(Path(identity["source_file"]))
++        except OSError:
++            actual = None
++        if actual != identity["file_sha256"]:
++            changed.append({"source_file": identity["source_file"],
++                            "expected_sha256": identity["file_sha256"], "actual_sha256": actual})
++    for edge in imports or []:
++        if edge.get("scope", "reachable") != "reachable" or not edge.get("import_path"):
++            continue
++        path = Path(edge["import_path"])
++        if edge.get("status") == "UNVERIFIED" and not edge.get("directory") and path.exists():
++            changed.append({"source_file": str(path), "reason": "previously_missing_import_appeared"})
++        if not edge.get("directory"):
++            continue
++        try:
++            actual_files = sorted(str(p.resolve(strict=True)) for p in path.iterdir()
++                                  if p.suffix.lower() in (".hdvp", ".hdpl") and p.is_file())
++        except OSError:
++            actual_files = []
++        if actual_files != edge["candidate_sources"]:
++            changed.append({"source_file": str(path), "reason": "import_directory_changed",
++                            "expected_sources": edge["candidate_sources"], "actual_sources": actual_files})
++    return changed
++
++
++def prepare_validation(script: Path, folder: Path, procedure: str | None,
++                       expected_sha256: str | None, level: str,
++                       check_allowed: Callable[[Path], None], cancel_event: Any,
++                       deadline: float, *,
++                       source_identities: dict[Path, str] | None = None) -> dict[str, Any]:
++    """先锁定文件与过程，再生成独占候选；原件始终只读。"""
++    name = procedure or ("main" if script.suffix.lower() == ".hdev" else script.stem)
++    documents, edges, selected_names, calls = snapshot_sources(
++        script, folder, check_allowed, cancel_event, deadline,
++        root_procedure=name, resolve_imports=level != "structure",
++        source_identities=source_identities)
++    document = documents[script]
++    if expected_sha256 is not None and expected_sha256 != document.file_sha256:
++        raise ContractError("目标文件版本已变化", kind="stale_source")
++    selected = [p for p in document.procedures if p.name == name]
++    if len(selected) != 1:
++        raise ContractError("目标 Procedure 缺失或重复", kind=(
++            "procedure_not_found" if not selected else "procedure_ambiguous"))
++    target = selected[0]
++    procedure_warnings = {warning for item in document.procedures for warning in item.semantic_warnings}
++    semantic_warnings = [warning for warning in document.semantic_warnings
++                         if warning in target.semantic_warnings or warning not in procedure_warnings]
++    if target.locked and level != "structure":
++        raise ContractError("目标正文受保护，验证范围尚未核实", kind="protected_source",
++                            details={"capability_status": "UNSUPPORTED"})
++    if script.suffix.lower() != ".hdev" and target.visibility != "public":
++        raise ContractError("目标 Procedure 对外部 driver 不可见", kind="procedure_not_visible")
++    if script.suffix.lower() == ".hdvp" and name != script.stem:
++        raise ContractError("hdvp 文件主名与目标名称不一致", kind="procedure_identity_mismatch")
++    identities = _write_snapshot(documents, edges, selected_names, folder)
++    target_identity = next(item for item in identities if item["source_file"] == str(script))
++    candidate = Path(target_identity["candidate_file"])
++    result: dict[str, Any] = {"target": {**target_identity, "procedure": name, "role": "requested_target",
++                                        "interface": target.interface, "parameters": list(target.parameters),
++                                        "visibility": target.visibility, "locked": target.locked},
++              "dependencies": [item for item in identities if item is not target_identity],
++              "imports": edges, "source_calls": calls,
++              "dependency_inventory_scope": "target_and_reachable_procedure_imports",
++              "coverage": coverage(level),
++              "validation_level": level, "body_verified": False, "executed": False,
++              "candidate": str(candidate), "engine_file": str(candidate),
++              "procedures": [p.name for p in document.procedures]}
++    try:
++        document.raw.decode("utf-8-sig")
++        encoding_supported = True
++    except UnicodeDecodeError:
++        encoding_supported = False
++    result["coverage"]["structure"] = {
++        "status": "UNVERIFIED" if semantic_warnings or not encoding_supported else "PASS",
++        "evidence": "shared_source_model", "xml_parsed": True,
++        "semantic_warnings": semantic_warnings,
++        "halcon_validation_encoding_supported": encoding_supported}
++    if script.suffix.lower() != ".hdev":
++        driver = folder / "__validate_target__.hdev"
++        statement = f'import "{candidate.as_posix()}"'
++        if level == "load":
++            text = render_program(statements=(statement,))
++        else:
++            # 接口输入在局部过程内原生已声明；无需执行占位赋值或初始化用户算法输入。
++            wrapper_name = "__runtime_validation_entry"
++            while wrapper_name in result["procedures"]:
++                wrapper_name += "_"
++            parameters = [{key: item[key] for key in ("name", "base_type", "direction", "dimension")}
++                          for item in target.parameters]
++            wrapper = procedure_from_code(wrapper_name, statement + "\n" + procedure_call(target), parameters)
++            text = render_program(extra_procedures=(wrapper,))
++            result["driver_procedure"] = wrapper_name
++        driver.write_text(text, encoding="utf-8")
++        result["engine_file"] = str(driver)
++    result["engine_sha256"] = file_sha256(Path(result["engine_file"]))
++    return result
++
++
++def verify_candidate_snapshot(validation: dict[str, Any]) -> None:
++    for identity in [validation["target"], *validation["dependencies"]]:
++        if file_sha256(Path(identity["candidate_file"])) != identity["candidate_sha256"]:
++            raise ContractError("候选快照版本已变化", kind="stale_source")
++    expected = validation.get("engine_sha256")
++    if expected is not None and file_sha256(Path(validation["engine_file"])) != expected:
++        raise ContractError("验证 driver 版本已变化", kind="stale_source")
++
++
++def format_failure_candidate(script: Path, folder: Path, level: str,
++                             expected_sha256: str | None) -> dict[str, Any]:
++    """保留旧 hdev 格式错误的真实 HALCON 回执；该分支始终拒绝通过。"""
++    with script.open("rb") as stream:
++        raw = stream.read(MAX_SOURCE_BYTES + 1)
++    if len(raw) > MAX_SOURCE_BYTES or b"<!DOCTYPE" in raw.upper():
++        raise ContractError("格式错误来源超过安全解析范围", kind="program_format")
++    folder.mkdir(parents=True, exist_ok=True)
++    candidate = folder / script.name
++    candidate.write_bytes(raw)
++    digest = file_sha256(candidate)
++    if expected_sha256 is not None and digest != expected_sha256:
++        raise ContractError("目标文件版本已变化", kind="stale_source")
++    return {"target": {"source_file": str(script), "file_sha256": digest, "procedure": "main",
++                       "candidate_file": str(candidate), "candidate_sha256": digest,
++                       "procedures": []},
++            "candidate": str(candidate), "engine_file": str(candidate), "procedures": [],
++            "dependencies": [], "imports": [], "validation_level": level,
++            "body_verified": False, "executed": False, "structural_failure": True,
++            "coverage": coverage(level)}
++
++
++def procedure_call(procedure: SourceProcedure) -> str:
++    """仅供解析的调用语句；参数值与正文均不执行。"""
++    arguments = [name for key in ("iconic_inputs", "iconic_outputs", "control_inputs", "control_outputs")
++                 for name in procedure.interface[key]]
++    return f"{procedure.name} ({', '.join(arguments)})"
+diff --git a/src/halcon_mcp/runtime/worker.py b/src/halcon_mcp/runtime/worker.py
+index 1f09d33..62cdfdb 100644
+--- a/src/halcon_mcp/runtime/worker.py
++++ b/src/halcon_mcp/runtime/worker.py
+@@ -47,6 +47,7 @@ from halcon_mcp.runtime.contract import (  # noqa: E402
+     KIND_UNKNOWN,
+     STATUS_FAILED,
+     STATUS_OK,
++    ContractError,
+     classify_runtime_error,
+     describe_diagnostic_error,
+     describe_value,
+@@ -59,7 +60,7 @@ from halcon_mcp.runtime.contract import (  # noqa: E402
+ DONE_MARKER = "WORKER_DONE"
+ # 本进程的对象引用表（M10）。epoch 是**进程级**随机值：controller 用它区分
+ # 「同一个 Worker」与「重启后的新 Worker」，从而把失效原因说成 worker_restarted。
+-WORKER_EPOCH = uuid.uuid4().hex
++WORKER_EPOCH = os.environ.get("HALCON_MCP_WORKER_EPOCH") or uuid.uuid4().hex
+ _STORE: Any = None
+ 
+ 
+@@ -647,10 +648,100 @@ def _validate(job: dict[str, Any], script: Path, script_text: str) -> dict[str,
+     ha = _halcon()
+     started = time.perf_counter()
+     payload: dict[str, Any] = {}
++    target_loading = False
++    program_loaded = False
+     cwd_before = os.getcwd()
+     relative_path_used = not Path(job["script"]).is_absolute()
+     try:
+-        if script.suffix.lower() == ".hdvp":
++        validation = job.get("validation")
++        if validation:
++            from halcon_mcp.runtime.validation import verify_candidate_snapshot
++
++            payload.update({key: validation[key] for key in (
++                "target", "dependencies", "imports", "coverage", "validation_level", "body_verified", "executed")})
++            payload["environment"] = {"python_executable": sys.executable,
++                                      "python_version": sys.version.split()[0],
++                                      "halcon_version": _halcon_version(),
++                                      "halcon_root_env": os.environ.get("HALCONROOT"),
++                                      "worker_pid": os.getpid(), "worker_epoch": WORKER_EPOCH}
++            verify_candidate_snapshot(validation)
++            payload["snapshot_verified"] = True
++            if not payload["environment"]["halcon_version"].startswith("24.11."):
++                raise ContractError("本能力要求真实 HALCON 24.11.x", kind="unsupported_halcon_version")
++            level = validation["validation_level"]
++            payload["kind"] = script.suffix.lower().lstrip(".")
++            payload["procedures"] = validation["procedures"]
++            if level != "structure":
++                engine = ha.HDevEngine()
++                engine.set_procedure_path("")
++                payload["environment"]["initial_available_procedures"] = list(engine.get_procedure_names() or [])
++                payload["environment"]["initial_loaded_procedures"] = list(engine.get_loaded_procedure_names() or [])
++                import_only = level == "load" and script.suffix.lower() != ".hdev"
++                target_loading = not import_only
++                program = _load_program(ha, Path(validation["engine_file"]))
++                program_loaded = True
++                if validation.get("structural_failure"):
++                    target_loading = False
++                    raise ContractError("共享源码结构校验失败；HALCON 加载回执仅作诊断", kind="program_format")
++                if validation.get("driver_procedure"):
++                    loaded_target = ha.HDevProcedure.load_local(program, validation["driver_procedure"])
++                elif script.suffix.lower() == ".hdev" and job["procedure"] != "main":
++                    loaded_target = ha.HDevProcedure.load_local(program, job["procedure"])
++                else:
++                    loaded_target = program
++                payload["coverage"]["target_load"] = {
++                    "status": "UNVERIFIED" if import_only else "PASS",
++                    "evidence": "import_statement_load_only" if import_only else "HDevProgram.load",
++                    "scope": "driver_import_declaration" if import_only else "requested_target"}
++                target_loading = False
++                native_used = list(loaded_target.get_used_procedure_names() or [])
++                payload["used_procedures"] = [name for name in native_used
++                                              if name != validation.get("driver_procedure")]
++                payload["local_procedures"] = list(program.get_local_procedure_names() or [])
++                payload["control_var_names"] = list(program.control_var_names or [])
++                payload["entry_procedure"] = job["procedure"]
++                if script.suffix.lower() == ".hdvp":
++                    interface = validation["target"]["interface"]
++                    payload["input_control_params"] = interface["control_inputs"]
++                    payload["output_control_params"] = interface["control_outputs"]
++                bindings = []
++                identities = [validation["target"], *validation["dependencies"]]
++                for name in dict.fromkeys(payload["used_procedures"]):
++                    sites = [site for site in validation.get("source_calls", [])
++                             if site["called_procedure"] == name]
++                    if name == validation["target"]["procedure"]:
++                        sites.append({"candidate_sources": [validation["target"]["source_file"]],
++                                      "scope": "requested_target"})
++                    for site in sites or [{}]:
++                        candidates = [{"source_file": item["source_file"], "file_sha256": item["file_sha256"]}
++                                      for item in identities
++                                      if item["source_file"] in site.get("candidate_sources", [])]
++                        bindings.append({"procedure": name, "candidate_sources": candidates,
++                                         "call_site": {key: value for key, value in site.items()
++                                                       if key != "candidate_sources"},
++                                         "status": "PASS" if len(candidates) == 1 else "UNVERIFIED",
++                                         "basis": "native_used_names_and_lexical_call_scope"})
++                payload["dependency_bindings"] = bindings
++                unresolved = [item for item in bindings if item["status"] != "PASS"]
++                if unresolved:
++                    payload["candidate_sources"] = [source for item in unresolved for source in item["candidate_sources"]]
++                    payload["coverage"]["dependencies"] = {"status": "FAIL", "reason": "实际来源尚未唯一证实"}
++                    raise ContractError("HALCON 已解析调用，但原生 API 的名称列表尚未唯一证明文件绑定",
++                                        kind="dependency_ambiguous" if any(item["candidate_sources"] for item in unresolved)
++                                        else "dependency_unresolved")
++                payload["coverage"]["dependencies"] = {
++                    "status": "UNVERIFIED" if any(edge.get("status") == "UNVERIFIED"
++                                                  for edge in validation["imports"]) else "PASS",
++                    "scope": "native_used_procedures_in_explicit_import_snapshot",
++                    "binding_details": "原生 used name 已唯一绑定；未使用缺失声明仍在 imports 保留 UNVERIFIED"}
++                if level == "body":
++                    payload["body_verified"] = True
++                    payload["coverage"]["body_parse"] = {
++                        "status": "PASS", "evidence": "HDevProgram.load_with_target_call",
++                        "scope": "target_and_native_reachable_procedures"}
++            verify_candidate_snapshot(validation)
++            payload["coverage"]["execution"]["reason"] = "validate 未调用 execute；执行须显式 run_hdevelop"
++        elif script.suffix.lower() == ".hdvp":
+             engine = ha.HDevEngine()
+             engine.set_procedure_path(str(script.parent))
+             name = str(job.get("procedure") or script.stem)
+@@ -681,17 +772,36 @@ def _validate(job: dict[str, Any], script: Path, script_text: str) -> dict[str,
+             loaded=True,
+         )
+     except Exception as exc:
++        if "coverage" in payload and target_loading:
++            payload["coverage"]["target_load"] = {"status": "FAIL", "reason": "HALCON 目标加载失败"}
++        if getattr(exc, "kind", None) == "stale_source":
++            payload["snapshot_verified"] = False
+         payload.update(
+             status=STATUS_FAILED,
++            loaded=program_loaded,
+             duration_ms=round((time.perf_counter() - started) * 1000, 2),
+             failure=_failure_from_exception(
+                 exc,
+-                script_text=script_text,
++                script_text="" if job.get("validation", {}).get("dependencies") else script_text,
+                 relative_path_used=relative_path_used,
+                 cwd_before=cwd_before,
+                 location_source=job.get("location_source"),
+             ),
+         )
++        if hasattr(exc, "kind"):
++            payload["failure"]["kind"] = exc.kind
++        if isinstance(exc, ContractError) and exc.details:
++            payload["failure"]["details"] = dict(exc.details)
++        if job.get("validation"):
++            native_procedure = getattr(exc, "procedure_name", None) or payload["failure"].get("procedure")
++            missing = [edge for edge in job["validation"]["imports"]
++                       if edge.get("status") == "UNVERIFIED" and edge["procedure"] == native_procedure]
++            if missing and any(token in str(exc) for token in ("unresolved procedure call", "No external procedure")):
++                payload["failure"]["kind"] = "dependency_missing"
++                payload["coverage"]["dependencies"] = {"status": "FAIL", "reason": "原生调用无法解析，所在过程有缺失 import"}
++            if job["validation"]["dependencies"]:
++                payload["failure"]["location_source"]["resolved"] = False
++                payload["failure"]["location_source"]["reason"] = "cross_file_mapping_deferred"
+     finally:
+         # HDevEngine 加载会改变进程 CWD；Windows 会占用该目录直到恢复或退出。
+         try:
+diff --git a/src/halcon_mcp/server/runtime_mcp_server.py b/src/halcon_mcp/server/runtime_mcp_server.py
+index 818246c..622035b 100644
+--- a/src/halcon_mcp/server/runtime_mcp_server.py
++++ b/src/halcon_mcp/server/runtime_mcp_server.py
+@@ -100,18 +100,29 @@ class ActiveExperiment:
+         return self.signal.is_set()
+ 
+     def observe(self, controller: Any) -> None:
+-        """把 Worker PID / run_id 写进归属表，让调用方能核对进程树。
+-
+-        在工具调用期间轮询：Worker 懒启动，实验开始时可能还没有 PID。PID 一变
+-        （取消/断连回收后重启）就跟着更新——调用方核对的是**这一次**运行的树。
+-        """
+-        worker = getattr(controller, "_worker", None)
++        """把本次实验 Worker 的 PID / epoch 写进归属表。"""
++        # validate_hdevelop 在主 Controller 内创建独占 Controller；优先观察它，
++        # 避免把普通 run 的 Worker 归到验证实验名下。
++        observed = _experiment_controller(controller, self.kind)
++        worker = getattr(observed, "_worker", None)
+         pid = getattr(getattr(worker, "proc", None), "pid", None)
+         if not isinstance(pid, int):
+             return
+         self._pid_seen = True
+         self.worker_pid = pid
+-        self._registry.update(self.experiment_id, worker_pid=pid)
++        fields: dict[str, Any] = {"worker_pid": pid}
++        epoch = getattr(worker, "epoch", None)
++        if isinstance(epoch, str):
++            fields["worker_epoch"] = epoch
++        run_id = getattr(observed, "_validation_run_id", None)
++        if isinstance(run_id, str):
++            fields["run_id"] = run_id
++        self._registry.update(self.experiment_id, **fields)
++
++
++def _experiment_controller(controller: Any, kind: str) -> Any:
++    """验证归属只读取专用 Controller，其余实验复用会话 Controller。"""
++    return getattr(controller, "_validation_controller", None) if kind == "validation" else controller
+ 
+ 
+ def _begin_cleanup(registry: ExperimentRegistry, experiment_id: str) -> None:
+@@ -125,7 +136,8 @@ def _finish_cleanup(
+         experiment_id,
+         finished=True,
+         finished_at=_now(),
+-        tree_stopped=bool(evidence.get("tree_stopped")),
++        # None 表示进程探测未知，不能降级成「已确认停止」。
++        tree_stopped=evidence.get("tree_stopped"),
+         detail=evidence,
+     )
+ 
+@@ -350,10 +362,10 @@ def create_server(
+ 
+     @tool_with_watch(
+         description=(
+-            "只加载一个 .hdev/.hdvp，由 HALCON 判定格式与语法，**不执行任何语句**。"
+-            "返回 run_id、退出码、HALCON 版本、脚本 SHA-256、procedure 列表；"
+-            "失败时返回结构化错误位置（procedure / body_line / physical_line）。"
+-            "先用它确认脚本能被加载，再用 run_hdevelop 执行。"
++            "按确切 .hdev/.hdvp/.hdpl 文件与 procedure 验证，默认 body，**不执行任何语句**。"
++            "validation_level=structure/load/body；库的 load 只加载 import 声明，body 用含调用语句的 driver 触发正文解析。"
++            "expected_sha256 可锁定版本；返回目标/依赖候选 SHA、相对布局快照、独占 Worker 与 HALCON 环境及分层覆盖。"
++            "结构、声明加载、正文解析、执行和算法精度分别披露；显式运行仍用 run_hdevelop。"
+         )
+     )
+     def validate_hdevelop(
+@@ -361,6 +373,8 @@ def create_server(
+         procedure: str | None = None,
+         timeout_seconds: float | None = None,
+         ctx: Context | None = NO_CONTEXT,
++        validation_level: str = "body",
++        expected_sha256: str | None = None,
+     ) -> str:
+         return runtime_tools.dumps_tool(
+             ownership.execute(
+@@ -373,6 +387,8 @@ def create_server(
+                     procedure=procedure,
+                     timeout_seconds=timeout_seconds,
+                     cancel_event=signal,
++                    validation_level=validation_level,
++                    expected_sha256=expected_sha256,
+                 ),
+             )
+         )
+@@ -986,6 +1002,7 @@ class _Ownership:
+         返回归属表里的全部记录（含其它连接），每条形如 :class:`ExperimentRecord`
+         并带 ``connection_id``，调用方据此区分「我这次」与「历史」。
+         """
++        self.observe_worker()
+         records = self.registry.all()
+         own = [
+             record
+@@ -1030,7 +1047,10 @@ class _Ownership:
+ 
+         取消/断连证据的核对点：调用方在取消前记下这个 PID，清理后复核它已不存在。
+         """
+-        worker = getattr(self._controller, "_worker", None)
++        controller = _experiment_controller(
++            self._controller, self._active.kind if self._active is not None else ""
++        )
++        worker = getattr(controller, "_worker", None)
+         proc = getattr(worker, "proc", None)
+         pid = getattr(proc, "pid", None)
+         if not isinstance(pid, int) or getattr(proc, "poll", lambda: 1)() is not None:
+@@ -1039,7 +1059,10 @@ class _Ownership:
+ 
+     def _live_worker_epoch(self) -> str | None:
+         """当前 Worker 的 epoch：重启后变化，用于向调用方说明旧引用为何失效。"""
+-        worker = getattr(self._controller, "_worker", None)
++        controller = _experiment_controller(
++            self._controller, self._active.kind if self._active is not None else ""
++        )
++        worker = getattr(controller, "_worker", None)
+         epoch = getattr(worker, "epoch", None)
+         return epoch if isinstance(epoch, str) else None
+ 
+@@ -1171,6 +1194,42 @@ class _Ownership:
+         if self.registry.get(active.experiment_id) is not None:
+             self.registry.update(active.experiment_id, failure=failure)
+ 
++    def _record_result_identity(
++        self, active: ActiveExperiment, result: dict[str, Any] | None
++    ) -> None:
++        """把工具结果中的真实 Worker 身份回填到本次实验。"""
++        if not isinstance(result, dict):
++            return
++        worker = result.get("worker")
++        environment = result.get("environment")
++        objects = result.get("objects")
++        pid = worker.get("pid") if isinstance(worker, dict) else None
++        if not isinstance(pid, int) and isinstance(environment, dict):
++            pid = environment.get("worker_pid")
++        epoch = worker.get("epoch") if isinstance(worker, dict) else result.get("worker_epoch")
++        if not isinstance(epoch, str) and isinstance(environment, dict):
++            epoch = environment.get("worker_epoch")
++        if not isinstance(epoch, str) and isinstance(objects, dict):
++            epoch = objects.get("epoch")
++        fields: dict[str, Any] = {}
++        if isinstance(pid, int) and pid > 0:
++            active.worker_pid = pid
++            fields["worker_pid"] = pid
++        if isinstance(epoch, str) and epoch:
++            fields["worker_epoch"] = epoch
++        run_id = result.get("run_id")
++        if isinstance(run_id, str) and run_id:
++            fields["run_id"] = run_id
++        if fields:
++            self.registry.update(active.experiment_id, **fields)
++        if isinstance(worker, dict) and worker.get("isolation") == "dedicated_process":
++            self.registry.merge_cleanup(
++                active.experiment_id, started=True, finished=True, finished_at=_now(),
++                tree_stopped=(None if worker.get("top_pid_alive_after") is None
++                              else worker.get("recycled")),
++                detail={"worker_pid": pid, "top_pid_alive_after": worker.get("top_pid_alive_after")},
++            )
++
+     def settle_active(
+         self, active: ActiveExperiment, result: dict[str, Any] | None
+     ) -> ExperimentRecord | None:
+@@ -1190,7 +1249,7 @@ class _Ownership:
+             active.experiment_id,
+             finished=True,
+             finished_at=_now(),
+-            tree_stopped=bool(evidence.get("tree_stopped")),
++            tree_stopped=evidence.get("tree_stopped"),
+             reason=kind,
+             detail=evidence,
+         )
+@@ -1204,11 +1263,9 @@ class _Ownership:
+         之后换上的新树，与本实验无关。
+         """
+         record = self.registry.get(active.experiment_id)
+-        pid = (
+-            getattr(record, "worker_pid", None)
+-            or active.worker_pid
+-            or getattr(self._controller, "last_worker_pid", None)
+-        )
++        pid = getattr(record, "worker_pid", None) or active.worker_pid
++        if pid is None and active.kind != "validation":
++            pid = getattr(self._controller, "last_worker_pid", None)
+         return {"worker_pid": pid, "tree_stopped": _tree_stopped(pid)}
+ 
+     def _settle(
+@@ -1227,6 +1284,7 @@ class _Ownership:
+         真实异常由 ``_record_failure`` 独立先写；回执里已有的结构化 ``failure``
+         在状态门之前原样转存，其余终态与结果收尾保持原流程。
+         """
++        self._record_result_identity(active, result)
+         summary = _result_summary(result) if result is not None else None
+         failure = _structured_failure(result)
+         record = self.registry.get(active.experiment_id)
+@@ -1244,7 +1302,7 @@ class _Ownership:
+                 active.experiment_id,
+                 finished=True,
+                 finished_at=_now(),
+-                tree_stopped=bool(evidence.get("tree_stopped")),
++                tree_stopped=evidence.get("tree_stopped"),
+                 reason=_stop_kind(active.signal.snapshot().get("source")),
+                 detail=evidence,
+             )
+@@ -1267,14 +1325,17 @@ class _Ownership:
+                     "reason": snapshot.get("reason"),
+                 },
+             )
+-        fields: dict[str, Any] = {"status": fallback_status}
++        status = fallback_status
++        if active.kind == "validation" and summary and isinstance(summary.get("status"), str):
++            status = summary["status"]
++        fields: dict[str, Any] = {"status": status}
+         if summary:
+             fields["result"] = summary
+             run_id = summary.get("run_id")
+             if isinstance(run_id, str):
+                 fields["run_id"] = run_id
+         self.registry.update(active.experiment_id, **fields)
+-        return self.registry.finish(active.experiment_id, status=fallback_status)
++        return self.registry.finish(active.experiment_id, status=status)
+ 
+     def observe_worker(self) -> None:
+         active = self._active
+@@ -1332,7 +1393,8 @@ class _Ownership:
+         if pid is None:
+             return
+         for record in self.registry.all():
+-            if record.connection_id == self.connection_id and record.worker_pid is None:
++            if (record.connection_id == self.connection_id and record.worker_pid is None
++                    and record.kind != "validation"):
+                 self.registry.update(record.experiment_id, worker_pid=pid)
+ 
+     def _wait_for_idle(self, timeout: float = CLEANUP_MAX_SWEEP_SECONDS) -> bool:
+@@ -1375,7 +1437,8 @@ class _Ownership:
+                 # 每条记录核对**它自己**那棵树的 PID：实验可能在清理前就已被取消
+                 # 线程回收，顶层句柄已经没了，但记录里的 PID 才是要复核的对象。
+                 per_record = dict(evidence)
+-                own_pid = record.worker_pid if record.worker_pid is not None else pid
++                own_pid = (record.worker_pid if record.worker_pid is not None
++                           or record.kind == "validation" else pid)
+                 per_record["worker_pid"] = own_pid
+                 # 结论必须绑定**同一棵树**：只有记录里已确认退出的 PID 与本次
+                 # 复核的 PID 相同，才复用既有 True。PID 换了就是另一棵树（取消后
+@@ -1504,7 +1567,7 @@ class _EofWatcher:
+ 
+ 
+ def _tree_stopped(pid: int | None) -> bool | None:
+-    """Worker 顶层 PID 是否已消失；``None`` 表示无 PID 可核对。
++    """Worker 顶层 PID 是否已消失；未知探测结果保持 ``None``。
+ 
+     强制结束是异步的：``taskkill /T`` 返回时子进程可能还没被系统回收。这里
+     在清理上限内短轮询，把「进程真的没了」和「我们只是不再持有句柄」区分开。
+@@ -1515,8 +1578,11 @@ def _tree_stopped(pid: int | None) -> bool | None:
+ 
+     deadline = time.monotonic() + CLEANUP_MAX_SECONDS
+     while time.monotonic() < deadline:
+-        if not _pid_alive(pid):
++        state = _pid_alive(pid)
++        if state is False:
+             return True
++        if state is None:
++            return None
+         time.sleep(0.05)
+     return False
+ 
+@@ -1618,6 +1684,8 @@ class _CallRunner:
+ 
+ 
+ def _kind_of(tool: str) -> str:
++    if tool == "validate_hdevelop":
++        return "validation"
+     if tool == "sweep_parameters":
+         return "sweep"
+     if tool == "compare_runs":

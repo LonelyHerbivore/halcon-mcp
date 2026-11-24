@@ -1,0 +1,816 @@
+[
+  {
+    "label": "build-reproduction",
+    "command": [
+      "D:/Halcon MCP/.venv/Scripts/python.exe",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/build_reproduction.py"
+    ],
+    "cwd": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-repair-20261124",
+    "exit_code": 0,
+    "elapsed_seconds": 0.202,
+    "logs": [
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\build-reproduction\\stdout.log",
+        "bytes": 266,
+        "sha256": "31a0d28d22a12c89e3068b6700620d0a5b6a2409cf83b137ef982d2b68244650"
+      },
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\build-reproduction\\stderr.log",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    ]
+  },
+  {
+    "label": "build-reproduction-v2",
+    "command": [
+      "D:/Halcon MCP/.venv/Scripts/python.exe",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/build_reproduction.py"
+    ],
+    "cwd": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-repair-20261124",
+    "exit_code": 0,
+    "elapsed_seconds": 0.212,
+    "logs": [
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\build-reproduction-v2\\stdout.log",
+        "bytes": 266,
+        "sha256": "f5507654416f413eb1bc011c50489752826d963d3c6ecff3e7639b64949cb923"
+      },
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\build-reproduction-v2\\stderr.log",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    ]
+  },
+  {
+    "label": "compile-auxiliary",
+    "command": [
+      "D:/Halcon MCP/.venv/Scripts/python.exe",
+      "-c",
+      "from pathlib import Path; r=Path(\"D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124\"); paths=[*r.glob(\"*.py\"),*r.glob(\"inputs/reviewer-new/*.py\"),*r.glob(\"inputs/contract-corrections/*.py\"),r/\"inputs/inherited/reproduce.py\"]; [compile(p.read_text(encoding=\"utf-8\"),str(p),\"exec\") for p in paths]; print(len(paths))"
+    ],
+    "cwd": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-repair-20261124",
+    "exit_code": 0,
+    "elapsed_seconds": 0.078,
+    "logs": [
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\compile-auxiliary\\stdout.log",
+        "bytes": 4,
+        "sha256": "ce60da21a19e0a3d484fc4ee3f868999745b7f23475772ea8c87c7bde54c4b43"
+      },
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\compile-auxiliary\\stderr.log",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    ]
+  },
+  {
+    "label": "final-full-fresh",
+    "command": [
+      "D:/Halcon MCP/.venv/Scripts/python.exe",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/reproduction/fresh-full-entry/reproduce_review.py",
+      "--source-root",
+      "D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/issue60-developer-repair-20261124",
+      "--evidence-root",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/reproduction/fresh-full-evidence"
+    ],
+    "cwd": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-repair-20261124",
+    "exit_code": 1,
+    "elapsed_seconds": 316.114,
+    "logs": [
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\final-full-fresh\\stdout.log",
+        "bytes": 26,
+        "sha256": "c95109e72e02d8aea4086f77562c60f12ab0057ab4c59b3ec4ee6756ecc802b5"
+      },
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\final-full-fresh\\stderr.log",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    ]
+  },
+  {
+    "label": "final-full-v2",
+    "command": [
+      "D:/Halcon MCP/.venv/Scripts/python.exe",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/full2/reproduce_review.py",
+      "--source-root",
+      "D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/issue60-developer-repair-20261124",
+      "--evidence-root",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/f2"
+    ],
+    "cwd": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-repair-20261124",
+    "exit_code": 0,
+    "elapsed_seconds": 353.165,
+    "logs": [
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\final-full-v2\\stdout.log",
+        "bytes": 26,
+        "sha256": "c232a4951fcbcfa2367de1b370763e57bb95e67aab37e9932103902c0bdca07e"
+      },
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\final-full-v2\\stderr.log",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    ]
+  },
+  {
+    "label": "final-minimal-v2",
+    "command": [
+      "D:/Halcon MCP/.venv/Scripts/python.exe",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/min2/reproduce_review.py",
+      "--new-only",
+      "--evidence-root",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/m2"
+    ],
+    "cwd": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-repair-20261124",
+    "exit_code": 0,
+    "elapsed_seconds": 116.97,
+    "logs": [
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\final-minimal-v2\\stdout.log",
+        "bytes": 13,
+        "sha256": "270907cec5de6d141efcc7036c39eab46a0936a8839755ec42bf46603cba77cf"
+      },
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\final-minimal-v2\\stderr.log",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    ]
+  },
+  {
+    "label": "green-extra",
+    "command": [
+      "D:/Halcon MCP/.venv/Scripts/python.exe",
+      "-m",
+      "pytest",
+      "-c",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/inputs/reviewer-new/review.ini",
+      "-p",
+      "no:cacheprovider",
+      "-q",
+      "--basetemp",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/temp/green-extra",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/inputs/reviewer-new/test_repair_failures.py"
+    ],
+    "cwd": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-repair-20261124",
+    "exit_code": 0,
+    "elapsed_seconds": 3.326,
+    "logs": [
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\green-extra\\stdout.log",
+        "bytes": 100,
+        "sha256": "14d34d2ef1cd34c615b88fdd8ba39d2e4e7e00c4a4ed7d3ff2255f942562a1d6"
+      },
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\green-extra\\stderr.log",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    ]
+  },
+  {
+    "label": "green-n1",
+    "command": [
+      "D:/Halcon MCP/.venv/Scripts/python.exe",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/inputs/reviewer-new/run_new.py",
+      "--source-root",
+      "D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/issue60-developer-repair-20261124",
+      "--evidence-root",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/green-n1",
+      "--review-client",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/inputs/reviewer-new/stdio_client.py",
+      "--only",
+      "import-precedence"
+    ],
+    "cwd": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-repair-20261124",
+    "exit_code": 0,
+    "elapsed_seconds": 9.943,
+    "logs": [
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\green-n1\\stdout.log",
+        "bytes": 27,
+        "sha256": "0894d169399ce68b56d1740c2987ab19f91a0fd7ccfbae9a87d25f33cc6717ad"
+      },
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\green-n1\\stderr.log",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    ]
+  },
+  {
+    "label": "green-n1-refined",
+    "command": [
+      "D:/Halcon MCP/.venv/Scripts/python.exe",
+      "-m",
+      "pytest",
+      "-c",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/inputs/reviewer-new/review.ini",
+      "-p",
+      "no:cacheprovider",
+      "-q",
+      "--basetemp",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/temp/green-n1-refined",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/inputs/reviewer-new/test_import_scope.py",
+      "-k",
+      "scope-statements8 or specified-statements12 or same_directory"
+    ],
+    "cwd": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-repair-20261124",
+    "exit_code": 0,
+    "elapsed_seconds": 14.239,
+    "logs": [
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\green-n1-refined\\stdout.log",
+        "bytes": 116,
+        "sha256": "98bb4888906374757c5abee1c1dcc4ee2cce9a8683eda46caa35de82694d9485"
+      },
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\green-n1-refined\\stderr.log",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    ]
+  },
+  {
+    "label": "green-n1-scope",
+    "command": [
+      "D:/Halcon MCP/.venv/Scripts/python.exe",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/inputs/reviewer-new/run_new.py",
+      "--source-root",
+      "D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/issue60-developer-repair-20261124",
+      "--evidence-root",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/green-n1-scope",
+      "--review-client",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/inputs/reviewer-new/stdio_client.py",
+      "--only",
+      "import-scope"
+    ],
+    "cwd": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-repair-20261124",
+    "exit_code": 1,
+    "elapsed_seconds": 59.139,
+    "logs": [
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\green-n1-scope\\stdout.log",
+        "bytes": 23,
+        "sha256": "0427ad2e3978638d24b287bb7df28b60fa5a4a6b96c143d6fc4d08836a06644c"
+      },
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\green-n1-scope\\stderr.log",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    ]
+  },
+  {
+    "label": "green-n1-targeted",
+    "command": [
+      "D:/Halcon MCP/.venv/Scripts/python.exe",
+      "-m",
+      "pytest",
+      "-c",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/inputs/reviewer-new/review.ini",
+      "-p",
+      "no:cacheprovider",
+      "-q",
+      "--basetemp",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/temp/green-n1-targeted",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/inputs/reviewer-new/test_import_scope.py",
+      "-k",
+      "scope-statements8 or specified-statements12"
+    ],
+    "cwd": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-repair-20261124",
+    "exit_code": 0,
+    "elapsed_seconds": 9.589,
+    "logs": [
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\green-n1-targeted\\stdout.log",
+        "bytes": 115,
+        "sha256": "61a20af2352322df33029febabe7d7e1afc684157e41ef04cb7e4e6945d6dea9"
+      },
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\green-n1-targeted\\stderr.log",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    ]
+  },
+  {
+    "label": "green-n2",
+    "command": [
+      "D:/Halcon MCP/.venv/Scripts/python.exe",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/inputs/reviewer-new/run_new.py",
+      "--source-root",
+      "D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/issue60-developer-repair-20261124",
+      "--evidence-root",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/green-n2",
+      "--review-client",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/inputs/reviewer-new/stdio_client.py",
+      "--only",
+      "writer-cleanup"
+    ],
+    "cwd": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-repair-20261124",
+    "exit_code": 0,
+    "elapsed_seconds": 5.095,
+    "logs": [
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\green-n2\\stdout.log",
+        "bytes": 24,
+        "sha256": "1de5e161e6edbcd0b23ef84508437d143d1f2814e2b5fba408ec33230ce27874"
+      },
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\green-n2\\stderr.log",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    ]
+  },
+  {
+    "label": "green-review",
+    "command": [
+      "D:/Halcon MCP/.venv/Scripts/python.exe",
+      "-m",
+      "pytest",
+      "-c",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/inputs/reviewer-new/review.ini",
+      "-p",
+      "no:cacheprovider",
+      "-q",
+      "--basetemp",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/temp/green-review",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/inputs/reviewer-new/test_import_scope.py",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/inputs/reviewer-new/test_startup_refusal.py",
+      "-k",
+      "counted_once or without_started or both-statements1 or local-before"
+    ],
+    "cwd": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-repair-20261124",
+    "exit_code": 0,
+    "elapsed_seconds": 14.586,
+    "logs": [
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\green-review\\stdout.log",
+        "bytes": 116,
+        "sha256": "82d67820475de602c56c9f9f56848fb341d41f18ee35df52d2f7600f7dce2c24"
+      },
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\green-review\\stderr.log",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    ]
+  },
+  {
+    "label": "inherited-original-contract",
+    "command": [
+      "D:/Halcon MCP/.venv/Scripts/python.exe",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/inputs/inherited/reproduce.py",
+      "--source-root",
+      "D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/issue60-developer-repair-20261124",
+      "--evidence-root",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/inherited-original-contract"
+    ],
+    "cwd": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-repair-20261124",
+    "exit_code": 1,
+    "elapsed_seconds": 227.974,
+    "logs": [
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\inherited-original-contract\\stdout.log",
+        "bytes": 393,
+        "sha256": "768f964f54c23a7ec92165bbdae261be8d9ca365873b38dca64cabeae6b6dc7e"
+      },
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\inherited-original-contract\\stderr.log",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    ]
+  },
+  {
+    "label": "native-scope-probe",
+    "command": [
+      "D:/Halcon MCP/.venv/Scripts/python.exe",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/inputs/reviewer-new/probe_import_scope.py"
+    ],
+    "cwd": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-repair-20261124",
+    "exit_code": 0,
+    "elapsed_seconds": 3.63,
+    "logs": [
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\native-scope-probe\\stdout.log",
+        "bytes": 3031,
+        "sha256": "e6f1caf4d6660bb95e8e315b71628284a4fb780c94c919b0e82a1e600a03d454"
+      },
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\native-scope-probe\\stderr.log",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    ]
+  },
+  {
+    "label": "native-scope-probe-v2",
+    "command": [
+      "D:/Halcon MCP/.venv/Scripts/python.exe",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/inputs/reviewer-new/probe_import_scope.py"
+    ],
+    "cwd": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-repair-20261124",
+    "exit_code": 0,
+    "elapsed_seconds": 3.664,
+    "logs": [
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\native-scope-probe-v2\\stdout.log",
+        "bytes": 4033,
+        "sha256": "2773e45ccb5e9efc44187f012a96a2715deb70c01ecef8b7a9082a76fb788958"
+      },
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\native-scope-probe-v2\\stderr.log",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    ]
+  },
+  {
+    "label": "red-extra",
+    "command": [
+      "D:/Halcon MCP/.venv/Scripts/python.exe",
+      "-m",
+      "pytest",
+      "-c",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/inputs/reviewer-new/review.ini",
+      "-p",
+      "no:cacheprovider",
+      "-q",
+      "--basetemp",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/temp/red-extra",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/inputs/reviewer-new/test_repair_failures.py"
+    ],
+    "cwd": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-repair-20261124",
+    "exit_code": 1,
+    "elapsed_seconds": 3.465,
+    "logs": [
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\red-extra\\stdout.log",
+        "bytes": 8578,
+        "sha256": "cc4eba5eb930fbbaf7607436e5c4cddc0637b5412b170370711c653dffbb18a8"
+      },
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\red-extra\\stderr.log",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    ]
+  },
+  {
+    "label": "red-n1",
+    "command": [
+      "D:/Halcon MCP/.venv/Scripts/python.exe",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/inputs/reviewer-new/run_new.py",
+      "--source-root",
+      "D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/issue60-developer-repair-20261124",
+      "--evidence-root",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/red-n1",
+      "--review-client",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/inputs/reviewer-new/stdio_client.py",
+      "--only",
+      "import-precedence"
+    ],
+    "cwd": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-repair-20261124",
+    "exit_code": 1,
+    "elapsed_seconds": 11.748,
+    "logs": [
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\red-n1\\stdout.log",
+        "bytes": 28,
+        "sha256": "3b9d8b5610e26fb29c71c2fe454152963109a1beff3c9b280203765d3cc7c027"
+      },
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\red-n1\\stderr.log",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    ]
+  },
+  {
+    "label": "red-n1-scope",
+    "command": [
+      "D:/Halcon MCP/.venv/Scripts/python.exe",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/inputs/reviewer-new/run_new.py",
+      "--source-root",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/inputs/fixed-start",
+      "--evidence-root",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/red-n1-scope",
+      "--review-client",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/inputs/reviewer-new/stdio_client.py",
+      "--only",
+      "import-scope"
+    ],
+    "cwd": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-repair-20261124",
+    "exit_code": 1,
+    "elapsed_seconds": 59.64,
+    "logs": [
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\red-n1-scope\\stdout.log",
+        "bytes": 22,
+        "sha256": "ab22e8f3abbf9c87c4101dddf34906948a337bc269d8c638d39af22579b1dd17"
+      },
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\red-n1-scope\\stderr.log",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    ]
+  },
+  {
+    "label": "red-n2",
+    "command": [
+      "D:/Halcon MCP/.venv/Scripts/python.exe",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/inputs/reviewer-new/run_new.py",
+      "--source-root",
+      "D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/issue60-developer-repair-20261124",
+      "--evidence-root",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/red-n2",
+      "--review-client",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/inputs/reviewer-new/stdio_client.py",
+      "--only",
+      "writer-cleanup"
+    ],
+    "cwd": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-repair-20261124",
+    "exit_code": 1,
+    "elapsed_seconds": 2.634,
+    "logs": [
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\red-n2\\stdout.log",
+        "bytes": 24,
+        "sha256": "2e2a037594521383d33d4236560386cedcc14d27e526489fe2cd11749ebd2aac"
+      },
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\red-n2\\stderr.log",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    ]
+  },
+  {
+    "label": "red-n2-owner",
+    "command": [
+      "D:/Halcon MCP/.venv/Scripts/python.exe",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/inputs/reviewer-new/run_new.py",
+      "--source-root",
+      "D:/Halcon MCP/tmp/parallel-worktrees/Halcon MCP/issue60-developer-repair-20261124",
+      "--evidence-root",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/red-n2-owner",
+      "--review-client",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/inputs/reviewer-new/stdio_client.py",
+      "--only",
+      "writer-cleanup"
+    ],
+    "cwd": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-repair-20261124",
+    "exit_code": 1,
+    "elapsed_seconds": 5.105,
+    "logs": [
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\red-n2-owner\\stdout.log",
+        "bytes": 24,
+        "sha256": "2912bf28d2c5e7e26bd40fc15ef45d8e50fadb47a5fca937f71875e72597bafb"
+      },
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\red-n2-owner\\stderr.log",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    ]
+  },
+  {
+    "label": "red-review",
+    "command": [
+      "D:/Halcon MCP/.venv/Scripts/python.exe",
+      "-m",
+      "pytest",
+      "-c",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/inputs/reviewer-new/review.ini",
+      "-p",
+      "no:cacheprovider",
+      "-q",
+      "--basetemp",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/temp/red-review",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/inputs/reviewer-new/test_import_scope.py",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/inputs/reviewer-new/test_startup_refusal.py",
+      "-k",
+      "counted_once or startup or without_started"
+    ],
+    "cwd": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-repair-20261124",
+    "exit_code": 1,
+    "elapsed_seconds": 5.441,
+    "logs": [
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\red-review\\stdout.log",
+        "bytes": 3129,
+        "sha256": "27d3fa264fd1bb1f400ae219a2c4c7d58d900d4a3936070e96b3e31db34204df"
+      },
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\red-review\\stderr.log",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    ]
+  },
+  {
+    "label": "spec-issue57",
+    "command": [
+      "gh",
+      "issue",
+      "view",
+      "57",
+      "--json",
+      "number,title,body,labels,comments"
+    ],
+    "cwd": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-repair-20261124",
+    "exit_code": 4,
+    "elapsed_seconds": 0.093,
+    "logs": [
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\spec-issue57\\stdout.log",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\spec-issue57\\stderr.log",
+        "bytes": 157,
+        "sha256": "69f5519080eaf4c3a8900ff6c94fe8295d61829c17161fb23806005b55bc84b9"
+      }
+    ]
+  },
+  {
+    "label": "spec-issue57-auth-read",
+    "command": [
+      "gh",
+      "issue",
+      "view",
+      "57",
+      "--json",
+      "number,title,body,labels,comments"
+    ],
+    "cwd": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-repair-20261124",
+    "exit_code": 0,
+    "elapsed_seconds": 3.457,
+    "logs": [
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\spec-issue57-auth-read\\stdout.log",
+        "bytes": 21362,
+        "sha256": "99af468e41752621bfb777189ac97b499c13029ebfb32fb6877e0b5beae8b313"
+      },
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\spec-issue57-auth-read\\stderr.log",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    ]
+  },
+  {
+    "label": "spec-issue60",
+    "command": [
+      "gh",
+      "issue",
+      "view",
+      "60",
+      "--json",
+      "number,title,body,labels,comments"
+    ],
+    "cwd": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-repair-20261124",
+    "exit_code": 4,
+    "elapsed_seconds": 0.087,
+    "logs": [
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\spec-issue60\\stdout.log",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\spec-issue60\\stderr.log",
+        "bytes": 157,
+        "sha256": "69f5519080eaf4c3a8900ff6c94fe8295d61829c17161fb23806005b55bc84b9"
+      }
+    ]
+  },
+  {
+    "label": "spec-issue60-auth-read",
+    "command": [
+      "gh",
+      "issue",
+      "view",
+      "60",
+      "--json",
+      "number,title,body,labels,comments"
+    ],
+    "cwd": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-repair-20261124",
+    "exit_code": 0,
+    "elapsed_seconds": 1.263,
+    "logs": [
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\spec-issue60-auth-read\\stdout.log",
+        "bytes": 1907,
+        "sha256": "0d13f5eb4badc9d695c67cde953b2cae280d94fdbecb68ca6ec66180322f8378"
+      },
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\spec-issue60-auth-read\\stderr.log",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    ]
+  },
+  {
+    "label": "temporary-source-cleanup",
+    "command": [
+      "D:/Halcon MCP/.venv/Scripts/python.exe",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/temporary_sources.py",
+      "cleanup"
+    ],
+    "cwd": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-repair-20261124",
+    "exit_code": 0,
+    "elapsed_seconds": 1.447,
+    "logs": [
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\temporary-source-cleanup\\stdout.log",
+        "bytes": 107,
+        "sha256": "4f25b4ae9e49a7ff7bbe1be33d7d3446fc4069b603591ea2c7d781c2d2a0fb2f"
+      },
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\temporary-source-cleanup\\stderr.log",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    ]
+  },
+  {
+    "label": "temporary-source-plan",
+    "command": [
+      "D:/Halcon MCP/.venv/Scripts/python.exe",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/temporary_sources.py",
+      "plan"
+    ],
+    "cwd": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-repair-20261124",
+    "exit_code": 0,
+    "elapsed_seconds": 1.543,
+    "logs": [
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\temporary-source-plan\\stdout.log",
+        "bytes": 157,
+        "sha256": "9fea5cf89aca7b329e25bf5a9d41dda02979cbad3857f9b7a59374e5d39f88df"
+      },
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\temporary-source-plan\\stderr.log",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    ]
+  },
+  {
+    "label": "worker-exit-audit",
+    "command": [
+      "D:/Halcon MCP/.venv/Scripts/python.exe",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/audit_workers.py"
+    ],
+    "cwd": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-repair-20261124",
+    "exit_code": 1,
+    "elapsed_seconds": 2.831,
+    "logs": [
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\worker-exit-audit\\stdout.log",
+        "bytes": 2127,
+        "sha256": "c20a0067cbf38fd6ac067d54c6040fa8be7ba9484b59c29186e378fe27be97f2"
+      },
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\worker-exit-audit\\stderr.log",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    ]
+  },
+  {
+    "label": "worker-exit-audit-final",
+    "command": [
+      "D:/Halcon MCP/.venv/Scripts/python.exe",
+      "D:/Halcon MCP/tmp/issue60-n1-n2-repair-20261124/audit_workers.py"
+    ],
+    "cwd": "D:\\Halcon MCP\\tmp\\parallel-worktrees\\Halcon MCP\\issue60-developer-repair-20261124",
+    "exit_code": 0,
+    "elapsed_seconds": 2.637,
+    "logs": [
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\worker-exit-audit-final\\stdout.log",
+        "bytes": 155,
+        "sha256": "46b933df7258023e3fd794fadef7a17edd4f6c123985934065b6e040d0ca08e8"
+      },
+      {
+        "path": "D:\\Halcon MCP\\tmp\\issue60-n1-n2-repair-20261124\\logs\\worker-exit-audit-final\\stderr.log",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    ]
+  }
+]

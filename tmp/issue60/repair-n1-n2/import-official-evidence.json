@@ -1,0 +1,16 @@
+{
+  "query": {"tool": "halcon.get_operator", "name": "import", "detail": "full"},
+  "queried_in_current_task": true,
+  "halcon_version": "24.11.1.0",
+  "origin": "local",
+  "status": "ok",
+  "signature": "import( : : ProcedureSource : )",
+  "source": "F:/Halcon24/MVTec/HALCON-24.11-Progress-Steady/doc/html/reference/operators/import.html",
+  "procedure_scope_quote": "The imported procedures become only available for the procedure that contains the import statement but not for other procedures.",
+  "lexical_scope_quote": "import statements may occur in any line of a procedure. The imported procedures become only available below the import statement and may be overruled by later import statements.",
+  "relative_path_quote": "In the latter case, HDevelop interprets the path as being relative to the file location of the procedure that contains the import statement.",
+  "directory_quote": "Contrary to system, user-defined, and session directories HDevelop looks only in the directory specified by an import statement for external procedures but not recursively in its subdirectories.",
+  "execution_quote": "Note, that an import statement is never executed and, therefore, ProcedureSource has to be evaluated already at the procedure's loading time.",
+  "missing_path_quote": "Import statements with nonexistent or pointless paths nonetheless stay valid program lines, in any case.",
+  "native_comparison": "原生 AB=22、BA=11；双调用分别绑定 A/B，本地调用在 import 前为99、声明后为11；access=local 的外部私有过程未覆盖 A。"
+}

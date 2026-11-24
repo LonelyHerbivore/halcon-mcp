@@ -1,0 +1,345 @@
+diff --git a/README.md b/README.md
+index 86547df..cfc0f73 100644
+--- a/README.md
++++ b/README.md
+@@ -184,12 +184,12 @@ CLI 对应 `runtime validate library.hdpl --procedure Probe --validation-level b
+ - 回执分别提供 `coverage.structure/target_load/dependencies/body_parse/execution/algorithm_accuracy`；
+   `body_verified` 仅表示本次正文解析证据。执行与算法精度保持 `UNVERIFIED`，运行须显式请求 `run_hdevelop`。
+ 
+-每次 HALCON 验证使用独占新 Worker，结束即回收，既有运行 Worker 的对象引用保持原生命周期。
++每次 HALCON 验证使用独占新 Worker，结束即回收，既有运行 Worker 的对象引用保持原生命周期。派发前登记 Worker 身份，最终记录写失败仍保留保护；身份登记或退出状态未知时继续保守保留证据。CLI 清理若部分记录受保护而跳过，返回退出码 1 与 `error.kind=cleanup_partial`。
+ 目标与可达显式 import 清单复制到保留相对布局的独立快照；绝对路径和环境变量 import 定点重定位到该快照。
+-快照按目标 Procedure 及静态可识别调用的可达过程收集，`dependency_inventory_scope` 披露为 `target_and_reachable_procedure_imports`；原生 used names 再对候选来源做唯一绑定。
++快照按目标 Procedure 及静态可识别调用的可达过程收集，`dependency_inventory_scope` 披露为 `target_and_reachable_procedure_imports`；每个调用按所在过程和行序解析 import，原生 used names 再核对该调用的来源绑定。
+ 目标或可达过程中的未知路径表达式、保护或未知行为语义仍可能使验证准备返回 `UNSUPPORTED`，这类情形保留未验证结论；无关兄弟过程会从候选快照裁剪。
+ 回执包含原文件/候选文件 SHA、import 来源、原生 used names 和实际 HALCON/Python 环境；
+-依赖条目明确为快照候选；原生 used name 有多个文件候选时返回 `dependency_ambiguous`，保留候选且停止通过判定。
++依赖条目明确为快照候选；import 仅在所在过程的声明以下生效，后续声明可覆盖同名来源。`dependency_bindings` 保留调用位置及来源 SHA；同一调用仍有多个文件候选时返回 `dependency_ambiguous`，保留候选且停止通过判定。
+ 仅支持可可靠解释的常量路径 import 与 UTF-8 源码；不可见目标、未知表达式、未知行为语义和保护限制返回结构化结果。
+ 缺失或空 import 声明保留 `UNVERIFIED`，原生目标调用确实依赖该缺失来源时返回 `dependency_missing`。
+ 库的 driver 使用同接口局部 wrapper，支持 iconic/control 输入输出与向量接口，加载过程始终保持零执行。
+diff --git a/src/halcon_mcp/cli/main.py b/src/halcon_mcp/cli/main.py
+index 80d5e14..e659563 100644
+--- a/src/halcon_mcp/cli/main.py
++++ b/src/halcon_mcp/cli/main.py
+@@ -1738,6 +1738,14 @@ def _explain_cleanup(result: dict[str, Any]) -> None:
+             "paths": [item["path"] for item in result["failed"]],
+             "reasons": sorted({str(item["reason"]) for item in result["failed"]}),
+         }
++    elif result.get("skipped") and result.get("removed_count"):
++        result["error"] = {
++            "code": "cleanup_partial",
++            "kind": "cleanup_partial",
++            "message": "部分选中的记录受保护而保留；已删除的记录保持删除结果",
++            "paths": [item["path"] for item in result["skipped"]],
++            "reasons": sorted({str(item["reason"]) for item in result["skipped"]}),
++        }
+     elif not result.get("removed_count"):
+         result["error"] = {
+             "code": "cleanup_nothing_removed",
+@@ -1807,8 +1815,8 @@ def _evidence_clean(args: argparse.Namespace, config: AppConfig) -> int:
+             )
+         elif result.get("skipped"):
+             _err("未删除任何记录：全部候选都被保护性拒绝（上面列出的原因）")
+-    # 一条都没删成功（全部被拒绝）或有删除失败，都是失败退出，便于脚本区分。
+-    return 0 if result.get("removed_count") and not result.get("failed") else 1
++    # 部分跳过、删除失败与全部拒绝均按共享清理结果失败退出。
++    return 0 if result.get("ok") and result.get("removed_count") else 1
+ 
+ 
+ def _cmd_runtime_inspect(ctx: Any, args: argparse.Namespace) -> dict[str, Any]:
+diff --git a/src/halcon_mcp/runtime/controller.py b/src/halcon_mcp/runtime/controller.py
+index 674cb86..8cf3639 100644
+--- a/src/halcon_mcp/runtime/controller.py
++++ b/src/halcon_mcp/runtime/controller.py
+@@ -597,7 +597,11 @@ class RuntimeController:
+                 if self._validation_controller is isolated:
+                     self._validation_controller = None
+             pid = outcome["worker"].get("pid") or 0
+-            alive = _pid_alive(pid)
++            try:
++                alive = _pid_alive(pid)
++            except Exception as exc:
++                alive = None
++                outcome["worker"]["exit_probe_error"] = f"{type(exc).__name__}: {exc}"
+             outcome["worker"].update(isolation="dedicated_process", recycled=alive is False,
+                                      top_pid_alive_after=alive)
+         payload = outcome["result"] or {}
+@@ -1148,7 +1152,7 @@ class RuntimeController:
+         # Ticket #10：先声明所有权再派发作业，写入中的记录不能被清理。
+         # 写失败不阻断执行（所有权是清理保护、不是运行前提），但要在回执里
+         # 如实披露：清理侧会按「owner 未知」保守拒绝这份记录。
+-        self._owner_write = evidence.mark_active(run_dir, run_id=run_id)
++        self._owner_write = evidence.mark_active(run_dir, run_id=run_id, worker_pending=True)
+         return run_dir
+ 
+     def _attach_owner_note(self, result: dict[str, Any]) -> None:
+@@ -1239,6 +1243,10 @@ class RuntimeController:
+         以维护对象引用和后续 inspect 的生命周期契约。
+         """
+         run_json = run_dir / "run.json"
++        worker_pid = evidence.worker_pid_from(result)
++        identity_write = evidence.mark_run_finished(
++            run_dir, worker_pid=worker_pid, worker_started=result.get("worker", {}).get("started")
++        )
+         try:
+             _write_json(run_json, result)
+         except (OSError, ValueError) as exc:
+@@ -1258,9 +1266,13 @@ class RuntimeController:
+                 ),
+                 "run_dir": str(run_dir),
+             }
++            if not identity_write.get("written"):
++                result["owner"] = {
++                    "written": False, "error": identity_write.get("error"),
++                    "note": "Worker 身份更新失败；原有待登记状态继续保护证据",
++                }
+             return
+         result["run_json"] = str(run_json)
+-        worker_pid = evidence.worker_pid_from(result)
+         if validation_terminal:
+             failure = result.get("failure") or result.get("error")
+             if result.get("status") == STATUS_OK:
+@@ -1328,6 +1340,7 @@ class RuntimeController:
+             # 此时同样回报阻塞等待前的读数，否则上层只能看到派发前的旧值，把
+             # 「总截止已到」记成普通的环境不可用。没有截止时不加这个块。
+             start_worker: dict[str, Any] = {
++                "started": False,
+                 "start_error": str(exc),
+                 "restarts": self._restarts,
+             }
+@@ -1352,6 +1365,11 @@ class RuntimeController:
+             }
+         worker_info["pid"] = worker.proc.pid
+         worker_info["epoch"] = worker.epoch
++        if job.get("kind") in ("run", "validate"):
++            # 在派发前登记；更新失败时初始 worker_pending 继续保护未知 Worker。
++            write = evidence.mark_run_finished(run_dir, worker_pid=worker.proc.pid)
++            if not write.get("written"):
++                worker_info["owner_write_error"] = write.get("error")
+         request_line = json.dumps(
+             {"job_id": job["job_id"], "job_path": str(job_path), "result_path": str(result_path)},
+             ensure_ascii=False,
+diff --git a/src/halcon_mcp/runtime/evidence.py b/src/halcon_mcp/runtime/evidence.py
+index bcdd7f1..a2c6166 100644
+--- a/src/halcon_mcp/runtime/evidence.py
++++ b/src/halcon_mcp/runtime/evidence.py
+@@ -219,7 +219,8 @@ def _write_json_atomic(path: Path, payload: Mapping[str, Any]) -> None:
+ 
+ 
+ def mark_active(
+-    directory: Path, *, run_id: str | None = None, worker_pid: int | None = None
++    directory: Path, *, run_id: str | None = None, worker_pid: int | None = None,
++    worker_pending: bool = False,
+ ) -> dict[str, Any]:
+     """在记录目录写 ``owner.json``，声明本进程正在写入。
+ 
+@@ -240,6 +241,8 @@ def mark_active(
+         "started_at": _now_iso(),
+         "settled_at": None,
+     }
++    if worker_pending:
++        payload["worker_pending"] = True
+     try:
+         Path(directory).mkdir(parents=True, exist_ok=True)
+         _write_json_atomic(Path(directory) / OWNER_FILE, payload)
+@@ -297,14 +300,16 @@ def mark_failed(
+     return _update_owner(directory, changes, worker_pid=worker_pid)
+ 
+ 
+-def mark_run_finished(directory: Path, *, worker_pid: int | None = None) -> dict[str, Any]:
+-    """运行已走完（``run.json`` 落盘），记录 Worker 身份并**保持 active**。
++def mark_run_finished(
++    directory: Path, *, worker_pid: int | None = None, worker_started: bool | None = None
++) -> dict[str, Any]:
++    """补记 Worker 身份并保持当前所有权状态，允许在派发前登记。
+ 
+-    Controller 可能仍开着：同一次会话还会继续追加产物或读取证据，写入者本身
+-    仍持有这份记录。``active`` 的语义就是「持有者进程存活」，因此这里不改状态，
+-    只补记 Worker PID；等进程退出后由 :func:`owner_verdict` 按存活证据判定。
++    Worker 或写入者仍可能使用证据，只有明确终态才解除保护；最终 run.json
++    写失败时也保留已登记身份，更新失败则保留原有 worker_pending 未知状态。
+     """
+-    return _update_owner(directory, {}, worker_pid=worker_pid)
++    changes = {"worker_pending": False} if worker_started is False else {}
++    return _update_owner(directory, changes, worker_pid=worker_pid)
+ 
+ 
+ def _update_owner(
+@@ -325,6 +330,7 @@ def _update_owner(
+     payload.update(changes)
+     if worker_pid is not None:
+         payload["worker_pid"] = worker_pid
++        payload["worker_pending"] = False
+     try:
+         _write_json_atomic(path, payload)
+     except OSError as exc:
+@@ -373,6 +379,8 @@ def worker_verdict(owner: Mapping[str, Any]) -> str:
+     因此「写完了」不足以证明可以删。空 ``worker_pid`` 视为没有 Worker 依赖
+     （例如纯落盘的 compare）；非法值与探测失败一律按 ``unknown`` 保守处理。
+     """
++    if owner.get("worker_pending"):
++        return "unknown"
+     return _pid_verdict(owner.get("worker_pid"), missing="clear")
+ 
+ 
+diff --git a/src/halcon_mcp/runtime/validation.py b/src/halcon_mcp/runtime/validation.py
+index c4e0d7b..045b3e9 100644
+--- a/src/halcon_mcp/runtime/validation.py
++++ b/src/halcon_mcp/runtime/validation.py
+@@ -46,20 +46,13 @@ def _import_path(text: str, parent: Path) -> Path:
+                             details={"dependency_source": str(parent / path)}) from exc
+ 
+ 
+-def _called_names(procedure: SourceProcedure) -> set[str]:
+-    """提取可用于候选筛选的过程调用名；最终绑定仍由 HDevEngine 证明。"""
++def _called_names(text: str) -> set[str]:
++    """提取单行调用名，保留 import 与调用的词法位置供原生名称核验。"""
+     control_words = {"if", "else", "elseif", "for", "while", "repeat", "switch", "try"}
+-    names: set[str] = set()
+-    for line in procedure.lines:
+-        if line.kind != "statement":
+-            continue
+-        # 字符串里的 ``Foo()`` 只是数据，不能扩大可达 Procedure 闭包。
+-        code = re.sub(r"'(?:\\.|''|[^'\\])*'|\"(?:\\.|\"\"|[^\"\\])*\"", " ", line.text)
+-        names.update(
+-            name for name in re.findall(r"(?<![A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)\s*\(", code)
+-            if name.casefold() not in control_words
+-        )
+-    return names
++    # 字符串里的 ``Foo()`` 只是数据，不能扩大可达 Procedure 闭包。
++    code = re.sub(r"'(?:\\.|''|[^'\\])*'|\"(?:\\.|\"\"|[^\"\\])*\"", " ", text)
++    return {name for name in re.findall(r"(?<![A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)\s*\(", code)
++            if name.casefold() not in control_words}
+ 
+ 
+ def _candidate_files(imported: Path) -> list[Path]:
+@@ -80,10 +73,11 @@ def snapshot_sources(script: Path, folder: Path, check_allowed: Callable[[Path],
+                      cancel_event: Any, deadline: float, *,
+                      root_procedure: str | None = None,
+                      resolve_imports: bool = True,
+-                     source_identities: dict[Path, str] | None = None) -> tuple[dict[Path, Any], list[dict[str, Any]], dict[Path, set[str]]]:
++                     source_identities: dict[Path, str] | None = None) -> tuple[dict[Path, Any], list[dict[str, Any]], dict[Path, set[str]], list[dict[str, Any]]]:
+     """冻结目标过程可达的 import 闭包，避免无关过程污染验证结果。"""
+     documents: dict[Path, Any] = {}
+     edges: list[dict[str, Any]] = []
++    calls: list[dict[str, Any]] = []
+     selected: dict[Path, set[str]] = {}
+     pending: list[tuple[Path, set[str]]] = [(script, {root_procedure} if root_procedure else set())]
+     total = 0
+@@ -153,12 +147,21 @@ def snapshot_sources(script: Path, folder: Path, check_allowed: Callable[[Path],
+                                     details={"source_file": str(source),
+                                              "procedure": proc.name,
+                                              "semantic_warnings": list(proc.semantic_warnings)})
+-            for local_name in _called_names(proc) & set(names):
+-                if local_name not in selected[source]:
+-                    pending.append((source, {local_name}))
++            # 每个过程从本文件定义开始；import 只改变所在过程后续调用的来源。
++            scope = {name: [source] for name in names}
+             for line in proc.lines:
+-                found = re.fullmatch(r"\s*import\s+(.+?)\s*", line.text, re.DOTALL) if line.kind == "statement" else None
++                if line.kind != "statement":
++                    continue
++                found = re.fullmatch(r"\s*import\s+(.+?)\s*", line.text, re.DOTALL)
+                 if not found:
++                    for called in sorted(_called_names(line.text)):
++                        candidates = scope.get(called, [])
++                        calls.append({"source_file": str(source), "procedure": proc.name,
++                                      "body_line": line.body_line, "called_procedure": called,
++                                      "candidate_sources": [str(p) for p in candidates]})
++                        for candidate in candidates:
++                            if called not in selected.get(candidate, set()):
++                                pending.append((candidate, {called}))
+                     continue
+                 imported = _import_path(found[1], source.parent)
+                 check_allowed(imported)
+@@ -174,18 +177,19 @@ def snapshot_sources(script: Path, folder: Path, check_allowed: Callable[[Path],
+                         "scope": "reachable", "resolved": True,
+                         "rebase": Path(found[1].strip("'\"")).is_absolute() or "%" in found[1]}
+                 edges.append(edge)
+-                calls = _called_names(proc)
++                imported_names: dict[str, list[Path]] = {}
+                 for candidate in files:
+                     loaded_candidate = read_document(candidate, strict=False)
+                     if loaded_candidate is None:
+                         continue
+                     candidate_doc, _ = loaded_candidate
+-                    candidate_names = {item.name for item in candidate_doc.procedures}
+-                    requested_names = calls & candidate_names
+-                    if not requested_names and candidate.stem in calls and candidate.stem in candidate_names:
+-                        requested_names = {candidate.stem}
+-                    if requested_names:
+-                        pending.append((candidate, requested_names))
++                    for item in candidate_doc.procedures:
++                        if item.visibility != "private":
++                            imported_names.setdefault(item.name, []).append(candidate)
++                scope.update(imported_names)
++    for source, document in documents.items():
++        if not resolve_imports or not selected.get(source):
++            continue
+         for proc in document.procedures:
+             if proc.name in selected[source]:
+                 continue
+@@ -212,7 +216,7 @@ def snapshot_sources(script: Path, folder: Path, check_allowed: Callable[[Path],
+                               "resolution_error": resolution_error,
+                               "candidate_sources": [], "scope": "unselected_procedure",
+                               "resolved": resolved_path is not None, "rebase": False})
+-    return documents, edges, selected
++    return documents, edges, selected, calls
+ 
+ 
+ def coverage(level: str) -> dict[str, Any]:
+@@ -310,7 +314,7 @@ def prepare_validation(script: Path, folder: Path, procedure: str | None,
+                        source_identities: dict[Path, str] | None = None) -> dict[str, Any]:
+     """先锁定文件与过程，再生成独占候选；原件始终只读。"""
+     name = procedure or ("main" if script.suffix.lower() == ".hdev" else script.stem)
+-    documents, edges, selected_names = snapshot_sources(
++    documents, edges, selected_names, calls = snapshot_sources(
+         script, folder, check_allowed, cancel_event, deadline,
+         root_procedure=name, resolve_imports=level != "structure",
+         source_identities=source_identities)
+@@ -339,7 +343,8 @@ def prepare_validation(script: Path, folder: Path, procedure: str | None,
+                                         "interface": target.interface, "parameters": list(target.parameters),
+                                         "visibility": target.visibility, "locked": target.locked},
+               "dependencies": [item for item in identities if item is not target_identity],
+-              "imports": edges, "dependency_inventory_scope": "target_and_reachable_procedure_imports",
++              "imports": edges, "source_calls": calls,
++              "dependency_inventory_scope": "target_and_reachable_procedure_imports",
+               "coverage": coverage(level),
+               "validation_level": level, "body_verified": False, "executed": False,
+               "candidate": str(candidate), "engine_file": str(candidate),
+diff --git a/src/halcon_mcp/runtime/worker.py b/src/halcon_mcp/runtime/worker.py
+index 0f23a1f..62cdfdb 100644
+--- a/src/halcon_mcp/runtime/worker.py
++++ b/src/halcon_mcp/runtime/worker.py
+@@ -706,15 +706,21 @@ def _validate(job: dict[str, Any], script: Path, script_text: str) -> dict[str,
+                     payload["output_control_params"] = interface["control_outputs"]
+                 bindings = []
+                 identities = [validation["target"], *validation["dependencies"]]
+-                for name in payload["used_procedures"]:
+-                    candidates = [{"source_file": item["source_file"], "file_sha256": item["file_sha256"]}
+-                                  for item in identities if any(
+-                                      p["name"] == name
+-                                      for p in item.get("candidate_procedures", item["procedures"])
+-                                  )]
+-                    bindings.append({"procedure": name, "candidate_sources": candidates,
+-                                     "status": "PASS" if len(candidates) == 1 else "UNVERIFIED",
+-                                     "basis": "native_used_names_and_scoped_import_snapshots"})
++                for name in dict.fromkeys(payload["used_procedures"]):
++                    sites = [site for site in validation.get("source_calls", [])
++                             if site["called_procedure"] == name]
++                    if name == validation["target"]["procedure"]:
++                        sites.append({"candidate_sources": [validation["target"]["source_file"]],
++                                      "scope": "requested_target"})
++                    for site in sites or [{}]:
++                        candidates = [{"source_file": item["source_file"], "file_sha256": item["file_sha256"]}
++                                      for item in identities
++                                      if item["source_file"] in site.get("candidate_sources", [])]
++                        bindings.append({"procedure": name, "candidate_sources": candidates,
++                                         "call_site": {key: value for key, value in site.items()
++                                                       if key != "candidate_sources"},
++                                         "status": "PASS" if len(candidates) == 1 else "UNVERIFIED",
++                                         "basis": "native_used_names_and_lexical_call_scope"})
+                 payload["dependency_bindings"] = bindings
+                 unresolved = [item for item in bindings if item["status"] != "PASS"]
+                 if unresolved:
