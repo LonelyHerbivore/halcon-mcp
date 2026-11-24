@@ -302,6 +302,7 @@ class ExperimentRecord:
     # 运行期可观测字段：Worker PID 让调用方核对「整棵进程树确实退出」；
     # cleanup 记录清理是否开始、是否确认进程树停止。
     worker_pid: int | None = None
+    worker_epoch: str | None = None
     run_id: str | None = None
     cleanup: dict[str, Any] | None = None
     result: dict[str, Any] | None = None
@@ -484,6 +485,7 @@ class ExperimentRegistry:
                     finished_at=raw.get("finished_at"),
                     stop=raw.get("stop") if isinstance(raw.get("stop"), dict) else None,
                     worker_pid=raw.get("worker_pid") if isinstance(raw.get("worker_pid"), int) else None,
+                    worker_epoch=raw.get("worker_epoch") if isinstance(raw.get("worker_epoch"), str) else None,
                     run_id=raw.get("run_id") if isinstance(raw.get("run_id"), str) else None,
                     cleanup=raw.get("cleanup") if isinstance(raw.get("cleanup"), dict) else None,
                     result=raw.get("result") if isinstance(raw.get("result"), dict) else None,

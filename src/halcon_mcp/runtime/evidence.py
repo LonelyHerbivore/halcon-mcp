@@ -731,8 +731,8 @@ def execute_cleanup(
         reclaimed += int(entry["bytes"])
 
     return {
-        # 有删除失败即整批不算成功：成功只是一部分，如实返回 False。
-        "ok": not failed,
+        # 跳过受保护目录或删除失败时，清理请求尚未完成。
+        "ok": not failed and not skipped,
         "action": "cleanup",
         "removed": removed,
         "skipped": skipped,

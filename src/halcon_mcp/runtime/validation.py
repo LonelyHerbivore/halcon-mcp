@@ -1,6 +1,7 @@
 """指定文件验证：共享源码模型、稳定候选与非执行 driver。"""
 from __future__ import annotations
 
+import hashlib
 import os
 import re
 import time
@@ -52,8 +53,10 @@ def _called_names(procedure: SourceProcedure) -> set[str]:
     for line in procedure.lines:
         if line.kind != "statement":
             continue
+        # 字符串里的 ``Foo()`` 只是数据，不能扩大可达 Procedure 闭包。
+        code = re.sub(r"'(?:\\.|''|[^'\\])*'|\"(?:\\.|\"\"|[^\"\\])*\"", " ", line.text)
         names.update(
-            name for name in re.findall(r"(?<![A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)\s*\(", line.text)
+            name for name in re.findall(r"(?<![A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)\s*\(", code)
             if name.casefold() not in control_words
         )
     return names
@@ -76,7 +79,8 @@ def _candidate_files(imported: Path) -> list[Path]:
 def snapshot_sources(script: Path, folder: Path, check_allowed: Callable[[Path], None],
                      cancel_event: Any, deadline: float, *,
                      root_procedure: str | None = None,
-                     resolve_imports: bool = True) -> tuple[dict[Path, Any], list[dict[str, Any]], dict[Path, set[str]]]:
+                     resolve_imports: bool = True,
+                     source_identities: dict[Path, str] | None = None) -> tuple[dict[Path, Any], list[dict[str, Any]], dict[Path, set[str]]]:
     """冻结目标过程可达的 import 闭包，避免无关过程污染验证结果。"""
     documents: dict[Path, Any] = {}
     edges: list[dict[str, Any]] = []
@@ -98,6 +102,8 @@ def snapshot_sources(script: Path, folder: Path, check_allowed: Callable[[Path],
         total += len(raw)
         if total > MAX_SNAPSHOT_BYTES:
             raise ContractError("源码快照超过 32 MiB", kind="source_limit")
+        if source_identities is not None:
+            source_identities[source] = hashlib.sha256(raw).hexdigest()
         try:
             document = parse_source(raw)
         except SourceError as exc:
@@ -301,12 +307,14 @@ def changed_sources(identities: list[dict[str, Any]],
 def prepare_validation(script: Path, folder: Path, procedure: str | None,
                        expected_sha256: str | None, level: str,
                        check_allowed: Callable[[Path], None], cancel_event: Any,
-                       deadline: float) -> dict[str, Any]:
+                       deadline: float, *,
+                       source_identities: dict[Path, str] | None = None) -> dict[str, Any]:
     """先锁定文件与过程，再生成独占候选；原件始终只读。"""
     name = procedure or ("main" if script.suffix.lower() == ".hdev" else script.stem)
     documents, edges, selected_names = snapshot_sources(
         script, folder, check_allowed, cancel_event, deadline,
-        root_procedure=name, resolve_imports=level != "structure")
+        root_procedure=name, resolve_imports=level != "structure",
+        source_identities=source_identities)
     document = documents[script]
     if expected_sha256 is not None and expected_sha256 != document.file_sha256:
         raise ContractError("目标文件版本已变化", kind="stale_source")

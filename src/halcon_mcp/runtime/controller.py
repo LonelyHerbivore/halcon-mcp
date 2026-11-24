@@ -34,7 +34,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC
 from pathlib import Path
 from typing import Any
@@ -291,12 +291,12 @@ def _kill_tree(proc: subprocess.Popen[bytes], *, timeout: float = 10.0) -> dict[
     return evidence
 
 
-def _pid_alive(pid: int) -> bool:
-    """PID 是否仍存活。Windows 用 tasklist（不引入 psutil），POSIX 用 ``os.kill``。"""
+def _pid_alive(pid: int) -> bool | None:
+    """PID 是否存活；Windows 探测失败或结果不完整时返回 ``None``。"""
     if pid <= 0:
         return False
     if os.name == "nt":
-        with contextlib.suppress(OSError, subprocess.SubprocessError):
+        try:
             proc = subprocess.run(
                 ["tasklist", "/FI", f"PID eq {pid}", "/NH"],
                 capture_output=True,
@@ -306,14 +306,27 @@ def _pid_alive(pid: int) -> bool:
                 check=False,
                 timeout=30,
             )
-            return proc.returncode != 0 or str(pid) in proc.stdout
-        return True  # 探测失败时保守地说「可能还活着」，不伪造 pid_dead
+        except (OSError, subprocess.SubprocessError):
+            return None
+        output = proc.stdout.strip()
+        if proc.returncode != 0 or not output:
+            return None
+        lowered = output.casefold()
+        if "error" in lowered or "denied" in lowered or "unavailable" in lowered:
+            return None
+        if "info: no tasks are running" in lowered:
+            return False
+        if any(str(pid) == token for line in output.splitlines() for token in line.split()):
+            return True
+        return None
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
     except PermissionError:
         return True
+    except OSError:
+        return None
     return True
 
 
@@ -364,6 +377,7 @@ class RuntimeWorkerConfig:
 class _WorkerProcess:
     proc: subprocess.Popen[bytes]
     stderr_path: Path
+    epoch: str = field(default_factory=lambda: uuid.uuid4().hex)
 
     def alive(self) -> bool:
         return self.proc.poll() is None
@@ -387,6 +401,9 @@ class RuntimeController:
         self._restarts = 0
         self._on_event = on_event
         self._closed = False
+        # 验证使用独占控制器；归属探针需要看到它，而不是普通 run 的 Worker。
+        self._validation_controller: RuntimeController | None = None
+        self._validation_run_id: str | None = None
         # Ticket #8：最后一次被结束的 Worker 顶层 PID。取消/断连清理之后 ``_worker``
         # 已被丢弃，调用方仍要核对「那棵进程树确实退出」，因此把 PID 留一份。
         self.last_worker_pid: int | None = None
@@ -419,6 +436,9 @@ class RuntimeController:
         else:
             kwargs["start_new_session"] = True
         handle = stderr_path.open("wb")
+        epoch = uuid.uuid4().hex
+        env = dll_env()
+        env["HALCON_MCP_WORKER_EPOCH"] = epoch
         try:
             with _external_python_dll_path():
                 proc = subprocess.Popen(
@@ -427,7 +447,7 @@ class RuntimeController:
                     stdout=subprocess.PIPE,
                     stderr=handle,
                     cwd=str(work_dir),
-                    env=dll_env(),
+                    env=env,
                     **creation,
                     **kwargs,
                 )
@@ -437,7 +457,7 @@ class RuntimeController:
         finally:
             with contextlib.suppress(Exception):
                 handle.close()
-        self._worker = _WorkerProcess(proc=proc, stderr_path=stderr_path)
+        self._worker = _WorkerProcess(proc=proc, stderr_path=stderr_path, epoch=epoch)
         return self._worker
 
     def close(self) -> None:
@@ -482,12 +502,14 @@ class RuntimeController:
         run_id = new_run_id()
         run_dir = self._prepare_run_dir(run_id)
         script = request.script
+        source_identities: dict[Path, str] = {}
         try:
             script = _resolve_script(request.script, library=True)
             self._check_allowed(script)
             prepared = prepare_validation(script, run_dir / "sources", request.procedure,
                                           request.expected_sha256, request.validation_level,
-                                          self._check_allowed, cancel_event, deadline)
+                                          self._check_allowed, cancel_event, deadline,
+                                          source_identities=source_identities)
         except (OSError, ContractError) as exc:
             if isinstance(exc, OSError):
                 exc = ContractError(str(exc), kind="source_unavailable")
@@ -503,14 +525,14 @@ class RuntimeController:
                         candidate_exc = ContractError(str(candidate_exc), kind="source_unavailable")
                     self._annotate_validation_error(
                         candidate_exc, run_id=run_id, run_dir=run_dir,
-                        script=script, request=request,
+                        script=script, request=request, source_sha=source_identities.get(script),
                     )
                     self._finish_validation_rejection(run_dir, request, script, candidate_exc)
                     raise candidate_exc
             else:
                 self._annotate_validation_error(
                     exc, run_id=run_id, run_dir=run_dir,
-                    script=script, request=request,
+                    script=script, request=request, source_sha=source_identities.get(script),
                 )
                 self._finish_validation_rejection(run_dir, request, script, exc)
                 raise exc
@@ -523,7 +545,7 @@ class RuntimeController:
             )
             self._annotate_validation_error(
                 stale_exc, run_id=run_id, run_dir=run_dir,
-                script=script, request=request,
+                script=script, request=request, source_sha=source_identities.get(script),
             )
             self._finish_validation_rejection(run_dir, request, script, stale_exc)
             raise stale_exc
@@ -548,8 +570,10 @@ class RuntimeController:
             outcome: dict[str, Any] = {"status": STATUS_OK, "result": prepared,
                                        "duration_ms": 0, "worker": {"started": False}}
         else:
-            # 验证独占新进程，保留运行 Worker 的对象引用与 epoch。
+            # 验证独占新进程，归属探针与运行 Worker 的对象引用保持隔离。
             isolated = RuntimeController(self.config)
+            isolated._validation_run_id = run_id
+            self._validation_controller = isolated
             try:
                 outcome = isolated._dispatch(
                     job, run_dir=run_dir, timeout_seconds=request.timeout_seconds,
@@ -566,8 +590,11 @@ class RuntimeController:
                 }
             finally:
                 isolated.close()
-            alive = _pid_alive(outcome["worker"].get("pid") or 0)
-            outcome["worker"].update(isolation="dedicated_process", recycled=not alive,
+                if self._validation_controller is isolated:
+                    self._validation_controller = None
+            pid = outcome["worker"].get("pid") or 0
+            alive = _pid_alive(pid)
+            outcome["worker"].update(isolation="dedicated_process", recycled=alive is False,
                                      top_pid_alive_after=alive)
         payload = outcome["result"] or {}
         status = outcome["status"]
@@ -1136,9 +1163,9 @@ class RuntimeController:
 
     def _annotate_validation_error(
         self, exc: ContractError, *, run_id: str, run_dir: Path,
-        script: Path, request: ValidateRequest,
+        script: Path, request: ValidateRequest, source_sha: str | None = None,
     ) -> None:
-        """在保留原始 details 的基础上补齐本次验证的运行身份。"""
+        """复用已授权且限额读取取得的身份，补齐本次验证的运行信息。"""
         details = dict(exc.details)
         target = details.get("target")
         target_details = dict(target) if isinstance(target, Mapping) else {}
@@ -1149,9 +1176,8 @@ class RuntimeController:
         details["run_dir"] = str(run_dir)
         details.setdefault("validation_level", request.validation_level)
         details.setdefault("executed", False)
-        with contextlib.suppress(OSError):
-            if script.is_file():
-                target_details.setdefault("file_sha256", file_sha256(script))
+        if source_sha is not None:
+            target_details.setdefault("file_sha256", source_sha)
         exc.details.clear()
         exc.details.update(details)
 
@@ -1321,6 +1347,7 @@ class RuntimeController:
                 "duration_ms": round((time.perf_counter() - started) * 1000, 2),
             }
         worker_info["pid"] = worker.proc.pid
+        worker_info["epoch"] = worker.epoch
         request_line = json.dumps(
             {"job_id": job["job_id"], "job_path": str(job_path), "result_path": str(result_path)},
             ensure_ascii=False,
@@ -1429,7 +1456,8 @@ class RuntimeController:
             worker_info["kill"]["started_at_monotonic"] = round(kill_started_monotonic, 3)
             worker_info["kill"]["ended_at_monotonic"] = round(time.monotonic(), 3)
 
-        if job.get("kind") == "validate" and worker_info.get("kill", {}).get("tree_stopped") is False:
+        if (job.get("kind") == "validate" and "kill" in worker_info
+                and worker_info["kill"].get("tree_stopped") is not True):
             # 验证 Worker 杀树未确认时保留句柄，finally close 仍可再次收尾。
             self._worker = worker
         worker_info["restarts"] = self._restarts
@@ -1473,9 +1501,12 @@ class RuntimeController:
             return {"pid": None}
         self.last_worker_pid = worker.proc.pid
         evidence = _kill_tree(worker.proc)
-        # 取消/断连清理要能核对「整棵进程树确实退出」：进程句柄返回码 + PID 存活复核。
-        evidence["tree_stopped"] = worker.proc.poll() is not None and not _pid_alive(worker.proc.pid)
-        evidence["top_pid_alive_after"] = _pid_alive(worker.proc.pid)
+        # 取消/断连清理要能核对「整棵进程树确实退出」；探测未知时保留保护。
+        state = _pid_alive(worker.proc.pid)
+        evidence["tree_stopped"] = (
+            None if state is None else worker.proc.poll() is not None and state is False
+        )
+        evidence["top_pid_alive_after"] = state
         self._restarts += 1
         return evidence
 

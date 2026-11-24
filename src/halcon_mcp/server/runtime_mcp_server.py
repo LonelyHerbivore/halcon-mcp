@@ -100,18 +100,25 @@ class ActiveExperiment:
         return self.signal.is_set()
 
     def observe(self, controller: Any) -> None:
-        """把 Worker PID / run_id 写进归属表，让调用方能核对进程树。
-
-        在工具调用期间轮询：Worker 懒启动，实验开始时可能还没有 PID。PID 一变
-        （取消/断连回收后重启）就跟着更新——调用方核对的是**这一次**运行的树。
-        """
-        worker = getattr(controller, "_worker", None)
+        """把本次实验 Worker 的 PID / epoch 写进归属表。"""
+        # validate_hdevelop 在主 Controller 内创建独占 Controller；优先观察它，
+        # 避免把普通 run 的 Worker 归到验证实验名下。
+        observed = (getattr(controller, "_validation_controller", None)
+                    if self.kind == "validation" else controller)
+        worker = getattr(observed, "_worker", None)
         pid = getattr(getattr(worker, "proc", None), "pid", None)
         if not isinstance(pid, int):
             return
         self._pid_seen = True
         self.worker_pid = pid
-        self._registry.update(self.experiment_id, worker_pid=pid)
+        fields: dict[str, Any] = {"worker_pid": pid}
+        epoch = getattr(worker, "epoch", None)
+        if isinstance(epoch, str):
+            fields["worker_epoch"] = epoch
+        run_id = getattr(observed, "_validation_run_id", None)
+        if isinstance(run_id, str):
+            fields["run_id"] = run_id
+        self._registry.update(self.experiment_id, **fields)
 
 
 def _begin_cleanup(registry: ExperimentRegistry, experiment_id: str) -> None:
@@ -125,7 +132,8 @@ def _finish_cleanup(
         experiment_id,
         finished=True,
         finished_at=_now(),
-        tree_stopped=bool(evidence.get("tree_stopped")),
+        # None 表示进程探测未知，不能降级成「已确认停止」。
+        tree_stopped=evidence.get("tree_stopped"),
         detail=evidence,
     )
 
@@ -990,6 +998,7 @@ class _Ownership:
         返回归属表里的全部记录（含其它连接），每条形如 :class:`ExperimentRecord`
         并带 ``connection_id``，调用方据此区分「我这次」与「历史」。
         """
+        self.observe_worker()
         records = self.registry.all()
         own = [
             record
@@ -1034,7 +1043,10 @@ class _Ownership:
 
         取消/断连证据的核对点：调用方在取消前记下这个 PID，清理后复核它已不存在。
         """
-        worker = getattr(self._controller, "_worker", None)
+        controller = self._controller
+        if self._active is not None and self._active.kind == "validation":
+            controller = getattr(controller, "_validation_controller", None)
+        worker = getattr(controller, "_worker", None)
         proc = getattr(worker, "proc", None)
         pid = getattr(proc, "pid", None)
         if not isinstance(pid, int) or getattr(proc, "poll", lambda: 1)() is not None:
@@ -1043,7 +1055,10 @@ class _Ownership:
 
     def _live_worker_epoch(self) -> str | None:
         """当前 Worker 的 epoch：重启后变化，用于向调用方说明旧引用为何失效。"""
-        worker = getattr(self._controller, "_worker", None)
+        controller = self._controller
+        if self._active is not None and self._active.kind == "validation":
+            controller = getattr(controller, "_validation_controller", None)
+        worker = getattr(controller, "_worker", None)
         epoch = getattr(worker, "epoch", None)
         return epoch if isinstance(epoch, str) else None
 
@@ -1175,6 +1190,41 @@ class _Ownership:
         if self.registry.get(active.experiment_id) is not None:
             self.registry.update(active.experiment_id, failure=failure)
 
+    def _record_result_identity(
+        self, active: ActiveExperiment, result: dict[str, Any] | None
+    ) -> None:
+        """把工具结果中的真实 Worker 身份回填到本次实验。"""
+        if not isinstance(result, dict):
+            return
+        worker = result.get("worker")
+        environment = result.get("environment")
+        objects = result.get("objects")
+        pid = worker.get("pid") if isinstance(worker, dict) else None
+        if not isinstance(pid, int) and isinstance(environment, dict):
+            pid = environment.get("worker_pid")
+        epoch = worker.get("epoch") if isinstance(worker, dict) else result.get("worker_epoch")
+        if not isinstance(epoch, str) and isinstance(environment, dict):
+            epoch = environment.get("worker_epoch")
+        if not isinstance(epoch, str) and isinstance(objects, dict):
+            epoch = objects.get("epoch")
+        fields: dict[str, Any] = {}
+        if isinstance(pid, int) and pid > 0:
+            active.worker_pid = pid
+            fields["worker_pid"] = pid
+        if isinstance(epoch, str) and epoch:
+            fields["worker_epoch"] = epoch
+        run_id = result.get("run_id")
+        if isinstance(run_id, str) and run_id:
+            fields["run_id"] = run_id
+        if fields:
+            self.registry.update(active.experiment_id, **fields)
+        if isinstance(worker, dict) and worker.get("isolation") == "dedicated_process":
+            self.registry.merge_cleanup(
+                active.experiment_id, started=True, finished=True, finished_at=_now(),
+                tree_stopped=worker.get("recycled"),
+                detail={"worker_pid": pid, "top_pid_alive_after": worker.get("top_pid_alive_after")},
+            )
+
     def settle_active(
         self, active: ActiveExperiment, result: dict[str, Any] | None
     ) -> ExperimentRecord | None:
@@ -1194,7 +1244,7 @@ class _Ownership:
             active.experiment_id,
             finished=True,
             finished_at=_now(),
-            tree_stopped=bool(evidence.get("tree_stopped")),
+            tree_stopped=evidence.get("tree_stopped"),
             reason=kind,
             detail=evidence,
         )
@@ -1231,6 +1281,7 @@ class _Ownership:
         真实异常由 ``_record_failure`` 独立先写；回执里已有的结构化 ``failure``
         在状态门之前原样转存，其余终态与结果收尾保持原流程。
         """
+        self._record_result_identity(active, result)
         summary = _result_summary(result) if result is not None else None
         failure = _structured_failure(result)
         record = self.registry.get(active.experiment_id)
@@ -1248,7 +1299,7 @@ class _Ownership:
                 active.experiment_id,
                 finished=True,
                 finished_at=_now(),
-                tree_stopped=bool(evidence.get("tree_stopped")),
+                tree_stopped=evidence.get("tree_stopped"),
                 reason=_stop_kind(active.signal.snapshot().get("source")),
                 detail=evidence,
             )
@@ -1271,14 +1322,17 @@ class _Ownership:
                     "reason": snapshot.get("reason"),
                 },
             )
-        fields: dict[str, Any] = {"status": fallback_status}
+        status = fallback_status
+        if active.kind == "validation" and summary and isinstance(summary.get("status"), str):
+            status = summary["status"]
+        fields: dict[str, Any] = {"status": status}
         if summary:
             fields["result"] = summary
             run_id = summary.get("run_id")
             if isinstance(run_id, str):
                 fields["run_id"] = run_id
         self.registry.update(active.experiment_id, **fields)
-        return self.registry.finish(active.experiment_id, status=fallback_status)
+        return self.registry.finish(active.experiment_id, status=status)
 
     def observe_worker(self) -> None:
         active = self._active
@@ -1336,7 +1390,8 @@ class _Ownership:
         if pid is None:
             return
         for record in self.registry.all():
-            if record.connection_id == self.connection_id and record.worker_pid is None:
+            if (record.connection_id == self.connection_id and record.worker_pid is None
+                    and record.kind != "validation"):
                 self.registry.update(record.experiment_id, worker_pid=pid)
 
     def _wait_for_idle(self, timeout: float = CLEANUP_MAX_SWEEP_SECONDS) -> bool:
@@ -1508,7 +1563,7 @@ class _EofWatcher:
 
 
 def _tree_stopped(pid: int | None) -> bool | None:
-    """Worker 顶层 PID 是否已消失；``None`` 表示无 PID 可核对。
+    """Worker 顶层 PID 是否已消失；未知探测结果保持 ``None``。
 
     强制结束是异步的：``taskkill /T`` 返回时子进程可能还没被系统回收。这里
     在清理上限内短轮询，把「进程真的没了」和「我们只是不再持有句柄」区分开。
@@ -1519,8 +1574,11 @@ def _tree_stopped(pid: int | None) -> bool | None:
 
     deadline = time.monotonic() + CLEANUP_MAX_SECONDS
     while time.monotonic() < deadline:
-        if not _pid_alive(pid):
+        state = _pid_alive(pid)
+        if state is False:
             return True
+        if state is None:
+            return None
         time.sleep(0.05)
     return False
 
@@ -1622,6 +1680,8 @@ class _CallRunner:
 
 
 def _kind_of(tool: str) -> str:
+    if tool == "validate_hdevelop":
+        return "validation"
     if tool == "sweep_parameters":
         return "sweep"
     if tool == "compare_runs":

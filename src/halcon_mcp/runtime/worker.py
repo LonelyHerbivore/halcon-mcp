@@ -60,7 +60,7 @@ from halcon_mcp.runtime.contract import (  # noqa: E402
 DONE_MARKER = "WORKER_DONE"
 # 本进程的对象引用表（M10）。epoch 是**进程级**随机值：controller 用它区分
 # 「同一个 Worker」与「重启后的新 Worker」，从而把失效原因说成 worker_restarted。
-WORKER_EPOCH = uuid.uuid4().hex
+WORKER_EPOCH = os.environ.get("HALCON_MCP_WORKER_EPOCH") or uuid.uuid4().hex
 _STORE: Any = None
 
 
