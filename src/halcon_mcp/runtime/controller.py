@@ -399,6 +399,7 @@ class RuntimeController:
     ) -> None:
         self.config = config
         self._worker: _WorkerProcess | None = None
+        self._worker_start_proc: subprocess.Popen[bytes] | None = None
         self._restarts = 0
         self._on_event = on_event
         self._closed = False
@@ -419,27 +420,39 @@ class RuntimeController:
     def ensure_worker(self) -> _WorkerProcess:
         if self._closed:
             raise RuntimeUnavailable("RuntimeController 已关闭")
+        if self._worker_start_proc is not None:
+            raise WorkerStartError("Worker 已启动，但启动状态未能登记")
         if self._worker is not None and self._worker.alive():
             return self._worker
         if self._worker is not None:
             # 上一个进程已死：记录并丢弃句柄，下次拉起新进程（T9-2 的重启路径）。
             self._restarts += 1
             self._worker = None
-        python = find_worker_python(self.config.python)
-        work_dir = self.config.resolved_work_dir()
-        work_dir.mkdir(parents=True, exist_ok=True)
-        stderr_path = work_dir / f"worker-{uuid.uuid4().hex[:8]}.stderr.log"
-        creation: dict[str, Any] = {}
-        kwargs: dict[str, Any] = {}
-        if os.name == "nt":
-            # 独立进程组：任务管理器/taskkill /T 能一次收掉整棵树。
-            kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
-        else:
-            kwargs["start_new_session"] = True
-        handle = stderr_path.open("wb")
-        epoch = uuid.uuid4().hex
-        env = dll_env()
-        env["HALCON_MCP_WORKER_EPOCH"] = epoch
+        try:
+            python = find_worker_python(self.config.python)
+            work_dir = self.config.resolved_work_dir()
+            work_dir.mkdir(parents=True, exist_ok=True)
+            stderr_path = work_dir / f"worker-{uuid.uuid4().hex[:8]}.stderr.log"
+            creation: dict[str, Any] = {}
+            kwargs: dict[str, Any] = {}
+            if os.name == "nt":
+                # 独立进程组：任务管理器/taskkill /T 能一次收掉整棵树。
+                kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+            else:
+                kwargs["start_new_session"] = True
+            epoch = uuid.uuid4().hex
+            env = dll_env()
+            env["HALCON_MCP_WORKER_EPOCH"] = epoch
+        except (RuntimeUnavailable, OSError):
+            raise
+        except Exception as exc:
+            raise WorkerStartError(f"无法准备 Worker 进程: {exc}") from exc
+        try:
+            handle = stderr_path.open("wb")
+        except OSError:
+            raise
+        except Exception as exc:
+            raise WorkerStartError(f"无法准备 Worker 标准错误日志: {exc}") from exc
         try:
             with _external_python_dll_path():
                 proc = subprocess.Popen(
@@ -452,32 +465,37 @@ class RuntimeController:
                     **creation,
                     **kwargs,
                 )
-        except OSError as exc:
-            handle.close()
+                self._worker_start_proc = proc
+                self._worker = _WorkerProcess(proc=proc, stderr_path=stderr_path, epoch=epoch)
+                self._worker_start_proc = None
+        except Exception as exc:
+            if self._worker is not None or self._worker_start_proc is not None:
+                raise
             raise WorkerStartError(f"无法启动 Worker 进程: {exc}") from exc
         finally:
             with contextlib.suppress(Exception):
                 handle.close()
-        self._worker = _WorkerProcess(proc=proc, stderr_path=stderr_path, epoch=epoch)
         return self._worker
 
     def close(self) -> None:
         """回收 Worker：先关 stdin 让它自然退出，超时再杀整棵树。"""
         self._closed = True
         worker = self._worker
+        proc = worker.proc if worker is not None else self._worker_start_proc
         self._worker = None
-        if worker is None:
+        self._worker_start_proc = None
+        if proc is None:
             return
-        self.last_worker_pid = worker.proc.pid
-        if worker.proc.stdin is not None:
+        self.last_worker_pid = proc.pid
+        if proc.stdin is not None:
             with contextlib.suppress(OSError):
-                worker.proc.stdin.close()
+                proc.stdin.close()
         try:
-            worker.proc.wait(timeout=5)
+            proc.wait(timeout=5)
         except subprocess.TimeoutExpired:
-            _kill_tree(worker.proc)
+            _kill_tree(proc)
         with contextlib.suppress(OSError):
-            worker.proc.stdout.close() if worker.proc.stdout else None
+            proc.stdout.close() if proc.stdout else None
 
     def __enter__(self) -> RuntimeController:
         return self
@@ -525,23 +543,62 @@ class RuntimeController:
                         request.expected_sha256,
                     )
                 except (OSError, ContractError) as candidate_exc:
-                    if isinstance(candidate_exc, OSError):
-                        candidate_exc = ContractError(str(candidate_exc), kind="source_unavailable")
-                    self._annotate_validation_error(
+                    candidate_exc = self._reject_validation_exception(
                         candidate_exc, run_id=run_id, run_dir=run_dir,
                         script=script, request=request, source_sha=source_identities.get(script),
+                        kind="candidate_generation_failed",
                     )
-                    self._finish_validation_rejection(run_dir, request, script, candidate_exc)
                     raise candidate_exc
+                except Exception as candidate_exc:
+                    self._reject_validation_exception(
+                        candidate_exc, run_id=run_id, run_dir=run_dir,
+                        script=script, request=request, source_sha=source_identities.get(script),
+                        kind="candidate_generation_failed",
+                    )
+                    raise
             else:
-                self._annotate_validation_error(
+                self._reject_validation_exception(
                     exc, run_id=run_id, run_dir=run_dir,
                     script=script, request=request, source_sha=source_identities.get(script),
+                    kind="preparation_failed",
                 )
-                self._finish_validation_rejection(run_dir, request, script, exc)
                 raise exc
-        script_sha = prepared["target"]["file_sha256"]
-        stale = changed_sources([prepared["target"], *prepared["dependencies"]], prepared["imports"])
+        except Exception as original_exc:
+            self._reject_validation_exception(
+                original_exc, run_id=run_id, run_dir=run_dir,
+                script=script, request=request, source_sha=source_identities.get(script),
+                kind="preparation_failed",
+            )
+            raise
+        try:
+            script_sha = prepared["target"]["file_sha256"]
+            stale = changed_sources(
+                [prepared["target"], *prepared["dependencies"]], prepared["imports"]
+            )
+            candidate = Path(prepared["candidate"])
+            job = {
+                "job_id": run_id,
+                "kind": "validate",
+                "script": str(candidate),
+                "procedure": prepared["target"]["procedure"],
+                "validation": prepared,
+                "location_source": {
+                    "executed_file": prepared["engine_file"], "original_file": str(script),
+                    "target_candidate_file": str(candidate), "isolated_copy": True,
+                    "constants_rewritten": False,
+                    "original_matches_executed": prepared["engine_file"] == str(candidate)
+                    and prepared["target"]["candidate_sha256"] == script_sha,
+                    "candidate_sources": [prepared["target"], *prepared["dependencies"]],
+                    "note": "位置首先属于实际加载源码；driver 与跨文件错误归属待可确认来源后披露",
+                },
+            }
+        except Exception as prep_exc:
+            self._reject_validation_exception(
+                prep_exc, run_id=run_id, run_dir=run_dir,
+                script=script, request=request, source_sha=source_identities.get(script),
+                kind="preparation_failed",
+            )
+            raise
         if stale:
             stale_exc = ContractError(
                 f"验证准备期间来源变化: {stale}", kind="stale_source",
@@ -553,23 +610,6 @@ class RuntimeController:
             )
             self._finish_validation_rejection(run_dir, request, script, stale_exc)
             raise stale_exc
-        candidate = Path(prepared["candidate"])
-        job = {
-            "job_id": run_id,
-            "kind": "validate",
-            "script": str(candidate),
-            "procedure": prepared["target"]["procedure"],
-            "validation": prepared,
-            "location_source": {
-                "executed_file": prepared["engine_file"], "original_file": str(script),
-                "target_candidate_file": str(candidate), "isolated_copy": True,
-                "constants_rewritten": False,
-                "original_matches_executed": prepared["engine_file"] == str(candidate)
-                and prepared["target"]["candidate_sha256"] == script_sha,
-                "candidate_sources": [prepared["target"], *prepared["dependencies"]],
-                "note": "位置首先属于实际加载源码；driver 与跨文件错误归属待可确认来源后披露",
-            },
-        }
         if request.validation_level == "structure":
             outcome: dict[str, Any] = {"status": STATUS_OK, "result": prepared,
                                        "duration_ms": 0, "worker": {"started": False}}
@@ -671,47 +711,51 @@ class RuntimeController:
         self._check_allowed(script)
         run_id = new_run_id()
         run_dir = self._prepare_run_dir(run_id)
-        script_sha = file_sha256(script)
-        script_text = script.read_text(encoding="utf-8-sig")
+        try:
+            script_sha = file_sha256(script)
+            script_text = script.read_text(encoding="utf-8-sig")
 
-        executed, rewrite = self._prepare_executed_copy(
-            script, script_text, request.constants, run_dir
-        )
-        executed_sha = file_sha256(executed)
-        # Ticket #3 / P1：输入指纹必须在**执行前**采样。执行后再取哈希会把
-        # 「运行期间同一路径被换成另一张图」误记成实际执行的输入（回执里的路径写
-        # 的是 A，事后读到的却是 B 的内容）。执行后再采一次只用于核对稳定性。
-        inputs_before = snapshot_hashes(
-            _candidate_input_paths(request, script_text, script.parent)
-        )
+            executed, rewrite = self._prepare_executed_copy(
+                script, script_text, request.constants, run_dir
+            )
+            executed_sha = file_sha256(executed)
+            # Ticket #3 / P1：输入指纹必须在**执行前**采样。执行后再取哈希会把
+            # 「运行期间同一路径被换成另一张图」误记成实际执行的输入（回执里的路径写
+            # 的是 A，事后读到的却是 B 的内容）。执行后再采一次只用于核对稳定性。
+            inputs_before = snapshot_hashes(
+                _candidate_input_paths(request, script_text, script.parent)
+            )
 
-        job = {
-            "job_id": run_id,
-            "kind": "run",
-            "script": str(executed),
-            "procedure": request.procedure,
-            # Ticket #38：位置先是**实际送入 HDevEngine 的那份文件**；只有原件与副本
-            # 的 body 节点结构完全一致时才声称原件 physical_line 相同（见
-            # ``_location_source``），绝不让 constants 改写把行号悄悄挪位。
-            "location_source": _location_source(
-                script, executed, constants_changed=executed != script
-            ),
-            "parameters": dict(request.parameters),
-            "iconic_inputs": {
-                name: str(Path(path).resolve())
-                for name, path in request.iconic_inputs.items()
-            },
-            "outputs": list(request.outputs),
-            "iconic": [],
-            "sample": request.sample.as_dict(),
-            # M10：捕获清单交给 Worker，执行成功后引用留在**同一个** Worker 进程里，
-            # 后续 inspect_runtime 才能按 run_id/object_ref 找到它们。
-            "capture": {
-                "run_id": run_id,
-                "iconic": list(request.capture_iconic),
-                "control": list(request.capture_control),
-            },
-        }
+            job = {
+                "job_id": run_id,
+                "kind": "run",
+                "script": str(executed),
+                "procedure": request.procedure,
+                # Ticket #38：位置先是**实际送入 HDevEngine 的那份文件**；只有原件与副本
+                # 的 body 节点结构完全一致时才声称原件 physical_line 相同（见
+                # ``_location_source``），绝不让 constants 改写把行号悄悄挪位。
+                "location_source": _location_source(
+                    script, executed, constants_changed=executed != script
+                ),
+                "parameters": dict(request.parameters),
+                "iconic_inputs": {
+                    name: str(Path(path).resolve())
+                    for name, path in request.iconic_inputs.items()
+                },
+                "outputs": list(request.outputs),
+                "iconic": [],
+                "sample": request.sample.as_dict(),
+                # M10：捕获清单交给 Worker，执行成功后引用留在**同一个** Worker 进程里，
+                # 后续 inspect_runtime 才能按 run_id/object_ref 找到它们。
+                "capture": {
+                    "run_id": run_id,
+                    "iconic": list(request.capture_iconic),
+                    "control": list(request.capture_control),
+                },
+            }
+        except Exception as exc:
+            self._finish_pre_dispatch_rejection(run_dir, script, request, exc)
+            raise
         outcome = self._dispatch(
             job,
             run_dir=run_dir,
@@ -1189,6 +1233,57 @@ class RuntimeController:
         exc.details.clear()
         exc.details.update(details)
 
+    def _reject_validation_exception(
+        self,
+        exc: Exception,
+        *,
+        run_id: str,
+        run_dir: Path,
+        script: Path,
+        request: ValidateRequest,
+        source_sha: str | None,
+        kind: str,
+    ) -> ContractError:
+        if isinstance(exc, ContractError):
+            rejection = exc
+        elif isinstance(exc, OSError):
+            rejection = ContractError(str(exc), kind="source_unavailable")
+        else:
+            rejection = ContractError(
+                str(exc), kind=kind, details={"error_type": type(exc).__name__}
+            )
+        self._annotate_validation_error(
+            rejection, run_id=run_id, run_dir=run_dir, script=script,
+            request=request, source_sha=source_sha,
+        )
+        self._finish_validation_rejection(run_dir, request, script, rejection)
+        return rejection
+
+    def _finish_rejected_record(
+        self,
+        run_dir: Path,
+        record: dict[str, Any],
+        failure: Mapping[str, Any],
+        exc: Exception,
+        *,
+        rejection_label: str,
+    ) -> None:
+        """Persist a rejected record before making its owner reclaimable."""
+        try:
+            _write_json(run_dir / "run.json", record)
+        except (OSError, ValueError) as write_exc:
+            if isinstance(exc, ContractError):
+                exc.details["evidence_write_error"] = {
+                    "kind": "evidence_write_failed",
+                    "message": f"{rejection_label}写入失败: {type(write_exc).__name__}: {write_exc}",
+                    "run_dir": str(run_dir),
+                }
+            return
+        terminal = evidence.mark_rejected(run_dir, failure=failure)
+        self._owner_write = terminal
+        if not terminal.get("written") and isinstance(exc, ContractError):
+            exc.details["owner_write_error"] = terminal.get("error")
+
     def _finish_validation_rejection(
         self, run_dir: Path, request: ValidateRequest, script: Path, exc: ContractError
     ) -> None:
@@ -1219,19 +1314,41 @@ class RuntimeController:
             "run_dir": str(run_dir),
             "finished_at": _now(),
         }
-        try:
-            _write_json(run_dir / "run.json", record)
-        except (OSError, ValueError) as write_exc:
-            exc.details["evidence_write_error"] = {
-                "kind": "evidence_write_failed",
-                "message": f"预检拒绝回执写入失败: {type(write_exc).__name__}: {write_exc}",
-                "run_dir": str(run_dir),
-            }
-            return
-        terminal = evidence.mark_rejected(run_dir, failure=failure)
-        if not terminal.get("written"):
-            exc.details["owner_write_error"] = terminal.get("error")
-        self._owner_write = terminal
+        self._finish_rejected_record(
+            run_dir, record, failure, exc, rejection_label="预检拒绝回执"
+        )
+
+    def _finish_pre_dispatch_rejection(
+        self, run_dir: Path, script: Path, request: RunRequest, exc: Exception
+    ) -> None:
+        """Settle a rejected run when preparation failed before Worker dispatch."""
+        failure: dict[str, Any] = {
+            "kind": exc.kind if isinstance(exc, ContractError) else "preparation_failed",
+            "message": str(exc),
+        }
+        if isinstance(exc, ContractError):
+            if exc.field is not None:
+                failure["field"] = exc.field
+            if exc.details:
+                failure["details"] = dict(exc.details)
+        else:
+            failure["details"] = {"error_type": type(exc).__name__}
+        record: dict[str, Any] = {
+            "run_id": run_dir.name,
+            "status": STATUS_REJECTED,
+            "exit_status": STATUS_EXIT_CODES[STATUS_REJECTED],
+            "ok": False,
+            "script": str(script),
+            "procedure": request.procedure,
+            "executed": False,
+            "failure": failure,
+            "error": failure,
+            "run_dir": str(run_dir),
+            "finished_at": _now(),
+        }
+        self._finish_rejected_record(
+            run_dir, record, failure, exc, rejection_label="派发前拒绝回执"
+        )
 
     def _finish_run_record(
         self, run_dir: Path, result: dict[str, Any], *, validation_terminal: bool = False
@@ -1327,15 +1444,44 @@ class RuntimeController:
     ) -> dict[str, Any]:
         job_path = run_dir / "job.json"
         result_path = run_dir / result_name
-        job_path.write_text(
-            json.dumps(job, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n"
-        )
         started_at = _now()
         started = time.perf_counter()
+
+        def before_worker_failure(exc: Exception) -> dict[str, Any]:
+            return {
+                "status": STATUS_FAILED,
+                "result": None,
+                "failure": RuntimeFailure(
+                    kind=("validation_dispatch_failed" if job["kind"] == "validate" else "dispatch_failed"),
+                    message=str(exc),
+                    details={"error_type": type(exc).__name__},
+                ),
+                "worker": {
+                    "started": False,
+                    "start_error": str(exc),
+                    "restarts": self._restarts,
+                },
+                "started_at": started_at,
+                "finished_at": _now(),
+                "duration_ms": round((time.perf_counter() - started) * 1000, 2),
+            }
+
+        try:
+            job_path.write_text(
+                json.dumps(job, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+                newline="\n",
+            )
+        except Exception as exc:
+            if job.get("kind") not in ("run", "validate"):
+                raise
+            return before_worker_failure(exc)
         worker_info: dict[str, Any] = {}
         try:
             worker = self.ensure_worker()
         except (RuntimeUnavailable, WorkerStartError) as exc:
+            if self._worker is not None or self._worker_start_proc is not None:
+                raise
             # Ticket #9：拉起 Worker 失败也可能发生在准备阶段已把总预算吃穿之后。
             # 此时同样回报阻塞等待前的读数，否则上层只能看到派发前的旧值，把
             # 「总截止已到」记成普通的环境不可用。没有截止时不加这个块。
@@ -1363,6 +1509,11 @@ class RuntimeController:
                 "finished_at": _now(),
                 "duration_ms": round((time.perf_counter() - started) * 1000, 2),
             }
+        except OSError as exc:
+            if (job.get("kind") not in ("run", "validate") or self._worker is not None
+                    or self._worker_start_proc is not None):
+                raise
+            return before_worker_failure(exc)
         worker_info["pid"] = worker.proc.pid
         worker_info["epoch"] = worker.epoch
         if job.get("kind") in ("run", "validate"):
