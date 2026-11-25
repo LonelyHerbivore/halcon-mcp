@@ -28,6 +28,7 @@ EXPECTED_RUNTIME_TOOL_NAMES = frozenset({
     "build_golden",
     "capture_view",
     "compare_runs",
+    "convert_hdevelop_source",
     "edit_hdevelop_code",
     "get_experiment_status",
     "get_run_variables",

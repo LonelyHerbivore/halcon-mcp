@@ -170,6 +170,18 @@ Procedure 清单、Public/Private、有序四类参数和文本文档；位置�
 `body_verified=false`；库内正文仍须用独立 `.hdev` driver import 后实际调用验证。
 运行继续经显式 `run_hdevelop` 请求。新文件创建的 `.hdev/.hdvp` 旧调用保持可用。
 
+### 多 Procedure 工程的 Agent 工作流（#63）
+
+按顺序完成以下闭环，并保留各阶段的源码 SHA 和结构化回执：
+
+1. `read_hdevelop_code` 读取 `.hdev/.hdvp/.hdpl` 清单与目标过程；以 `source_file/procedure/body_line` 定位 `failure.errors[]`，逐条检查 `resolved`。
+2. 无密码库直接 `edit_hdevelop_code`，先 dry-run 再提交同一 SHA；已有原生 `.hdpl` 支持新增、正文修改、删除、接口/可见性/文档修改。接口变更后同步调用方，再验证可达调用链。
+3. 收到 `password_required` 时取得本次密码授权，以 `convert_hdevelop_source(action="unprotect")` 解锁候选；对候选执行 read/edit/validate。复保用 `action="reprotect"`，携带两份 SHA、授权过程和显式调用断言；放弃时用 `action="discard"` 回收明文。
+4. `validate_hdevelop(validation_level="body", procedure=..., expected_sha256=...)` 验证最终版本的正文及依赖；再显式 `run_hdevelop`，检查输出与断言。库通过精确 import 的 `.hdev` driver 实际调用。
+5. 结束时 discard 未提交候选、`release_runtime_objects` 释放捕获引用，然后关闭 MCP stdio 连接；服务退出负责 `RuntimeController.close()` 回收 Worker。
+
+`structure`、声明 `load`、正文 `body`、实际执行和算法质量分别取证；查看 `coverage` 和真实变量。无 HALCON 的静态检查保留执行与算法质量 `UNVERIFIED`；算法精度使用独立 Golden 验收。受保护格式的粒度和限制见下文 #62；`unlock` 对应实际 API 的 `action="unprotect"`。
+
 ### 按确切文件与 Procedure 验证（#60）
 
 `validate_hdevelop(path=..., procedure="Probe", validation_level="body", expected_sha256=...)`
@@ -269,6 +281,8 @@ codex mcp add halcon-runtime --env "HALCON_MCP_RUNTIME_PYTHON=D:\Tools\HALCON-MC
 
 Claude Code 同样使用安装根内的 Runtime Python；安装器会生成实际注册命令，
 WebCodex 的 MCP 注册需要通过其界面单独配置。知识服务可独立使用。
+
+受管理的全局指导由 `src/halcon_mcp/guidance.py::GUIDANCE_TEXT` 统一生成，安装器与 CLI 共用 `update_guidance`；更新仅替换 `<!-- halcon-mcp:begin -->` 至 `<!-- halcon-mcp:end -->`，其余用户文字及编码/换行保留。升级已有安装时，可在用户授权后运行 `halcon-mcp guidance install --client codex|claude|dsh` 刷新指导。验证更新逻辑时，须将 `USERPROFILE`、`CODEX_HOME`、`CLAUDE_CONFIG_DIR`、`DSH_HOME` 全部指向测试目录；`--home` 只指定产品安装根，指导路径由客户端环境变量单独解析。
 
 升级时安装器先核对同名 MCP 的可执行文件路径与参数：属于当前安装根的条目会自动迁移到 <安装根>\runtime\.venv\Scripts\python.exe；其他项目拥有的同名条目保留并报告冲突。注册归属信息保存在 <安装根>\config\installer-agent-owners.json；仅归属记录可验证的条目会在卸载时自动清理。默认安装到 Program Files 时使用已核对的管理员账户写入安装根；若提权账户与启动安装的用户不同，会跳过自动注册并报告。
 ### DeepSeek Harness（DSH）官方 MCP Client 接入

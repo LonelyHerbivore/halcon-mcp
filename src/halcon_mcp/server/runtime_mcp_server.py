@@ -159,6 +159,20 @@ INSTRUCTIONS = (
     "**读取源码**：已保存 .hdev/.hdvp/.hdpl 优先用 read_hdevelop_code 获取纯代码、Procedure 清单"
     "和接口；按各 Procedure 内 body_line 定位。后续分页传 expected_sha256，文件变化后"
     "重新读取首屏；incomplete_semantic_view 表示存在尚未可靠解释的内容。读取无需 Worker。\n"
+    "**多 Procedure 工程**：在原生 .hdpl 上用 edit_hdevelop_code 的 create_procedure/"
+    "update_procedure/delete_procedure 新增、修改、删除正文或接口，先 dry_run 再提交同一 SHA。"
+    "修复时依据 failure.errors[] 的 source_file/source_sha256/procedure/body_line 定位确切文件；"
+    "resolved=false 时保留原因并重新读取来源。最后修改后验证并运行最终 SHA 对应版本。\n"
+    "**受保护源码**：password_required 后取得本次密码与执行验证授权，使用 "
+    "convert_hdevelop_source(action=unprotect) 在授权 D 盘 work_dir 解锁独立候选，"
+    "再 read/edit/validate；action=reprotect 带原件及候选 SHA、授权 procedures、"
+    "verification_code/verification_check，官方复保、原密码重开与独立 hrun 断言成功后提交。"
+    "支持整文件单密码 .hdev、单 .hdvp、全库同密码 .hdpl；部分/混合/多密码以结构化结果拒绝。"
+    "密码仅作本次参数，记录工具轨迹前脱敏。放弃或结束编辑用 action=discard 回收明文。\n"
+    "**验证层级**：validate_hdevelop 的 structure 为结构证据，load 对库只验证 import 声明，"
+    "body 为指定过程及可达依赖的非执行正文解析；coverage 分别披露执行和算法精度。"
+    "库实际调用用独立 .hdev driver 精确 import 后 run_hdevelop，核对输出断言。"
+    "会话结束先 discard 未提交候选、release_runtime_objects，再关闭 stdio 连接回收 Worker。\n"
     "**典型流程**：1) 用知识 MCP 的 get_operator(batch=[...], detail=\"compact\") 一次核对"
     "本任务真正要用的算子；需要参数细节时只对那一个算子查 detail=\"full\"；写多个对象的"
     "操作时优先用控制元组与原生批量算子。2) 新建程序优先用 "
@@ -314,7 +328,8 @@ def create_server(
             "直接使用当前 Windows 用户可读取的源码文件；后续分页须传 expected_sha256，文件变化返回 file_changed。"
             "search 为大小写敏感字面搜索；受保护源码返回 password_required、原件 SHA 与保护范围，请直接询问用户密码。"
             "密码可能被对话、终端记录和进程列表看到；授权后用 convert_hdevelop_source 生成临时副本。"
-            "未知语义标记 incomplete_semantic_view。"
+            "未知语义标记 incomplete_semantic_view。跨文件错误按 failure.errors[] 的来源 SHA 和 Procedure 定位；"
+            "修改后重新读取，验证并显式运行最终版本。"
         )
     )
     def read_hdevelop_code(
@@ -374,7 +389,9 @@ def create_server(
             " verification_code/verification_check；.hdev 直接执行 main，verification_check 是 main 输出。"
             "工具验证目标正文、保留全部接口/文档及未授权正文，经原密码重开和独立实际调用后才原子提交。"
             "复保会执行调用方提供的验证代码；请审查并明确授权。失败/完成清理明文，"
-            "action=discard 无需密码，显式删除 candidate_path。工具无 GUI 常驻和凭据会话。"
+            "action=discard 无需密码，显式回收 candidate_path；放弃编辑及关闭会话前调用。"
+            "unlock 对应 action=unprotect。关闭时释放 Runtime 对象再关闭 stdio 连接回收 Worker。"
+            "工具无 GUI 常驻和凭据会话。"
             "密码可能被对话、终端轨迹和本机进程列表看到，回执省略密码，产品不另存密码。"
         )
     )
