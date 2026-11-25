@@ -273,7 +273,10 @@ def _failure_from_exception(
         "process_alive": True,
         "errors": [],
         "errors_meta": {},
-        "location_source": dict(location_source or {}),
+        "location_source": {
+            key: value for key, value in (location_source or {}).items()
+            if key not in ("candidate_sources", "source_calls", "prior_loaded_procedures")
+        },
     }
     diagnostics = []
     try:
@@ -289,7 +292,7 @@ def _failure_from_exception(
     except Exception as diagnostic:
         diagnostics.append(describe_diagnostic_error(diagnostic, stage="classification"))
     try:
-        failure["operator"] = parse_operator_name(message)
+        failure["operator"] = None if "--protected--" in message else parse_operator_name(message)
     except Exception as diagnostic:
         diagnostics.append(describe_diagnostic_error(diagnostic, stage="operator_name"))
     try:
@@ -298,6 +301,10 @@ def _failure_from_exception(
         diagnostics.append(describe_diagnostic_error(diagnostic, stage="error_location"))
     try:
         errors, scalar, meta = map_error_locations(script_text, message)
+        if location_source:
+            from halcon_mcp.runtime.source_location import resolve_error_sources
+
+            scalar = resolve_error_sources(errors, scalar, location_source)
         failure.update(
             errors=errors,
             errors_meta=meta,
@@ -305,9 +312,16 @@ def _failure_from_exception(
             body_line=scalar["body_line"],
             physical_line=scalar["physical_line"],
             statement=scalar["statement"],
+            source_file=scalar.get("source_file"),
+            source_sha256=scalar.get("source_sha256"),
+            resolved=scalar["resolved"],
+            reason=scalar.get("reason"),
         )
     except Exception as diagnostic:
         diagnostics.append(describe_diagnostic_error(diagnostic, stage="source_mapping"))
+    if "--protected--" in message or any(item.get("reason") == "protected_source" for item in failure["errors"]):
+        failure["operator"] = None
+        failure["detail"] = "HALCON 返回受保护 Procedure 的公开错误；正文与算子保持隐藏"
     if diagnostics:
         failure["errors_meta"]["diagnostic_status"] = "degraded"
         failure["errors_meta"].setdefault("diagnostics", []).extend(diagnostics)
@@ -379,6 +393,15 @@ def _load_program(ha: Any, script: Path) -> Any:
     return ha.HDevProgram(str(script))
 
 
+def _run_source_context(engine: Any, job: dict[str, Any]) -> dict[str, Any]:
+    context = dict(job.get("location_source") or {})
+    try:
+        context["prior_loaded_procedures"] = list(engine.get_loaded_procedure_names() or [])
+    except Exception:
+        context["runtime_provenance_reason"] = "runtime_binding_unconfirmed"
+    return context
+
+
 def _run_program_call(
     job: dict[str, Any], script: Path, script_text: str
 ) -> dict[str, Any]:
@@ -386,6 +409,7 @@ def _run_program_call(
     recorder = SilentDevOperators()
     engine = ha.HDevEngine()
     engine.set_hdev_operator_impl(_dev_impl(recorder))
+    source_context = _run_source_context(engine, job)
     result: dict[str, Any] = {"dev_calls": recorder.calls}
     cwd_before = os.getcwd()
     relative_path_used = not Path(job["script"]).is_absolute()
@@ -411,7 +435,7 @@ def _run_program_call(
                 script_text=script_text,
                 relative_path_used=relative_path_used,
                 cwd_before=cwd_before,
-                location_source=job.get("location_source"),
+                location_source=source_context,
             ),
         )
         # 失败后只读控制变量：绝不对这个 call 读 iconic（M8 D3）。
@@ -532,6 +556,7 @@ def _run_procedure_call(
     recorder = SilentDevOperators()
     engine = ha.HDevEngine()
     engine.set_hdev_operator_impl(_dev_impl(recorder))
+    source_context = _run_source_context(engine, job)
     result: dict[str, Any] = {}
     cwd_before = os.getcwd()
     relative_path_used = not Path(job["script"]).is_absolute()
@@ -569,7 +594,7 @@ def _run_procedure_call(
                 script_text=script_text,
                 relative_path_used=relative_path_used,
                 cwd_before=cwd_before,
-                location_source=job.get("location_source"),
+                location_source=source_context,
             ),
         )
         with contextlib.suppress(Exception):
@@ -782,7 +807,7 @@ def _validate(job: dict[str, Any], script: Path, script_text: str) -> dict[str, 
             duration_ms=round((time.perf_counter() - started) * 1000, 2),
             failure=_failure_from_exception(
                 exc,
-                script_text="" if job.get("validation", {}).get("dependencies") else script_text,
+                script_text=script_text,
                 relative_path_used=relative_path_used,
                 cwd_before=cwd_before,
                 location_source=job.get("location_source"),
@@ -799,9 +824,10 @@ def _validate(job: dict[str, Any], script: Path, script_text: str) -> dict[str, 
             if missing and any(token in str(exc) for token in ("unresolved procedure call", "No external procedure")):
                 payload["failure"]["kind"] = "dependency_missing"
                 payload["coverage"]["dependencies"] = {"status": "FAIL", "reason": "原生调用无法解析，所在过程有缺失 import"}
-            if job["validation"]["dependencies"]:
-                payload["failure"]["location_source"]["resolved"] = False
-                payload["failure"]["location_source"]["reason"] = "cross_file_mapping_deferred"
+            payload["failure"]["location_source"].update(
+                resolved=payload["failure"].get("resolved", False),
+                reason=payload["failure"].get("reason"),
+            )
     finally:
         # HDevEngine 加载会改变进程 CWD；Windows 会占用该目录直到恢复或退出。
         try:

@@ -195,6 +195,16 @@ CLI 对应 `runtime validate library.hdpl --procedure Probe --validation-level b
 库的 driver 使用同接口局部 wrapper，支持 iconic/control 输入输出与向量接口，加载过程始终保持零执行。
 原件及依赖在准备后、验证后复核；变更返回 `stale_source`。此入口只验证已保存文件。
 
+### 跨文件错误来源（#61）
+
+`run_hdevelop` 与 `validate_hdevelop` 的 `failure.errors[]` 按 HALCON 原序逐条返回
+`source_file/source_sha256/procedure/body_line/physical_line/statement/resolved/reason`；旧标量字段取首条错误。
+定位复用静态 import 调用来源和只读文件版本核验，最多保留 16 条错误，每条语句最多 200 字符。
+隔离验证或常量改写另给 `executed_source_file/executed_source_sha256/executed_physical_line/executed_statement`，分别描述原件与实际加载版本。
+
+同名多来源、已加载的外部过程缓存、来源变更、未知语义或缺失行号返回 `resolved=false` 与具体 `reason`；来源候选按限额返回 `candidate_sources` 和截断说明。
+受保护正文及 HALCON 的 `--protected--` 标记保留公开原始错误，语句、物理位置与推断算子保持隐藏；定位流程只读取已保存源码，额外算法执行次数为零。
+
 ## v1 范围
 - Windows x64，HALCON 24.11.x，HDevelop
 - 本地 stdio MCP Server；官方知识本地优先，MVTec 官方在线来源补充

@@ -281,51 +281,24 @@ def parse_error_location(message: str) -> tuple[str | None, int | None]:
     return None, None
 
 
-def _procedure_from_message(message: str) -> str | None:
-    """``Error(s) in procedure 'main':`` 里的 procedure 名（装载期错误才有）。"""
-    found = _ERRORS_IN_PROCEDURE.search(message)
-    return found.group(1) if found else None
-
-
-def _invalid_line_numbers(message: str) -> list[int]:
-    """``invalid program line(s): N, M, ...`` 里的全部行号：原顺序、已去重、不截断。"""
-    found = _INVALID_LINES.search(message)
-    if not found:
-        return []
-    seen: set[int] = set()
-    numbers: list[int] = []
-    for raw in found.group(1).split(","):
-        token = raw.strip()
-        if not token.isdigit():
-            continue
-        line = int(token)
-        if line in seen:
-            continue
-        seen.add(line)
-        numbers.append(line)
-    return numbers
+def _reported_error_locations(message: str) -> list[tuple[str | None, int]]:
+    """按消息位置合并运行错误与各 Procedure 的装载期错误，保留原始重复项。"""
+    entries: list[tuple[int, str | None, int]] = [
+        (match.start(), match[1], int(match[2])) for match in _ERROR_LINE.finditer(message)
+    ]
+    headers = list(_ERRORS_IN_PROCEDURE.finditer(message))
+    for match in _INVALID_LINES.finditer(message):
+        preceding = [header for header in headers if header.start() < match.start()]
+        procedure = preceding[-1][1] if preceding else None
+        for token in match[1].split(","):
+            if token.strip().isdigit():
+                entries.append((match.start(), procedure, int(token.strip())))
+    return [(procedure, line) for _, procedure, line in sorted(entries, key=lambda item: item[0])]
 
 
 def parse_error_locations(message: str) -> tuple[tuple[str | None, int], ...]:
-    """解析 HALCON 报的**全部**错误行位置，按原消息顺序、去重、上限 :data:`MAX_ERRORS`。
-
-    返回 ``((procedure, body_line), ...)``：
-
-    - 单数 ``invalid program line: N`` → 一条；复数的逗号列表 → 多条，顺序原样保留；
-    - 具名运行错误 ``in procedure: 'main' line: 64`` → 一条带 procedure 的；
-    - 装载期错误（如 ``for`` / ``area_center(Index,...)`` / ``endfor``）走复数分支，
-      procedure 身份来自同一消息里的 ``Error(s) in procedure '...'``（取不到时为 None）。
-
-    完全匹配不到任何位置时返回空元组（HALCON 认不出的格式，不猜）。
-    """
-    found = _ERROR_LINE.search(message)
-    if found:
-        return ((found.group(1), int(found.group(2))),)
-    numbers = _invalid_line_numbers(message)
-    if not numbers:
-        return ()
-    procedure = _procedure_from_message(message)
-    return tuple((procedure, line) for line in numbers[:MAX_ERRORS])
+    """解析所有 Procedure 分段的位置；保留引擎顺序，按身份去重，最多 16 条。"""
+    return tuple(dict.fromkeys(_reported_error_locations(message)))[:MAX_ERRORS]
 
 
 def parse_operator_name(message: str) -> str | None:
@@ -463,11 +436,11 @@ def _map_one_location(
         payload["reason"] = "procedure_not_found"
         payload["note"] = f"文件里没有 procedure {procedure!r} 的 body 节点"
         return payload
-    if not 1 <= body_line <= len(nodes):
-        payload["reason"] = "line_out_of_range"
-        payload["note"] = f"HALCON 报的 line={body_line} 超出 body 节点数 {len(nodes)}"
+    node = next((node for node in nodes if node.index == body_line), None)
+    if node is None:
+        payload["reason"] = "unsupported_body_node" if body_line > 0 and body_line <= nodes[-1].index else "line_out_of_range"
+        payload["note"] = f"HALCON 报的 line={body_line} 超出已知 body 节点或该节点尚未可靠解释"
         return payload
-    node = nodes[body_line - 1]
     statement = node.text
     truncated = len(statement) > MAX_STATEMENT_CHARS
     payload.update(
@@ -514,12 +487,16 @@ def map_error_locations(
     # 具名运行错误的旧标量字段（procedure/body_line/physical_line/statement）
     # 全部退化为 None（Tests: 具名形状回归）。
     locations = parse_error_locations(message)
-    numbers = _invalid_line_numbers(message)
-    unique_total = len(numbers) if numbers else len(locations)
+    reported = _reported_error_locations(message)
+    unique_total = len(dict.fromkeys(reported))
     errors: list[dict[str, Any]] = []
+    protected_marker = "--protected--" in message
     for procedure, body_line in locations[:MAX_ERRORS]:
         item = _map_one_location(per_procedure, procedure, body_line)
-        if mapping_error is not None:
+        if protected_marker:
+            item.update(physical_line=None, statement=None, resolved=False,
+                        reason="protected_source", note="HALCON 标记该错误行属于受保护源码")
+        if mapping_error is not None and not protected_marker:
             item["reason"] = "diagnostic_failed"
             item["note"] = (
                 "源码位置诊断失败，无法把 body_line 映射到物理行；原因见 errors_meta.diagnostics"
@@ -533,10 +510,7 @@ def map_error_locations(
         "duplicates_removed": False,
         "limit": MAX_ERRORS,
     }
-    raw_count = 0
-    found = _INVALID_LINES.search(message)
-    if found:
-        raw_count = len([token for token in found.group(1).split(",") if token.strip().isdigit()])
+    raw_count = len(reported)
     if raw_count > unique_total:
         limit["duplicates_removed"] = True
         limit["raw_entries"] = raw_count
@@ -1102,10 +1076,18 @@ class RuntimeFailure:
     details: dict[str, Any] = field(default_factory=dict)
     # 位置归属：执行可能发生在 constants 改写后的隔离副本上，必须说明是哪一份。
     location_source: dict[str, Any] = field(default_factory=dict)
+    source_file: str | None = None
+    source_sha256: str | None = None
+    resolved: bool = False
+    reason: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {
             "kind": self.kind,
+            "source_file": self.source_file,
+            "source_sha256": self.source_sha256,
+            "resolved": self.resolved,
+            "reason": self.reason,
             "message": self.message,
             "detail": self.detail,
             "error_code": self.error_code,
@@ -1121,6 +1103,11 @@ class RuntimeFailure:
             "errors_meta": dict(self.errors_meta),
             **({"details": dict(self.details)} if self.details else {}),
             "location_source": dict(self.location_source),
+            **({key: value for key, value in self.errors[0].items()
+                if key in ("source_file", "source_sha256", "resolved", "reason",
+                           "candidate_sources", "candidate_sources_meta", "executed_source_file", "executed_source_sha256",
+                           "executed_physical_line", "executed_statement")}
+               if self.errors else {}),
         }
 
     @classmethod
@@ -1128,6 +1115,10 @@ class RuntimeFailure:
         raw_errors = raw.get("errors")
         return cls(
             kind=str(raw.get("kind") or KIND_UNKNOWN),
+            source_file=_optional_str(raw.get("source_file")),
+            source_sha256=_optional_str(raw.get("source_sha256")),
+            resolved=raw.get("resolved") is True,
+            reason=_optional_str(raw.get("reason")),
             message=str(raw.get("message") or ""),
             detail=str(raw.get("detail") or ""),
             error_code=_optional_int(raw.get("error_code")),

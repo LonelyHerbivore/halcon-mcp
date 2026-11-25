@@ -726,6 +726,13 @@ class RuntimeController:
                 _candidate_input_paths(request, script_text, script.parent)
             )
 
+            from halcon_mcp.runtime.source_location import collect_run_sources
+
+            sources = collect_run_sources(
+                script, executed, request.procedure, self._check_allowed,
+                request.deadline_at or time.monotonic() + request.timeout_seconds, cancel_event,
+                original_sha256=script_sha,
+            )
             job = {
                 "job_id": run_id,
                 "kind": "run",
@@ -734,9 +741,10 @@ class RuntimeController:
                 # Ticket #38：位置先是**实际送入 HDevEngine 的那份文件**；只有原件与副本
                 # 的 body 节点结构完全一致时才声称原件 physical_line 相同（见
                 # ``_location_source``），绝不让 constants 改写把行号悄悄挪位。
-                "location_source": _location_source(
-                    script, executed, constants_changed=executed != script
-                ),
+                "location_source": {
+                    **_location_source(script, executed, constants_changed=executed != script),
+                    **sources,
+                },
                 "parameters": dict(request.parameters),
                 "iconic_inputs": {
                     name: str(Path(path).resolve())
@@ -1798,6 +1806,10 @@ def _with_alive(failure: RuntimeFailure, alive: bool) -> RuntimeFailure:
         errors_meta=failure.errors_meta,
         details=failure.details,
         location_source=failure.location_source,
+        source_file=failure.source_file,
+        source_sha256=failure.source_sha256,
+        resolved=failure.resolved,
+        reason=failure.reason,
     )
 
 

@@ -73,7 +73,8 @@ def snapshot_sources(script: Path, folder: Path, check_allowed: Callable[[Path],
                      cancel_event: Any, deadline: float, *,
                      root_procedure: str | None = None,
                      resolve_imports: bool = True,
-                     source_identities: dict[Path, str] | None = None) -> tuple[dict[Path, Any], list[dict[str, Any]], dict[Path, set[str]], list[dict[str, Any]]]:
+                     source_identities: dict[Path, str] | None = None,
+                     allow_protected_metadata: bool = False) -> tuple[dict[Path, Any], list[dict[str, Any]], dict[Path, set[str]], list[dict[str, Any]]]:
     """冻结目标过程可达的 import 闭包，避免无关过程污染验证结果。"""
     documents: dict[Path, Any] = {}
     edges: list[dict[str, Any]] = []
@@ -134,7 +135,7 @@ def snapshot_sources(script: Path, folder: Path, check_allowed: Callable[[Path],
             raise ContractError("非 UTF-8 源码的 HALCON 验证尚未支持", kind="source_encoding_unsupported",
                                 details={"source_file": str(source)}) from exc
         selected_procedures = [proc for proc in document.procedures if proc.name in fresh]
-        if any(proc.locked for proc in selected_procedures):
+        if any(proc.locked for proc in selected_procedures) and not allow_protected_metadata:
             raise ContractError("受保护来源的依赖与正文验证尚未核实", kind="protected_source",
                                 details={"source_file": str(source), "capability_status": "UNSUPPORTED"})
         selected_names = [proc.name for proc in selected_procedures]
@@ -142,6 +143,8 @@ def snapshot_sources(script: Path, folder: Path, check_allowed: Callable[[Path],
             raise ContractError("来源含同名目标 Procedure", kind="procedure_ambiguous",
                                 details={"source_file": str(source), "procedure_names": selected_names})
         for proc in selected_procedures:
+            if proc.locked:
+                continue
             if proc.semantic_warnings:
                 raise ContractError("目标 Procedure 包含未可靠解释的语义", kind="semantic_unsupported",
                                     details={"source_file": str(source),
