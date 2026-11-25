@@ -15,13 +15,17 @@ def collect_run_sources(original: Path, executed: Path, procedure: str | None,
                         check_allowed: Callable[[Path], None], deadline: float,
                         cancel_event: Any, *, original_sha256: str | None = None) -> dict[str, Any]:
     """复用验证的 import/调用作用域分析；仅建清单，不写快照或加载算法。"""
+    entry = 'main' if original.suffix.lower() == '.hdev' else original.stem
+    if procedure and procedure != entry:
+        return {'inventory_reason': 'external_procedure_entry_unconfirmed'}
+
     def check_source(path: Path) -> None:
         check_allowed(original if path == executed else path)
 
     try:
         documents, _edges, selected, _calls = snapshot_sources(
             executed, executed.parent, check_source, cancel_event, deadline,
-            root_procedure=procedure or ('main' if original.suffix.lower() == '.hdev' else original.stem),
+            root_procedure=procedure or entry,
             allow_protected_metadata=True)
         identities = []
         for candidate, document in documents.items():
@@ -54,7 +58,9 @@ def _version_location(path: Path, expected_sha: str, procedure: str, body_line: 
     procedures = [p for p in document.procedures if p.name == procedure]
     if any(p.locked for p in procedures):
         raise ContractError('正文受保护', kind='protected_source')
-    if any(p.semantic_warnings for p in procedures):
+    procedure_warnings = {warning for p in document.procedures for warning in p.semantic_warnings}
+    global_warnings = set(document.semantic_warnings) - procedure_warnings
+    if global_warnings or any(p.semantic_warnings for p in procedures):
         raise ContractError('来源包含未核实的行为语义', kind='source_semantics_unverified')
     return map_error_location(document.raw.decode('utf-8-sig'), procedure, body_line)
 
