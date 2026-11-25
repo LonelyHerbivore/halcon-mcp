@@ -74,8 +74,6 @@ def candidate_cleanup_paths(candidate: Path, result: dict[str, Any]) -> list[tup
         return paths
     try:
         manifest, data = _artifact_manifest(workspace, candidate)
-    except FileNotFoundError:
-        return paths
     except (OSError, ValueError, UnsafePathError):
         result["cleanup"] = {"status": "failed", "failures": [{
             "path": str(workspace / _ARTIFACTS), "error": {"type": "artifact_manifest_invalid"}}]}

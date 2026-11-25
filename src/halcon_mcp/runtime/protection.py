@@ -259,7 +259,7 @@ def _reprotect(binary: Path, target: Path, original: SourceDocument, baseline: S
                candidate: Path, candidate_sha: str, procedures: list[str],
                scope: list[str], password: str, folder: Path, code: str | None,
                check: str, deadline: float, signal: Any, home: Path | None,
-               roots: tuple[Path, ...]) -> dict[str, Any]:
+               roots: tuple[Path, ...], candidate_paths: list[tuple[Path, str]]) -> dict[str, Any]:
     selected = _read(candidate)
     if selected.file_sha256 != candidate_sha:
         raise ProtectionError("file_changed", "临时编辑候选已变化")
@@ -302,7 +302,7 @@ def _reprotect(binary: Path, target: Path, original: SourceDocument, baseline: S
                          + [(folder / "protected" / path.relative_to(layout.root), "file")
                             for path in layout.documents if path != target]
                          + [(folder / "verify.hdev", "file")]
-                         + candidate_cleanup_paths(candidate, result),
+                         + candidate_paths,
                          result, committed=False)
     if result.get("cleanup"):
         result.update(ok=False, error={"code": "cleanup_failed", "kind": "cleanup_failed",
@@ -334,6 +334,7 @@ def convert_hdevelop_source(
                 "password_disclosure": PASSWORD_DISCLOSURE}
     folder: Path | None = None
     candidate: Path | None = None
+    candidate_paths: list[tuple[Path, str]] = []
     result: dict[str, Any] = {}
     keep_plain = False
     try:
@@ -366,6 +367,9 @@ def convert_hdevelop_source(
                     or (candidate_workspace is not None and target.is_relative_to(candidate_workspace))):
                 raise ProtectionError("path_not_allowed", "临时候选及其回收目录须与原件分离并保留文件名")
             candidate = proposed
+            candidate_paths = candidate_cleanup_paths(candidate, result)
+            if result.get("cleanup"):
+                return result
             if not password and action == "reprotect":
                 result = {**error("password_required", "请用户提供本次授权密码"),
                           "password_disclosure": PASSWORD_DISCLOSURE}
@@ -424,7 +428,7 @@ def convert_hdevelop_source(
             assert verification_check is not None
             result = _reprotect(binary, target, document, unlocked, candidate, candidate_sha256,
                                 procedures, protection_scope, password, folder, verification_code,
-                                verification_check, deadline, cancel_event, home, allowed_roots)
+                                verification_check, deadline, cancel_event, home, allowed_roots, candidate_paths)
         else:
             record_source_artifacts(folder, [folder / "plain" / path.relative_to(layout.root)
                                             for path in layout.documents], candidate=plain)
@@ -449,8 +453,7 @@ def convert_hdevelop_source(
         result = error("validation_failed", "独立验证未完成，原件保持不变")
     finally:
         paths: list[tuple[Path, str]] = []
-        if candidate is not None:
-            paths.extend(candidate_cleanup_paths(candidate, result))
+        paths.extend(candidate_paths)
         if folder is not None:
             paths.extend([(folder / name, "tree") for name in ("profile", "original", "unlocked-source")]
                          if keep_plain else [(folder, "tree")])
