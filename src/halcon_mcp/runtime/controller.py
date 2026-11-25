@@ -509,7 +509,11 @@ class RuntimeController:
         self, request: ValidateRequest, *, cancel_event: Any = None
     ) -> dict[str, Any]:
         """授权明文的全部验证副本随源码工作目录回收。"""
-        from halcon_mcp.readers.cleanup import record_source_artifacts, source_workspace
+        from halcon_mcp.readers.cleanup import (
+            cleanup_source_paths,
+            record_source_artifacts,
+            source_workspace,
+        )
 
         workspace = source_workspace(Path(os.path.abspath(request.script)))
         if workspace is None:
@@ -535,7 +539,11 @@ class RuntimeController:
         finally:
             isolated.close()
             self._validation_controller = None
-            record_source_artifacts(workspace, [path for path in checks.rglob("*") if path.is_file()])
+            try:
+                record_source_artifacts(workspace, [path for path in checks.rglob("*") if path.is_file()])
+            except Exception:
+                cleanup_source_paths([(checks, "tree")], {}, committed=False)
+                raise
 
     def _validate(
         self, request: ValidateRequest, *, cancel_event: Any = None
