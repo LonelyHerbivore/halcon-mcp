@@ -331,7 +331,12 @@ def convert_hdevelop_source(
     from halcon_mcp.runtime.protection import convert_hdevelop_source as convert
 
     if password and action != "discard" and not ctx.enabled:
-        return ctx.disabled()
+        result = ctx.disabled()
+        if action == "reprotect" and candidate_path is not None:
+            result["candidate_cleanup"] = convert(
+                path, "discard", expected_sha256, work_dir, protection_scope,
+                candidate_path=candidate_path, allowed_roots=ctx.allowed_roots)
+        return result
     with ctx.lock:
         return convert(path, action, expected_sha256, work_dir, protection_scope, password,
                        candidate_path=candidate_path, candidate_sha256=candidate_sha256,

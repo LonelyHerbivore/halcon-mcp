@@ -21,6 +21,12 @@ def error(code: str, message: str) -> dict[str, Any]:
     return {"ok": False, "error": {"code": code, "kind": code, "message": message}}
 
 
+def _bounded(result: dict[str, Any]) -> dict[str, Any]:
+    if len(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False).encode("utf-8")) > 256 * 1024:
+        return error("response_too_large", "响应超过 256 KiB，请缩小 limit 或选择更小的源码")
+    return result
+
+
 def read_code(
     path: str,
     *,
@@ -72,14 +78,14 @@ def read_code(
     selected = candidates[0]
     protected = [item.name for item in document.procedures if item.locked]
     if protected:
-        return {
+        return _bounded({
             **error("password_required", "源码受密码保护，请取得用户本次授权后使用 convert_hdevelop_source"),
             "file_sha256": document.file_sha256, "locked": True,
             "protection_scope": protected,
             "procedures": [{"name": item.name, "locked": item.locked,
                             "interface": item.interface} for item in document.procedures],
             "password_disclosure": PASSWORD_DISCLOSURE,
-        }
+        })
     matches = [line for line in selected.lines
                if line.body_line >= start_line and (search is None or search in line.text)]
     page = matches[:limit]
@@ -112,6 +118,4 @@ def read_code(
         "incomplete_semantic_view": bool(warnings),
         "semantic_warnings": warnings,
     }
-    if len(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False).encode("utf-8")) > 256 * 1024:
-        return error("response_too_large", "响应超过 256 KiB，请缩小 limit 或选择更小的源码")
-    return result
+    return _bounded(result)

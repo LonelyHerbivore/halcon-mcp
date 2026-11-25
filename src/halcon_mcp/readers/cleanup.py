@@ -10,6 +10,15 @@ from pathlib import Path
 from typing import Any
 
 
+def source_workspace(path: Path) -> Path | None:
+    """普通文件目录约定：授权明文及其验证副本共享一个可回收目录。"""
+    for parent in path.parents:
+        if (parent.name.startswith(".hdevelop-protected-")
+                and path.relative_to(parent).parts[0] in ("plain", "edited", "reopened")):
+            return parent
+    return None
+
+
 def cleanup_source_paths(
     paths: list[tuple[Path, str]], result: dict[str, Any], *, committed: bool,
 ) -> None:

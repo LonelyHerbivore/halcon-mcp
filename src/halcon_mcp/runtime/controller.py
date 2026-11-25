@@ -34,7 +34,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable, Iterator, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC
 from pathlib import Path
 from typing import Any
@@ -506,6 +506,24 @@ class RuntimeController:
     # -- 运行 --------------------------------------------------------------
 
     def validate(
+        self, request: ValidateRequest, *, cancel_event: Any = None
+    ) -> dict[str, Any]:
+        """授权明文的全部验证副本随源码工作目录回收。"""
+        from halcon_mcp.readers.cleanup import source_workspace
+
+        workspace = source_workspace(Path(os.path.abspath(request.script)))
+        if workspace is None:
+            return self._validate(request, cancel_event=cancel_event)
+        isolated = RuntimeController(replace(self.config, runs_dir=workspace / "checks/runs",
+                                              work_dir=workspace / "checks/work"))
+        self._validation_controller = isolated
+        try:
+            return isolated._validate(request, cancel_event=cancel_event)
+        finally:
+            isolated.close()
+            self._validation_controller = None
+
+    def _validate(
         self, request: ValidateRequest, *, cancel_event: Any = None
     ) -> dict[str, Any]:
         """``validate_hdevelop``：只加载不执行。"""

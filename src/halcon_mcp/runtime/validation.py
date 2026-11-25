@@ -74,7 +74,8 @@ def snapshot_sources(script: Path, folder: Path, check_allowed: Callable[[Path],
                      root_procedure: str | None = None,
                      resolve_imports: bool = True,
                      source_identities: dict[Path, str] | None = None,
-                     allow_protected_metadata: bool = False) -> tuple[dict[Path, Any], list[dict[str, Any]], dict[Path, set[str]], list[dict[str, Any]]]:
+                     allow_protected_metadata: bool = False,
+                     root_source: bytes | None = None) -> tuple[dict[Path, Any], list[dict[str, Any]], dict[Path, set[str]], list[dict[str, Any]]]:
     """冻结目标过程可达的 import 闭包，避免无关过程污染验证结果。"""
     documents: dict[Path, Any] = {}
     edges: list[dict[str, Any]] = []
@@ -91,8 +92,11 @@ def snapshot_sources(script: Path, folder: Path, check_allowed: Callable[[Path],
         check_allowed(source)
         if len(documents) >= MAX_DEPENDENCY_FILES:
             raise ContractError("源码快照超过 128 个文件", kind="source_limit")
-        with source.open("rb") as stream:
-            raw = stream.read(MAX_SOURCE_BYTES + 1)
+        if source == script and root_source is not None:
+            raw = root_source
+        else:
+            with source.open("rb") as stream:
+                raw = stream.read(MAX_SOURCE_BYTES + 1)
         if len(raw) > MAX_SOURCE_BYTES:
             raise ContractError("源码超过单文件 8 MiB", kind="source_limit")
         total += len(raw)

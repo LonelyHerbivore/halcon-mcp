@@ -7,14 +7,16 @@ import stat
 import tempfile
 import time
 import xml.etree.ElementTree as ET
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from halcon_mcp.config import load_config
-from halcon_mcp.readers.cleanup import cleanup_source_paths
+from halcon_mcp.readers.cleanup import cleanup_source_paths, source_workspace
 from halcon_mcp.readers.code import PASSWORD_DISCLOSURE, error
 from halcon_mcp.readers.source import SourceDocument, SourceError, parse_source
 from halcon_mcp.runtime.convert_process import OfficialProcessError, run_official
+from halcon_mcp.runtime.protected_commit import check_interrupt, publish
 from halcon_mcp.security.paths import UnsafePathError, validate_child_path
 
 
@@ -25,6 +27,7 @@ class ProtectionError(ValueError):
 
 
 def _read(path: Path) -> SourceDocument:
+    path = validate_child_path((Path(path.anchor),), path)
     with path.open("rb") as stream:
         raw = stream.read(4 * 1024 * 1024 + 1)
     if len(raw) > 4 * 1024 * 1024:
@@ -71,7 +74,9 @@ def _environment(folder: Path) -> dict[str, str]:
 
 def _convert(binary: Path, source: Path, output: Path, folder: Path,
              action: str, password: str, deadline: float, signal: Any) -> dict[str, Any]:
-    output.parent.mkdir(parents=True, exist_ok=False)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    if output.exists():
+        raise ProtectionError("conversion_failed", "转换候选路径已占用")
     before = _read(source).file_sha256
     args = [str(binary / "hdevelop.exe"), "-use_preferences",
             str(folder / "profile/hdevelop.preferences"), f"-{action}:{password}",
@@ -189,23 +194,85 @@ def _execute(binary: Path, candidate: Path, folder: Path, code: str | None,
             "algorithm_accuracy": "UNVERIFIED"}
 
 
+@dataclass
+class _SourceLayout:
+    target: Path
+    root: Path
+    documents: dict[Path, Any]
+    imports: list[dict[str, Any]]
+
+    def copy(self, destination: Path, *, include_target: bool = True) -> Path:
+        for source, document in self.documents.items():
+            if source == self.target and not include_target:
+                continue
+            path = destination / source.relative_to(self.root)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(document.raw)
+        for declaration in self.imports:
+            if declaration.get("directory"):
+                (destination / Path(declaration["import_path"]).relative_to(self.root)).mkdir(
+                    parents=True, exist_ok=True)
+        return destination / self.target.relative_to(self.root)
+
+    def check(self) -> None:
+        from halcon_mcp.runtime.validation import changed_sources
+
+        identities = [{"source_file": str(path), "file_sha256": doc.file_sha256}
+                      for path, doc in self.documents.items() if path != self.target]
+        if changed_sources(identities, self.imports):
+            raise ProtectionError("file_changed", "工程依赖在转换期间发生变化")
+
+    def check_candidate_dependencies(self, candidate: Path) -> None:
+        for source, document in self.documents.items():
+            if source == self.target:
+                continue
+            snapshot = candidate.parent / os.path.relpath(source, self.target.parent)
+            if _read(snapshot).file_sha256 != document.file_sha256:
+                raise ProtectionError("file_changed", "依赖已变化，请重新取得授权副本")
+
+
+def _source_layout(target: Path, raw: bytes, roots: tuple[Path, ...],
+                   deadline: float, signal: Any) -> _SourceLayout:
+    from halcon_mcp.runtime.validation import snapshot_sources
+
+    def check_allowed(path: Path) -> None:
+        if roots:
+            validate_child_path(roots, path / ".scope-check" if path.is_dir() else path,
+                                require_file=not path.is_dir())
+    documents, imports, _, _ = snapshot_sources(
+        target, target.parent, check_allowed, signal, deadline, root_source=raw)
+    paths = [path.parent for path in documents]
+    paths.extend(Path(item["import_path"]).parent for item in imports if item.get("resolved"))
+    if len({path.drive.casefold() for path in paths}) != 1:
+        raise ProtectionError("capability_unavailable", "转换工程快照须位于同一盘符")
+    root = Path(os.path.commonpath(paths))
+    return _SourceLayout(target, root, documents, imports)
+
+
+def _candidate_cleanup(candidate: Path) -> tuple[Path, str]:
+    workspace = source_workspace(candidate)
+    return (workspace, "tree") if workspace is not None else (candidate, "file")
+
+
 def _reprotect(binary: Path, target: Path, original: SourceDocument, baseline: SourceDocument,
                candidate: Path, candidate_sha: str, procedures: list[str],
                scope: list[str], password: str, folder: Path, code: str | None,
-               check: str, deadline: float, signal: Any, home: Path | None) -> dict[str, Any]:
+               check: str, deadline: float, signal: Any, home: Path | None,
+               roots: tuple[Path, ...]) -> dict[str, Any]:
     selected = _read(candidate)
     if selected.file_sha256 != candidate_sha:
         raise ProtectionError("file_changed", "临时编辑候选已变化")
     _preserved(baseline, selected, procedures)
-    snapshot = folder / "edited" / target.name
-    snapshot.parent.mkdir()
-    snapshot.write_bytes(selected.raw)
+    baseline_layout = _source_layout(target, baseline.raw, roots, deadline, signal)
+    baseline_layout.check_candidate_dependencies(candidate)
+    layout = _source_layout(target, selected.raw, roots, deadline, signal)
+    snapshot = layout.copy(folder / "edited")
     validation = _validate(snapshot, procedures, folder, deadline, signal, home)
-    restored = folder / "protected" / target.name
+    restored = layout.copy(folder / "protected", include_target=False)
     conversion = _convert(binary, snapshot, restored, folder, "protect", password, deadline, signal)
     protected = _read(restored)
     _layout(protected, scope, target.suffix.lower())
-    reopened_path = folder / "reopened" / target.name
+    reopened_path = layout.copy(folder / "reopened", include_target=False)
     reopen = _convert(binary, restored, reopened_path, folder, "unprotect", password, deadline, signal)
     reopened = _read(reopened_path)
     _preserved(selected, reopened, procedures)
@@ -219,6 +286,8 @@ def _reprotect(binary: Path, target: Path, original: SourceDocument, baseline: S
                               "提交前已取消或超过截止")
     if _read(candidate).file_sha256 != candidate_sha or _read(target).file_sha256 != original.file_sha256:
         raise ProtectionError("file_changed", "提交前原件或候选已变化")
+    baseline_layout.check()
+    layout.check()
     result: dict[str, Any] = {"ok": True, "action": "reprotect", "committed": False,
                               "source_sha256": original.file_sha256,
                               "new_file_sha256": protected.file_sha256,
@@ -227,8 +296,10 @@ def _reprotect(binary: Path, target: Path, original: SourceDocument, baseline: S
                               "execution": execution, "reopened_execution": reopened_execution}
     # 明文与验证快照全部清理成功后，才让受保护候选进入正式路径。
     cleanup_source_paths([(folder / name, "tree") for name in
-                          ("original", "plain", "edited", "reopened", "validation", "profile")]
-                         + [(folder / "verify.hdev", "file"), (candidate, "file")],
+                          ("original", "plain", "edited", "reopened", "validation", "checks", "profile")]
+                         + [(folder / "protected" / path.relative_to(layout.root), "file")
+                            for path in layout.documents if path != target]
+                         + [(folder / "verify.hdev", "file"), _candidate_cleanup(candidate)],
                          result, committed=False)
     if result.get("cleanup"):
         result.update(ok=False, error={"code": "cleanup_failed", "kind": "cleanup_failed",
@@ -238,9 +309,9 @@ def _reprotect(binary: Path, target: Path, original: SourceDocument, baseline: S
     with restored.open("r+b") as handle:
         handle.flush()
         os.fsync(handle.fileno())
-    if _read(target).file_sha256 != original.file_sha256 or _read(restored).file_sha256 != protected.file_sha256:
-        raise ProtectionError("file_changed", "原子替换前文件身份变化")
-    os.replace(restored, target)
+    check_interrupt(deadline, signal)
+    result["publication"] = publish(restored, target, original.file_sha256, protected.file_sha256,
+                                    deadline=deadline, signal=signal)
     result["committed"] = True
     return result
 
@@ -255,7 +326,7 @@ def convert_hdevelop_source(
     home: Path | None = None,
 ) -> dict[str, Any]:
     """使用本次密码创建明文副本，或核验候选并恢复保护后原子提交。"""
-    if not password and action != "discard":
+    if not password and action not in ("reprotect", "discard"):
         return {**error("password_required", "请用户提供本次授权密码"),
                 "password_disclosure": PASSWORD_DISCLOSURE}
     folder: Path | None = None
@@ -269,7 +340,8 @@ def convert_hdevelop_source(
                 or not isinstance(protection_scope, list)
                 or not all(isinstance(name, str) for name in protection_scope)):
             raise ProtectionError("invalid_argument", "请提供操作、原件 SHA 和明确保护范围")
-        target = validate_child_path(allowed_roots or (Path(path).absolute().parent,), Path(path))
+        target = validate_child_path(allowed_roots or (Path(path).absolute().parent,), Path(path),
+                                     require_file=action == "unprotect")
         if target.suffix.lower() not in (".hdev", ".hdvp", ".hdpl") or target.drive.upper() != "D:":
             raise ProtectionError("path_not_allowed", "请选择 D 盘授权工程中的 HDevelop 源码")
         work = Path(os.path.abspath(work_dir))
@@ -281,9 +353,18 @@ def convert_hdevelop_source(
             if not isinstance(candidate_path, str) or not candidate_path:
                 raise ProtectionError("invalid_argument", "请提供本次需清理的临时候选路径")
             proposed = validate_child_path((work,), Path(candidate_path))
-            if proposed == target or proposed.name != target.name:
-                raise ProtectionError("path_not_allowed", "临时候选须与原件分离并保留文件名")
+            candidate_workspace = source_workspace(proposed)
+            if candidate_workspace is not None:
+                validate_child_path(allowed_roots or (work,), candidate_workspace / ".cleanup-scope",
+                                    require_file=False)
+            if (proposed == target or proposed.name != target.name
+                    or (candidate_workspace is not None and target.is_relative_to(candidate_workspace))):
+                raise ProtectionError("path_not_allowed", "临时候选及其回收目录须与原件分离并保留文件名")
             candidate = proposed
+            if not password and action == "reprotect":
+                result = {**error("password_required", "请用户提供本次授权密码"),
+                          "password_disclosure": PASSWORD_DISCLOSURE}
+                return result
             if action == "discard":
                 result = {"ok": True, "action": "discard", "committed": False}
                 return result
@@ -329,12 +410,18 @@ def convert_hdevelop_source(
             raise ProtectionError("scope_mismatch", "官方转换改变了原件的 Procedure 或接口、文档、可见性")
         if _read(target).file_sha256 != expected_sha256:
             raise ProtectionError("file_changed", "原受保护文件已变化")
+        layout = _source_layout(target, unlocked.raw, allowed_roots, deadline, cancel_event)
+        laid_out = layout.copy(folder / "plain")
+        if laid_out != plain:
+            plain.unlink()
+        plain = laid_out
+        layout.check()
         if action == "reprotect":
             assert candidate is not None and candidate_sha256 is not None and procedures is not None
             assert verification_check is not None
             result = _reprotect(binary, target, document, unlocked, candidate, candidate_sha256,
                                 procedures, protection_scope, password, folder, verification_code,
-                                verification_check, deadline, cancel_event, home)
+                                verification_check, deadline, cancel_event, home, allowed_roots)
         else:
             keep_plain = True
             result = {"ok": True, "action": action, "source_sha256": expected_sha256,
@@ -356,7 +443,7 @@ def convert_hdevelop_source(
     finally:
         paths: list[tuple[Path, str]] = []
         if candidate is not None:
-            paths.append((candidate, "file"))
+            paths.append(_candidate_cleanup(candidate))
         if folder is not None:
             paths.extend([(folder / name, "tree") for name in ("profile", "original")]
                          if keep_plain else [(folder, "tree")])

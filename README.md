@@ -216,6 +216,8 @@ Runtime `convert_hdevelop_source` 通过 HALCON 24.11 官方 `hdevelop.exe -unpr
 3. 明确授权实际验证代码后调用 `action="reprotect"`，追加候选路径/SHA、授权正文 `procedures`、`verification_check`；库还须提供 `verification_code`，工具自动添加精确候选 import 后执行。`.hdev` 直接执行 main，检查其输出断言。官方复保、原密码独立重开、元数据/未授权正文核验及实际调用均成功，且明文清理完成后，才按原件 SHA 原子替换。
 4. 放弃编辑时 `action="discard"` 显式清理候选，无需密码；复保失败也清理本次候选。失败回执区分密码、布局、转换、验证、并发变化、超时、取消与清理故障。
 
+明文工作目录还保存同盘静态可解析依赖的相对布局，依赖版本变化会拒绝提交。既有编辑/验证工具产生的源码快照随该目录统一回收；清理与 fsync 结束后再次检查取消和截止时间。正式发布使用 Windows 本地文件事务，在同一事务内核对原件及受保护候选 SHA 并原子提交；文件系统缺少事务能力时返回 `capability_unavailable`，原件保持原样。
+
 #58 实测支持整 `.hdev`、单 `.hdvp`、整库全保护同密码 `.hdpl`。部分/混合保护及多密码布局返回 `unsupported_protection_layout/capability_unavailable`。复保保留全部接口、文档、可见性和未授权正文；原保护文件的加密字节可因官方保存而变化。临时文件独立于 HDevelop GUI，没有凭据会话或常驻解锁进程。
 
 CLI 提供同一流程：`hdev convert <path> --action unprotect --expected-sha256 <sha> --work-dir <D盘目录> --protection-scope <Procedure> --password-stdin --json`。`--protection-scope`、`--procedure` 可重复，`--password-stdin` 从 stdin 读取本次密码，官方转换子进程的命令行仍可见密码。实际调用成功与算法精度分别披露，算法精度需独立验收。
