@@ -65,6 +65,11 @@ def _version_location(path: Path, expected_sha: str, procedure: str, body_line: 
     return map_error_location(document.raw.decode('utf-8-sig'), procedure, body_line)
 
 
+def _procedure_body_shape(document: SourceDocument, procedure: str) -> list[tuple[int, str]]:
+    return [(line.body_line, line.kind) for p in document.procedures if p.name == procedure
+            for line in p.lines]
+
+
 def resolve_error_sources(errors: list[dict[str, Any]], scalar: dict[str, Any],
                           context: dict[str, Any]) -> dict[str, Any]:
     """仅唯一、版本一致的来源可回传源码；逐条保留 HALCON 行号与顺序。"""
@@ -110,7 +115,14 @@ def resolve_error_sources(errors: list[dict[str, Any]], scalar: dict[str, Any],
             error.update(mapped, source_file=str(source), source_sha256=identity['file_sha256'],
                          executed_source_file=str(candidate), executed_source_sha256=identity['candidate_sha256'],
                          executed_physical_line=loaded['physical_line'], executed_statement=loaded['statement'])
-            if error['resolved']:
+            original_shape = _procedure_body_shape(cache[(source, identity['file_sha256'])], procedure)
+            executed_shape = _procedure_body_shape(cache[(candidate, identity['candidate_sha256'])], procedure)
+            if original_shape != executed_shape:
+                error.update(physical_line=None, statement=None, statement_truncated=False,
+                             resolved=False, reason='executed_structure_changed')
+                error.pop('kind', None)
+                error.pop('note', None)
+            elif error['resolved']:
                 error['reason'] = 'unique_source'
                 error.pop('note', None)
         except ContractError as exc:
