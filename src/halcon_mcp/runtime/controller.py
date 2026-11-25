@@ -514,6 +514,18 @@ class RuntimeController:
         workspace = source_workspace(Path(os.path.abspath(request.script)))
         if workspace is None:
             return self._validate(request, cancel_event=cancel_event)
+        from halcon_mcp.security.paths import UnsafePathError, validate_child_path
+
+        source = Path(os.path.abspath(request.script))
+        self._check_allowed(source)
+        try:
+            roots = self.config.allowed_roots or (Path(workspace.anchor),)
+            if workspace.drive.upper() != "D:":
+                raise UnsafePathError("授权明文工作目录须位于 D 盘")
+            validate_child_path(roots, source)
+            validate_child_path(roots, workspace / ".verification-scope", require_file=False)
+        except UnsafePathError as exc:
+            raise ContractError("授权明文或验证目录路径校验失败", kind="path_not_allowed") from exc
         isolated = RuntimeController(replace(self.config, runs_dir=workspace / "checks/runs",
                                               work_dir=workspace / "checks/work"))
         self._validation_controller = isolated

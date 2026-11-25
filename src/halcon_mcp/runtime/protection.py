@@ -296,7 +296,8 @@ def _reprotect(binary: Path, target: Path, original: SourceDocument, baseline: S
                               "execution": execution, "reopened_execution": reopened_execution}
     # 明文与验证快照全部清理成功后，才让受保护候选进入正式路径。
     cleanup_source_paths([(folder / name, "tree") for name in
-                          ("original", "plain", "edited", "reopened", "validation", "checks", "profile")]
+                          ("original", "unlocked-source", "plain", "edited", "reopened",
+                           "validation", "checks", "profile")]
                          + [(folder / "protected" / path.relative_to(layout.root), "file")
                             for path in layout.documents if path != target]
                          + [(folder / "verify.hdev", "file"), _candidate_cleanup(candidate)],
@@ -352,11 +353,13 @@ def convert_hdevelop_source(
         if action in ("reprotect", "discard"):
             if not isinstance(candidate_path, str) or not candidate_path:
                 raise ProtectionError("invalid_argument", "请提供本次需清理的临时候选路径")
-            proposed = validate_child_path((work,), Path(candidate_path))
+            proposed = validate_child_path((work,), Path(candidate_path), require_file=False)
             candidate_workspace = source_workspace(proposed)
             if candidate_workspace is not None:
-                validate_child_path(allowed_roots or (work,), candidate_workspace / ".cleanup-scope",
-                                    require_file=False)
+                validate_child_path((work,), candidate_workspace / ".cleanup-scope", require_file=False)
+                if allowed_roots:
+                    validate_child_path(allowed_roots, candidate_workspace / ".cleanup-scope",
+                                        require_file=False)
             if (proposed == target or proposed.name != target.name
                     or (candidate_workspace is not None and target.is_relative_to(candidate_workspace))):
                 raise ProtectionError("path_not_allowed", "临时候选及其回收目录须与原件分离并保留文件名")
@@ -396,9 +399,9 @@ def convert_hdevelop_source(
         source = folder / "original" / target.name
         source.parent.mkdir()
         source.write_bytes(document.raw)
-        plain = folder / "plain" / target.name
-        conversion = _convert(binary, source, plain, folder, "unprotect", password, deadline, cancel_event)
-        unlocked = _read(plain)
+        raw_source = folder / "unlocked-source" / target.name
+        conversion = _convert(binary, source, raw_source, folder, "unprotect", password, deadline, cancel_event)
+        unlocked = _read(raw_source)
         remaining = [item.name for item in unlocked.procedures if item.locked]
         if remaining:
             raise ProtectionError("wrong_password" if len(remaining) == len(document.procedures)
@@ -411,11 +414,9 @@ def convert_hdevelop_source(
         if _read(target).file_sha256 != expected_sha256:
             raise ProtectionError("file_changed", "原受保护文件已变化")
         layout = _source_layout(target, unlocked.raw, allowed_roots, deadline, cancel_event)
-        laid_out = layout.copy(folder / "plain")
-        if laid_out != plain:
-            plain.unlink()
-        plain = laid_out
+        plain = layout.copy(folder / "plain")
         layout.check()
+        check_interrupt(deadline, cancel_event)
         if action == "reprotect":
             assert candidate is not None and candidate_sha256 is not None and procedures is not None
             assert verification_check is not None
@@ -445,9 +446,15 @@ def convert_hdevelop_source(
         if candidate is not None:
             paths.append(_candidate_cleanup(candidate))
         if folder is not None:
-            paths.extend([(folder / name, "tree") for name in ("profile", "original")]
+            paths.extend([(folder / name, "tree") for name in ("profile", "original", "unlocked-source")]
                          if keep_plain else [(folder, "tree")])
         cleanup_source_paths(paths, result, committed=bool(result.get("committed")))
+        if keep_plain and folder is not None and not result.get("cleanup"):
+            try:
+                check_interrupt(deadline, cancel_event)
+            except OfficialProcessError as exc:
+                result = error(exc.code, "转换结束前已取消或超时，回收临时明文")
+                cleanup_source_paths([(folder, "tree")], result, committed=False)
         if result.get("cleanup"):
             if keep_plain and folder is not None:
                 cleanup_source_paths([(folder, "tree")], result, committed=False)
