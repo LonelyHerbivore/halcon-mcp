@@ -509,7 +509,7 @@ class RuntimeController:
         self, request: ValidateRequest, *, cancel_event: Any = None
     ) -> dict[str, Any]:
         """授权明文的全部验证副本随源码工作目录回收。"""
-        from halcon_mcp.readers.cleanup import source_workspace
+        from halcon_mcp.readers.cleanup import record_source_artifacts, source_workspace
 
         workspace = source_workspace(Path(os.path.abspath(request.script)))
         if workspace is None:
@@ -526,14 +526,16 @@ class RuntimeController:
             validate_child_path(roots, workspace / ".verification-scope", require_file=False)
         except UnsafePathError as exc:
             raise ContractError("授权明文或验证目录路径校验失败", kind="path_not_allowed") from exc
-        isolated = RuntimeController(replace(self.config, runs_dir=workspace / "checks/runs",
-                                              work_dir=workspace / "checks/work"))
+        checks = workspace / "checks" / uuid.uuid4().hex
+        isolated = RuntimeController(replace(self.config, runs_dir=checks / "runs",
+                                              work_dir=checks / "work"))
         self._validation_controller = isolated
         try:
             return isolated._validate(request, cancel_event=cancel_event)
         finally:
             isolated.close()
             self._validation_controller = None
+            record_source_artifacts(workspace, [path for path in checks.rglob("*") if path.is_file()])
 
     def _validate(
         self, request: ValidateRequest, *, cancel_event: Any = None

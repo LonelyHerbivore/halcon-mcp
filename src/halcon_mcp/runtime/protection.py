@@ -12,9 +12,15 @@ from pathlib import Path
 from typing import Any
 
 from halcon_mcp.config import load_config
-from halcon_mcp.readers.cleanup import cleanup_source_paths, source_workspace
+from halcon_mcp.readers.cleanup import (
+    candidate_cleanup_paths,
+    cleanup_source_paths,
+    record_source_artifacts,
+    source_workspace,
+)
 from halcon_mcp.readers.code import PASSWORD_DISCLOSURE, error
 from halcon_mcp.readers.source import SourceDocument, SourceError, parse_source
+from halcon_mcp.runtime.contract import ContractError
 from halcon_mcp.runtime.convert_process import OfficialProcessError, run_official
 from halcon_mcp.runtime.protected_commit import check_interrupt, publish
 from halcon_mcp.security.paths import UnsafePathError, validate_child_path
@@ -249,11 +255,6 @@ def _source_layout(target: Path, raw: bytes, roots: tuple[Path, ...],
     return _SourceLayout(target, root, documents, imports)
 
 
-def _candidate_cleanup(candidate: Path) -> tuple[Path, str]:
-    workspace = source_workspace(candidate)
-    return (workspace, "tree") if workspace is not None else (candidate, "file")
-
-
 def _reprotect(binary: Path, target: Path, original: SourceDocument, baseline: SourceDocument,
                candidate: Path, candidate_sha: str, procedures: list[str],
                scope: list[str], password: str, folder: Path, code: str | None,
@@ -300,7 +301,8 @@ def _reprotect(binary: Path, target: Path, original: SourceDocument, baseline: S
                            "validation", "checks", "profile")]
                          + [(folder / "protected" / path.relative_to(layout.root), "file")
                             for path in layout.documents if path != target]
-                         + [(folder / "verify.hdev", "file"), _candidate_cleanup(candidate)],
+                         + [(folder / "verify.hdev", "file")]
+                         + candidate_cleanup_paths(candidate, result),
                          result, committed=False)
     if result.get("cleanup"):
         result.update(ok=False, error={"code": "cleanup_failed", "kind": "cleanup_failed",
@@ -424,6 +426,8 @@ def convert_hdevelop_source(
                                 procedures, protection_scope, password, folder, verification_code,
                                 verification_check, deadline, cancel_event, home, allowed_roots)
         else:
+            record_source_artifacts(folder, [folder / "plain" / path.relative_to(layout.root)
+                                            for path in layout.documents], candidate=plain)
             keep_plain = True
             result = {"ok": True, "action": action, "source_sha256": expected_sha256,
                       "candidate_path": str(plain), "candidate_sha256": unlocked.file_sha256,
@@ -433,6 +437,8 @@ def convert_hdevelop_source(
         result = error(exc.code, str(exc))
     except OfficialProcessError as exc:
         result = error(exc.code, "官方转换已取消、超时或进程身份未能确认")
+    except ContractError as exc:
+        result = error(exc.kind, "源码准备或验证未完成，原件保持不变")
     except KeyboardInterrupt:
         result = error("cancelled", "用户已取消本次转换，原件保持不变")
     except PermissionError:
@@ -444,7 +450,7 @@ def convert_hdevelop_source(
     finally:
         paths: list[tuple[Path, str]] = []
         if candidate is not None:
-            paths.append(_candidate_cleanup(candidate))
+            paths.extend(candidate_cleanup_paths(candidate, result))
         if folder is not None:
             paths.extend([(folder / name, "tree") for name in ("profile", "original", "unlocked-source")]
                          if keep_plain else [(folder, "tree")])
