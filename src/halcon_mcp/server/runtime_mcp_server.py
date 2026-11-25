@@ -220,6 +220,7 @@ _RUN_TOOLS = (
 )
 # 会在 Worker 里执行、因而必须响应取消的工具。
 _WATCH_TOOLS = (
+    "convert_hdevelop_source",
     "validate_hdevelop",
     "run_hdevelop",
     "inspect_runtime",
@@ -311,7 +312,9 @@ def create_server(
             "读取已保存 .hdev/.hdvp/.hdpl 的纯 HDevelop 代码、Procedure 清单、Public/Private、文档和四类有序接口。"
             "按 Procedure 内 1 起 body_line 定位，保留注释、空行与缩进；无需启动 Worker。"
             "直接使用当前 Windows 用户可读取的源码文件；后续分页须传 expected_sha256，文件变化返回 file_changed。"
-            "search 为大小写敏感字面搜索；受保护 xb 标记 locked 并省略正文；未知语义标记 incomplete_semantic_view。"
+            "search 为大小写敏感字面搜索；受保护源码返回 password_required、原件 SHA 与保护范围，请直接询问用户密码。"
+            "密码可能被对话、终端记录和进程列表看到；授权后用 convert_hdevelop_source 生成临时副本。"
+            "未知语义标记 incomplete_semantic_view。"
         )
     )
     def read_hdevelop_code(
@@ -358,6 +361,40 @@ def create_server(
         return runtime_tools.dumps_tool(runtime_tools.edit_hdevelop_code(
             context, path, expected_sha256, edits, dry_run=dry_run,
             mode=mode, code=code, procedure=procedure, parameters=parameters,
+        ))
+
+    @tool_with_watch(
+        description=(
+            "使用本次用户授权密码调用官方 HALCON 24.11 hdevelop.exe 转换受保护源码。"
+            "action=unprotect 在授权 D 盘 work_dir 建独立明文 candidate_path，原件保持；"
+            "仅支持 #58 实测的整 .hdev、单 .hdvp、全保护同密码 .hdpl，部分/混合/多密码拒绝。"
+            "携带原件 expected_sha256 与明确 protection_scope（全部原受保护 Procedure 名），"
+            "再使用既有 read/edit/validate 编辑临时副本。"
+            "action=reprotect 须带 candidate_path/candidate_sha256、授权 procedures 及显式执行验证"
+            " verification_code/verification_check；.hdev 直接执行 main，verification_check 是 main 输出。"
+            "工具验证目标正文、保留全部接口/文档及未授权正文，经原密码重开和独立实际调用后才原子提交。"
+            "复保会执行调用方提供的验证代码；请审查并明确授权。失败/完成清理明文，"
+            "action=discard 无需密码，显式删除 candidate_path。工具无 GUI 常驻和凭据会话。"
+            "密码可能被对话、终端轨迹和本机进程列表看到，回执省略密码，产品不另存密码。"
+        )
+    )
+    def convert_hdevelop_source(
+        path: str, action: str, expected_sha256: str, work_dir: str,
+        protection_scope: list[str], password: str | None = None,
+        candidate_path: str | None = None, candidate_sha256: str | None = None,
+        procedures: list[str] | None = None, verification_code: str | None = None,
+        verification_check: str | None = None, timeout_seconds: float = 60,
+        ctx: Context | None = NO_CONTEXT,
+    ) -> str:
+        return runtime_tools.dumps_tool(ownership.execute(
+            ctx, tool="convert_hdevelop_source", label=path,
+            call=lambda signal: runtime_tools.convert_hdevelop_source(
+                context, path, action, expected_sha256, work_dir, protection_scope, password,
+                candidate_path=candidate_path, candidate_sha256=candidate_sha256,
+                procedures=procedures, verification_code=verification_code,
+                verification_check=verification_check, timeout_seconds=timeout_seconds,
+                cancel_event=signal,
+            ),
         ))
 
     @tool_with_watch(

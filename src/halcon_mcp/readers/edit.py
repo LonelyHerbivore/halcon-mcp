@@ -658,9 +658,15 @@ def edit_hdevelop_code(
         selected_names = {item.get("procedure") for item in edits if isinstance(item, dict)
                           and isinstance(item.get("procedure"), str)}
         for item in document.procedures:
-            if item.name in selected_names and (item.locked or item.semantic_warnings):
-                return _error("locked" if item.locked else "incomplete_semantic_view",
-                              "目标 Procedure 含尚未可靠解释的内容，已拒绝编辑",
+            if item.name in selected_names and item.locked:
+                from halcon_mcp.readers.code import PASSWORD_DISCLOSURE
+
+                return _error("password_required", "请取得用户本次授权密码后用 convert_hdevelop_source 生成临时副本",
+                              file_sha256=source_sha,
+                              protection_scope=[proc.name for proc in document.procedures if proc.locked],
+                              password_disclosure=PASSWORD_DISCLOSURE)
+            if item.name in selected_names and item.semantic_warnings:
+                return _error("incomplete_semantic_view", "目标 Procedure 含尚未可靠解释的内容，已拒绝编辑",
                               semantic_warnings=list(item.semantic_warnings))
         encoding = _encoding(raw)
         if not _is_ascii_compatible(encoding):

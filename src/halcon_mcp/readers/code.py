@@ -11,6 +11,11 @@ from typing import Any
 
 from halcon_mcp.readers.source import SourceError, parse_source
 
+PASSWORD_DISCLOSURE = (
+    "请用户提供本次授权密码；密码可能被对话、终端执行记录及本机进程列表看到。"
+    "工具回执省略密码，产品不另存密码；临时明文须在提交或取消时清理。"
+)
+
 
 def error(code: str, message: str) -> dict[str, Any]:
     return {"ok": False, "error": {"code": code, "kind": code, "message": message}}
@@ -65,6 +70,16 @@ def read_code(
     if not candidates or (procedure is not None and len(candidates) != 1):
         return error("procedure_not_found", "请选择唯一存在的 Procedure")
     selected = candidates[0]
+    protected = [item.name for item in document.procedures if item.locked]
+    if protected:
+        return {
+            **error("password_required", "源码受密码保护，请取得用户本次授权后使用 convert_hdevelop_source"),
+            "file_sha256": document.file_sha256, "locked": True,
+            "protection_scope": protected,
+            "procedures": [{"name": item.name, "locked": item.locked,
+                            "interface": item.interface} for item in document.procedures],
+            "password_disclosure": PASSWORD_DISCLOSURE,
+        }
     matches = [line for line in selected.lines
                if line.body_line >= start_line and (search is None or search in line.text)]
     page = matches[:limit]

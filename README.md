@@ -151,7 +151,7 @@ Runtime 执行与检查要点：
 Runtime 的 `read_hdevelop_code` 支持已保存 `.hdev/.hdvp/.hdpl`，返回文件 SHA、
 Procedure 清单、Public/Private、有序四类参数和文本文档；位置使用 Procedure 内
 1 起 `body_line`。CLI 可用 `hdev show library.hdpl --procedure helper --json`。
-受保护正文返回 `locked`，特殊或未知内容标明 `incomplete_semantic_view`。
+受保护源码返回 `password_required`、原件 SHA 和 `protection_scope`；特殊或未知内容标明 `incomplete_semantic_view`。
 
 `edit_hdevelop_code(mode="edit", path=..., expected_sha256=..., edits=[...])` 保留
 原有 `insert/replace/delete` 行编辑；`edits[]` 另支持以下 Procedure 操作：
@@ -204,6 +204,21 @@ CLI 对应 `runtime validate library.hdpl --procedure Probe --validation-level b
 
 同名多来源、已加载的外部过程缓存、来源变更、未知语义或缺失行号返回 `resolved=false` 与具体 `reason`；来源候选按限额返回 `candidate_sources` 和截断说明。
 受保护正文及 HALCON 的 `--protected--` 标记保留公开原始错误，语句、物理位置与推断算子保持隐藏；定位流程只读取已保存源码，额外算法执行次数为零。
+
+### 授权编辑受保护源码（#62）
+
+Agent 收到 `password_required` 后向用户询问本次密码。密码可能出现在对话、终端执行记录和本机进程列表；工具回执省略密码，产品不额外写入凭据文件。
+
+Runtime `convert_hdevelop_source` 通过 HALCON 24.11 官方 `hdevelop.exe -unprotect:<密码> -convert` 生成普通独立副本，后续复用 `read_hdevelop_code`、`edit_hdevelop_code` 和 `validate_hdevelop`。工作目录选用户授权的 D 盘目录，原件 SHA 使用读取回执，`protection_scope` 明确列出原件全部受保护 Procedure。
+
+1. `action="unprotect"` 提供 `path/expected_sha256/work_dir/protection_scope/password`，获取 `candidate_path/candidate_sha256`。
+2. 在候选上读取、预览、精准编辑和指定 Procedure 验证。保存新的候选 SHA；Private 正文通过可达的 Public 入口验证。
+3. 明确授权实际验证代码后调用 `action="reprotect"`，追加候选路径/SHA、授权正文 `procedures`、`verification_check`；库还须提供 `verification_code`，工具自动添加精确候选 import 后执行。`.hdev` 直接执行 main，检查其输出断言。官方复保、原密码独立重开、元数据/未授权正文核验及实际调用均成功，且明文清理完成后，才按原件 SHA 原子替换。
+4. 放弃编辑时 `action="discard"` 显式清理候选，无需密码；复保失败也清理本次候选。失败回执区分密码、布局、转换、验证、并发变化、超时、取消与清理故障。
+
+#58 实测支持整 `.hdev`、单 `.hdvp`、整库全保护同密码 `.hdpl`。部分/混合保护及多密码布局返回 `unsupported_protection_layout/capability_unavailable`。复保保留全部接口、文档、可见性和未授权正文；原保护文件的加密字节可因官方保存而变化。临时文件独立于 HDevelop GUI，没有凭据会话或常驻解锁进程。
+
+CLI 提供同一流程：`hdev convert <path> --action unprotect --expected-sha256 <sha> --work-dir <D盘目录> --protection-scope <Procedure> --password-stdin --json`。`--protection-scope`、`--procedure` 可重复，`--password-stdin` 从 stdin 读取本次密码，官方转换子进程的命令行仍可见密码。实际调用成功与算法精度分别披露，算法精度需独立验收。
 
 ## v1 范围
 - Windows x64，HALCON 24.11.x，HDevelop

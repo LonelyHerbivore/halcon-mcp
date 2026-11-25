@@ -319,6 +319,27 @@ def edit_hdevelop_code(
     )
 
 
+def convert_hdevelop_source(
+    ctx: RuntimeToolContext, path: str, action: str, expected_sha256: str,
+    work_dir: str, protection_scope: list[str], password: str | None = None,
+    candidate_path: str | None = None, candidate_sha256: str | None = None,
+    procedures: list[str] | None = None, verification_code: str | None = None,
+    verification_check: str | None = None, timeout_seconds: float = 60,
+    *, cancel_event: Any = None,
+) -> dict[str, Any]:
+    """官方受保护源码转换；密码仅用于本次命令，候选通过普通路径交接。"""
+    from halcon_mcp.runtime.protection import convert_hdevelop_source as convert
+
+    if password and action != "discard" and not ctx.enabled:
+        return ctx.disabled()
+    with ctx.lock:
+        return convert(path, action, expected_sha256, work_dir, protection_scope, password,
+                       candidate_path=candidate_path, candidate_sha256=candidate_sha256,
+                       procedures=procedures, verification_code=verification_code,
+                       verification_check=verification_check, timeout_seconds=timeout_seconds,
+                       allowed_roots=ctx.allowed_roots, cancel_event=cancel_event, home=ctx.home)
+
+
 def _load_validator(ctx: RuntimeToolContext) -> Any:
     """把 ``controller.validate`` 包成 edit 层的候选加载校验器（不执行语句）。"""
     from halcon_mcp.runtime.contract import ContractError, ValidateRequest

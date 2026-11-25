@@ -31,12 +31,18 @@ Prefer `get_operator`, `search_examples`, and `halcon_usage_guide` over guessing
 Batch related `get_operator` queries (up to 10 names). Start with `detail="compact"` and request `detail="full"` when needed.
 Prefer native batch operators, iconic object arrays, and tuple operations over equivalent per-object loops when their semantics match. Batch support does not imply internal parallel execution.
 ### Existing HDevelop source
-For saved `.hdev` / `.hdvp`, use the Runtime MCP `read_hdevelop_code` first (`procedure`, `start_line`, `limit`, `search`); `halcon-mcp hdev show` is a read-only terminal alternative. Prefer this code view over raw XML.
+For saved `.hdev` / `.hdvp` / `.hdpl`, use the Runtime MCP `read_hdevelop_code` first (`procedure`, `start_line`, `limit`, `search`); `halcon-mcp hdev show` is a read-only terminal alternative. Prefer this code view over raw XML.
 Use 1-based Procedure-local `body_line` positions, not XML physical lines. Carry `file_sha256` as `expected_sha256` for pagination and edits; on `file_changed`, reread first. Check `incomplete_semantic_view` and its warnings before editing.
 For saved-file changes, use the Runtime MCP `edit_hdevelop_code(mode="edit")` (the default) with `path`, `expected_sha256`, and `edits[]`. Each edit specifies `procedure`, `operation=insert|replace|delete`, and `start_line` (optional `end_line`); use `position=before|after` for insertion and `expected_text` for replacement/deletion. Batch independent changes in one transaction; all positions refer to the original source snapshot. Reject overlapping or ambiguous targets.
 Call `dry_run=true` first; inspect `diff` and `edits_applied`, then commit the same edits with `dry_run=false`. On `file_changed`, `expected_text_mismatch`, or `invalid_edit`, reread and replan rather than retrying blindly.
 Dry-run performs structural checks only (`validation.status=UNVERIFIED`); a commit can perform non-executing HDevEngine load validation. Check `validation.status` and `validation_level`, reread using `new_file_sha256`, and use `validate_hdevelop` for source validation. Run algorithms only with explicit `run_hdevelop` and verify actual outputs.
 Operate on saved files under authorized work roots; copy official HALCON examples before modifying them. Unsaved HDevelop editor changes are outside this disk view. Reserve raw XML inspection/writing for targeted diagnostics or unavailable MCP tools, preserving unaffected source bytes.
+### 受保护 HDevelop 源码
+`password_required` 出现时，直接向用户询问本次密码，并说明密码可能出现在对话、终端记录及本机进程列表；工具回执省略密码，产品不额外保存密码。
+取得授权后调用 Runtime `convert_hdevelop_source(action="unprotect", path=..., expected_sha256=..., protection_scope=[...], work_dir=..., password=...)`。work_dir 使用用户授权的 D 盘目录；protection_scope 列出原件全部受保护 Procedure。仅开放 #58 实测的整 .hdev、单 .hdvp、全保护同密码 .hdpl，部分/混合/多密码布局按回执拒绝。
+转换返回普通临时 candidate_path 与 candidate_sha256；独立于 HDevelop GUI，按既有 read/edit/validate 流程在候选上先预览再编辑。原件先保持原样。
+复保前取得实际调用验证的明确授权，再调用同一工具 action="reprotect"，带原件 SHA、candidate_path/candidate_sha256、授权正文 procedures 和 verification_check。库还须提供 verification_code（纯 HDevelop 验证正文），由工具添加确切候选 import 后执行并检查 verification_check 为真；.hdev 直接执行 main 并核对其输出断言。Private 正文经可达的 Public 入口验证。
+工具核对接口、文档、可见性及未授权正文，官方复保后以原密码重开并独立实际调用，明文清理成功后才原子提交。失败按结构化回执修正；取消或结束时调用 action="discard" 清理 candidate_path，无需密码。所有转换都使用本次参数，无凭据会话或 GUI 常驻依赖。
 ### New HDevelop programs
 Prefer Runtime MCP `edit_hdevelop_code(mode="create", path=..., code=...)` with pure HDevelop body text. The shared generator produces native `.hdev` / `.hdvp`; provide one complete statement per physical line, retaining comments, blank lines and indentation.
 For `.hdev`, the entry is `main`. For `.hdvp`, provide `procedure` matching the file stem and optional `parameters` entries (`name`, `base_type="ctrl"|"iconic"`, `direction="in"|"out"`, `dimension=0`). Omit `expected_sha256` and `edits` in create mode; the default `mode="edit"` retains both as required inputs for saved-file edits.

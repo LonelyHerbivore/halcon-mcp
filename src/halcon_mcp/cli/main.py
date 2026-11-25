@@ -167,6 +167,22 @@ def build_parser() -> argparse.ArgumentParser:
     show_parser.add_argument("--expected-sha256", default=None, help="后续分页的文件版本")
     show_parser.add_argument("--json", action="store_true", help="以 JSON 输出到 stdout")
 
+    convert_parser = hdev_sub.add_parser("convert", help="授权官方解锁副本、复保提交或清理候选")
+    convert_parser.add_argument("path", type=Path)
+    convert_parser.add_argument("--action", choices=("unprotect", "reprotect", "discard"), required=True)
+    convert_parser.add_argument("--expected-sha256", required=True)
+    convert_parser.add_argument("--work-dir", required=True, type=Path)
+    convert_parser.add_argument("--protection-scope", action="append", required=True)
+    convert_parser.add_argument("--password-stdin", action="store_true",
+                                help="从 stdin 读取本次密码；官方转换进程命令行仍可见密码")
+    convert_parser.add_argument("--candidate-path", default=None)
+    convert_parser.add_argument("--candidate-sha256", default=None)
+    convert_parser.add_argument("--procedure", action="append", default=None)
+    convert_parser.add_argument("--verification-code", default=None, help="显式授权执行的验证 HDevelop 正文")
+    convert_parser.add_argument("--verification-check", default=None, help="应为真的验证输出变量")
+    convert_parser.add_argument("--timeout", type=float, default=60)
+    convert_parser.add_argument("--json", action="store_true")
+
     runtime_parser = sub.add_parser(
         "runtime",
         help="可选执行服务：真实运行 HDevelop 脚本（需显式启用，与只读知识 MCP 分离）",
@@ -1146,6 +1162,19 @@ def _verification_hint(path: Path, *, is_library: bool) -> str:
 
 
 def cmd_hdev(args: argparse.Namespace) -> int:
+    if args.hdev_action == "convert":
+        from halcon_mcp.runtime.protection import convert_hdevelop_source
+
+        password = sys.stdin.readline(1026).rstrip("\r\n") if args.password_stdin else None
+        converted = convert_hdevelop_source(
+            str(args.path), args.action, args.expected_sha256, str(args.work_dir),
+            args.protection_scope, password, candidate_path=args.candidate_path,
+            candidate_sha256=args.candidate_sha256, procedures=args.procedure,
+            verification_code=args.verification_code, verification_check=args.verification_check,
+            timeout_seconds=args.timeout, home=args.home,
+        )
+        print(json.dumps(converted, ensure_ascii=False, indent=2))
+        return 0 if converted["ok"] else 1
     if args.hdev_action == "show":
         from halcon_mcp.readers.code import read_code
 
