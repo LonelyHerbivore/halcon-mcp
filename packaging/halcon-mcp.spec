@@ -25,10 +25,21 @@ SRC = os.path.join(ROOT, "src")
 # HALCON Python 3.12 PYTHONPATH. They live next to worker_source, not inside it.
 RUNTIME_SOURCE_DIR = os.path.join(SRC, "halcon_mcp", "runtime")
 WORKER_IMPORT_SOURCES = [
-    (os.path.join(SRC, "halcon_mcp", "__init__.py"), "worker_source/halcon_mcp"),
+    *[
+        (os.path.join(SRC, "halcon_mcp", filename), "worker_source/halcon_mcp")
+        for filename in ("__init__.py", "config.py")
+    ],
+    *[
+        (os.path.join(SRC, "halcon_mcp", "security", filename), "worker_source/halcon_mcp/security")
+        for filename in ("__init__.py", "paths.py")
+    ],
     *[
         (os.path.join(SRC, "halcon_mcp", "readers", filename), "worker_source/halcon_mcp/readers")
-        for filename in ("__init__.py", "source.py")
+        for filename in ("__init__.py", "cleanup.py", "code.py", "edit.py", "source.py")
+    ],
+    *[
+        (os.path.join(SRC, "halcon_mcp", "writers", filename), "worker_source/halcon_mcp/writers")
+        for filename in ("__init__.py", "create.py", "hdevelop.py")
     ],
     *[
         (os.path.join(RUNTIME_SOURCE_DIR, filename), "worker_source/halcon_mcp/runtime")
