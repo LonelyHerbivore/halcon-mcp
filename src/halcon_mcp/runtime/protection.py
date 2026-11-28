@@ -1,6 +1,8 @@
 """授权官方转换；临时源码以普通文件交接，各次调用独立核对原件。"""
 from __future__ import annotations
 
+import base64
+import binascii
 import os
 import re
 import secrets
@@ -103,16 +105,25 @@ def _run_hdevelop_convert(
                         deadline=deadline, cancel_event=signal)
 
 
-def _synthetic_probe_source(suffix: str, path: Path) -> None:
-    from halcon_mcp.writers.hdevelop import BodyItem, ProcedureSpec, render, render_program
+def _synthetic_probe_source(
+    suffix: str, path: Path, *, halcon_version: str | None = None,
+) -> None:
+    from halcon_mcp.writers.hdevelop import (
+        DEFAULT_HALCON_VERSION,
+        BodyItem,
+        ProcedureSpec,
+        render,
+        render_program,
+    )
 
+    version = halcon_version or DEFAULT_HALCON_VERSION
     path.parent.mkdir(parents=True, exist_ok=True)
     if suffix == ".hdev":
-        text = render_program(statements=("Probe := 1",))
+        text = render_program(statements=("Probe := 1",), halcon_version=version)
         path.write_text(text, encoding="utf-8")
         return
     spec = ProcedureSpec("probe_proc", (), (BodyItem("statement", "Probe := 1"),))
-    root = ET.fromstring(render((spec,)))
+    root = ET.fromstring(render((spec,), halcon_version=version))
     if suffix == ".hdpl":
         root.insert(0, ET.Element("library"))
     path.write_bytes(ET.tostring(root, encoding="utf-8", xml_declaration=True))
@@ -127,14 +138,42 @@ _WRAPPED_XB_WARNINGS = frozenset({
     _PROTECTED_BODY_WARNING,
     "代码体包含无法投影为纯代码的内容",
 })
+_XML_WS = " \t\r\n"
+_HALCON_2411_VERSION_RE = re.compile(r"^24\.11\.\d+(?:\.\d+)*$")
+_XB_B64_PADDED_RE = re.compile(r"^[A-Za-z0-9+/]+={1,2}$")
+_XB_B64_UNPADDED_RE = re.compile(r"^[A-Za-z0-9+/]+$")
+_XB_WS_RE = re.compile(r"[ \t\r\n]+")
+_MAX_PROBE_XB_BYTES = 64 * 1024
 
 
 class _ProbeXmlRejected(Exception):
     """探针 XML 含注释、处理指令、CDATA、DOCTYPE、游离文本或非法结构。"""
 
 
+def _is_valid_xb_payload(raw_text: str) -> bool:
+    """校验 <xb> 为 HALCON 24.11 认可的规范 Base64（允许无填充），且解码后非空、长度合理。"""
+    compact = _XB_WS_RE.sub("", raw_text)
+    if not compact:
+        return False
+    if "=" in compact:
+        if len(compact) % 4 != 0 or _XB_B64_PADDED_RE.fullmatch(compact) is None:
+            return False
+        padded = compact
+    else:
+        if len(compact) % 4 == 1 or _XB_B64_UNPADDED_RE.fullmatch(compact) is None:
+            return False
+        padded = compact + ("=" * ((4 - len(compact) % 4) % 4))
+    try:
+        decoded = base64.b64decode(padded.encode("ascii"), validate=True)
+    except (ValueError, binascii.Error):
+        return False
+    if not (1 <= len(decoded) <= _MAX_PROBE_XB_BYTES):
+        return False
+    return base64.b64encode(decoded).decode("ascii").rstrip("=") == compact.rstrip("=")
+
+
 def _canonical_probe_xml(raw: bytes, *, locked: bool) -> tuple[Any, ...] | None:
-    """用 expat 将探针 XML 规整为完整内容树（标签、属性顺序与值、子节点顺序、文本与尾文本）。"""
+    """用 expat 将探针 XML 规整为完整内容树；保留精确版本号，仅在 Base64 校验通过后折叠 <xb> 密文。"""
     parser = expat.ParserCreate()
     parser.ordered_attributes = True
     stack: list[tuple[str, tuple[tuple[str, str], ...], list[str], list[tuple[Any, ...]]]] = []
@@ -146,28 +185,29 @@ def _canonical_probe_xml(raw: bytes, *, locked: bool) -> tuple[Any, ...] | None:
     def start(name: str, attrs: Any) -> None:
         if stack:
             parent_text = stack[-1][2]
-            if "".join(parent_text).strip():
+            if "".join(parent_text).strip(_XML_WS):
                 raise _ProbeXmlRejected
             parent_text.clear()
         if isinstance(attrs, list):
             pairs = tuple((str(attrs[i]), str(attrs[i + 1])) for i in range(0, len(attrs), 2))
         else:
             pairs = tuple((str(k), str(v)) for k, v in attrs.items())
-        if not stack:
-            if (name != "hdevelop" or len(pairs) != 2
-                    or [k for k, _ in pairs] != ["file_version", "halcon_version"]
-                    or not pairs[1][1].startswith("24.11.")):
-                raise _ProbeXmlRejected
-            pairs = ((pairs[0][0], pairs[0][1]), ("halcon_version", "24.11.*"))
+        if not stack and (
+            name != "hdevelop"
+            or len(pairs) != 2
+            or [k for k, _ in pairs] != ["file_version", "halcon_version"]
+            or _HALCON_2411_VERSION_RE.fullmatch(pairs[1][1]) is None
+        ):
+            raise _ProbeXmlRejected
         stack.append((name, pairs, [], []))
 
     def char_data(data: str) -> None:
         if not stack:
-            if data.strip():
+            if data.strip(_XML_WS):
                 raise _ProbeXmlRejected
             return
         if stack[-1][3]:
-            if data.strip():
+            if data.strip(_XML_WS):
                 raise _ProbeXmlRejected
             return
         stack[-1][2].append(data)
@@ -179,17 +219,17 @@ def _canonical_probe_xml(raw: bytes, *, locked: bool) -> tuple[Any, ...] | None:
             raise _ProbeXmlRejected
         raw_text = "".join(text_parts)
         if children:
-            if raw_text.strip():
+            if raw_text.strip(_XML_WS):
                 raise _ProbeXmlRejected
             text = ""
         elif tag == "l":
             text = raw_text
         elif tag == "xb":
-            if not locked or not raw_text.strip():
+            if not locked or not _is_valid_xb_payload(raw_text):
                 raise _ProbeXmlRejected
             text = "__XB__"
         else:
-            if raw_text.strip():
+            if raw_text.strip(_XML_WS):
                 raise _ProbeXmlRejected
             text = ""
         node: tuple[Any, ...] = (tag, pairs, text, tuple(children))
@@ -290,7 +330,12 @@ def _diagnose_unprotect_failure(
     probe_unlocked = diag / "unlocked" / probe_name
     probe_pw = secrets.token_hex(16)
     try:
-        _synthetic_probe_source(suffix, probe_plain)
+        version_file = binary.parent.parent / "version.txt"
+        tool_version = (
+            version_file.read_text(encoding="utf-8-sig").strip()
+            if version_file.is_file() else None
+        )
+        _synthetic_probe_source(suffix, probe_plain, halcon_version=tool_version)
         plain_doc = _read(probe_plain)
         prot_receipt = _run_hdevelop_convert(
             binary, probe_plain, probe_locked, folder, "protect", probe_pw, deadline, signal
