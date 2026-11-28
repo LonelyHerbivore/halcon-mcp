@@ -311,6 +311,18 @@ python -m halcon_mcp.packaging manifest \
 
 ---
 
+## 支持 HALCON MCP ☕
+
+如果 HALCON MCP 对你的机器视觉开发有所帮助，欢迎请作者喝杯咖啡，支持项目的持续开发与维护。赞赏完全自愿，所有功能均免费开放。Star、问题反馈与代码贡献同样是对项目的支持。
+
+| 微信赞赏 | 支付宝 |
+| :---: | :---: |
+| <a href="./assets/sponsor/wechat.png"><img src="./assets/sponsor/wechat.png" alt="微信赞赏码" width="240"></a> | <a href="./assets/sponsor/alipay.jpg"><img src="./assets/sponsor/alipay.jpg" alt="支付宝收款码" width="240"></a> |
+
+点击图片可查看原图。赞赏前请在支付应用中核对收款人信息。款项为直接向维护者提供的自愿赞赏，由微信或支付宝处理。
+
+---
+
 ## 开源许可证
 
 本项目以 [Apache License 2.0 (Apache-2.0)](LICENSE) 开源，允许使用、修改、分发及商业使用，须遵守许可证条款。

@@ -298,6 +298,18 @@ This is an early `0.1.0` release. A few things to know upfront before you rely o
 
 ---
 
+## Support HALCON MCP ☕
+
+If HALCON MCP has helped with your machine vision development, you can optionally buy the maintainer a coffee to support ongoing development and maintenance. Sponsorship is entirely voluntary; all features remain freely available. Stars, feedback, and contributions are equally appreciated.
+
+| WeChat appreciation | Alipay |
+| :---: | :---: |
+| <a href="./assets/sponsor/wechat.png"><img src="./assets/sponsor/wechat.png" alt="WeChat appreciation code" width="240"></a> | <a href="./assets/sponsor/alipay.jpg"><img src="./assets/sponsor/alipay.jpg" alt="Alipay payment code" width="240"></a> |
+
+Click either image to view the original. Please verify the recipient in your payment app before sending a tip. These are voluntary contributions directly to the maintainer, not payments processed by GitHub.
+
+---
+
 ## License
 
 This project is licensed under the [Apache License 2.0 (Apache-2.0)](LICENSE), which permits use, modification, distribution, and commercial use subject to its terms.
