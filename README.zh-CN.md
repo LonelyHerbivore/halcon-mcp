@@ -311,6 +311,17 @@ python -m halcon_mcp.packaging manifest \
 
 ---
 
+## Star 历史趋势
+
+<a href="https://www.star-history.com/LonelyHerbivore/halcon-mcp">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=LonelyHerbivore/halcon-mcp&amp;type=Date&amp;theme=dark">
+    <img alt="Star History of HALCON MCP" src="https://api.star-history.com/svg?repos=LonelyHerbivore/halcon-mcp&amp;type=Date">
+  </picture>
+</a>
+
+---
+
 ## 支持 HALCON MCP ☕
 
 如果 HALCON MCP 对你的机器视觉开发有所帮助，欢迎请作者喝杯咖啡，支持项目的持续开发与维护。赞赏完全自愿，所有功能均免费开放。Star、问题反馈与代码贡献同样是对项目的支持。

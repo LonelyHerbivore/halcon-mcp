@@ -298,6 +298,17 @@ This is an early `0.1.0` release. A few things to know upfront before you rely o
 
 ---
 
+## Star History
+
+<a href="https://www.star-history.com/LonelyHerbivore/halcon-mcp">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=LonelyHerbivore/halcon-mcp&amp;type=Date&amp;theme=dark">
+    <img alt="Star History of HALCON MCP" src="https://api.star-history.com/svg?repos=LonelyHerbivore/halcon-mcp&amp;type=Date">
+  </picture>
+</a>
+
+---
+
 ## Support HALCON MCP ☕
 
 If HALCON MCP has helped with your machine vision development, you can optionally buy the maintainer a coffee to support ongoing development and maintenance. Sponsorship is entirely voluntary; all features remain freely available. Stars, feedback, and contributions are equally appreciated.
