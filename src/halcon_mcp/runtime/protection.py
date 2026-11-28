@@ -46,10 +46,18 @@ def _read(path: Path) -> SourceDocument:
 def _layout(document: SourceDocument, scope: list[str], suffix: str) -> None:
     names = [item.name for item in document.procedures]
     locked = [item.name for item in document.procedures if item.locked]
+    libraries = document.root.findall("library")
+    valid_library = (
+        len(libraries) == 1
+        and not libraries[0].attrib
+        and not len(libraries[0])
+        and not (libraries[0].text or "").strip()
+    )
     if (not names or len(set(names)) != len(names) or set(locked) != set(names)
             or len(scope) != len(set(scope)) or set(scope) != set(locked)
             or (suffix == ".hdvp" and len(names) != 1)
-            or (suffix == ".hdpl" and document.root.find("library") is None)):
+            or (suffix == ".hdpl" and not valid_library)
+            or (suffix != ".hdpl" and bool(libraries))):
         raise ProtectionError("unsupported_protection_layout", "仅支持 #58 核验的整文件统一单密码保护范围")
 
 
@@ -109,25 +117,64 @@ def _synthetic_probe_source(suffix: str, path: Path) -> None:
     path.write_bytes(ET.tostring(root, encoding="utf-8", xml_declaration=True))
 
 
-def _probe_matches(doc: SourceDocument, suffix: str, *, locked: bool) -> bool:
-    """严格核对合成探针产物：库标记、唯一预期过程名、锁定状态、接口及解锁正文均须吻合。"""
+_PROTECTED_BODY_WARNING = "Procedure 含不透明的受保护正文，需授权转换后读取"
+_DIRECT_XB_WARNINGS = frozenset({
+    _PROTECTED_BODY_WARNING,
+    "Procedure 结构包含未解释或缺失的内容",
+})
+_WRAPPED_XB_WARNINGS = frozenset({
+    _PROTECTED_BODY_WARNING,
+    "代码体包含无法投影为纯代码的内容",
+})
+
+
+def _probe_matches(
+    doc: SourceDocument, plain_doc: SourceDocument, suffix: str, *, locked: bool,
+) -> bool:
+    """按合成探针源做完整 XML 白名单等价核对：拒绝多余/重复标签、未知属性、畸形接口或非预期告警。"""
     expected_name = "main" if suffix == ".hdev" else "probe_proc"
-    if (doc.root.find("library") is not None) != (suffix == ".hdpl"):
+    if (doc.root.tag != "hdevelop"
+            or set(doc.root.attrib) != {"file_version", "halcon_version"}
+            or doc.root.attrib["file_version"] != plain_doc.root.attrib.get("file_version")
+            or not doc.root.attrib["halcon_version"].startswith("24.11.")
+            or (doc.root.text or "").strip()
+            or any((child.tail or "").strip() for child in doc.root)):
         return False
-    if len(doc.procedures) != 1:
+    if ([_semantic(c) for c in doc.root if c.tag != "procedure"]
+            != [_semantic(c) for c in plain_doc.root if c.tag != "procedure"]):
         return False
+    proc_elements = doc.root.findall("procedure")
+    plain_elements = plain_doc.root.findall("procedure")
+    if len(proc_elements) != 1 or len(plain_elements) != 1 or len(doc.procedures) != 1:
+        return False
+    proc_el, plain_el = proc_elements[0], plain_elements[0]
     proc = doc.procedures[0]
-    if proc.name != expected_name or proc.locked is not locked:
-        return False
-    if proc.visibility != "public" or proc.parameters:
+    if (proc.name != expected_name or proc.locked is not locked
+            or proc_el.attrib != plain_el.attrib
+            or (proc_el.text or "").strip()
+            or any((child.tail or "").strip() for child in proc_el)):
         return False
     if not locked:
-        if doc.semantic_warnings:
+        return not doc.semantic_warnings and _semantic(proc_el) == _semantic(plain_el)
+    if ([_semantic(c) for c in proc_el if c.tag not in ("body", "xb")]
+            != [_semantic(c) for c in plain_el if c.tag != "body"]):
+        return False
+    body_nodes = [c for c in proc_el if c.tag in ("body", "xb")]
+    if len(body_nodes) != 1:
+        return False
+    node = body_nodes[0]
+    if node.tag == "xb":
+        if node.attrib or len(node) or not (node.text or "").strip():
             return False
-        statements = [line.text for line in proc.lines if line.kind == "statement"]
-        if statements != ["Probe := 1"]:
+        allowed_warnings = _DIRECT_XB_WARNINGS
+    else:
+        if (node.attrib or (node.text or "").strip() or len(node) != 1
+                or node[0].tag != "xb" or node[0].attrib or len(node[0])
+                or not (node[0].text or "").strip() or (node[0].tail or "").strip()):
             return False
-    return True
+        allowed_warnings = _WRAPPED_XB_WARNINGS
+    return (_PROTECTED_BODY_WARNING in doc.semantic_warnings
+            and set(doc.semantic_warnings) <= allowed_warnings)
 
 
 def _diagnose_unprotect_failure(
@@ -148,18 +195,19 @@ def _diagnose_unprotect_failure(
     probe_pw = secrets.token_hex(16)
     try:
         _synthetic_probe_source(suffix, probe_plain)
+        plain_doc = _read(probe_plain)
         prot_receipt = _run_hdevelop_convert(
             binary, probe_plain, probe_locked, folder, "protect", probe_pw, deadline, signal
         )
         if prot_receipt["returncode"] == 0 and probe_locked.is_file():
-            if not _probe_matches(_read(probe_locked), suffix, locked=True):
+            if not _probe_matches(_read(probe_locked), plain_doc, suffix, locked=True):
                 return ProtectionError("conversion_failed", "官方保护探针产物结构不符，无法核实失败原因")
         else:
             plain_receipt = _run_hdevelop_convert(
                 binary, probe_plain, probe_copy, folder, None, None, deadline, signal
             )
             if (plain_receipt["returncode"] == 0 and probe_copy.is_file()
-                    and _probe_matches(_read(probe_copy), suffix, locked=False)):
+                    and _probe_matches(_read(probe_copy), plain_doc, suffix, locked=False)):
                 return ProtectionError("capability_unavailable", "官方工具不支持该类型源码的保护转换能力")
             return ProtectionError("conversion_failed", "官方转换失败且无法核实原因")
         unprot_receipt = _run_hdevelop_convert(
@@ -167,7 +215,7 @@ def _diagnose_unprotect_failure(
         )
         if unprot_receipt["returncode"] != 0 or not probe_unlocked.is_file():
             return ProtectionError("capability_unavailable", "官方工具不支持解锁该类型受保护源码")
-        if not _probe_matches(_read(probe_unlocked), suffix, locked=False):
+        if not _probe_matches(_read(probe_unlocked), plain_doc, suffix, locked=False):
             return ProtectionError("conversion_failed", "官方解锁探针产物结构不符，无法核实失败原因")
         # HALCON 24.11 对密码错误、多密码布局与合法 Base64 密文损坏均返回同一退出码且无输出；
         # 缺乏针对原件的可核实官方证据时保守返回 conversion_failed，避免误报。
