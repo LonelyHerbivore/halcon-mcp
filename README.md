@@ -47,6 +47,8 @@ This project started as a simple offline HALCON 24.11 reference manual for AI ag
 <a id="showcase"></a>
 ## Showcase
 
+> All showcased examples were completed in Claude Code using the **deepseek-v4.1-flash-1017** model with **high** reasoning effort.
+
 Real HDevelop algorithms written, validated, and inspected end-to-end through HALCON MCP on HALCON 24.11:
 
 ### 1. Gear Face Whitening Defect Detection
