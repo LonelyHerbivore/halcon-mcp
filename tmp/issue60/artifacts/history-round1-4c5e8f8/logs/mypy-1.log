@@ -1,2 +1,0 @@
-src\halcon_mcp\runtime\validation.py:216: error: Unsupported target for indexed assignment ("object")  [index]
-Found 1 error in 1 file (checked 7 source files)

@@ -1,2 +1,0 @@
-{"status":"PASS","head":"38b7c7a05ffca67a1784ec9190369f0406078415","acceptance_cases":31,"stdout_jsonl_records":31,"tool_call_requests":30,"tool_call_responses":29,"unanswered_request_ids":[27],"validation_workers_recycled":17,"live_validation_worker_pids":[],"temporary_python_sources":0,"pid_liveness_basis":"recorded_top_pid_alive_after_at_cleanup_time"}
-exit_code=0

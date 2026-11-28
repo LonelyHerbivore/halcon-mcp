@@ -24,6 +24,7 @@ uv-cache/
 coverage.xml
 
 # ---- 工程临时目录 ----
+# Never force-add temporary run artifacts or acceptance evidence.
 tmp/
 logs/
 build/
@@ -52,6 +53,7 @@ probe/
 fixtures/private/
 *.hdev
 *.hdvp
+*.hdpl
 *.pdf
 
 # ---- 探针/测试产物 ----
@@ -63,8 +65,10 @@ tests/.tmp/
 /halcon test/
 /tests/
 /AGENTS.md
+/CLAUDE.md
 /scripts/e2e_ticket08_cancellation.py
 /scripts/e2e_ticket09_deadline.py
+/scripts/e2e_ticket09_launcher.ps1
 /scripts/probe_frozen_install.py
 
 # ---- 本地凭据与会话附件 ----

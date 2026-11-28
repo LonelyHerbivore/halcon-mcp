@@ -1,6 +1,0 @@
-command=python -m ruff check src/halcon_mcp
-All checks passed!
-command=python -m mypy src/halcon_mcp
-Success: no issues found in 57 source files
-command=python -m compileall -q src/halcon_mcp
-exit_code=0

@@ -1,6 +1,0 @@
-Traceback (most recent call last):
-  File "<string>", line 1, in <module>
-  File "D:\Halcon MCP\tmp\parallel-worktrees\Halcon MCP\issue60-developer-20261123\tmp/issue60\regression\test_runtime_contract.py", line 284, in test_parse_error_location_handles_both_message_shapes
-    assert procedure2 is None and line2 == 4
-           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-AssertionError

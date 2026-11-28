@@ -1,2 +1,0 @@
-[halcon-runtime] Runtime 执行已启用；运行记录目录: D:\Halcon MCP\tmp\parallel-worktrees\Halcon MCP\issue60-developer-20261123\tmp\issue60\runs\stdio
-[halcon-runtime] 连接结束：{'connection_id': 'conn_03c0ce1bf1ae', 'marked_disconnected': ['exp_67546003444a'], 'cancelled': [], 'reconciled': True, 'cleanup': {'started': True, 'worker_pid': 31992, 'close': 'ok', 'tree_stopped': True, 'elapsed_seconds': 0.172}}

@@ -1,7 +1,0 @@
-Traceback (most recent call last):
-  File "D:\Halcon MCP\tmp\parallel-worktrees\Halcon MCP\issue60-developer-20261123\tmp\issue60\acceptance_stdio.py", line 124, in <module>
-    main()
-  File "D:\Halcon MCP\tmp\parallel-worktrees\Halcon MCP\issue60-developer-20261123\tmp\issue60\acceptance_stdio.py", line 103, in main
-    assert result['worker']['recycled'] and not result['worker']['top_pid_alive_after']
-           ~~~~~~^^^^^^^^^^
-KeyError: 'worker'
