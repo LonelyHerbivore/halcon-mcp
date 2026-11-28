@@ -1,161 +1,213 @@
-# HALCON MCP
+<p align="right">
+  <a href="./README.md">English</a> · <a href="./README.zh-CN.md">简体中文</a>
+</p>
 
-给 AI 用的 **MVTec HALCON 24.11（HDevelop）本地工具箱**——既能查官方算子、范例和技术指南，也能真跑脚本、看结果图、精准改 `.hdev/.hdvp/.hdpl` 代码、做参数实验。
+<div align="center">
 
-> 面向 **Windows x64 + HALCON 24.11.x**。所有索引、执行与看图都在你本机跑，不上传项目图像，也不捆绑 MVTec 商业资料。
+<h1>HALCON MCP</h1>
 
-## 为什么要做这个
+<p><strong>A local toolbox for AI agents working with MVTec HALCON 24.11 (HDevelop).</strong></p>
 
-如果你试过让 AI 帮你写 HALCON 算法，大概率踩过下面这些坑：
+<p>Look up official operators, examples, and guides offline — then edit <code>.hdev/.hdvp/.hdpl</code> files, run real HDevEngine code, inspect overlays, and sweep parameters on your own machine.</p>
 
-- **算子参数全靠猜**：图像参数和控制参数写反、记混老版本签名，甚至直接编造一个不存在的参数。
-- **把纯文本当 `.hdev`**：HDevelop 的 `.hdev`/`.hdvp`/`.hdpl` 本质是 XML，AI 直接写纯文本改后缀，打开就报错。
-- **写完只能「盲调」**：跑不了真实 HDevEngine，看不到分割出来的 Region 叠在原图上长什么样，只能靠嘴猜阈值。
-- **「个数对了」的假象**：目标数碰巧和预期一致，实际上一处粘连加一处漏检，不按空间位置核对根本发现不了。
-- **改库和改加密脚本麻烦**：多 Procedure 工程报错很难直接定位到跨文件行号；带密码保护的脚本/库更是无从下手。
+<p>
+  <a href="#showcase">Showcase</a> ·
+  <a href="#two-servers">Two Servers</a> ·
+  <a href="#tools">22 Tools</a> ·
+  <a href="#installation">Installation</a> ·
+  <a href="#clients">Clients</a> ·
+  <a href="#limitations">Limitations</a>
+</p>
 
-这个项目最初只是想给 AI 挂一本「本机 HALCON 24.11 离线手册」，让它写代码前先核对签名。后来顺着实际写算法、调参数、改现场工程的痛点一路补齐，就变成了现在这套 **知识查询 + 真实运行与调试** 拆分的本地 MCP 服务。
+<p>
+  <img src="https://img.shields.io/badge/protocol-MCP-1f6feb?style=flat-square" alt="MCP" />
+  <img src="https://img.shields.io/badge/HALCON-24.11-2ea043?style=flat-square" alt="HALCON 24.11" />
+  <img src="https://img.shields.io/badge/platform-Windows%20x64-0969da?style=flat-square" alt="Windows x64" />
+  <img src="https://img.shields.io/badge/python-3.11%2B-3776ab?style=flat-square" alt="Python 3.11+" />
+</p>
 
----
-
-## 两大独立服务，按需启用
-
-为了既安全又轻便，程序拆成两个独立的本地 stdio MCP 服务：
-
-1. **`halcon`（知识服务，7 个只读工具）**
-   - 专门查你本机安装的 HALCON 24.11 官方算子、HDevelop 范例和 Solution Guide / User Guide。
-   - **纯本地 SQLite FTS5 检索**，不装 Embedding / 向量库，不导入 `halcon` 运行时，永远不执行任何脚本。
-   - 查算子支持一次批量查最多 10 个（含精简模式省 Token）；能分清官方 `procedures/`（如 `disp_message`）和原生算子；查不到就明确返回 `unavailable`，绝不瞎编。
-
-2. **`halcon-runtime`（执行与调试服务，15 个工具，可选）**
-   - 需要本机安装 HALCON 24.11 及对应的 `mvtec-halcon` Python 绑定，只有显式启用才会跑代码。
-   - 覆盖从**读/写源码 → 分层校验 → 真实执行 → 查对象与灰度统计 → 看叠加图 → 参数网格实验**的完整闭环：
-     - **像读普通代码一样读写 HDevelop 文件**：把 `.hdev`/`.hdvp`/`.hdpl` 里的 XML 解析成纯 HDevelop 代码和接口列表；支持新建文件，也支持先 `dry_run` 看 diff 再按文件 SHA-256 精准修改，不用手搓 XML。
-     - **授权编辑受保护源码**：遇到带密码的 `.hdev`/`.hdvp`/全库同密码 `.hdpl`，在用户当次给密码授权后，调用官方 `hdevelop.exe` 在指定 D 盘目录解出临时明文副本修改并实测，通过后再复保并以 Windows 文件事务原子替换原件；产品不存密码，放弃时一键清理明文。
-     - **分层校验与跨文件报错定位**：支持 `structure`（纯结构）、`load`（导入声明）、`body`（零执行真实 HDevEngine 解析目标过程与可达依赖）；报错精确反查到具体文件、Procedure 和行号。
-     - **真实执行与安全隔离**：独立 Worker 子进程运行，原脚本和原图只读保护（修改 `:=` 常量只动隔离副本，跑完复核 SHA-256）；超时或取消直接结束整棵 Worker 进程树，下次自动拉起新进程。
-     - **对象检查与灰度/多通道统计**：可直接查看运行后捕获的 `HTuple` / `Image` / `Region` / `XLD` 属性，以及 `Region × Image` 的均值、标准差、极值、直方图、分位数和熵；多通道图必须显式指定通道或 `'all'`，不偷偷把 RGB 混成灰度。
-     - **给 AI 装一双「眼睛」（Viewport）**：支持持久化缩放、平移、聚焦目标对象，自由开关 Region/XLD/编号叠加层，直接返回 PNG 给多模态模型看，支持 1:1 无损原图裁剪（`native_roi`），并如实标明保真度。
-     - **拒绝「数对个数就算过」的调参实验**：支持受限网格搜索，按 IoU + 质心距离与独立 Golden 做空间一一对应，把差异细分为 `merged / split / shifted / false_positive / missed`。
+</div>
 
 ---
 
-## 全部 22 个 MCP 工具速览
+## Why build this?
 
-### 知识服务 `halcon`（7 个只读工具）
+If you have ever tried asking an AI coding agent to write HALCON algorithms, you have probably hit these exact walls:
 
-| 工具名 | 干什么用 |
+- **Hallucinated signatures**: swapping iconic and control parameters, mixing up older HALCON versions, or inventing parameters that do not exist.
+- **Plain text renamed to `.hdev`**: HDevelop `.hdev`, `.hdvp`, and `.hdpl` files are UTF-8 XML. Dropping raw text into a `.hdev` fails to load immediately.
+- **Blind parameter tuning**: without a real HDevEngine worker and image overlays, the agent is guessing thresholds in the dark.
+- **The "right count" illusion**: getting the expected object count while actually having one merged blob and one missed object—impossible to catch without spatial matching.
+- **Painful multi-procedure & encrypted workflows**: tracing cross-file errors across `.hdpl` libraries or safely editing password-protected procedures is tedious by hand.
+
+This project started as a simple offline HALCON 24.11 reference manual for AI agents. As we kept hitting real inspection and debugging pain points on the shop floor, it grew into a split local MCP suite covering both **read-only official knowledge** and **real HDevelop execution & visual debugging**—all running locally on Windows without uploading your production images or bundling MVTec commercial assets.
+
+---
+
+<a id="showcase"></a>
+## Showcase
+
+Real HDevelop algorithms written, validated, and inspected end-to-end through HALCON MCP on HALCON 24.11:
+
+### 1. Gear Face Whitening Defect Detection
+Extracts the machined gear face (excluding teeth and central hub), isolates low-contrast bright whitening patches via `mean_image` + `threshold` + morphology, draws red defect boundaries, and reports defect count, area, and area fraction.
+
+| Input | Result |
+| :---: | :---: |
+| <img src="./assets/showcase/gear-whitening-input.jpg" width="380" alt="Gear input image" /> | <img src="./assets/showcase/gear-whitening-result.jpg" width="380" alt="Gear whitening defect result" /> |
+
+### 2. Coin Segmentation under Uneven Lighting & Overlap
+Compensates illumination gradients with `binomial_filter` + large-kernel `mean_image` + `dyn_threshold`, selects foreground polarity automatically, and splits touching coins via `distance_transform` + `watersheds_threshold` with green contours and red center crosses.
+
+| Input | Result |
+| :---: | :---: |
+| <img src="./assets/showcase/coins-input.png" width="320" alt="Coins input image" /> | <img src="./assets/showcase/coins-result.png" width="320" alt="Coins segmentation result" /> |
+
+### 3. Occluded White Rectangle Restoration
+Recovers the original rectangular boundary when dark shapes intrude from the left and right edges using `binary_threshold('max_separability')`, main-component selection, and `smallest_rectangle1`, overlaying the restored outline and computing intrusion area.
+
+| Input | Result |
+| :---: | :---: |
+| <img src="./assets/showcase/rect-restore-input.png" width="280" alt="Occluded white rectangle input" /> | <img src="./assets/showcase/rect-restore-result.png" width="280" alt="Restored rectangle overlay" /> |
+
+---
+
+<a id="two-servers"></a>
+## Two Independent Servers, Enable What You Need
+
+To keep read-only lookup lightweight and execution strictly opt-in, HALCON MCP splits into two separate local stdio MCP servers:
+
+1. **`halcon` — Read-Only Knowledge Server (7 tools)**
+   - Indexes the official HALCON 24.11 operators, HDevelop examples, and Solution/User Guides already installed on your machine.
+   - Backed by local **SQLite FTS5**—no embeddings, no vector DB, never imports `halcon`, never executes code.
+   - Supports batch operator checks (up to 10 names per call, with a compact mode to save tokens), distinguishes official library procedures (like `disp_message`) from built-in operators, and returns `unavailable` rather than guessing.
+
+2. **`halcon-runtime` — Execution & Debugging Server (15 tools, optional)**
+   - Requires local HALCON 24.11 and the matching `mvtec-halcon` Python binding. Only runs code when you explicitly enable it.
+   - Covers the full loop from **code editing → layered validation → execution → object/gray inspection → visual viewport → parameter sweeps**:
+     - **Read & edit HDevelop like normal code**: parses `.hdev/.hdvp/.hdpl` into clean HDevelop code, procedure lists, visibility, docs, and ordered interfaces. Supports creating new files and SHA-256-guarded `dry_run` + diff edits—no hand-editing XML.
+     - **Authorized editing of password-protected sources**: when encountering protected `.hdev`, `.hdvp`, or single-password full-library `.hdpl` files, prompts for the per-operation password and uses official `hdevelop.exe` to unlock an isolated plaintext copy in an authorized directory, verify changes, re-protect, clean plaintext, and commit atomically via Windows file transactions. Passwords are never stored.
+     - **Layered validation & cross-file error mapping**: supports `structure` (no HALCON needed), `load` (import declarations), and `body` (non-executing HDevEngine parse of target procedure + reachable dependencies), mapping errors back to exact file, procedure, and line numbers.
+     - **Isolated execution**: runs inside a dedicated Worker subprocess. Original scripts and images remain untouched (inline `:=` constant overrides only touch an isolated copy, verified by SHA-256). Timeouts or cancellations kill the entire Worker process tree and auto-restart cleanly on the next call.
+     - **Object & gray/color inspection**: inspects captured `HTuple`, `Image`, `Region`, and `XLD` objects, plus `Region × Image` statistics (`mean`, `stddev`, `variance`, `min`, `max`, `range`, `percentiles`, `histogram`, `entropy`). Multi-channel images require an explicit channel or `'all'`—never silently mixed into grayscale.
+     - **Visual Viewport for multimodal agents**: persistent zoom, pan, focus-on-object, toggleable Region/XLD/index overlays, returning real PNGs including lossless 1:1 `native_roi` crops with explicit fidelity reporting.
+     - **Spatial parameter sweeps**: bounded grid search that matches every prediction 1-to-1 against an independent Golden reference (IoU + center distance), classifying mismatches into `merged`, `split`, `shifted`, `false_positive`, and `missed`.
+
+---
+
+<a id="tools"></a>
+## All 22 MCP Tools at a Glance
+
+### Knowledge Server `halcon` (7 read-only tools)
+
+| Tool | Purpose |
 | --- | --- |
-| `search_knowledge` | 统一检索官方算子、范例和指南（做复杂视觉方案前可用 `kind="guide"` 先找官方思路） |
-| `get_operator` | 精确查询算子签名、参数表、默认值与帮助出处；支持 `batch`（最多 10 个）与 `detail="compact"`，也能识别官方 Procedure |
-| `search_examples` | 按关键词或算子名检索本机官方 `.hdev` / `.hdvp` 范例 |
-| `read_example` | 按索引里的 `example_id` 分页读取官方范例代码片段（不接受任意磁盘路径） |
-| `get_guide_links` | 查找 HALCON 官方 Solution Guide / User Guide 的相关章节与页码（本地路径 + 官方链接） |
-| `read_guide_section` | 按需提取指南对应 HTML 章节或 PDF 页文本（图表/公式不可提取时会如实说明） |
-| `halcon_usage_guide` | 给 Agent 看的内置工作流说明（什么时候查指南、怎么批量核对算子、怎么安全写和跑 `.hdev`） |
+| `search_knowledge` | Unified FTS5 search across official operators, examples, and guides (use `kind="guide"` first for open-ended vision tasks) |
+| `get_operator` | Exact operator signature, parameter table, defaults, and help path; supports `batch` (up to 10) and `detail="compact"`, plus official procedure detection |
+| `search_examples` | Find local official `.hdev` / `.hdvp` examples by keyword or operator name |
+| `read_example` | Paginated read of an official example by indexed `example_id` (never accepts arbitrary disk paths) |
+| `get_guide_links` | Locate relevant chapters and pages in HALCON Solution Guides / User Guides (local path + official URL) |
+| `read_guide_section` | Extract text from an HTML section or PDF page on demand (reports when figures/formulas cannot be extracted) |
+| `halcon_usage_guide` | Built-in workflow guidance for agents (when to consult guides, batch lookups, safe HDevelop authoring) |
 
-### 执行与调试服务 `halcon-runtime`（15 个工具）
+### Runtime Server `halcon-runtime` (15 tools)
 
-| 分类 | 工具名 | 干什么用 |
+| Category | Tool | Purpose |
 | --- | --- | --- |
-| **源码读写与加密转换** | `read_hdevelop_code` | 读取 `.hdev/.hdvp/.hdpl` 的纯代码、Procedure 清单、可见性、接口参数与文档 |
-| | `edit_hdevelop_code` | 新建 `.hdev/.hdvp`（`mode="create"`），或先预览再按 SHA 精准编辑行/增删改 `.hdpl` 过程（`mode="edit"`） |
-| | `convert_hdevelop_source` | 凭用户当次密码调用官方 `hdevelop.exe` 解锁临时副本（`unprotect`）、验证复保提交（`reprotect`）或清理（`discard`） |
-| **校验与运行** | `validate_hdevelop` | 不执行代码，按 `structure / load / body` 分层验证指定文件与 Procedure，带跨文件错误定位 |
-| | `run_hdevelop` | 真实运行脚本或 Procedure，支持传参、图像输入、隔离副本改常量、捕获对象，也支持用 `observe` 一次顺带拿统计和叠加图 |
-| | `get_run_variables` | 分页读取某次运行已采集的变量记录（不重跑 HALCON） |
-| **对象检查** | `inspect_runtime` | 查看捕获的 `HTuple / Image / Region / XLD` 属性，或做 `Region × Image` 灰度/颜色统计 |
-| | `release_runtime_objects` | 主动释放 Worker 内存里某个 run（或全部）的对象引用 |
-| **看图调试（Viewport）** | `open_view` | 打开一个持久视图，绑定磁盘图像或运行期捕获的 Image 对象 |
-| | `update_view` | 缩放（`zoom` / `zoom_factor`）、平移（`pan`）、定位中心、聚焦某个对象、开关叠加图层 |
-| | `capture_view` | 输出当前视野呈现图（`display`）或 1:1 无损原图裁剪（`native_roi`）PNG 给模型看 |
-| **参数实验与回归** | `sweep_parameters` | 受限网格搜索参数组合，逐个真实运行并落盘 JSON/CSV/叠加图证据 |
-| | `compare_runs` | 对比多次运行的分割轮廓，并与独立 Golden 做空间一一匹配与五类错误归因 |
-| | `build_golden` | 用独立管线生成候选 Golden（默认 `mark_verified=false`，须人工复核才算验收真值） |
-| | `get_experiment_status` | 查询本连接发起的实验归属、状态、Worker PID 与中断原因（只读本地记录） |
+| **Source & Protection** | `read_hdevelop_code` | Read clean HDevelop code, procedure inventory, visibility, interfaces, and docs from `.hdev/.hdvp/.hdpl` |
+| | `edit_hdevelop_code` | Create `.hdev/.hdvp` (`mode="create"`), or preview and apply SHA-checked line/procedure edits (`mode="edit"`) |
+| | `convert_hdevelop_source` | Call official `hdevelop.exe` with per-call password authorization to `unprotect`, `reprotect`, or `discard` temporary copies |
+| **Validation & Run** | `validate_hdevelop` | Non-executing validation (`structure` / `load` / `body`) with cross-file error location |
+| | `run_hdevelop` | Execute scripts or procedures with inputs, isolated constant overrides, object capture, and optional one-shot `observe` stats/overlays |
+| | `get_run_variables` | Paginate previously captured control variables without re-running HALCON |
+| **Inspection** | `inspect_runtime` | Inspect captured `HTuple / Image / Region / XLD` properties or compute `Region × Image` gray/color statistics |
+| | `release_runtime_objects` | Explicitly free object references held in Worker memory for one run or all runs |
+| **Viewport** | `open_view` | Open a persistent view bound to an image file or a captured runtime Image |
+| | `update_view` | Adjust `zoom` / `zoom_factor`, `pan`, `center`, focus target objects, and overlay layers |
+| | `capture_view` | Export PNG of current display view (`display`) or lossless 1:1 crop (`native_roi`) |
+| **Experiments** | `sweep_parameters` | Bounded parameter grid search with per-run JSON/CSV/overlay artifacts |
+| | `compare_runs` | Compare segmentation contours across runs and attribute spatial errors against an independent Golden |
+| | `build_golden` | Generate a candidate Golden via an independent pipeline (`mark_verified=false` by default until human review) |
+| | `get_experiment_status` | Read connection-scoped experiment ownership, status, Worker PID, and cancellation/interruption state |
 
 ---
 
-## 安装与上手
+<a id="installation"></a>
+## Installation & Quick Start
 
-### 方式一：Windows 安装包（推荐，无需预装 Python）
+### Option 1: Windows Installer (Recommended, no Python required)
 
-1. 以管理员权限运行 `HALCON-MCP-0.1.0-Setup.exe`，选择**安装根目录**（所有程序、配置、索引、日志和专用运行时都会收在这一个目录里，不往系统别处乱放文件），并指定本机 **HALCON 24.11 安装目录**。
-2. 安装器会自动完成三件事：
-   - **初始化知识索引**：扫描本机 HALCON 24.11 官方文档和范例并建立本地 FTS5 索引（通常需要 20–40 秒）。
-   - **准备独立 Runtime 环境**：优先复用本机 64 位 Python 3.11/3.12（找不到时自动下载官方 CPython 3.12.10 到 `<安装目录>\runtime\python`），在 `<安装目录>\runtime\.venv` 中安装与本机 HALCON 精确匹配的 `mvtec-halcon` 并真跑一次验证脚本。**不会往你的系统 Python 里装任何依赖。**
-   - **可选注册 Agent 客户端**：在向导里勾选 **Codex**、**Claude Code** 或 **DeepSeek Harness（DSH）**，安装器会自动注册 MCP 并写入带标记的全局使用指导区块（`<!-- halcon-mcp:begin -->` 至 `<!-- halcon-mcp:end -->`，不动你的其他文字）。
-3. 如果 Runtime 引导失败（例如离线环境），知识服务 `halcon` 依然可以正常使用，具体原因会写在 `<安装目录>\runtime\bootstrap-result.json` 和 `agent-registration.txt`。事后可手动重试：
+1. Run `HALCON-MCP-0.1.0-Setup.exe` as Administrator, pick a **single installation root** (all binaries, configs, indexes, logs, and the isolated runtime stay inside this folder), and point it to your local **HALCON 24.11 installation directory**.
+2. The installer handles three steps automatically:
+   - **Builds the knowledge index** from your local HALCON 24.11 docs and examples (usually 20–40 seconds).
+   - **Bootstraps an isolated Runtime environment**: reuses a local 64-bit Python 3.11/3.12 if found (or downloads official CPython 3.12.10 into `<install-root>\runtime\python`), creates `<install-root>\runtime\.venv`, installs the exact matching `mvtec-halcon` binding from PyPI, and runs a real verification script. **Your system Python is never modified.**
+   - **Optionally registers Agent clients**: check **Codex**, **Claude Code**, or **DeepSeek Harness (DSH)** in the wizard to register MCP servers and manage the marker-delimited guidance block (`<!-- halcon-mcp:begin -->` … `<!-- halcon-mcp:end -->`) without touching your other notes.
+3. If Runtime bootstrap fails (e.g., offline machine), the `halcon` knowledge server still works normally. Details are written to `<install-root>\runtime\bootstrap-result.json`, and you can retry anytime:
 
 ```powershell
-# 在线重试 Runtime 引导（把路径换成你的实际安装目录）
-"D:\Tools\HALCON-MCP\halcon-mcp.exe" runtime bootstrap --halcon-root "<HALCON 安装目录>" --json
+# Online retry
+"D:\Tools\HALCON-MCP\halcon-mcp.exe" runtime bootstrap --halcon-root "<HALCON install dir>" --json
 
-# 离线环境可指定本地 Python 3.11/3.12 与提前下载好的 mvtec-halcon wheel 目录
-"D:\Tools\HALCON-MCP\halcon-mcp.exe" runtime bootstrap --halcon-root "<HALCON 安装目录>" --python "<python.exe>" --wheel-dir "<wheel 目录>" --no-download --json
+# Offline retry with local Python 3.11/3.12 and pre-downloaded mvtec-halcon wheel
+"D:\Tools\HALCON-MCP\halcon-mcp.exe" runtime bootstrap --halcon-root "<HALCON install dir>" --python "<python.exe>" --wheel-dir "<wheel dir>" --no-download --json
 ```
 
-> **升级与卸载**：升级会保留已有的 `config/`、`data/`、`users/`、`logs/` 和健康的 `runtime/`；卸载时会先检查本目录下的残留进程，并只清理归属可核验的本安装器客户端条目（记录在 `config\installer-agent-owners.json`），不会误删其他项目的同名 MCP 或你自己的插件。知识索引与日志在卸载时默认保留，由你决定是否一并删掉。
+> **Upgrades & uninstalls**: Upgrades preserve `config/`, `data/`, `users/`, `logs/`, and healthy `runtime/` environments. Uninstall checks for active processes under the install root and only removes client registrations verified to belong to this installation (`config\installer-agent-owners.json`). Indexes and logs are kept by default unless you choose to delete them.
 
-### 方式二：从源码直接运行（开发机）
+### Option 2: Run from Source (Dev Machine)
 
-需要 Python 3.11+（推荐用 `uv` 管理依赖）：
+Requires Python 3.11+ (`uv` recommended):
 
 ```bash
-# 安装依赖
 uv sync --locked
 
-# 1) 发现本机 HALCON 24.11 并写入配置（--home 默认取当前项目目录）
-python -m halcon_mcp.cli.main --home <安装根> init
+# 1) Discover local HALCON 24.11 and write config (--home defaults to project root)
+python -m halcon_mcp.cli.main --home <root> init
 
-# 2) 建立或增量更新本地知识索引
-python -m halcon_mcp.cli.main --home <安装根> index update
+# 2) Build or incrementally update the local FTS5 index
+python -m halcon_mcp.cli.main --home <root> index update
 
-# 3) 做一次只读自检
-python -m halcon_mcp.cli.main --home <安装根> doctor
+# 3) Run read-only diagnostics
+python -m halcon_mcp.cli.main --home <root> doctor
 
-# 4) 启动只读知识 MCP（stdio 模式，stdout 保持纯净 JSON-RPC）
-python -m halcon_mcp.cli.main --home <安装根> serve
+# 4) Start the read-only knowledge MCP over stdio
+python -m halcon_mcp.cli.main --home <root> serve
 ```
 
-如果要开启可选的 **Runtime MCP**，建议单独建一个干净的 venv 装官方绑定，避免和主环境耦合：
+To enable the optional **Runtime MCP**, keep `mvtec-halcon` in a separate virtual environment:
 
 ```bash
-# 准备独立 Runtime 环境（版本号按本机 HALCON 24.11 实际小版本调整）
 python -m venv .venv-runtime
 .venv-runtime/Scripts/python.exe -m pip install --no-input "mvtec-halcon==24111.0.0"
 
-# 启动 Runtime MCP（--allow-root 可重复，限定允许操作的脚本目录）
 python -m halcon_mcp.cli.main runtime serve \
-    --allow-root "<你的脚本目录>" \
-    --runtime-python "<项目目录>/.venv-runtime/Scripts/python.exe"
+    --allow-root "<your-script-dir>" \
+    --runtime-python "<project-dir>/.venv-runtime/Scripts/python.exe"
 ```
 
 ---
 
-## 客户端接入示例
+<a id="clients"></a>
+## Connecting MCP Clients
 
-假设软件装在 `D:\Tools\HALCON-MCP`，且 Runtime 已通过验收（如果只用知识库，只加第一条即可）：
+Assuming installation at `D:\Tools\HALCON-MCP` with a verified Runtime (skip the second line if you only need knowledge lookup):
 
 ### Codex CLI / Claude Code
 
 ```powershell
-# Codex CLI 示例（Claude Code 同样指向安装目录下的 halcon-mcp.exe 与 runtime\.venv）
 codex mcp add halcon -- "D:\Tools\HALCON-MCP\halcon-mcp.exe" serve
 codex mcp add halcon-runtime --env "HALCON_MCP_RUNTIME_PYTHON=D:\Tools\HALCON-MCP\runtime\.venv\Scripts\python.exe" -- "D:\Tools\HALCON-MCP\halcon-mcp.exe" runtime serve
 ```
 
-安装完成后，安装目录里也会生成一份 `client-commands.txt`，可以直接照抄实际路径。升级后如需刷新全局指导区块，可运行：
+The installer also writes exact ready-to-copy commands into `<install-root>\client-commands.txt`. To refresh managed guidance blocks after an upgrade:
 
 ```powershell
-"D:\Tools\HALCON-MCP\halcon-mcp.exe" guidance install --client codex   # 可选 codex | claude | dsh
+"D:\Tools\HALCON-MCP\halcon-mcp.exe" guidance install --client codex   # codex | claude | dsh
 ```
 
-### DeepSeek Harness（DSH）
+### DeepSeek Harness (DSH)
 
-DSH 通过官方 `@deepseek-ai/dsh-mcp-client` 以 stdio 接入，**不需要装 `dsh-mcp-manager`**。安装向导支持分别勾选 `web`、`desktop`、`headless`、`dsh-tui` 四个 Profile（每个已初始化的 Profile 生成独立受管 Bundle，全局 `~/.dsh/AGENTS.md` 只维护一份标记区块）。
-
-如需手动同步或清理（以 `web` 为例；`desktop` 需先启动一次桌面端初始化 Profile 并完全退出后再操作）：
+DSH connects via the official `@deepseek-ai/dsh-mcp-client` over stdio (**no `dsh-mcp-manager` needed**). The wizard offers independent checkboxes for `web`, `desktop`, `headless`, and `dsh-tui` profiles. To sync or clean manually (example for `web`; for `desktop`, launch Desktop once to initialize its profile and exit completely first):
 
 ```powershell
 "D:\Tools\HALCON-MCP\halcon-mcp.exe" --home "D:\Tools\HALCON-MCP" lifecycle dsh-sync --dsh-profile web --runtime-python "D:\Tools\HALCON-MCP\runtime\.venv\Scripts\python.exe" --json
@@ -163,42 +215,38 @@ dsh --profile web --dump-config
 "D:\Tools\HALCON-MCP\halcon-mcp.exe" --home "D:\Tools\HALCON-MCP" lifecycle dsh-remove --json
 ```
 
-### WebCodex 或其他标准 MCP 客户端
+### WebCodex & Other MCP Clients
 
-任何支持本地 stdio 的客户端都可以直接配置上面的启动命令与 `HALCON_MCP_RUNTIME_PYTHON` 环境变量；WebCodex 在界面里单独添加对应服务即可。
-
----
-
-## 几个刻意坚持的工程原则
-
-这套工具是按「真正在产线和开发机上长期用」来设计的，有几条底线一直没松过：
-
-- **更新索引不打断正在干活的 AI**：Windows 不允许覆盖正被占用的数据库文件，所以 `index update` 会先在临时目录建新库、跑 `PRAGMA integrity_check`，再发布到 `data/versions/knowledge-<时间戳>-<sha8>.db` 并原子切换 `data/current.json` 指针。老连接继续读旧文件，新连接自动切新库，源文件没变时重复执行完全幂等。
-- **把「静态检查」和「真跑通过」分得清清楚楚**：`hdev check` 只证明 XML 合法，`validate_hdevelop(validation_level="body")` 只证明 HDevEngine 能把正文和依赖解析通，它们都不是「算法跑通了」；只有真正跑完 `run_hdevelop` 并拿到输出与空间比对证据，才算实测。
-- **保护原文件，不留脏状态**：改常量跑实验只动隔离目录里的临时 XML 副本；修改加密文件只有在复保、重开、实测、明文彻底清理之后，才会用 Windows 本地文件事务按 SHA-256 原子提交；任何一步失败原件都纹丝不动。
-- **不装懂，数据带边界**：查不到的算子不硬猜；`max_bytes` / 分页截断全部显式标出；非 PNG 原生类型（如 `real` / 2 通道 / 4 通道图）做显示映射时会老实写明映射方式，绝不假装原图无损。
+Any client that supports local stdio MCP servers works with the same executable command and `HALCON_MCP_RUNTIME_PYTHON` environment variable; in WebCodex, add the servers through its MCP configuration UI.
 
 ---
 
-## 常用 CLI 速查
+## Engineering Principles We Stick To
 
-除了作为 MCP 给 AI 调用，大部分能力也可以直接在终端当工具用：
+- **Non-disruptive index updates**: Windows locks open SQLite files, so `index update` builds into a staging file, runs `PRAGMA integrity_check`, publishes to `data/versions/knowledge-<timestamp>-<sha8>.db`, and atomically swaps `data/current.json`. Active clients stay uninterrupted; unchanged sources are a no-op.
+- **No pretending static checks mean "it works"**: `hdev check` proves XML structure, `validate_hdevelop(validation_level="body")` proves HDevEngine can parse reachable code without execution—neither claims algorithm correctness until `run_hdevelop` actually runs with verified outputs.
+- **Source files stay untouched unless explicitly committed**: constant sweeps edit isolated copies; protected-source edits only replace the original via a Windows file transaction after re-protection, re-open verification, real execution check, and full plaintext cleanup.
+- **Honest boundaries**: unknown operators return `unavailable`; truncated responses declare budget metadata; non-PNG-native images (`real`, 2-ch, 4-ch) disclose their display mapping instead of pretending to be lossless.
+
+---
+
+## Handy CLI Commands
 
 ```bash
-# 索引维护
-halcon-mcp index status                       # 查看当前版本、哈希与残渣
-halcon-mcp index verify                       # 校验索引完整性
-halcon-mcp index cleanup                      # 清理旧版本（被占用只报告不强删）
+# Index maintenance
+halcon-mcp index status
+halcon-mcp index verify
+halcon-mcp index cleanup
 
-# HDevelop 源码小工具（不执行算法）
-halcon-mcp hdev new coins.hdev                # 生成合法可加载的 .hdev 骨架
+# HDevelop source utilities (non-executing)
+halcon-mcp hdev new coins.hdev
 halcon-mcp hdev new lib.hdvp --procedure lib --verify-driver
 halcon-mcp hdev check coins.hdev --require-main
 halcon-mcp hdev show library.hdpl --procedure helper --json
 halcon-mcp hdev convert locked.hdpl --action unprotect --expected-sha256 <sha> \
     --work-dir "D:\work" --protection-scope helper --password-stdin --json
 
-# Runtime 命令行调试
+# Runtime CLI
 halcon-mcp runtime validate library.hdpl --procedure Probe --validation-level body --json
 halcon-mcp runtime run detect.hdev --constant DynOffset=7 --output CoinCount --mode items --json
 halcon-mcp runtime inspect --script detect.hdev --region SelectedRegions --image Image \
@@ -209,20 +257,16 @@ halcon-mcp runtime sweep / compare / golden / evidence status|list|clean
 
 ---
 
-## 从源码构建安装包
+## Building the Windows Installer from Source
 
-开发机上构建 Windows `Setup.exe` 需要 **Inno Setup 6**（默认路径不对时可用 `HALCON_MCP_ISCC` 环境变量指定 `ISCC.exe`）：
+Requires **Inno Setup 6** (override `ISCC.exe` path via `HALCON_MCP_ISCC` if needed):
 
 ```bash
 uv sync --locked --extra dev --extra packaging
 
-# 冻结 Python 运行时 → 审计产物不含 MVTec 受限资料 → 编译 Setup.exe → 输出 SHA-256
-bash packaging/build_installer.sh
+bash packaging/build_installer.sh               # Freeze → audit → compile Setup.exe → SHA-256
+bash packaging/build_installer.sh --frozen-only # PyInstaller freeze only
 
-# 只做 PyInstaller 冻结，不编安装包
-bash packaging/build_installer.sh --frozen-only
-
-# 单独运行许可证审计与生成发行清单
 python -m halcon_mcp.packaging licenses
 python -m halcon_mcp.packaging manifest \
     --frozen build/pyinstaller/dist/halcon-mcp \
@@ -230,28 +274,30 @@ python -m halcon_mcp.packaging manifest \
     --out dist/release-manifest.json
 ```
 
-构建脚本只生成 `build/` 与 `dist/` 产物，不会自动运行安装器或改动系统设置。
+The build script only writes under `build/` and `dist/`; it never runs the installer or changes system settings.
 
 ---
 
-## 先把丑话说在前头（当前限制与未验证项）
+<a id="limitations"></a>
+## Honest Limitations & Current Boundaries
 
-这个项目目前还在早期版本（`0.1.0`），有些边界和还没测透的地方直接写明白，省得你踩坑：
+This is an early `0.1.0` release. A few things to know upfront before you rely on it:
 
-- **平台与版本**：只支持 **Windows x64 + HALCON 24.11.x + HDevelop**。暂不提供 C# / C++ / Python 版算子签名，也没有在 24.11 以外的 HALCON 版本上做过兼容验证。
-- **不自带 HALCON**：本仓库和安装包都不包含 MVTec 官方文档、范例、HALCON 本体或授权许可；Runtime 依赖的 `mvtec-halcon` 绑定也是安装时在目标机按授权自行从 PyPI 或本地 wheel 安装。
-- **安装包与环境覆盖仍有限**：
-  - 安装包目前**没有数字签名**，Windows SmartScreen 或杀软可能会拦截提醒。
-  - 还没在「完全没装过开发环境的干净裸机」上跑完 Setup.exe 的安装、升级、卸载与客户端 UI 接入全流程。
-  - DSH 目前只验证了 `web` 的隔离 Host 真实工具调用；`desktop` / `headless` / `dsh-tui` 的真实 Host 调用仍需后续实机验收。
-  - 受保护源码目前支持整 `.hdev`、单 `.hdvp` 和全库同密码 `.hdpl`；混合保护或多密码布局会直接拒绝。
-- **安全边界**：程序自身保证的是路径根边界、防路径穿越与重解析点、只读官方源目录、stdout 纯净与请求限额。**Windows 多用户隔离、安装目录 ACL 保护、跨账户数据防护**目前已明确移出验证范围，按单机个人开发机看待即可。
-- **仓库内容说明**：公开仓库只保留程序源码、常用脚本和打包配置；内部设计文档、完整验收记录和现场测试图由维护者留在本地。
+- **Platform & version**: Windows x64 + **HALCON 24.11.x (HDevelop)** only. C# / C++ / Python operator signatures and other HALCON versions are not covered.
+- **Bring your own HALCON**: neither this repository nor the installer ships MVTec documentation, examples, binaries, or licenses. `mvtec-halcon` is installed on your machine during bootstrap from PyPI or a local wheel.
+- **Installer & host coverage gaps**:
+  - `Setup.exe` is currently **unsigned** (SmartScreen / antivirus may warn).
+  - Full install/upgrade/uninstall cycles on a completely clean non-dev Windows machine are not yet end-to-end verified.
+  - For DSH, live host tool calls have been verified on isolated `web`; `desktop`, `headless`, and `dsh-tui` live host verification is still pending.
+  - Protected-source editing supports full `.hdev`, single `.hdvp`, and single-password full-library `.hdpl` files; mixed or multi-password layouts are rejected safely.
+- **Security scope**: the program enforces authorized root boundaries, blocks path traversal and reparse points, keeps official HALCON dirs read-only, limits request budgets, and keeps stdio stdout strictly JSON-RPC. **Multi-user Windows isolation, directory ACL hardening, and cross-account protection** are out of scope—treat this as a single-user workstation tool.
+- **Repository scope**: the public repo contains source code, scripts, showcase images, and packaging configs; internal design specs, private test suites, and field datasets stay local with the maintainer.
+- **Trademarks**: this is an independent project and is not affiliated with or endorsed by MVTec Software GmbH. HALCON and HDevelop are registered trademarks of MVTec Software GmbH.
 
 ---
 
-## 开源许可证
+## License
 
-本项目以 [Apache License 2.0 (Apache-2.0)](LICENSE) 开源，允许使用、修改、分发及商业使用，须遵守许可证条款。
+This project is licensed under the [Apache License 2.0 (Apache-2.0)](LICENSE), which permits use, modification, distribution, and commercial use subject to its terms.
 
-该许可证适用于 HALCON MCP 项目自身代码，不授予 MVTec HALCON 本体、官方文档、示例或其他第三方组件的使用和再分发权利。使用 HALCON 仍需遵守 MVTec 的授权条款。
+This license applies to HALCON MCP project code. It does not grant rights to use or redistribute MVTec HALCON, official documentation, examples, or third-party components. HALCON remains subject to MVTec licensing terms.
