@@ -1,8 +1,6 @@
 """授权官方转换；临时源码以普通文件交接，各次调用独立核对原件。"""
 from __future__ import annotations
 
-import base64
-import binascii
 import os
 import re
 import secrets
@@ -111,42 +109,12 @@ def _synthetic_probe_source(suffix: str, path: Path) -> None:
     path.write_bytes(ET.tostring(root, encoding="utf-8", xml_declaration=True))
 
 
-def _has_plausible_protected_payload(document: SourceDocument) -> bool:
-    locked = [el for el in document.root.findall("procedure") if el.find(".//xb") is not None]
-    if not locked:
-        return False
-    for element in locked:
-        xbs = list(element.findall(".//xb"))
-        if len(xbs) != 1:
-            return False
-        text = "".join((xbs[0].text or "").split())
-        if not text or len(text) % 4 == 1:
-            return False
-        padded = text + ("=" * ((4 - len(text) % 4) % 4))
-        try:
-            decoded = base64.b64decode(padded.encode("ascii"), validate=True)
-        except (UnicodeEncodeError, binascii.Error, ValueError):
-            return False
-        if len(decoded) < 16:
-            return False
-    return True
-
-
-def _single_procedure_copy(source_doc: SourceDocument, proc_element: ET.Element, dest: Path) -> None:
-    root = ET.Element(source_doc.root.tag, dict(source_doc.root.attrib))
-    for child in source_doc.root:
-        if child.tag != "procedure":
-            root.append(ET.fromstring(ET.tostring(child, encoding="utf-8")))
-    root.append(ET.fromstring(ET.tostring(proc_element, encoding="utf-8")))
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_bytes(ET.tostring(root, encoding="utf-8", xml_declaration=True))
-
-
 def _diagnose_unprotect_failure(
-    binary: Path, source: Path, source_doc: SourceDocument, folder: Path,
-    password: str, receipt: dict[str, Any], output: Path, deadline: float, signal: Any,
+    binary: Path, source: Path, folder: Path,
+    receipt: dict[str, Any], output: Path, deadline: float, signal: Any,
 ) -> ProtectionError:
-    """对官方 -1/4294967295 返回做可核实归因；不可仅凭 -1 报 wrong_password，绝不泄露密码。"""
+    """对官方 -1/4294967295 返回做可核实归因；仅凭可核实能力探针报 capability_unavailable，
+    无法可靠区分密码错误、多密码布局或载荷损坏时保守报 conversion_failed，绝不泄露密码。"""
     if receipt["returncode"] not in (-1, 4294967295) or output.is_file():
         return ProtectionError("conversion_failed", "官方解锁转换失败或未生成有效候选；请检查源文件与转换环境")
     suffix = source.suffix.lower()
@@ -156,11 +124,7 @@ def _diagnose_unprotect_failure(
     probe_copy = diag / "plain_copy" / probe_name
     probe_locked = diag / "locked" / probe_name
     probe_unlocked = diag / "unlocked" / probe_name
-    probe_wrong_out = diag / "wrong" / probe_name
     probe_pw = secrets.token_hex(16)
-    probe_wrong = secrets.token_hex(16)
-    while probe_wrong in (probe_pw, password):
-        probe_wrong = secrets.token_hex(16)
     try:
         _synthetic_probe_source(suffix, probe_plain)
         prot_receipt = _run_hdevelop_convert(
@@ -182,32 +146,12 @@ def _diagnose_unprotect_failure(
                      and not any(item.locked for item in _read(probe_unlocked).procedures))
         if not unprot_ok:
             return ProtectionError("capability_unavailable", "官方工具不支持解锁该类型受保护源码")
-        wrong_receipt = _run_hdevelop_convert(
-            binary, probe_locked, probe_wrong_out, folder, "unprotect", probe_wrong, deadline, signal
+        # HALCON 24.11 对密码错误、多密码布局与合法 Base64 密文损坏均返回同一退出码且无输出；
+        # 缺乏针对原件的可核实官方证据时保守返回 conversion_failed，避免误报。
+        return ProtectionError(
+            "conversion_failed",
+            "官方转换未生成解锁候选；工具支持该格式，但官方退出码无法区分密码错误、多密码布局或受保护载荷损坏，请核对密码与原件完整性",
         )
-        if wrong_receipt["returncode"] not in (-1, 4294967295) or probe_wrong_out.is_file():
-            return ProtectionError("conversion_failed", "官方转换失败且返回特征与密码错误不一致")
-        if not _has_plausible_protected_payload(source_doc):
-            return ProtectionError("conversion_failed", "受保护源码载荷异常，无法判定为密码错误")
-        proc_elements = source_doc.root.findall("procedure")
-        if len(proc_elements) > 1:
-            unlocked_count = 0
-            for index, proc_el in enumerate(proc_elements):
-                single_src = diag / f"single_src_{index}" / source.name
-                single_out = diag / f"single_out_{index}" / source.name
-                _single_procedure_copy(source_doc, proc_el, single_src)
-                single_rc = _run_hdevelop_convert(
-                    binary, single_src, single_out, folder, "unprotect", password, deadline, signal
-                )
-                if (single_rc["returncode"] == 0 and single_out.is_file()
-                        and not any(item.locked for item in _read(single_out).procedures)):
-                    unlocked_count += 1
-            if 0 < unlocked_count < len(proc_elements):
-                return ProtectionError("unsupported_protection_layout",
-                                       "仅部分 Procedure 可用本次密码解锁，不支持混合或多密码保护布局")
-            if unlocked_count == len(proc_elements):
-                return ProtectionError("conversion_failed", "整文件转换失败且无法核实具体原因")
-        return ProtectionError("wrong_password", "官方转换已核实支持该格式且本次密码未能解锁已声明范围；请核对密码")
     except OfficialProcessError:
         raise
     except Exception:  # noqa: BLE001 - 诊断探针未得到可核实结论时保守返回 conversion_failed
@@ -220,8 +164,7 @@ def _convert(binary: Path, source: Path, output: Path, folder: Path,
     output.parent.mkdir(parents=True, exist_ok=True)
     if output.exists():
         raise ProtectionError("conversion_failed", "转换候选路径已占用")
-    before_doc = _read(source)
-    before = before_doc.file_sha256
+    before = _read(source).file_sha256
     receipt = _run_hdevelop_convert(binary, source, output, folder, action, password, deadline, signal)
     if _read(source).file_sha256 != before:
         raise ProtectionError("file_changed", "转换来源在操作期间变化")
@@ -229,7 +172,7 @@ def _convert(binary: Path, source: Path, output: Path, folder: Path,
         if action == "protect" or not diagnose:
             raise ProtectionError("reprotect_failed", "官方复保或重开转换未成功生成有效候选")
         raise _diagnose_unprotect_failure(
-            binary, source, before_doc, folder, password, receipt, output, deadline, signal
+            binary, source, folder, receipt, output, deadline, signal
         )
     return receipt
 
