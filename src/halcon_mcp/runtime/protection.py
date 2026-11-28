@@ -109,12 +109,33 @@ def _synthetic_probe_source(suffix: str, path: Path) -> None:
     path.write_bytes(ET.tostring(root, encoding="utf-8", xml_declaration=True))
 
 
+def _probe_matches(doc: SourceDocument, suffix: str, *, locked: bool) -> bool:
+    """严格核对合成探针产物：库标记、唯一预期过程名、锁定状态、接口及解锁正文均须吻合。"""
+    expected_name = "main" if suffix == ".hdev" else "probe_proc"
+    if (doc.root.find("library") is not None) != (suffix == ".hdpl"):
+        return False
+    if len(doc.procedures) != 1:
+        return False
+    proc = doc.procedures[0]
+    if proc.name != expected_name or proc.locked is not locked:
+        return False
+    if proc.visibility != "public" or proc.parameters:
+        return False
+    if not locked:
+        if doc.semantic_warnings:
+            return False
+        statements = [line.text for line in proc.lines if line.kind == "statement"]
+        if statements != ["Probe := 1"]:
+            return False
+    return True
+
+
 def _diagnose_unprotect_failure(
     binary: Path, source: Path, folder: Path,
     receipt: dict[str, Any], output: Path, deadline: float, signal: Any,
 ) -> ProtectionError:
-    """对官方 -1/4294967295 返回做可核实归因；仅凭可核实能力探针报 capability_unavailable，
-    无法可靠区分密码错误、多密码布局或载荷损坏时保守报 conversion_failed，绝不泄露密码。"""
+    """对官方 -1/4294967295 返回做可核实归因；仅凭完整且结构吻合的能力探针报 capability_unavailable，
+    任何空集合、结构不符或无法可靠区分密码错误/多密码/载荷损坏的情形一律保守报 conversion_failed。"""
     if receipt["returncode"] not in (-1, 4294967295) or output.is_file():
         return ProtectionError("conversion_failed", "官方解锁转换失败或未生成有效候选；请检查源文件与转换环境")
     suffix = source.suffix.lower()
@@ -130,22 +151,24 @@ def _diagnose_unprotect_failure(
         prot_receipt = _run_hdevelop_convert(
             binary, probe_plain, probe_locked, folder, "protect", probe_pw, deadline, signal
         )
-        prot_ok = (prot_receipt["returncode"] == 0 and probe_locked.is_file()
-                   and all(item.locked for item in _read(probe_locked).procedures))
-        if not prot_ok:
+        if prot_receipt["returncode"] == 0 and probe_locked.is_file():
+            if not _probe_matches(_read(probe_locked), suffix, locked=True):
+                return ProtectionError("conversion_failed", "官方保护探针产物结构不符，无法核实失败原因")
+        else:
             plain_receipt = _run_hdevelop_convert(
                 binary, probe_plain, probe_copy, folder, None, None, deadline, signal
             )
-            if plain_receipt["returncode"] == 0 and probe_copy.is_file():
+            if (plain_receipt["returncode"] == 0 and probe_copy.is_file()
+                    and _probe_matches(_read(probe_copy), suffix, locked=False)):
                 return ProtectionError("capability_unavailable", "官方工具不支持该类型源码的保护转换能力")
             return ProtectionError("conversion_failed", "官方转换失败且无法核实原因")
         unprot_receipt = _run_hdevelop_convert(
             binary, probe_locked, probe_unlocked, folder, "unprotect", probe_pw, deadline, signal
         )
-        unprot_ok = (unprot_receipt["returncode"] == 0 and probe_unlocked.is_file()
-                     and not any(item.locked for item in _read(probe_unlocked).procedures))
-        if not unprot_ok:
+        if unprot_receipt["returncode"] != 0 or not probe_unlocked.is_file():
             return ProtectionError("capability_unavailable", "官方工具不支持解锁该类型受保护源码")
+        if not _probe_matches(_read(probe_unlocked), suffix, locked=False):
+            return ProtectionError("conversion_failed", "官方解锁探针产物结构不符，无法核实失败原因")
         # HALCON 24.11 对密码错误、多密码布局与合法 Base64 密文损坏均返回同一退出码且无输出；
         # 缺乏针对原件的可核实官方证据时保守返回 conversion_failed，避免误报。
         return ProtectionError(
