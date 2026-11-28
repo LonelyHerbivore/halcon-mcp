@@ -164,8 +164,9 @@ INSTRUCTIONS = (
     "修复时依据 failure.errors[] 的 source_file/source_sha256/procedure/body_line 定位确切文件；"
     "resolved=false 时保留原因并重新读取来源。最后修改后验证并运行最终 SHA 对应版本。\n"
     "**受保护源码**：password_required 后取得本次密码与执行验证授权，使用 "
-    "convert_hdevelop_source(action=unprotect) 在授权 D 盘 work_dir 解锁独立候选，"
-    "再 read/edit/validate；action=reprotect 带原件及候选 SHA、授权 procedures、"
+    "convert_hdevelop_source(action=unprotect) 在授权 work_dir 解锁独立候选，"
+    "再 read/edit/validate；action=reprotect 带原件及候选 SHA、授权 procedures"
+    "（全库统一密码 .hdpl 可额外传 added_procedures/renamed_procedures/interface_procedures）、"
     "verification_code/verification_check，官方复保、原密码重开与独立 hrun 断言成功后提交。"
     "支持整文件单密码 .hdev、单 .hdvp、全库同密码 .hdpl；部分/混合/多密码以结构化结果拒绝。"
     "密码仅作本次参数，记录工具轨迹前脱敏。放弃或结束编辑用 action=discard 回收明文。\n"
@@ -381,13 +382,15 @@ def create_server(
     @tool_with_watch(
         description=(
             "使用本次用户授权密码调用官方 HALCON 24.11 hdevelop.exe 转换受保护源码。"
-            "action=unprotect 在授权 D 盘 work_dir 建独立明文 candidate_path，原件保持；"
+            "action=unprotect 在授权 work_dir 建独立明文 candidate_path，原件保持；"
             "仅支持 #58 实测的整 .hdev、单 .hdvp、全保护同密码 .hdpl，部分/混合/多密码拒绝。"
             "携带原件 expected_sha256 与明确 protection_scope（全部原受保护 Procedure 名），"
             "再使用既有 read/edit/validate 编辑临时副本。"
             "action=reprotect 须带 candidate_path/candidate_sha256、授权 procedures 及显式执行验证"
             " verification_code/verification_check；.hdev 直接执行 main，verification_check 是 main 输出。"
-            "工具验证目标正文、保留全部接口/文档及未授权正文，经原密码重开和独立实际调用后才原子提交。"
+            "全库统一密码保护的 .hdpl 还可通过 added_procedures、renamed_procedures({旧名: 新名})、"
+            "interface_procedures 显式授权 Procedure 新增、改名和接口调整。"
+            "工具验证目标正文、严格保留未授权函数与元数据，经原密码重开和独立实际调用后才原子提交。"
             "复保会执行调用方提供的验证代码；请审查并明确授权。失败/完成清理明文，"
             "action=discard 无需密码，显式回收 candidate_path；放弃编辑及关闭会话前调用。"
             "unlock 对应 action=unprotect。关闭时释放 Runtime 对象再关闭 stdio 连接回收 Worker。"
@@ -401,6 +404,9 @@ def create_server(
         candidate_path: str | None = None, candidate_sha256: str | None = None,
         procedures: list[str] | None = None, verification_code: str | None = None,
         verification_check: str | None = None, timeout_seconds: float = 60,
+        added_procedures: list[str] | None = None,
+        renamed_procedures: dict[str, str] | None = None,
+        interface_procedures: list[str] | None = None,
         ctx: Context | None = NO_CONTEXT,
     ) -> str:
         return runtime_tools.dumps_tool(ownership.execute(
@@ -410,6 +416,8 @@ def create_server(
                 candidate_path=candidate_path, candidate_sha256=candidate_sha256,
                 procedures=procedures, verification_code=verification_code,
                 verification_check=verification_check, timeout_seconds=timeout_seconds,
+                added_procedures=added_procedures, renamed_procedures=renamed_procedures,
+                interface_procedures=interface_procedures,
                 cancel_event=signal,
             ),
         ))

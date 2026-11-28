@@ -178,6 +178,12 @@ def build_parser() -> argparse.ArgumentParser:
     convert_parser.add_argument("--candidate-path", default=None)
     convert_parser.add_argument("--candidate-sha256", default=None)
     convert_parser.add_argument("--procedure", action="append", default=None)
+    convert_parser.add_argument("--add-procedure", action="append", default=None,
+                                help="全库单密码 .hdpl 显式授权新增的 Procedure 名（可重复）")
+    convert_parser.add_argument("--rename-procedure", action="append", default=None, metavar="OLD=NEW",
+                                help="全库单密码 .hdpl 显式授权改名的 Procedure（OLD=NEW，可重复）")
+    convert_parser.add_argument("--interface-procedure", action="append", default=None,
+                                help="全库单密码 .hdpl 显式授权调整接口的 Procedure 名（可重复）")
     convert_parser.add_argument("--verification-code", default=None, help="显式授权执行的验证 HDevelop 正文")
     convert_parser.add_argument("--verification-check", default=None, help="应为真的验证输出变量")
     convert_parser.add_argument("--timeout", type=float, default=60)
@@ -1165,13 +1171,27 @@ def cmd_hdev(args: argparse.Namespace) -> int:
     if args.hdev_action == "convert":
         from halcon_mcp.runtime.protection import convert_hdevelop_source
 
+        renamed: dict[str, str] | None = None
+        if args.rename_procedure:
+            renamed = {}
+            for item in args.rename_procedure:
+                if "=" not in item:
+                    _err(f"--rename-procedure 须为 OLD=NEW 格式: {item!r}")
+                    return 2
+                old_name, new_name = item.split("=", 1)
+                if old_name in renamed:
+                    _err(f"--rename-procedure 原过程名重复: {old_name!r}")
+                    return 2
+                renamed[old_name] = new_name
         password = sys.stdin.readline(1026).rstrip("\r\n") if args.password_stdin else None
         converted = convert_hdevelop_source(
             str(args.path), args.action, args.expected_sha256, str(args.work_dir),
             args.protection_scope, password, candidate_path=args.candidate_path,
             candidate_sha256=args.candidate_sha256, procedures=args.procedure,
             verification_code=args.verification_code, verification_check=args.verification_check,
-            timeout_seconds=args.timeout, home=args.home,
+            timeout_seconds=args.timeout, added_procedures=args.add_procedure,
+            renamed_procedures=renamed, interface_procedures=args.interface_procedure,
+            home=args.home,
         )
         print(json.dumps(converted, ensure_ascii=False, indent=2))
         return 0 if converted["ok"] else 1

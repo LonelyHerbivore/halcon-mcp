@@ -325,7 +325,10 @@ def convert_hdevelop_source(
     candidate_path: str | None = None, candidate_sha256: str | None = None,
     procedures: list[str] | None = None, verification_code: str | None = None,
     verification_check: str | None = None, timeout_seconds: float = 60,
-    *, cancel_event: Any = None,
+    *, added_procedures: list[str] | None = None,
+    renamed_procedures: dict[str, str] | None = None,
+    interface_procedures: list[str] | None = None,
+    cancel_event: Any = None,
 ) -> dict[str, Any]:
     """官方受保护源码转换；密码仅用于本次命令，候选通过普通路径交接。"""
     from halcon_mcp.runtime.protection import convert_hdevelop_source as convert
@@ -342,6 +345,8 @@ def convert_hdevelop_source(
                        candidate_path=candidate_path, candidate_sha256=candidate_sha256,
                        procedures=procedures, verification_code=verification_code,
                        verification_check=verification_check, timeout_seconds=timeout_seconds,
+                       added_procedures=added_procedures, renamed_procedures=renamed_procedures,
+                       interface_procedures=interface_procedures,
                        allowed_roots=ctx.allowed_roots, cancel_event=cancel_event, home=ctx.home)
 
 

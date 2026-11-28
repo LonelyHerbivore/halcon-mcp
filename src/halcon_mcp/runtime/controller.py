@@ -523,9 +523,9 @@ class RuntimeController:
         source = Path(os.path.abspath(request.script))
         self._check_allowed(source)
         try:
+            if ".." in Path(request.script).expanduser().parts:
+                raise UnsafePathError("授权明文路径不得包含父目录穿越")
             roots = self.config.allowed_roots or (Path(workspace.anchor),)
-            if workspace.drive.upper() != "D:":
-                raise UnsafePathError("授权明文工作目录须位于 D 盘")
             validate_child_path(roots, source)
             validate_child_path(roots, workspace / ".verification-scope", require_file=False)
         except UnsafePathError as exc:

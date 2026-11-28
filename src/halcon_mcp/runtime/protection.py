@@ -1,11 +1,15 @@
 """授权官方转换；临时源码以普通文件交接，各次调用独立核对原件。"""
 from __future__ import annotations
 
+import base64
+import binascii
 import os
 import re
+import secrets
 import stat
 import tempfile
 import time
+import uuid
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
@@ -78,24 +82,155 @@ def _environment(folder: Path) -> dict[str, str]:
     return env
 
 
+def _run_hdevelop_convert(
+    binary: Path, source: Path, output: Path, folder: Path,
+    action: str | None, password: str | None, deadline: float, signal: Any,
+) -> dict[str, Any]:
+    output.parent.mkdir(parents=True, exist_ok=True)
+    args = [str(binary / "hdevelop.exe"), "-use_preferences",
+            str(folder / "profile/hdevelop.preferences")]
+    if action is not None and password is not None:
+        args.append(f"-{action}:{password}")
+    args.extend(["-convert", str(source), str(output), "-no_msg_box"])
+    return run_official(args, cwd=source.parent, env=_environment(folder),
+                        deadline=deadline, cancel_event=signal)
+
+
+def _synthetic_probe_source(suffix: str, path: Path) -> None:
+    from halcon_mcp.writers.hdevelop import BodyItem, ProcedureSpec, render, render_program
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if suffix == ".hdev":
+        text = render_program(statements=("Probe := 1",))
+        path.write_text(text, encoding="utf-8")
+        return
+    spec = ProcedureSpec("probe_proc", (), (BodyItem("statement", "Probe := 1"),))
+    root = ET.fromstring(render((spec,)))
+    if suffix == ".hdpl":
+        root.insert(0, ET.Element("library"))
+    path.write_bytes(ET.tostring(root, encoding="utf-8", xml_declaration=True))
+
+
+def _has_plausible_protected_payload(document: SourceDocument) -> bool:
+    locked = [el for el in document.root.findall("procedure") if el.find(".//xb") is not None]
+    if not locked:
+        return False
+    for element in locked:
+        xbs = list(element.findall(".//xb"))
+        if len(xbs) != 1:
+            return False
+        text = "".join((xbs[0].text or "").split())
+        if not text or len(text) % 4 == 1:
+            return False
+        padded = text + ("=" * ((4 - len(text) % 4) % 4))
+        try:
+            decoded = base64.b64decode(padded.encode("ascii"), validate=True)
+        except (UnicodeEncodeError, binascii.Error, ValueError):
+            return False
+        if len(decoded) < 16:
+            return False
+    return True
+
+
+def _single_procedure_copy(source_doc: SourceDocument, proc_element: ET.Element, dest: Path) -> None:
+    root = ET.Element(source_doc.root.tag, dict(source_doc.root.attrib))
+    for child in source_doc.root:
+        if child.tag != "procedure":
+            root.append(ET.fromstring(ET.tostring(child, encoding="utf-8")))
+    root.append(ET.fromstring(ET.tostring(proc_element, encoding="utf-8")))
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_bytes(ET.tostring(root, encoding="utf-8", xml_declaration=True))
+
+
+def _diagnose_unprotect_failure(
+    binary: Path, source: Path, source_doc: SourceDocument, folder: Path,
+    password: str, receipt: dict[str, Any], output: Path, deadline: float, signal: Any,
+) -> ProtectionError:
+    """对官方 -1/4294967295 返回做可核实归因；不可仅凭 -1 报 wrong_password，绝不泄露密码。"""
+    if receipt["returncode"] not in (-1, 4294967295) or output.is_file():
+        return ProtectionError("conversion_failed", "官方解锁转换失败或未生成有效候选；请检查源文件与转换环境")
+    suffix = source.suffix.lower()
+    diag = folder / "diagnose" / uuid.uuid4().hex
+    probe_name = f"probe_proc{suffix}"
+    probe_plain = diag / "plain" / probe_name
+    probe_copy = diag / "plain_copy" / probe_name
+    probe_locked = diag / "locked" / probe_name
+    probe_unlocked = diag / "unlocked" / probe_name
+    probe_wrong_out = diag / "wrong" / probe_name
+    probe_pw = secrets.token_hex(16)
+    probe_wrong = secrets.token_hex(16)
+    while probe_wrong in (probe_pw, password):
+        probe_wrong = secrets.token_hex(16)
+    try:
+        _synthetic_probe_source(suffix, probe_plain)
+        prot_receipt = _run_hdevelop_convert(
+            binary, probe_plain, probe_locked, folder, "protect", probe_pw, deadline, signal
+        )
+        prot_ok = (prot_receipt["returncode"] == 0 and probe_locked.is_file()
+                   and all(item.locked for item in _read(probe_locked).procedures))
+        if not prot_ok:
+            plain_receipt = _run_hdevelop_convert(
+                binary, probe_plain, probe_copy, folder, None, None, deadline, signal
+            )
+            if plain_receipt["returncode"] == 0 and probe_copy.is_file():
+                return ProtectionError("capability_unavailable", "官方工具不支持该类型源码的保护转换能力")
+            return ProtectionError("conversion_failed", "官方转换失败且无法核实原因")
+        unprot_receipt = _run_hdevelop_convert(
+            binary, probe_locked, probe_unlocked, folder, "unprotect", probe_pw, deadline, signal
+        )
+        unprot_ok = (unprot_receipt["returncode"] == 0 and probe_unlocked.is_file()
+                     and not any(item.locked for item in _read(probe_unlocked).procedures))
+        if not unprot_ok:
+            return ProtectionError("capability_unavailable", "官方工具不支持解锁该类型受保护源码")
+        wrong_receipt = _run_hdevelop_convert(
+            binary, probe_locked, probe_wrong_out, folder, "unprotect", probe_wrong, deadline, signal
+        )
+        if wrong_receipt["returncode"] not in (-1, 4294967295) or probe_wrong_out.is_file():
+            return ProtectionError("conversion_failed", "官方转换失败且返回特征与密码错误不一致")
+        if not _has_plausible_protected_payload(source_doc):
+            return ProtectionError("conversion_failed", "受保护源码载荷异常，无法判定为密码错误")
+        proc_elements = source_doc.root.findall("procedure")
+        if len(proc_elements) > 1:
+            unlocked_count = 0
+            for index, proc_el in enumerate(proc_elements):
+                single_src = diag / f"single_src_{index}" / source.name
+                single_out = diag / f"single_out_{index}" / source.name
+                _single_procedure_copy(source_doc, proc_el, single_src)
+                single_rc = _run_hdevelop_convert(
+                    binary, single_src, single_out, folder, "unprotect", password, deadline, signal
+                )
+                if (single_rc["returncode"] == 0 and single_out.is_file()
+                        and not any(item.locked for item in _read(single_out).procedures)):
+                    unlocked_count += 1
+            if 0 < unlocked_count < len(proc_elements):
+                return ProtectionError("unsupported_protection_layout",
+                                       "仅部分 Procedure 可用本次密码解锁，不支持混合或多密码保护布局")
+            if unlocked_count == len(proc_elements):
+                return ProtectionError("conversion_failed", "整文件转换失败且无法核实具体原因")
+        return ProtectionError("wrong_password", "官方转换已核实支持该格式且本次密码未能解锁已声明范围；请核对密码")
+    except OfficialProcessError:
+        raise
+    except Exception:  # noqa: BLE001 - 诊断探针未得到可核实结论时保守返回 conversion_failed
+        return ProtectionError("conversion_failed", "官方转换失败且无法核实原因")
+
+
 def _convert(binary: Path, source: Path, output: Path, folder: Path,
-             action: str, password: str, deadline: float, signal: Any) -> dict[str, Any]:
+             action: str, password: str, deadline: float, signal: Any,
+             *, diagnose: bool = True) -> dict[str, Any]:
     output.parent.mkdir(parents=True, exist_ok=True)
     if output.exists():
         raise ProtectionError("conversion_failed", "转换候选路径已占用")
-    before = _read(source).file_sha256
-    args = [str(binary / "hdevelop.exe"), "-use_preferences",
-            str(folder / "profile/hdevelop.preferences"), f"-{action}:{password}",
-            "-convert", str(source), str(output), "-no_msg_box"]
-    receipt = run_official(args, cwd=source.parent, env=_environment(folder),
-                           deadline=deadline, cancel_event=signal)
+    before_doc = _read(source)
+    before = before_doc.file_sha256
+    receipt = _run_hdevelop_convert(binary, source, output, folder, action, password, deadline, signal)
     if _read(source).file_sha256 != before:
         raise ProtectionError("file_changed", "转换来源在操作期间变化")
     if receipt["returncode"] != 0 or not output.is_file():
-        code = "reprotect_failed" if action == "protect" else "conversion_failed"
-        if action == "unprotect" and receipt["returncode"] in (-1, 4294967295):
-            code = "capability_unavailable" if source.suffix.lower() == ".hdpl" else "wrong_password"
-        raise ProtectionError(code, "官方转换未解开已声明范围或未生成候选；请核对密码和单密码布局")
+        if action == "protect" or not diagnose:
+            raise ProtectionError("reprotect_failed", "官方复保或重开转换未成功生成有效候选")
+        raise _diagnose_unprotect_failure(
+            binary, source, before_doc, folder, password, receipt, output, deadline, signal
+        )
     return receipt
 
 
@@ -105,31 +240,188 @@ def _semantic(element: ET.Element) -> tuple[Any, ...]:
 
 
 def _metadata(document: SourceDocument) -> tuple[Any, ...]:
-    return (sorted(document.root.attrib.items()), tuple(
+    is_library = document.root.find("library") is not None
+    non_procs = tuple(_semantic(item) for item in document.root if item.tag != "procedure")
+    procs = [
         (item.tag, sorted(item.attrib.items()),
          tuple(_semantic(child) for child in item if child.tag not in ("body", "xb")))
-        if item.tag == "procedure" else _semantic(item) for item in document.root))
+        for item in document.root if item.tag == "procedure"
+    ]
+    if is_library:
+        procs.sort(key=lambda entry: next((v for k, v in entry[1] if k == "name"), ""))
+    return (sorted(document.root.attrib.items()), non_procs, tuple(procs))
 
 
-def _preserved(original: SourceDocument, candidate: SourceDocument, procedures: list[str]) -> None:
-    """转换会重排 XML 空白；核对全部接口/文档及未授权正文的语义。"""
+_IDENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _docu_without_parameters(docu: ET.Element | None) -> tuple[Any, ...] | None:
+    if docu is None:
+        return None
+    non_id_attrib = sorted((k, v) for k, v in docu.attrib.items() if k != "id")
+    children = tuple(_semantic(child) for child in docu if child.tag != "parameters")
+    return (non_id_attrib, children)
+
+
+def _docu_parameters_map(docu: ET.Element | None) -> dict[str, tuple[Any, ...]]:
+    if docu is None:
+        return {}
+    result: dict[str, tuple[Any, ...]] = {}
+    for par in docu.findall("parameters/parameter"):
+        result[par.get("id", "")] = tuple(_semantic(child) for child in par)
+    return result
+
+
+def _preserved(
+    original: SourceDocument, candidate: SourceDocument, procedures: list[str], *,
+    added_procedures: list[str] | None = None,
+    renamed_procedures: dict[str, str] | None = None,
+    interface_procedures: list[str] | None = None,
+) -> None:
+    """转换会重排 XML 空白与 .hdpl 过程顺序；严格核对未授权函数、接口与元数据。"""
     before = original.root.findall("procedure")
     after = candidate.root.findall("procedure")
-    names = [item.get("name") for item in before]
-    if (names != [item.get("name") for item in after]
-            or not set(procedures).issubset(names) or not procedures
-            or candidate.semantic_warnings or any(item.locked for item in candidate.procedures)):
+    before_names = [item.get("name", "") for item in before]
+    after_names = [item.get("name", "") for item in after]
+    added = list(added_procedures or ())
+    renamed = dict(renamed_procedures or {})
+    iface = set(interface_procedures or ())
+    body_auth = set(procedures or ())
+    is_library = (original.root.find("library") is not None
+                  and candidate.root.find("library") is not None)
+    if (added or renamed or iface) and not is_library:
+        raise ProtectionError("scope_mismatch", "仅全库统一密码保护的 .hdpl 支持 Procedure 新增、改名或接口调整")
+    if (not (body_auth or added or renamed or iface)
+            or len(before_names) != len(set(before_names))
+            or len(after_names) != len(set(after_names))
+            or candidate.semantic_warnings
+            or any(item.locked for item in candidate.procedures)):
         raise ProtectionError("scope_mismatch", "候选的 Procedure 范围或可靠源码语义发生变化")
     if (original.root.attrib != candidate.root.attrib
             or [_semantic(item) for item in original.root if item.tag != "procedure"]
             != [_semantic(item) for item in candidate.root if item.tag != "procedure"]):
         raise ProtectionError("scope_mismatch", "文件元数据发生变化")
-    for left, right in zip(before, after, strict=True):
-        if (left.attrib != right.attrib
-                or [_semantic(item) for item in left if item.tag != "body"]
-                != [_semantic(item) for item in right if item.tag != "body"]
-                or (left.get("name") not in procedures and _semantic(left) != _semantic(right))):
-            raise ProtectionError("scope_mismatch", "接口、文档、可见性或未授权 Procedure 发生变化")
+    before_set = set(before_names)
+    if (len(added) != len(set(added))
+            or any(name in before_set or name == "main" or not _IDENT.fullmatch(name) for name in added)
+            or any(old not in before_set or new in before_set or old == new or new == "main"
+                   or not _IDENT.fullmatch(new) for old, new in renamed.items())
+            or len(set(renamed.values())) != len(renamed)
+            or bool(set(added) & set(renamed.values()))):
+        raise ProtectionError("scope_mismatch", "新增或改名 Procedure 授权声明无效或冲突")
+    expected_names = [renamed.get(name, name) for name in before_names] + added
+    expected_set = set(expected_names)
+    if (not body_auth.issubset(expected_set)
+            or not iface.issubset(expected_set)
+            or (not is_library and after_names != expected_names)
+            or (is_library and set(after_names) != expected_set)):
+        raise ProtectionError("scope_mismatch", "候选的 Procedure 集合超出显式授权范围")
+    before_map = {item.get("name", ""): item for item in before}
+    after_map = {item.get("name", ""): item for item in after}
+    for old_name in before_names:
+        new_name = renamed.get(old_name, old_name)
+        left, right = before_map[old_name], after_map[new_name]
+        authorized_rename = old_name in renamed
+        authorized_body = new_name in body_auth
+        authorized_iface = new_name in iface
+        if not (authorized_rename or authorized_body or authorized_iface):
+            if _semantic(left) != _semantic(right):
+                raise ProtectionError("scope_mismatch", "未授权 Procedure 发生变化")
+            continue
+        expected_attrib = dict(left.attrib)
+        expected_attrib["name"] = new_name
+        if right.attrib != expected_attrib:
+            raise ProtectionError("scope_mismatch", "可见性或 Procedure 属性发生未授权变化")
+        left_other = [_semantic(c) for c in left if c.tag not in ("interface", "body", "docu")]
+        right_other = [_semantic(c) for c in right if c.tag not in ("interface", "body", "docu")]
+        if left_other != right_other:
+            raise ProtectionError("scope_mismatch", "Procedure 含未授权结构变化")
+        left_body, right_body = left.find("body"), right.find("body")
+        if not authorized_body and (
+            (left_body is None) != (right_body is None)
+            or (left_body is not None and right_body is not None
+                and _semantic(left_body) != _semantic(right_body))
+        ):
+            raise ProtectionError("scope_mismatch", "未授权修改该 Procedure 正文")
+        left_iface, right_iface = left.find("interface"), right.find("interface")
+        if not authorized_iface and (
+            (left_iface is None) != (right_iface is None)
+            or (left_iface is not None and right_iface is not None
+                and _semantic(left_iface) != _semantic(right_iface))
+        ):
+            raise ProtectionError("scope_mismatch", "未授权修改 Procedure 接口")
+        left_doc, right_doc = left.find("docu"), right.find("docu")
+        if (left_doc is None) != (right_doc is None):
+            raise ProtectionError("scope_mismatch", "Procedure 文档结构发生变化")
+        if left_doc is not None and right_doc is not None:
+            expected_doc_id = new_name if authorized_rename else left_doc.get("id")
+            if (right_doc.get("id") != expected_doc_id
+                    or _docu_without_parameters(left_doc) != _docu_without_parameters(right_doc)):
+                raise ProtectionError("scope_mismatch", "Procedure 文档元数据发生变化")
+            if not authorized_iface:
+                left_params = left_doc.find("parameters")
+                right_params = right_doc.find("parameters")
+                if ((left_params is None) != (right_params is None)
+                        or (left_params is not None and right_params is not None
+                            and _semantic(left_params) != _semantic(right_params))):
+                    raise ProtectionError("scope_mismatch", "未授权修改 Procedure 参数文档")
+    for added_name in added:
+        proc_el = after_map[added_name]
+        doc_el = proc_el.find("docu")
+        if doc_el is not None and doc_el.get("id") not in (None, added_name):
+            raise ProtectionError("scope_mismatch", "新增 Procedure 的 docu id 与名称不一致")
+
+
+def _roundtrip_preserved(
+    selected: SourceDocument, reopened: SourceDocument, *,
+    is_library: bool, docu_params_normalized: set[str],
+) -> None:
+    """核对原密码重开结果与编辑候选一致；兼容 HALCON 24.11 对 .hdpl 排序及变更接口的参数文档同步。"""
+    if reopened.semantic_warnings or any(item.locked for item in reopened.procedures):
+        raise ProtectionError("reprotect_failed", "原密码重开后存在未解锁或不可靠语义")
+    if (selected.root.attrib != reopened.root.attrib
+            or [_semantic(item) for item in selected.root if item.tag != "procedure"]
+            != [_semantic(item) for item in reopened.root if item.tag != "procedure"]):
+        raise ProtectionError("reprotect_failed", "原密码重开后的文件元数据与编辑候选不同")
+    left_procs = selected.root.findall("procedure")
+    right_procs = reopened.root.findall("procedure")
+    left_names = [item.get("name", "") for item in left_procs]
+    right_names = [item.get("name", "") for item in right_procs]
+    if ((not is_library and left_names != right_names)
+            or (is_library and (set(left_names) != set(right_names)
+                                or len(right_names) != len(set(right_names))))):
+        raise ProtectionError("reprotect_failed", "原密码重开后的 Procedure 集合与编辑候选不同")
+    left_map = {item.get("name", ""): item for item in left_procs}
+    right_map = {item.get("name", ""): item for item in right_procs}
+    for name in left_names:
+        left, right = left_map[name], right_map[name]
+        if left.attrib != right.attrib:
+            raise ProtectionError("reprotect_failed", "原密码重开后的 Procedure 属性与编辑候选不同")
+        left_non_doc = [_semantic(c) for c in left if c.tag != "docu"]
+        right_non_doc = [_semantic(c) for c in right if c.tag != "docu"]
+        if left_non_doc != right_non_doc:
+            raise ProtectionError("reprotect_failed", "原密码重开后的正文或接口与编辑候选不同")
+        left_doc, right_doc = left.find("docu"), right.find("docu")
+        if name not in docu_params_normalized:
+            if ((left_doc is None) != (right_doc is None)
+                    or (left_doc is not None and right_doc is not None
+                        and _semantic(left_doc) != _semantic(right_doc))):
+                raise ProtectionError("reprotect_failed", "原密码重开后的文档元数据与编辑候选不同")
+        else:
+            if ((left_doc is None) != (right_doc is None)
+                    or (left_doc is not None and right_doc is not None and (
+                        left_doc.get("id") != right_doc.get("id")
+                        or _docu_without_parameters(left_doc) != _docu_without_parameters(right_doc)))):
+                raise ProtectionError("reprotect_failed", "原密码重开后的文档元数据与编辑候选不同")
+            if right_doc is not None:
+                iface_names = {par.get("name", "") for par in right.findall("interface/*/par")}
+                right_pmap = _docu_parameters_map(right_doc)
+                left_pmap = _docu_parameters_map(left_doc)
+                if set(right_pmap) != iface_names:
+                    raise ProtectionError("reprotect_failed", "原密码重开后的参数文档与接口不一致")
+                for pname in set(left_pmap) & set(right_pmap):
+                    if left_pmap[pname] != right_pmap[pname]:
+                        raise ProtectionError("reprotect_failed", "原密码重开后的既有参数文档发生变化")
 
 
 def _validate(candidate: Path, procedures: list[str], folder: Path,
@@ -255,30 +547,62 @@ def _source_layout(target: Path, raw: bytes, roots: tuple[Path, ...],
     return _SourceLayout(target, root, documents, imports)
 
 
+def _validate_authorized_path(
+    raw_path: str, allowed_roots: tuple[Path, ...], *, require_file: bool, label: str,
+) -> Path:
+    if not isinstance(raw_path, str) or not raw_path.strip():
+        raise ProtectionError("invalid_argument", f"请提供有效的{label}")
+    candidate = Path(raw_path).expanduser()
+    if ".." in candidate.parts:
+        raise ProtectionError("path_not_allowed", f"{label}不得包含父目录穿越")
+    absolute = Path(os.path.abspath(candidate))
+    if not absolute.anchor:
+        raise ProtectionError("path_not_allowed", f"{label}路径无效")
+    roots = allowed_roots or (Path(absolute.anchor),)
+    try:
+        return validate_child_path(roots, candidate, require_file=require_file)
+    except UnsafePathError as exc:
+        raise ProtectionError("path_not_allowed", f"{label}超出授权范围或存在重解析点") from exc
+
+
 def _reprotect(binary: Path, target: Path, original: SourceDocument, baseline: SourceDocument,
                candidate: Path, candidate_sha: str, procedures: list[str],
                scope: list[str], password: str, folder: Path, code: str | None,
                check: str, deadline: float, signal: Any, home: Path | None,
-               roots: tuple[Path, ...], candidate_paths: list[tuple[Path, str]]) -> dict[str, Any]:
+               roots: tuple[Path, ...], candidate_paths: list[tuple[Path, str]], *,
+               added_procedures: list[str] | None = None,
+               renamed_procedures: dict[str, str] | None = None,
+               interface_procedures: list[str] | None = None) -> dict[str, Any]:
+    added = list(added_procedures or ())
+    renamed = dict(renamed_procedures or {})
+    iface = list(interface_procedures or ())
     selected = _read(candidate)
     if selected.file_sha256 != candidate_sha:
         raise ProtectionError("file_changed", "临时编辑候选已变化")
-    _preserved(baseline, selected, procedures)
+    _preserved(baseline, selected, procedures, added_procedures=added,
+               renamed_procedures=renamed, interface_procedures=iface)
+    target_scope = [renamed.get(name, name) for name in scope] + added
+    validate_procedures = list(dict.fromkeys([
+        *procedures, *added, *renamed.values(), *iface,
+    ]))
+    is_library = target.suffix.lower() == ".hdpl"
     baseline_layout = _source_layout(target, baseline.raw, roots, deadline, signal)
     baseline_layout.check_candidate_dependencies(candidate)
     layout = _source_layout(target, selected.raw, roots, deadline, signal)
     snapshot = layout.copy(folder / "edited")
-    validation = _validate(snapshot, procedures, folder, deadline, signal, home)
+    validation = _validate(snapshot, validate_procedures, folder, deadline, signal, home)
     restored = layout.copy(folder / "protected", include_target=False)
     conversion = _convert(binary, snapshot, restored, folder, "protect", password, deadline, signal)
     protected = _read(restored)
-    _layout(protected, scope, target.suffix.lower())
+    _layout(protected, target_scope, target.suffix.lower())
     reopened_path = layout.copy(folder / "reopened", include_target=False)
-    reopen = _convert(binary, restored, reopened_path, folder, "unprotect", password, deadline, signal)
+    reopen = _convert(binary, restored, reopened_path, folder, "unprotect", password,
+                      deadline, signal, diagnose=False)
     reopened = _read(reopened_path)
-    _preserved(selected, reopened, procedures)
-    if [_semantic(item) for item in selected.root] != [_semantic(item) for item in reopened.root]:
-        raise ProtectionError("reprotect_failed", "原密码重开后的正文或元数据与编辑候选不同")
+    _roundtrip_preserved(
+        selected, reopened, is_library=is_library,
+        docu_params_normalized=set(iface) | set(added),
+    )
     execution = _execute(binary, restored, folder, code, check, deadline, signal, protected=True)
     reopened_execution = _execute(binary, reopened_path, folder, code, check, deadline, signal,
                                   protected=False)
@@ -292,13 +616,21 @@ def _reprotect(binary: Path, target: Path, original: SourceDocument, baseline: S
     result: dict[str, Any] = {"ok": True, "action": "reprotect", "committed": False,
                               "source_sha256": original.file_sha256,
                               "new_file_sha256": protected.file_sha256,
-                              "candidate_sha256": candidate_sha, "protection_scope": scope,
+                              "candidate_sha256": candidate_sha,
+                              "protection_scope": target_scope,
+                              "previous_protection_scope": list(scope),
                               "validation": validation, "conversion": conversion, "reopen": reopen,
                               "execution": execution, "reopened_execution": reopened_execution}
+    if added or renamed or iface:
+        result["structural_changes"] = {
+            "added_procedures": added,
+            "renamed_procedures": renamed,
+            "interface_procedures": iface,
+        }
     # 明文与验证快照全部清理成功后，才让受保护候选进入正式路径。
     cleanup_source_paths([(folder / name, "tree") for name in
                           ("original", "unlocked-source", "plain", "edited", "reopened",
-                           "validation", "checks", "profile")]
+                           "validation", "checks", "profile", "diagnose")]
                          + [(folder / "protected" / path.relative_to(layout.root), "file")
                             for path in layout.documents if path != target]
                          + [(folder / "verify.hdev", "file")]
@@ -325,6 +657,9 @@ def convert_hdevelop_source(
     *, candidate_path: str | None = None, candidate_sha256: str | None = None,
     procedures: list[str] | None = None, verification_code: str | None = None,
     verification_check: str | None = None, timeout_seconds: float = 60,
+    added_procedures: list[str] | None = None,
+    renamed_procedures: dict[str, str] | None = None,
+    interface_procedures: list[str] | None = None,
     allowed_roots: tuple[Path, ...] = (), cancel_event: Any = None,
     home: Path | None = None,
 ) -> dict[str, Any]:
@@ -344,19 +679,37 @@ def convert_hdevelop_source(
                 or not isinstance(protection_scope, list)
                 or not all(isinstance(name, str) for name in protection_scope)):
             raise ProtectionError("invalid_argument", "请提供操作、原件 SHA 和明确保护范围")
-        target = validate_child_path(allowed_roots or (Path(path).absolute().parent,), Path(path),
-                                     require_file=action == "unprotect")
-        if target.suffix.lower() not in (".hdev", ".hdvp", ".hdpl") or target.drive.upper() != "D:":
-            raise ProtectionError("path_not_allowed", "请选择 D 盘授权工程中的 HDevelop 源码")
-        work = Path(os.path.abspath(work_dir))
-        validate_child_path(allowed_roots or (Path(work.anchor),), work / ".conversion-path-check",
-                            require_file=False)
-        if work.drive.upper() != "D:" or not work.is_dir():
-            raise ProtectionError("path_not_allowed", "work_dir 须为用户授权的现有 D 盘目录")
+        target = _validate_authorized_path(
+            path, allowed_roots, require_file=action == "unprotect", label="源码路径",
+        )
+        if target.suffix.lower() not in (".hdev", ".hdvp", ".hdpl"):
+            raise ProtectionError("path_not_allowed", "请选择授权工程中的 .hdev、.hdvp 或 .hdpl 源码")
+        if not isinstance(work_dir, str) or not work_dir.strip():
+            raise ProtectionError("invalid_argument", "请提供有效的 work_dir")
+        raw_work = Path(work_dir).expanduser()
+        if ".." in raw_work.parts:
+            raise ProtectionError("path_not_allowed", "work_dir 不得包含父目录穿越")
+        work = Path(os.path.abspath(raw_work))
+        if not work.anchor:
+            raise ProtectionError("path_not_allowed", "work_dir 路径无效")
+        try:
+            validate_child_path(allowed_roots or (Path(work.anchor),), work / ".conversion-path-check",
+                                require_file=False)
+        except UnsafePathError as exc:
+            raise ProtectionError("path_not_allowed", "work_dir 超出授权范围或存在重解析点") from exc
+        if not work.is_dir():
+            raise ProtectionError("path_not_allowed", "work_dir 须为用户授权的现有目录")
+        added: list[str] = []
+        renamed: dict[str, str] = {}
+        iface: list[str] = []
+        body_procedures: list[str] = []
         if action in ("reprotect", "discard"):
             if not isinstance(candidate_path, str) or not candidate_path:
                 raise ProtectionError("invalid_argument", "请提供本次需清理的临时候选路径")
-            proposed = validate_child_path((work,), Path(candidate_path), require_file=False)
+            raw_candidate = Path(candidate_path).expanduser()
+            if ".." in raw_candidate.parts:
+                raise ProtectionError("path_not_allowed", "临时候选路径不得包含父目录穿越")
+            proposed = validate_child_path((work,), raw_candidate, require_file=False)
             candidate_workspace = source_workspace(proposed)
             if candidate_workspace is not None:
                 validate_child_path((work,), candidate_workspace / ".cleanup-scope", require_file=False)
@@ -377,11 +730,42 @@ def convert_hdevelop_source(
             if action == "discard":
                 result = {"ok": True, "action": "discard", "committed": False}
                 return result
+            if added_procedures is not None:
+                if (not isinstance(added_procedures, list)
+                        or not all(isinstance(n, str) and _IDENT.fullmatch(n) and n != "main"
+                                   for n in added_procedures)
+                        or len(set(added_procedures)) != len(added_procedures)):
+                    raise ProtectionError("invalid_argument", "added_procedures 须为无重复的合法 Procedure 名称列表")
+                added = list(added_procedures)
+            if renamed_procedures is not None:
+                if (not isinstance(renamed_procedures, dict)
+                        or not all(isinstance(k, str) and isinstance(v, str)
+                                   and _IDENT.fullmatch(k) and _IDENT.fullmatch(v)
+                                   and k != v and v != "main"
+                                   for k, v in renamed_procedures.items())
+                        or len(set(renamed_procedures.values())) != len(renamed_procedures)):
+                    raise ProtectionError("invalid_argument", "renamed_procedures 须为合法的 {旧名: 新名} 映射")
+                renamed = dict(renamed_procedures)
+            if interface_procedures is not None:
+                if (not isinstance(interface_procedures, list)
+                        or not all(isinstance(n, str) and _IDENT.fullmatch(n)
+                                   for n in interface_procedures)
+                        or len(set(interface_procedures)) != len(interface_procedures)):
+                    raise ProtectionError("invalid_argument", "interface_procedures 须为无重复的合法 Procedure 名称列表")
+                iface = list(interface_procedures)
+            has_structural = bool(added or renamed or iface)
+            if has_structural and target.suffix.lower() != ".hdpl":
+                raise ProtectionError("unsupported_protection_layout",
+                                      "仅全库统一密码保护的 .hdpl 支持 Procedure 新增、改名或接口调整")
+            if procedures is not None:
+                if (not isinstance(procedures, list)
+                        or not all(isinstance(name, str) and name for name in procedures)
+                        or len(set(procedures)) != len(procedures)):
+                    raise ProtectionError("invalid_argument", "procedures 须为无重复的非空 Procedure 名称列表")
+                body_procedures = list(procedures)
             if (not isinstance(candidate_sha256, str)
                     or re.fullmatch(r"[0-9a-f]{64}", candidate_sha256) is None
-                    or not isinstance(procedures, list) or not procedures
-                    or not all(isinstance(name, str) and name for name in procedures)
-                    or len(set(procedures)) != len(procedures)
+                    or (not body_procedures and not has_structural)
                     or not isinstance(verification_check, str)
                     or re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*", verification_check) is None
                     or (target.suffix.lower() != ".hdev" and
@@ -396,8 +780,8 @@ def convert_hdevelop_source(
         if (type(timeout_seconds) not in (int, float) or not 0 < timeout_seconds <= 600):
             raise ProtectionError("invalid_argument", "转换超时须在 0 至 600 秒内")
         binary = _tools(home)
-        if target.is_relative_to(binary.parent.parent):
-            raise ProtectionError("path_not_allowed", "请选择用户工程文件")
+        if target.is_relative_to(binary.parent.parent) or work.is_relative_to(binary.parent.parent):
+            raise ProtectionError("path_not_allowed", "请选择用户工程文件与授权工作目录")
         deadline = time.monotonic() + timeout_seconds
         if cancel_event is not None and cancel_event.is_set():
             raise ProtectionError("cancelled", "用户已取消本次转换")
@@ -424,11 +808,13 @@ def convert_hdevelop_source(
         layout.check()
         check_interrupt(deadline, cancel_event)
         if action == "reprotect":
-            assert candidate is not None and candidate_sha256 is not None and procedures is not None
+            assert candidate is not None and candidate_sha256 is not None
             assert verification_check is not None
             result = _reprotect(binary, target, document, unlocked, candidate, candidate_sha256,
-                                procedures, protection_scope, password, folder, verification_code,
-                                verification_check, deadline, cancel_event, home, allowed_roots, candidate_paths)
+                                body_procedures, protection_scope, password, folder, verification_code,
+                                verification_check, deadline, cancel_event, home, allowed_roots,
+                                candidate_paths, added_procedures=added,
+                                renamed_procedures=renamed, interface_procedures=iface)
         else:
             record_source_artifacts(folder, [folder / "plain" / path.relative_to(layout.root)
                                             for path in layout.documents], candidate=plain)
@@ -447,7 +833,9 @@ def convert_hdevelop_source(
         result = error("cancelled", "用户已取消本次转换，原件保持不变")
     except PermissionError:
         result = error("file_locked", "文件占用或访问被拒绝，原件保持不变")
-    except (OSError, SourceError, UnsafePathError, ValueError):
+    except UnsafePathError:
+        result = error("path_not_allowed", "路径超出授权范围或存在重解析点，原件保持不变")
+    except (OSError, SourceError, ValueError):
         result = error("conversion_failed", "源码或官方转换不可用，原件保持不变")
     except Exception:  # noqa: BLE001 - Worker/第三方异常统一返回脱敏失败
         result = error("validation_failed", "独立验证未完成，原件保持不变")
@@ -455,7 +843,7 @@ def convert_hdevelop_source(
         paths: list[tuple[Path, str]] = []
         paths.extend(candidate_paths)
         if folder is not None:
-            paths.extend([(folder / name, "tree") for name in ("profile", "original", "unlocked-source")]
+            paths.extend([(folder / name, "tree") for name in ("profile", "original", "unlocked-source", "diagnose")]
                          if keep_plain else [(folder, "tree")])
         cleanup_source_paths(paths, result, committed=bool(result.get("committed")))
         if keep_plain and folder is not None and not result.get("cleanup"):
