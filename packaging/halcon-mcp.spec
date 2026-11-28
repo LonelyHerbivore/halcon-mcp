@@ -52,7 +52,7 @@ a = Analysis(
     [os.path.join(ROOT, "packaging", "entry_halcon_mcp.py")],
     pathex=[SRC],
     binaries=[],
-    datas=WORKER_IMPORT_SOURCES,
+    datas=[*WORKER_IMPORT_SOURCES, (os.path.join(ROOT, "LICENSE"), ".")],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},
