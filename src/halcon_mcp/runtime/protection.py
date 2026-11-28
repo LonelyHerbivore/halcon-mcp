@@ -11,7 +11,8 @@ import uuid
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, NoReturn
+from xml.parsers import expat
 
 from halcon_mcp.config import load_config
 from halcon_mcp.readers.cleanup import (
@@ -128,51 +129,146 @@ _WRAPPED_XB_WARNINGS = frozenset({
 })
 
 
+class _ProbeXmlRejected(Exception):
+    """探针 XML 含注释、处理指令、CDATA、DOCTYPE、游离文本或非法结构。"""
+
+
+def _canonical_probe_xml(raw: bytes, *, locked: bool) -> tuple[Any, ...] | None:
+    """用 expat 将探针 XML 规整为完整内容树（标签、属性顺序与值、子节点顺序、文本与尾文本）。"""
+    parser = expat.ParserCreate()
+    parser.ordered_attributes = True
+    stack: list[tuple[str, tuple[tuple[str, str], ...], list[str], list[tuple[Any, ...]]]] = []
+    root_node: tuple[Any, ...] | None = None
+
+    def reject(*_args: Any) -> NoReturn:
+        raise _ProbeXmlRejected
+
+    def start(name: str, attrs: Any) -> None:
+        if stack:
+            parent_text = stack[-1][2]
+            if "".join(parent_text).strip():
+                raise _ProbeXmlRejected
+            parent_text.clear()
+        if isinstance(attrs, list):
+            pairs = tuple((str(attrs[i]), str(attrs[i + 1])) for i in range(0, len(attrs), 2))
+        else:
+            pairs = tuple((str(k), str(v)) for k, v in attrs.items())
+        if not stack:
+            if (name != "hdevelop" or len(pairs) != 2
+                    or [k for k, _ in pairs] != ["file_version", "halcon_version"]
+                    or not pairs[1][1].startswith("24.11.")):
+                raise _ProbeXmlRejected
+            pairs = ((pairs[0][0], pairs[0][1]), ("halcon_version", "24.11.*"))
+        stack.append((name, pairs, [], []))
+
+    def char_data(data: str) -> None:
+        if not stack:
+            if data.strip():
+                raise _ProbeXmlRejected
+            return
+        if stack[-1][3]:
+            if data.strip():
+                raise _ProbeXmlRejected
+            return
+        stack[-1][2].append(data)
+
+    def end(name: str) -> None:
+        nonlocal root_node
+        tag, pairs, text_parts, children = stack.pop()
+        if tag != name:
+            raise _ProbeXmlRejected
+        raw_text = "".join(text_parts)
+        if children:
+            if raw_text.strip():
+                raise _ProbeXmlRejected
+            text = ""
+        elif tag == "l":
+            text = raw_text
+        elif tag == "xb":
+            if not locked or not raw_text.strip():
+                raise _ProbeXmlRejected
+            text = "__XB__"
+        else:
+            if raw_text.strip():
+                raise _ProbeXmlRejected
+            text = ""
+        node: tuple[Any, ...] = (tag, pairs, text, tuple(children))
+        if stack:
+            stack[-1][3].append(node)
+        else:
+            if root_node is not None:
+                raise _ProbeXmlRejected
+            root_node = node
+
+    parser.StartElementHandler = start
+    parser.EndElementHandler = end
+    parser.CharacterDataHandler = char_data
+    parser.CommentHandler = reject
+    parser.ProcessingInstructionHandler = reject
+    parser.StartCdataSectionHandler = reject
+    parser.StartDoctypeDeclHandler = reject
+    parser.EntityDeclHandler = reject
+    parser.UnparsedEntityDeclHandler = reject
+    parser.NotationDeclHandler = reject
+    parser.ExternalEntityRefHandler = reject
+    parser.SkippedEntityHandler = reject
+    try:
+        parser.Parse(raw, True)
+    except (_ProbeXmlRejected, expat.ExpatError):
+        return None
+    return root_node
+
+
+def _replace_probe_body(
+    plain_tree: tuple[Any, ...], replacement: tuple[Any, ...],
+) -> tuple[Any, ...] | None:
+    expected_body = ("body", (), "", (("l", (), "Probe := 1", ()),))
+    root_tag, root_attrs, root_text, root_children = plain_tree
+    new_root_children: list[tuple[Any, ...]] = []
+    replaced = 0
+    for child in root_children:
+        if child[0] != "procedure":
+            new_root_children.append(child)
+            continue
+        p_tag, p_attrs, p_text, p_children = child
+        new_p_children: list[tuple[Any, ...]] = []
+        for p_child in p_children:
+            if p_child == expected_body:
+                new_p_children.append(replacement)
+                replaced += 1
+            else:
+                new_p_children.append(p_child)
+        new_root_children.append((p_tag, p_attrs, p_text, tuple(new_p_children)))
+    if replaced != 1:
+        return None
+    return (root_tag, root_attrs, root_text, tuple(new_root_children))
+
+
 def _probe_matches(
     doc: SourceDocument, plain_doc: SourceDocument, suffix: str, *, locked: bool,
 ) -> bool:
-    """按合成探针源做完整 XML 白名单等价核对：拒绝多余/重复标签、未知属性、畸形接口或非预期告警。"""
+    """按合成探针源做完整 XML 内容等价核对（节点、属性顺序与值、文本/尾文本、子序及语义视图）。"""
     expected_name = "main" if suffix == ".hdev" else "probe_proc"
-    if (doc.root.tag != "hdevelop"
-            or set(doc.root.attrib) != {"file_version", "halcon_version"}
-            or doc.root.attrib["file_version"] != plain_doc.root.attrib.get("file_version")
-            or not doc.root.attrib["halcon_version"].startswith("24.11.")
-            or (doc.root.text or "").strip()
-            or any((child.tail or "").strip() for child in doc.root)):
+    if (len(doc.procedures) != 1 or len(plain_doc.procedures) != 1
+            or doc.procedures[0].name != expected_name
+            or doc.procedures[0].locked is not locked
+            or any(bool(item.documentation.get("incomplete_semantic_view")) for item in doc.procedures)
+            or any(bool(item.documentation.get("incomplete_semantic_view")) for item in plain_doc.procedures)):
         return False
-    if ([_semantic(c) for c in doc.root if c.tag != "procedure"]
-            != [_semantic(c) for c in plain_doc.root if c.tag != "procedure"]):
-        return False
-    proc_elements = doc.root.findall("procedure")
-    plain_elements = plain_doc.root.findall("procedure")
-    if len(proc_elements) != 1 or len(plain_elements) != 1 or len(doc.procedures) != 1:
-        return False
-    proc_el, plain_el = proc_elements[0], plain_elements[0]
-    proc = doc.procedures[0]
-    if (proc.name != expected_name or proc.locked is not locked
-            or proc_el.attrib != plain_el.attrib
-            or (proc_el.text or "").strip()
-            or any((child.tail or "").strip() for child in proc_el)):
+    plain_tree = _canonical_probe_xml(plain_doc.raw, locked=False)
+    doc_tree = _canonical_probe_xml(doc.raw, locked=locked)
+    if plain_tree is None or doc_tree is None:
         return False
     if not locked:
-        return not doc.semantic_warnings and _semantic(proc_el) == _semantic(plain_el)
-    if ([_semantic(c) for c in proc_el if c.tag not in ("body", "xb")]
-            != [_semantic(c) for c in plain_el if c.tag != "body"]):
-        return False
-    body_nodes = [c for c in proc_el if c.tag in ("body", "xb")]
-    if len(body_nodes) != 1:
-        return False
-    node = body_nodes[0]
-    if node.tag == "xb":
-        if node.attrib or len(node) or not (node.text or "").strip():
-            return False
+        return not doc.semantic_warnings and doc_tree == plain_tree
+    direct_tree = _replace_probe_body(plain_tree, ("xb", (), "__XB__", ()))
+    wrapped_tree = _replace_probe_body(plain_tree, ("body", (), "", (("xb", (), "__XB__", ()),)))
+    if doc_tree == direct_tree:
         allowed_warnings = _DIRECT_XB_WARNINGS
-    else:
-        if (node.attrib or (node.text or "").strip() or len(node) != 1
-                or node[0].tag != "xb" or node[0].attrib or len(node[0])
-                or not (node[0].text or "").strip() or (node[0].tail or "").strip()):
-            return False
+    elif doc_tree == wrapped_tree:
         allowed_warnings = _WRAPPED_XB_WARNINGS
+    else:
+        return False
     return (_PROTECTED_BODY_WARNING in doc.semantic_warnings
             and set(doc.semantic_warnings) <= allowed_warnings)
 
@@ -249,8 +345,13 @@ def _convert(binary: Path, source: Path, output: Path, folder: Path,
 
 
 def _semantic(element: ET.Element) -> tuple[Any, ...]:
-    return (element.tag, sorted(element.attrib.items()), element.text or "" if not len(element) else
-            (element.text or "").strip(), tuple(_semantic(child) for child in element))
+    return (
+        element.tag,
+        sorted(element.attrib.items()),
+        element.text or "" if not len(element) else (element.text or "").strip(),
+        (element.tail or "").strip(),
+        tuple(_semantic(child) for child in element),
+    )
 
 
 def _metadata(document: SourceDocument) -> tuple[Any, ...]:
