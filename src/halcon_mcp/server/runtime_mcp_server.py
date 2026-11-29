@@ -52,6 +52,7 @@ from halcon_mcp.runtime.cancellation import (
     peer_cancel_event,
     remember_session,
 )
+from halcon_mcp.runtime.contract import DEFAULT_RESPONSE_DETAIL
 from halcon_mcp.runtime.controller import RuntimeController, RuntimeWorkerConfig
 from halcon_mcp.runtime.experiment_contract import GOLDEN_PURPOSE_CANDIDATE
 
@@ -330,7 +331,7 @@ def create_server(
             "search 为大小写敏感字面搜索；受保护源码返回 password_required、原件 SHA 与保护范围，请直接询问用户密码。"
             "密码可能被对话、终端记录和进程列表看到；授权后用 convert_hdevelop_source 生成临时副本。"
             "未知语义标记 incomplete_semantic_view。跨文件错误按 failure.errors[] 的来源 SHA 和 Procedure 定位；"
-            "修改后重新读取，验证并显式运行最终版本。"
+            "修改后重新读取，验证并显式运行最终版本。可选 detail=compact（默认）/full。"
         )
     )
     def read_hdevelop_code(
@@ -340,10 +341,11 @@ def create_server(
         limit: int = 100,
         search: str | None = None,
         expected_sha256: str | None = None,
+        detail: str = DEFAULT_RESPONSE_DETAIL,
     ) -> str:
         return runtime_tools.dumps_tool(runtime_tools.read_hdevelop_code(
             context, path, procedure=procedure, start_line=start_line, limit=limit,
-            search=search, expected_sha256=expected_sha256,
+            search=search, expected_sha256=expected_sha256, detail=detail,
         ))
 
     @tool(
@@ -361,7 +363,7 @@ def create_server(
             "先 dry_run=true 检查 create 的 preview/预测 SHA 或 edit 的 HDevelop 风格 diff，"
             "再 dry_run=false 提交；create 独占写入，edit 原子替换。"
             "文件操作继承运行进程的 Windows 用户权限；expected_text、重叠/歧义目标或语义不完整源码会拒绝且保持原文件。"
-            "此工具只做结构校验和可选非执行加载验证，绝不隐式运行编辑后的用户代码。"
+            "此工具只做结构校验和可选非执行加载验证，绝不隐式运行编辑后的用户代码。可选 detail=compact（默认）/full。"
         )
     )
     def edit_hdevelop_code(
@@ -373,10 +375,12 @@ def create_server(
         code: str | None = None,
         procedure: str | None = None,
         parameters: list[dict[str, Any]] | None = None,
+        detail: str = DEFAULT_RESPONSE_DETAIL,
     ) -> str:
         return runtime_tools.dumps_tool(runtime_tools.edit_hdevelop_code(
             context, path, expected_sha256, edits, dry_run=dry_run,
             mode=mode, code=code, procedure=procedure, parameters=parameters,
+            detail=detail,
         ))
 
     @tool_with_watch(
@@ -428,6 +432,7 @@ def create_server(
             "validation_level=structure/load/body；库的 load 只加载 import 声明，body 用含调用语句的 driver 触发正文解析。"
             "expected_sha256 可锁定版本；返回目标/依赖候选 SHA、相对布局快照、独占 Worker 与 HALCON 环境及分层覆盖。"
             "结构、声明加载、正文解析、执行和算法精度分别披露；显式运行仍用 run_hdevelop。"
+            "可选 detail=compact（默认）/full。"
         )
     )
     def validate_hdevelop(
@@ -437,6 +442,7 @@ def create_server(
         ctx: Context | None = NO_CONTEXT,
         validation_level: str = "body",
         expected_sha256: str | None = None,
+        detail: str = DEFAULT_RESPONSE_DETAIL,
     ) -> str:
         return runtime_tools.dumps_tool(
             ownership.execute(
@@ -451,6 +457,7 @@ def create_server(
                     cancel_event=signal,
                     validation_level=validation_level,
                     expected_sha256=expected_sha256,
+                    detail=detail,
                 ),
             )
         )
@@ -479,7 +486,7 @@ def create_server(
             "执行成功与观察成功都不等于算法正确：预览是诊断图，不构成 PASS，"
             "精度仍需独立 Golden 经 sweep_parameters/compare_runs 判定。"
             "variables 默认只返回摘要，按需用 limit/offset/mode=items 展开。"
-            "超时会强制结束 Worker 进程树并在下次运行时自动重启。"
+            "超时会强制结束 Worker 进程树并在下次运行时自动重启。可选 detail=compact（默认）/full。"
         )
     )
     def run_hdevelop(
@@ -496,6 +503,7 @@ def create_server(
         offset: int = 0,
         mode: str = "summary",
         timeout_seconds: float | None = None,
+        detail: str = DEFAULT_RESPONSE_DETAIL,
         ctx: Context | None = NO_CONTEXT,
     ) -> str:
         # 注解必须保持 ``-> str``：旧接口的 outputSchema 是
@@ -525,6 +533,7 @@ def create_server(
                 capture_control=capture_control,
                 observe=observe,
                 cancel_event=signal,
+                detail=detail,
             ),
         )
         if observe is None:
@@ -739,7 +748,7 @@ def create_server(
             "display 的 fidelity 明确说明是否重采样：exact_native_1to1 才与原图逐像素一致；"
             "缩小与非整数放大都是 nearest 重采样。native_roi 与原图坐标一一对应。"
             "非 PNG 原生类型（real/int4 等）返回带 display_mapping 的显示图，"
-            "原始像素请用 inspect_runtime 读取。"
+            "原始像素请用 inspect_runtime 读取。可选 detail=compact（默认）/full。"
         )
     )
     def capture_view(
@@ -750,6 +759,7 @@ def create_server(
         layers: dict[str, Any] | None = None,
         max_pixels: int = 16000000,
         timeout_seconds: float | None = None,
+        detail: str = DEFAULT_RESPONSE_DETAIL,
     ) -> Any:
         payload = runtime_tools.capture_view(
             context,
@@ -760,6 +770,7 @@ def create_server(
             layers=layers,
             max_pixels=max_pixels,
             timeout_seconds=timeout_seconds,
+            detail=detail,
         )
         return _capture_content(payload)
 

@@ -101,6 +101,14 @@ MODE_SUMMARY = "summary"
 MODE_ITEMS = "items"
 MODES = (MODE_SUMMARY, MODE_ITEMS)
 
+# Runtime 工具回执分层约定（Issue #64 / #65）：
+# 适用于 validate_hdevelop / run_hdevelop / read_hdevelop_code / capture_view / edit_hdevelop_code。
+# 与 inspect_runtime 的 DETAIL_SUMMARY/DETAIL_ITEMS（summary|items）保持语义独立。
+RESPONSE_DETAIL_COMPACT = "compact"
+RESPONSE_DETAIL_FULL = "full"
+RESPONSE_DETAILS = (RESPONSE_DETAIL_COMPACT, RESPONSE_DETAIL_FULL)
+DEFAULT_RESPONSE_DETAIL = RESPONSE_DETAIL_COMPACT
+
 DEFAULT_SAMPLE_LIMIT = 16
 MAX_SAMPLE_LIMIT = 500
 DEFAULT_TIMEOUT_SECONDS = 60.0
@@ -150,6 +158,17 @@ class ContractError(ValueError):
         self.kind = kind
         self.field = field
         self.details = details or {}
+
+
+def validate_response_detail(detail: Any) -> str:
+    """校验 Runtime 工具响应分层参数 ``detail``（``compact`` / ``full``）。"""
+    if not isinstance(detail, str) or detail not in RESPONSE_DETAILS:
+        raise ContractError(
+            f"detail 必须是 {'/'.join(RESPONSE_DETAILS)}: {detail!r}",
+            kind="invalid_argument",
+            field="detail",
+        )
+    return detail
 
 
 def _text(exc: BaseException) -> str:
@@ -1947,6 +1966,7 @@ __all__ = [
     "DEFAULT_TIME_BUDGET_MS",
     "DEFAULT_TIMEOUT_SECONDS",
     "DETAILS",
+    "DEFAULT_RESPONSE_DETAIL",
     "DETAIL_ITEMS",
     "DETAIL_SUMMARY",
     "DOMAIN_INTERSECTION",
@@ -2011,6 +2031,9 @@ __all__ = [
     "OBJECT_TYPE_XLD",
     "REGION_METRICS",
     "REGION_STAT_METRICS",
+    "RESPONSE_DETAILS",
+    "RESPONSE_DETAIL_COMPACT",
+    "RESPONSE_DETAIL_FULL",
     "STATUSES",
     "STATUS_EXIT_CODES",
     "STATUS_CANCELLED",
@@ -2061,4 +2084,5 @@ __all__ = [
     "split_object_ref",
     "stat_metric_sources",
     "summarize_values",
+    "validate_response_detail",
 ]

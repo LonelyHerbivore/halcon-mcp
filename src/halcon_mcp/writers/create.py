@@ -51,6 +51,9 @@ def _procedure(path: Path, name: str | None, parameters: Any, code: str) -> Proc
     return procedure_from_code(name, code, parameters)
 
 
+_RESPONSE_DETAILS = ("compact", "full")
+
+
 def create_hdevelop_source(
     path: str,
     code: str | None,
@@ -61,8 +64,11 @@ def create_hdevelop_source(
     allowed_roots: tuple[Path, ...] = (),
     validator: Any = None,
     home: Path | None = None,
+    detail: str = "compact",
 ) -> dict[str, Any]:
     """先校验候选，再以硬链接原子发布；已有目标始终保留。"""
+    if not isinstance(detail, str) or detail not in _RESPONSE_DETAILS:
+        return _error("invalid_argument", f"detail 必须是 {'/'.join(_RESPONSE_DETAILS)}: {detail!r}")
     if (not isinstance(path, str) or not path.strip() or len(path) > 4096
             or not isinstance(code, str) or type(dry_run) is not bool):
         return _error("invalid_argument", "创建须提供 path 与字符串 code，以及布尔 dry_run")

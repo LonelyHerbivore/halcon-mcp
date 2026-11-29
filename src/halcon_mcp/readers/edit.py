@@ -608,6 +608,9 @@ def _apply(
     return result, edits
 
 
+_RESPONSE_DETAILS = ("compact", "full")
+
+
 def edit_hdevelop_code(
     path: str,
     expected_sha256: str,
@@ -616,8 +619,11 @@ def edit_hdevelop_code(
     dry_run: bool = False,
     allowed_roots: tuple[Path, ...] = (),
     validator: Any = None,
+    detail: str = "compact",
 ) -> dict[str, Any]:
     """在已保存 HDevelop 源码上执行多编辑；默认原子写入，绝不执行程序。"""
+    if not isinstance(detail, str) or detail not in _RESPONSE_DETAILS:
+        return _error("invalid_argument", f"detail 必须是 {'/'.join(_RESPONSE_DETAILS)}: {detail!r}")
     if (not isinstance(path, str) or not path.strip() or len(path) > 4096
             or not isinstance(expected_sha256, str) or _HEX_SHA.fullmatch(expected_sha256) is None
             or not isinstance(edits, list) or len(edits) > _MAX_EDITS

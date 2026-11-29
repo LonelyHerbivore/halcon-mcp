@@ -27,6 +27,9 @@ def _bounded(result: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+_RESPONSE_DETAILS = ("compact", "full")
+
+
 def read_code(
     path: str,
     *,
@@ -36,9 +39,12 @@ def read_code(
     search: str | None = None,
     expected_sha256: str | None = None,
     allowed_roots: tuple[Path, ...] = (),
+    detail: str = "compact",
 ) -> dict[str, Any]:
     from halcon_mcp.security.paths import UnsafePathError, validate_child_path
 
+    if not isinstance(detail, str) or detail not in _RESPONSE_DETAILS:
+        return error("invalid_argument", f"detail 必须是 {'/'.join(_RESPONSE_DETAILS)}: {detail!r}")
     if (not isinstance(path, str) or not path.strip() or len(path) > 4096
             or type(start_line) is not int or start_line < 1
             or type(limit) is not int or not 1 <= limit <= 500

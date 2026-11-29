@@ -25,6 +25,7 @@ from halcon_mcp.runtime.contract import (
     CHANNEL_ALL,
     DEFAULT_INSPECT_BYTES,
     DEFAULT_INSPECT_LIMIT,
+    DEFAULT_RESPONSE_DETAIL,
     DEFAULT_SAMPLE_LIMIT,
     DEFAULT_TIME_BUDGET_MS,
     DEFAULT_TIMEOUT_SECONDS,
@@ -41,6 +42,7 @@ from halcon_mcp.runtime.contract import (
     MODES,
     OBJECT_TYPES,
     REGION_STAT_METRICS,
+    RESPONSE_DETAILS,
     ContractError,
     InspectRequest,
     RunRequest,
@@ -48,6 +50,7 @@ from halcon_mcp.runtime.contract import (
     ValidateRequest,
     dumps,
     normalize_metrics,
+    validate_response_detail,
 )
 from halcon_mcp.runtime.experiment_contract import (
     DEFAULT_CENTER_TOLERANCE,
@@ -206,6 +209,21 @@ def _clamp(value: int | None, default: int, maximum: int) -> int:
     return max(1, min(int(value), maximum))
 
 
+def _check_response_detail(detail: Any) -> dict[str, Any] | None:
+    """校验五类 Runtime 工具共享的回执分层参数 ``detail``（``compact`` / ``full``）。"""
+    try:
+        validate_response_detail(detail)
+    except ContractError as exc:
+        return _error(
+            "invalid_argument",
+            str(exc),
+            field="detail",
+            expected="/".join(RESPONSE_DETAILS),
+            actual=detail,
+        )
+    return None
+
+
 @dataclass
 class RuntimeToolContext:
     """Runtime 工具的运行上下文。
@@ -265,13 +283,21 @@ def read_hdevelop_code(
     limit: int = 100,
     search: str | None = None,
     expected_sha256: str | None = None,
+    detail: str = DEFAULT_RESPONSE_DETAIL,
 ) -> dict[str, Any]:
-    """读取纯代码；执行关闭时仍可用，全程不访问控制器。"""
+    """读取纯代码；执行关闭时仍可用，全程不访问控制器。
+
+    ``detail``（Issue #65）：可选 ``compact``（默认）/ ``full``。本阶段两者回执
+    等价，后续瘦身票在 ``compact`` 下裁剪回执、``full`` 逐字段保持现结构。
+    """
     from halcon_mcp.readers.code import read_code
 
+    invalid = _check_response_detail(detail)
+    if invalid is not None:
+        return invalid
     return read_code(path, procedure=procedure, start_line=start_line, limit=limit,
                      search=search, expected_sha256=expected_sha256,
-                     allowed_roots=ctx.allowed_roots)
+                     allowed_roots=ctx.allowed_roots, detail=detail)
 
 
 def edit_hdevelop_code(
@@ -284,15 +310,22 @@ def edit_hdevelop_code(
     code: str | None = None,
     procedure: str | None = None,
     parameters: list[dict[str, Any]] | None = None,
+    detail: str = DEFAULT_RESPONSE_DETAIL,
 ) -> dict[str, Any]:
     """显式创建或按原始源码快照精准编辑；保留旧参数位置。
 
     执行能力可用时，候选源码还会走一次 ``validate_hdevelop`` 的非执行加载；
     执行未启用或候选无变化时只做 XML 结构校验，并在 ``validation`` 里如实写明
     层级——不会把「只解析了 XML」说成「HALCON 已确认可加载」。
+
+    ``detail``（Issue #65）：可选 ``compact``（默认）/ ``full``。本阶段两者回执
+    等价，后续瘦身票在 ``compact`` 下裁剪 commit 回执中的全文 diff、``full`` 保留。
     """
     from halcon_mcp.readers.edit import edit_hdevelop_code as _edit
 
+    invalid = _check_response_detail(detail)
+    if invalid is not None:
+        return invalid
     if mode not in ("edit", "create"):
         return _error("invalid_argument", "mode 须为 edit 或 create")
     validator = _load_validator(ctx) if ctx.enabled else None
@@ -304,6 +337,7 @@ def edit_hdevelop_code(
         return create_hdevelop_source(
             path, code, procedure=procedure, parameters=parameters, dry_run=dry_run,
             allowed_roots=ctx.allowed_roots, validator=validator, home=ctx.home,
+            detail=detail,
         )
     if code is not None or procedure is not None or parameters is not None:
         return _error("invalid_argument", "edit 模式请省略 code、procedure 和 parameters")
@@ -316,6 +350,7 @@ def edit_hdevelop_code(
         dry_run=dry_run,
         allowed_roots=ctx.allowed_roots,
         validator=validator,
+        detail=detail,
     )
 
 
@@ -414,15 +449,22 @@ def validate_hdevelop(
     cancel_event: Any = None,
     validation_level: str = "body",
     expected_sha256: str | None = None,
+    detail: str = DEFAULT_RESPONSE_DETAIL,
 ) -> dict[str, Any]:
     """按文件与过程做分层验证，返回快照身份，**不执行**任何语句。
 
     ``cancel_event``（Ticket #8）：MCP 客户端发 ``notifications/cancelled`` 时
     服务端把它桥接成取消信号；控制器在等待 Worker 的轮询里检查它，命中即结束
     整棵进程树并返回 ``cancelled``。
+
+    ``detail``（Issue #65）：可选 ``compact``（默认）/ ``full``。本阶段两者回执
+    等价，完整记录始终写入 run 目录；后续瘦身票在此按 ``detail`` 裁剪回执。
     """
     if not ctx.enabled:
         return ctx.disabled()
+    invalid = _check_response_detail(detail)
+    if invalid is not None:
+        return invalid
     if not (path or "").strip():
         return _error("invalid_argument", "path 不能为空")
     try:
@@ -481,6 +523,7 @@ def run_hdevelop(
     capture_control: list[str] | None = None,
     observe: Mapping[str, Any] | None = None,
     cancel_event: Any = None,
+    detail: str = DEFAULT_RESPONSE_DETAIL,
 ) -> dict[str, Any]:
     """真实执行 HDevelop 脚本并采集变量。
 
@@ -497,9 +540,15 @@ def run_hdevelop(
     捕获计划（与显式 capture 去重），执行成功后在同一 Worker epoch 上复用
     Inspector/Viewport 取统计与诊断预览；脚本**只执行一次**。省略时行为与返回
     结构与旧版逐字一致。
+
+    ``detail``（Issue #65）：可选 ``compact``（默认）/ ``full``。本阶段两者回执
+    等价，完整记录始终写入 run 目录；后续瘦身票在此按 ``detail`` 裁剪回执。
     """
     if not ctx.enabled:
         return ctx.disabled()
+    invalid = _check_response_detail(detail)
+    if invalid is not None:
+        return invalid
     if not (path or "").strip():
         return _error("invalid_argument", "path 不能为空")
     if mode not in MODES:
@@ -854,15 +903,22 @@ def capture_view(
     layers: Mapping[str, Any] | None = None,
     max_pixels: int = MAX_CAPTURE_PIXELS,
     timeout_seconds: float | None = None,
+    detail: str = DEFAULT_RESPONSE_DETAIL,
 ) -> dict[str, Any]:
     """M11：输出当前视野（display）与/或原尺寸 ROI（native_roi）。
 
     ``mode=native_roi`` 给原采样网格的无损裁剪（可给 ``roi=[r1,c1,r2,c2]``
     直接按原图坐标取块）；``mode=display`` 给当前 zoom/pan 的呈现图，附
     ``fidelity`` 与双向坐标映射。
+
+    ``detail``（Issue #65）：可选 ``compact``（默认）/ ``full``。本阶段两者回执
+    等价，后续瘦身票在 ``compact`` 下去除顶层与 ``view`` 内重复元数据、``full`` 保留。
     """
     if not ctx.enabled:
         return ctx.disabled()
+    invalid = _check_response_detail(detail)
+    if invalid is not None:
+        return invalid
     try:
         request = CaptureViewRequest(
             view_id=view_id,
