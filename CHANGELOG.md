@@ -2,6 +2,30 @@
 
 本项目更新记录使用中文。版本遵循语义化版本号；以下测试状态均以仓库内验收报告为依据。
 
+## [0.1.1] — 2026-11-29
+
+### 修复
+- **非 D 盘授权工作区**：`convert_hdevelop_source` 不再硬编码 D 盘，改为按 `allowed_roots`
+  校验授权路径；保留 `..` 父目录穿越、重解析点与 HALCON 安装目录防护。文档、MCP
+  指令与使用指南同步移除 D 盘产品要求。
+- **`.hdpl` 转换失败归因**：HALCON 24.11 对错误密码、多密码/部分保护与损坏密文
+  均返回 `-1/4294967295` 且无产物，产品统一保守返回 `conversion_failed`，不再误报
+  `wrong_password`、`unsupported_protection_layout` 或 `capability_unavailable`。
+  能力探针严格核对 XML 完整内容、`halcon_version` 与 Base64 载荷；响应与错误不包含密码。
+- **受保护 `.hdpl` 结构变更**：`convert_hdevelop_source` 新增 `added_procedures`、
+  `renamed_procedures`、`interface_procedures` 显式授权参数，支持全库统一密码保护的
+  `.hdpl` 新增 Procedure、改名与接口调整；未授权 Procedure 与文件元数据严格保持不变，
+  原密码复保、独立重开验证与 Windows 文件事务原子提交保留。
+
+### 验证
+- 独立 Claude Tester/Reviewer 对提交 `8342158` 执行 110 项真实 HALCON 24.11.1.0
+  回归与全部质量门禁，结论 `review_passed`。
+- `ruff`、`mypy`（61 文件）、MCP SDK stdio 探针与 CLI 检查通过。
+
+### 未验证
+- E/F 盘物理落盘与跨盘 Windows 事务提交未执行（测试与临时文件限制在 D 盘）；
+  其他 HALCON 24.11 补丁版本的 XML 根属性次序未实测。
+
 ## [Unreleased] — M12 返修 r2：证据与归因修正（2026-10-24）
 
 依据独立验收 `docs/runtime-acceptance/M12-acceptance.md` 的阻塞项与非阻塞建议返修，
