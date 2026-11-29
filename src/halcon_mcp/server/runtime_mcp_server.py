@@ -182,7 +182,10 @@ INSTRUCTIONS = (
     'edit_hdevelop_code 均接受可选 detail="compact"（默认）或 "full"；'
     "compact 裁剪冗余明细（如 validate_hdevelop 将内置 procedure 清单替换为计数、"
     "run_hdevelop 将 dev_calls 聚合为频次字典并省略 request/sample/available_control_vars "
-    "与重复说明、read_hdevelop_code 默认返回紧凑行文本 code 并省略空元数据），"
+    "与重复说明、read_hdevelop_code 默认返回紧凑行文本 code 并省略空元数据、"
+    "capture_view 将源信息集中于 view.source、坐标映射集中于 geometry，省略重复图层配置、"
+    "edit_hdevelop_code 提交时以 diff_summary 替代 diff/create preview 正文，保留哈希与验证）；"
+    "dry_run=true 保留完整预览，full 逐字段保留既有回执，截图像素与落盘产物保持完整。"
     '需要完整明细时显式传 detail="full"（read_hdevelop_code 亦支持 format="json" 恢复 JSON 行对象；'
     "落盘 run.json 始终完整）。\n"
     "**无头显示语义**：本服务无 GUI，dev_open_window 只打开不可见空窗口，dev_display/"
@@ -386,7 +389,10 @@ def create_server(
             "先 dry_run=true 检查 create 的 preview/预测 SHA 或 edit 的 HDevelop 风格 diff，"
             "再 dry_run=false 提交；create 独占写入，edit 原子替换。"
             "文件操作继承运行进程的 Windows 用户权限；expected_text、重叠/歧义目标或语义不完整源码会拒绝且保持原文件。"
-            "此工具只做结构校验和可选非执行加载验证，绝不隐式运行编辑后的用户代码。可选 detail=compact（默认）/full。"
+            "此工具只做结构校验和可选非执行加载验证，绝不隐式运行编辑后的用户代码。"
+            "detail=compact（默认）提交成功时以 diff_summary（文件/hunk/增删行数）替代全文 diff，"
+            "create 提交同样省略 preview 正文；保留哈希、validation 与 edits_applied。"
+            "dry_run=true 保留现有预览；detail=full 逐字段恢复既有完整回执。"
         )
     )
     def edit_hdevelop_code(
@@ -778,7 +784,10 @@ def create_server(
             "display 的 fidelity 明确说明是否重采样：exact_native_1to1 才与原图逐像素一致；"
             "缩小与非整数放大都是 nearest 重采样。native_roi 与原图坐标一一对应。"
             "非 PNG 原生类型（real/int4 等）返回带 display_mapping 的显示图，"
-            "原始像素请用 inspect_runtime 读取。可选 detail=compact（默认）/full。"
+            "原始像素请用 inspect_runtime 读取。detail=compact（默认）省略顶层 source、"
+            "display.row_column_transform、native_roi 重复坐标和重复图层配置；"
+            "源信息统一位于 view.source，坐标映射统一位于 geometry，保留路径、SHA、fidelity 与源对象未变证据。"
+            "detail=full 逐字段保留既有完整回执，像素、图层与落盘 PNG 保持完整。"
         )
     )
     def capture_view(

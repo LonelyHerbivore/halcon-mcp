@@ -320,6 +320,73 @@ def compact_run_result(result: Mapping[str, Any]) -> dict[str, Any]:
     return compacted
 
 
+def compact_capture_result(result: Mapping[str, Any]) -> dict[str, Any]:
+    """截图回执去重；坐标集中于 ``geometry``，源信息集中于 ``view.source``（#71）。"""
+    compacted = dict(result)
+    view = result.get("view", {})
+    geometry = result.get("geometry", {})
+    if not isinstance(view, Mapping) or not isinstance(geometry, Mapping):
+        return compacted
+    if "source" in result and result["source"] == view.get("source"):
+        compacted.pop("source")
+    transform = geometry.get("row_column_transform", {})
+    display = result.get("display")
+    if isinstance(display, Mapping):
+        display = dict(display)
+        if "row_column_transform" in display and display["row_column_transform"] == transform:
+            display.pop("row_column_transform")
+        paint_layers = display.get("paint_layers")
+        if isinstance(paint_layers, Mapping) and paint_layers.get("layers") == view.get("layers"):
+            display["paint_layers"] = {k: v for k, v in paint_layers.items() if k != "layers"}
+        compacted["display"] = display
+    native = result.get("native_roi")
+    roi = geometry.get("native_roi")
+    if isinstance(native, Mapping) and isinstance(roi, Mapping) and isinstance(transform, Mapping):
+        native = dict(native)
+        for key in ("row1", "column1", "row2", "column2", "width", "height"):
+            if key in native and native[key] == roi.get(key):
+                native.pop(key)
+        for key, canonical in (("row_column_order", "roi_order"), ("inclusive", "roi_inclusive")):
+            if key in native and native[key] == transform.get(canonical):
+                native.pop(key)
+        origin = (
+            f"native_roi[0,0] 对应的原图坐标 = (row={roi.get('row1')}, "
+            f"column={roi.get('column1')})"
+        )
+        if native.get("origin_mapping") == origin:
+            native.pop("origin_mapping")
+        compacted["native_roi"] = native
+    return compacted
+
+
+def compact_edit_result(result: Mapping[str, Any]) -> dict[str, Any]:
+    """成功提交仅返回 diff 统计；dry-run、失败与底层完整结果保持原样（#71）。"""
+    compacted = dict(result)
+    if not result.get("ok") or result.get("dry_run") is not False:
+        return compacted
+    diff = result.get("diff")
+    if isinstance(diff, str):
+        # unified_diff 的前两行是文件头；hunk 内以 +++/--- 开头的正文仍计入增删行。
+        lines = diff.splitlines()[2:]
+        compacted.pop("diff")
+        compacted["diff_summary"] = {
+            "files_changed": int(bool(result.get("changed", diff))),
+            "hunks": sum(line.startswith("@@ ") for line in lines),
+            "lines_added": sum(line.startswith("+") for line in lines),
+            "lines_removed": sum(line.startswith("-") for line in lines),
+        }
+    elif result.get("mode") == "create" and result.get("created"):
+        # procedures 来自完整候选；preview.code 可能已在 8000 字符处截断。
+        compacted.pop("preview", None)
+        compacted["diff_summary"] = {
+            "files_changed": 1,
+            "hunks": 1,
+            "lines_added": sum(item["body_lines"] for item in result["procedures"]),
+            "lines_removed": 0,
+        }
+    return compacted
+
+
 def build_display_warnings(dev_calls: Sequence[str] | None) -> list[dict[str, Any]]:
     """根据 ``dev_calls`` 组装无头绘制告警列表（Issue #66）。
 
@@ -2264,6 +2331,8 @@ __all__ = [
     "aggregate_dev_calls",
     "body_nodes",
     "classify_runtime_error",
+    "compact_capture_result",
+    "compact_edit_result",
     "compact_run_result",
     "compact_validate_result",
     "describe_value",

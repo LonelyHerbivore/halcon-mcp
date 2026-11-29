@@ -49,6 +49,8 @@ from halcon_mcp.runtime.contract import (
     RunRequest,
     SampleSpec,
     ValidateRequest,
+    compact_capture_result,
+    compact_edit_result,
     compact_run_result,
     compact_validate_result,
     dumps,
@@ -349,8 +351,9 @@ def edit_hdevelop_code(
     执行未启用或候选无变化时只做 XML 结构校验，并在 ``validation`` 里如实写明
     层级——不会把「只解析了 XML」说成「HALCON 已确认可加载」。
 
-    ``detail``（Issue #65）：可选 ``compact``（默认）/ ``full``。本阶段两者回执
-    等价，后续瘦身票在 ``compact`` 下裁剪 commit 回执中的全文 diff、``full`` 保留。
+    ``detail``（Issue #65 / #71）：``compact``（默认）在成功提交时以 ``diff_summary``
+    替代全文 ``diff``（create 模式替代 ``preview``），保留全部哈希、``validation`` 与
+    ``edits_applied``；``full`` 逐字段保持既有完整回执，``dry_run=true`` 始终保留预览。
     """
     from halcon_mcp.readers.edit import edit_hdevelop_code as _edit
 
@@ -365,16 +368,17 @@ def edit_hdevelop_code(
             return _error("invalid_argument", "create 模式请省略 expected_sha256 和 edits")
         from halcon_mcp.writers.create import create_hdevelop_source
 
-        return create_hdevelop_source(
+        result = create_hdevelop_source(
             path, code, procedure=procedure, parameters=parameters, dry_run=dry_run,
             allowed_roots=ctx.allowed_roots, validator=validator, home=ctx.home,
             detail=detail,
         )
+        return compact_edit_result(result) if detail == RESPONSE_DETAIL_COMPACT else result
     if code is not None or procedure is not None or parameters is not None:
         return _error("invalid_argument", "edit 模式请省略 code、procedure 和 parameters")
     if expected_sha256 is None or edits is None:
         return _error("invalid_argument", "edit 模式须提供 expected_sha256 和 edits")
-    return _edit(
+    result = _edit(
         path,
         expected_sha256,
         edits,
@@ -383,6 +387,7 @@ def edit_hdevelop_code(
         validator=validator,
         detail=detail,
     )
+    return compact_edit_result(result) if detail == RESPONSE_DETAIL_COMPACT else result
 
 
 def convert_hdevelop_source(
@@ -948,8 +953,10 @@ def capture_view(
     直接按原图坐标取块）；``mode=display`` 给当前 zoom/pan 的呈现图，附
     ``fidelity`` 与双向坐标映射。
 
-    ``detail``（Issue #65）：可选 ``compact``（默认）/ ``full``。本阶段两者回执
-    等价，后续瘦身票在 ``compact`` 下去除顶层与 ``view`` 内重复元数据、``full`` 保留。
+    ``detail``（Issue #65 / #71）：``compact``（默认）省略顶层 ``source``、
+    ``display.row_column_transform``、``native_roi`` 重复坐标与重复的图层配置；
+    完整源信息位于 ``view.source``，坐标映射位于 ``geometry``。``full`` 逐字段保留
+    既有结构；两者均保留路径、SHA、保真度及源对象未变证据，像素与内部结果保持完整。
     """
     invalid = _check_response_detail(detail)
     if invalid is not None:
@@ -976,7 +983,8 @@ def capture_view(
         "layers": dict(request.layers) if request.layers else None,
         "max_pixels": request.max_pixels,
     }
-    return _view_call(ctx, "capture", payload, timeout_seconds=request.timeout_seconds)
+    result = _view_call(ctx, "capture", payload, timeout_seconds=request.timeout_seconds)
+    return compact_capture_result(result) if detail == RESPONSE_DETAIL_COMPACT else result
 
 
 def close_views(ctx: RuntimeToolContext, view_id: str | None = None) -> dict[str, Any]:
