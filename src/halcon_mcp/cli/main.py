@@ -1202,6 +1202,7 @@ def cmd_hdev(args: argparse.Namespace) -> int:
             str(args.path), procedure=args.procedure, start_line=args.start_line,
             limit=args.limit, search=args.search, expected_sha256=args.expected_sha256,
             allowed_roots=(args.path.absolute().parent,),
+            detail="full", format="json",
         )
         if args.json:
             print(json.dumps(view, ensure_ascii=False, indent=2))

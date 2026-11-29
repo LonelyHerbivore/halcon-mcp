@@ -283,24 +283,52 @@ def read_hdevelop_code(
     path: str,
     procedure: str | None = None,
     start_line: int = 1,
-    limit: int = 100,
+    limit: int | None = None,
     search: str | None = None,
     expected_sha256: str | None = None,
     detail: str = DEFAULT_RESPONSE_DETAIL,
+    format: str | None = None,
 ) -> dict[str, Any]:
     """读取纯代码；执行关闭时仍可用，全程不访问控制器。
 
-    ``detail``（Issue #65）：可选 ``compact``（默认）/ ``full``。本阶段两者回执
-    等价，后续瘦身票在 ``compact`` 下裁剪回执、``full`` 逐字段保持现结构。
+    ``detail``（Issue #65 / #70）：可选 ``compact``（默认）/ ``full``；
+    ``format``（Issue #70）：可选 ``text`` / ``json``，省略时跟随 ``detail``
+    （``compact`` 默认 ``text``，``full`` 默认 ``json``）。
+
+    - ``text``（默认）：返回紧凑行文本 ``code``（格式 ``<body_line>:<l|c>|<text>``，
+      ``l`` 为语句、``c`` 为注释，首个 ``|`` 后原样保留缩进）及 ``format="text"`` /
+      ``line_format``；``detail="compact"`` 同时精简 ``procedures[]`` 空字段，
+      ``detail="full"`` 保留完整 ``procedures[]`` 元数据。
+    - ``json``（含 ``detail="full"`` 默认）：逐字段保持既有 ``lines[]`` JSON 行对象
+      与完整 ``procedures[]`` 结构，供现有调用方兼容使用。
+    - ``limit`` 省略时按行数上限（text 1000 / json 500）与字节预算（128 KiB）自适应读取，
+      中等规模（约 500 行）Procedure 可一次完整返回；显式传 ``start_line`` / ``limit``
+      与 ``expected_sha256`` / ``file_changed`` / ``search`` 语义保持不变。
     """
-    from halcon_mcp.readers.code import read_code
+    from halcon_mcp.readers.code import CODE_FORMATS, read_code
 
     invalid = _check_response_detail(detail)
     if invalid is not None:
         return invalid
-    return read_code(path, procedure=procedure, start_line=start_line, limit=limit,
-                     search=search, expected_sha256=expected_sha256,
-                     allowed_roots=ctx.allowed_roots, detail=detail)
+    if format is not None and (not isinstance(format, str) or format not in CODE_FORMATS):
+        return _error(
+            "invalid_argument",
+            f"format 必须是 {'/'.join(CODE_FORMATS)}: {format!r}",
+            field="format",
+            expected="/".join(CODE_FORMATS),
+            actual=format,
+        )
+    return read_code(
+        path,
+        procedure=procedure,
+        start_line=start_line,
+        limit=limit,
+        search=search,
+        expected_sha256=expected_sha256,
+        allowed_roots=ctx.allowed_roots,
+        detail=detail,
+        format=format,
+    )
 
 
 def edit_hdevelop_code(

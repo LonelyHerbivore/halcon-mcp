@@ -158,8 +158,11 @@ INSTRUCTIONS = (
     "本服务在本机真实执行 HALCON 24.11 HDevelop 脚本（HDevEngine），并返回控制变量、"
     "错误位置与耗时。它是**可选**的执行服务，与只读知识 MCP 分开启动。\n"
     "**读取源码**：已保存 .hdev/.hdvp/.hdpl 优先用 read_hdevelop_code 获取纯代码、Procedure 清单"
-    "和接口；按各 Procedure 内 body_line 定位。后续分页传 expected_sha256，文件变化后"
-    "重新读取首屏；incomplete_semantic_view 表示存在尚未可靠解释的内容。读取无需 Worker。\n"
+    "和接口；按各 Procedure 内 1 起 body_line 定位。默认返回紧凑行文本（code 字段，每行 "
+    "<body_line>:<l|c>|<text>，l=语句、c=注释、保留缩进），省略 limit 时自适应整段读取"
+    "（约 500 行级 Procedure 可一次读完，上限 text 1000 行 / json 500 行且受 128 KiB 字节预算约束）；"
+    '需要原有 JSON 行对象结构时显式传 format="json" 或 detail="full"。后续分页传 expected_sha256，'
+    "文件变化后重新读取首屏；incomplete_semantic_view 表示存在尚未可靠解释的内容。读取无需 Worker。\n"
     "**多 Procedure 工程**：在原生 .hdpl 上用 edit_hdevelop_code 的 create_procedure/"
     "update_procedure/delete_procedure 新增、修改、删除正文或接口，先 dry_run 再提交同一 SHA。"
     "修复时依据 failure.errors[] 的 source_file/source_sha256/procedure/body_line 定位确切文件；"
@@ -179,7 +182,9 @@ INSTRUCTIONS = (
     'edit_hdevelop_code 均接受可选 detail="compact"（默认）或 "full"；'
     "compact 裁剪冗余明细（如 validate_hdevelop 将内置 procedure 清单替换为计数、"
     "run_hdevelop 将 dev_calls 聚合为频次字典并省略 request/sample/available_control_vars "
-    '与重复说明），需要完整明细时显式传 detail="full"（落盘 run.json 始终完整）。\n'
+    "与重复说明、read_hdevelop_code 默认返回紧凑行文本 code 并省略空元数据），"
+    '需要完整明细时显式传 detail="full"（read_hdevelop_code 亦支持 format="json" 恢复 JSON 行对象；'
+    "落盘 run.json 始终完整）。\n"
     "**无头显示语义**：本服务无 GUI，dev_open_window 只打开不可见空窗口，dev_display/"
     "dev_disp_text 仅拦截记录而不渲染；脚本含此类绘制调用时，run_hdevelop 回执新增结构化 "
     'warnings[]（code="display_not_rendered"，含被忽略调用的名称与次数，compact/full 均保留，'
@@ -338,25 +343,32 @@ def create_server(
         description=(
             "读取已保存 .hdev/.hdvp/.hdpl 的纯 HDevelop 代码、Procedure 清单、Public/Private、文档和四类有序接口。"
             "按 Procedure 内 1 起 body_line 定位，保留注释、空行与缩进；无需启动 Worker。"
+            "默认（detail=compact 且省略 format）返回紧凑行文本 code（每行 <body_line>:<l|c>|<text>，"
+            "l 为语句、c 为注释，首个 | 后原样保留缩进）并精简 procedures[] 空字段；"
+            '显式传 format="json" 或 detail="full" 可恢复既有 lines[] JSON 行对象与完整元数据'
+            '（detail="full" 搭配 format="text" 返回紧凑行文本加完整元数据）。'
+            "省略 limit 时自适应整段读取（text 最多 1000 行 / json 最多 500 行，且受 128 KiB 字节预算约束），"
+            "约 500 行级 Procedure 可一次读完；显式传 start_line/limit（1..1000）按页读取。"
             "直接使用当前 Windows 用户可读取的源码文件；后续分页须传 expected_sha256，文件变化返回 file_changed。"
             "search 为大小写敏感字面搜索；受保护源码返回 password_required、原件 SHA 与保护范围，请直接询问用户密码。"
             "密码可能被对话、终端记录和进程列表看到；授权后用 convert_hdevelop_source 生成临时副本。"
             "未知语义标记 incomplete_semantic_view。跨文件错误按 failure.errors[] 的来源 SHA 和 Procedure 定位；"
-            "修改后重新读取，验证并显式运行最终版本。可选 detail=compact（默认）/full。"
+            "修改后重新读取，验证并显式运行最终版本。可选 detail=compact（默认）/full 与 format=text/json。"
         )
     )
     def read_hdevelop_code(
         path: str,
         procedure: str | None = None,
         start_line: int = 1,
-        limit: int = 100,
+        limit: int | None = None,
         search: str | None = None,
         expected_sha256: str | None = None,
         detail: str = DEFAULT_RESPONSE_DETAIL,
+        format: str | None = None,
     ) -> str:
         return runtime_tools.dumps_tool(runtime_tools.read_hdevelop_code(
             context, path, procedure=procedure, start_line=start_line, limit=limit,
-            search=search, expected_sha256=expected_sha256, detail=detail,
+            search=search, expected_sha256=expected_sha256, detail=detail, format=format,
         ))
 
     @tool(
