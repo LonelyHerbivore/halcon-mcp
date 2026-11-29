@@ -321,13 +321,15 @@ def compact_run_result(result: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def compact_capture_result(result: Mapping[str, Any]) -> dict[str, Any]:
-    """截图回执去重；坐标集中于 ``geometry``，源信息集中于 ``view.source``（#71）。"""
+    """成功截图去重；失败保持完整，坐标与源信息集中于 ``geometry``/``view.source``（#71）。"""
     compacted = dict(result)
+    if result.get("ok") is not True:
+        return compacted
     view = result.get("view", {})
     geometry = result.get("geometry", {})
     if not isinstance(view, Mapping) or not isinstance(geometry, Mapping):
         return compacted
-    if "source" in result and result["source"] == view.get("source"):
+    if "source" in result and "source" in view and result["source"] == view["source"]:
         compacted.pop("source")
     transform = geometry.get("row_column_transform", {})
     display = result.get("display")
@@ -343,18 +345,17 @@ def compact_capture_result(result: Mapping[str, Any]) -> dict[str, Any]:
     roi = geometry.get("native_roi")
     if isinstance(native, Mapping) and isinstance(roi, Mapping) and isinstance(transform, Mapping):
         native = dict(native)
+        if native.get("coordinate_space") == "source" and all(
+            key in native and key in roi and native[key] == roi[key]
+            for key in ("row1", "column1", "row2", "column2")
+        ):
+            native.pop("origin_mapping", None)
         for key in ("row1", "column1", "row2", "column2", "width", "height"):
             if key in native and native[key] == roi.get(key):
                 native.pop(key)
         for key, canonical in (("row_column_order", "roi_order"), ("inclusive", "roi_inclusive")):
             if key in native and native[key] == transform.get(canonical):
                 native.pop(key)
-        origin = (
-            f"native_roi[0,0] 对应的原图坐标 = (row={roi.get('row1')}, "
-            f"column={roi.get('column1')})"
-        )
-        if native.get("origin_mapping") == origin:
-            native.pop("origin_mapping")
         compacted["native_roi"] = native
     return compacted
 
