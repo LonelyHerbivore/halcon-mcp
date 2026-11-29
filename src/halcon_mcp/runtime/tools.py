@@ -460,11 +460,11 @@ def validate_hdevelop(
     ``detail``（Issue #65）：可选 ``compact``（默认）/ ``full``。本阶段两者回执
     等价，完整记录始终写入 run 目录；后续瘦身票在此按 ``detail`` 裁剪回执。
     """
-    if not ctx.enabled:
-        return ctx.disabled()
     invalid = _check_response_detail(detail)
     if invalid is not None:
         return invalid
+    if not ctx.enabled:
+        return ctx.disabled()
     if not (path or "").strip():
         return _error("invalid_argument", "path 不能为空")
     try:
@@ -544,11 +544,11 @@ def run_hdevelop(
     ``detail``（Issue #65）：可选 ``compact``（默认）/ ``full``。本阶段两者回执
     等价，完整记录始终写入 run 目录；后续瘦身票在此按 ``detail`` 裁剪回执。
     """
-    if not ctx.enabled:
-        return ctx.disabled()
     invalid = _check_response_detail(detail)
     if invalid is not None:
         return invalid
+    if not ctx.enabled:
+        return ctx.disabled()
     if not (path or "").strip():
         return _error("invalid_argument", "path 不能为空")
     if mode not in MODES:
@@ -914,11 +914,11 @@ def capture_view(
     ``detail``（Issue #65）：可选 ``compact``（默认）/ ``full``。本阶段两者回执
     等价，后续瘦身票在 ``compact`` 下去除顶层与 ``view`` 内重复元数据、``full`` 保留。
     """
-    if not ctx.enabled:
-        return ctx.disabled()
     invalid = _check_response_detail(detail)
     if invalid is not None:
         return invalid
+    if not ctx.enabled:
+        return ctx.disabled()
     try:
         request = CaptureViewRequest(
             view_id=view_id,

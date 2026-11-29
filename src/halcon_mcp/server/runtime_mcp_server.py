@@ -175,6 +175,9 @@ INSTRUCTIONS = (
     "body 为指定过程及可达依赖的非执行正文解析；coverage 分别披露执行和算法精度。"
     "库实际调用用独立 .hdev driver 精确 import 后 run_hdevelop，核对输出断言。"
     "会话结束先 discard 未提交候选、release_runtime_objects，再关闭 stdio 连接回收 Worker。\n"
+    "**回执分层**：validate_hdevelop/run_hdevelop/read_hdevelop_code/capture_view/"
+    'edit_hdevelop_code 均接受可选 detail="compact"（默认）或 "full"；'
+    "默认 compact 便于控制上下文体积，需要完整明细时显式传 detail=\"full\"（落盘 run 记录始终完整）。\n"
     "**典型流程**：1) 用知识 MCP 的 get_operator(batch=[...], detail=\"compact\") 一次核对"
     "本任务真正要用的算子；需要参数细节时只对那一个算子查 detail=\"full\"；写多个对象的"
     "操作时优先用控制元组与原生批量算子。2) 新建程序优先用 "

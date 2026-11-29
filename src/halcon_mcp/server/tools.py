@@ -102,7 +102,10 @@ USAGE_GUIDE: dict[str, dict[str, str]] = {
             "6. 不要声称已运行过这些代码——本服务从不执行 .hdev。\n"
             '7. 要落地脚本时优先用独立 Runtime MCP 的 edit_hdevelop_code(mode="create") '
             "提交纯 HDevelop code；详情见 topic=generating，`halcon-mcp hdev new` 为备选。"
-            "再用 validate_hdevelop 确认加载，并显式 run_hdevelop 验证变量。顺序上**先出可加载"
+            "再用 validate_hdevelop 确认加载，并显式 run_hdevelop 验证变量。"
+            'Runtime 的 validate_hdevelop/run_hdevelop/read_hdevelop_code/capture_view/'
+            'edit_hdevelop_code 均接受可选 detail="compact"（默认）/"full"（落盘记录始终完整）。'
+            "顺序上**先出可加载"
             "初稿再回头补细节**，不要先把整份文档读完。\n"
             "8. **错误处理要据实归因**：算子名查不到时按返回的 kind 与 next_steps 处理，"
             "不要臆造签名；真实执行报错时保留工具回执里的错误位置与 failure.kind，"
@@ -160,7 +163,9 @@ USAGE_GUIDE: dict[str, dict[str, str]] = {
             "validation_level=body, expected_sha256=...) 做非执行正文解析。structure 为结构，"
             "库的 load 只检查 import 声明；coverage 分别披露正文、执行与算法质量。"
             "随后显式 run_hdevelop 并核对实际变量；库用精确 import 的 .hdev driver 实际调用。"
-            "dry-run 与无 Worker 创建仅结构校验，validation.status=UNVERIFIED。\n"
+            "dry-run 与无 Worker 创建仅结构校验，validation.status=UNVERIFIED。"
+            '上述 read/edit/validate/run 工具均接受可选 detail="compact"（默认）/"full"，'
+            '需要完整回执字段时显式传 detail="full"。\n'
             "**保护转换：** password_required 后取得本次密码授权，使用独立 Runtime 的 "
             "convert_hdevelop_source(action=unprotect) 建候选，再 read/edit/validate；"
             "reprotect 携带原件/候选 SHA、授权 procedures（全库单密码 .hdpl 可额外传 "
