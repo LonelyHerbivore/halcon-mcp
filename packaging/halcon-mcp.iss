@@ -14,7 +14,7 @@
 
 #define MyAppName "HALCON Knowledge MCP"
 #ifndef MyAppVersion
-  #define MyAppVersion "0.2.0"
+  #define MyAppVersion "0.2.1"
 #endif
 #define MyAppExeName "halcon-mcp.exe"
 #define MyAppPublisher "HALCON MCP Project"
@@ -283,10 +283,12 @@ begin
   AgentPage.Add('Codex');
   AgentPage.Add('Claude Code');
   AgentPage.Add('DeepSeek Harness');
-  { 三项默认均不选；保留显式初始化，防止后续界面重构意外改变默认值。 }
+  AgentPage.Add('Antigravity');
+  { 四项默认均不选；保留显式初始化，防止后续界面重构意外改变默认值。 }
   AgentPage.Values[0] := False;
   AgentPage.Values[1] := False;
   AgentPage.Values[2] := False;
+  AgentPage.Values[3] := False;
 
   DshHomePath := Trim(GetEnv('DSH_HOME'));
   if DshHomePath = '' then
@@ -319,7 +321,7 @@ begin
 end;
 
 { Win32_Process 能区分 node.exe 启动的 DSH/Claude 与其它 Node 服务。
-  返回位掩码：1 Codex；2 Claude Code；4 DSH；16 查询失败。
+  返回位掩码：1 Codex；2 Claude Code；4 DSH；8 Antigravity；16 查询失败。
   不结束任何进程，仅阻止安装时修改正在运行的所选客户端。 }
 function RunningAgentMask: Integer;
 var
@@ -337,6 +339,7 @@ begin
     + 'if($n -eq ''claude.exe'' -or ($js -and $c.Contains(''\@anthropic-ai\claude-code\''))){$mask=$mask -bor 2};'
     + 'if($n -eq ''dsh.exe'' -or $n -eq ''deepseek harness.exe'' -or '
     + '($js -and $c.Contains(''\@deepseek-ai\dsh\''))){$mask=$mask -bor 4};'
+    + 'if($n -eq ''agy.exe'' -or $n -eq ''antigravity.exe''){$mask=$mask -bor 8};'
     + '};exit $mask}catch{exit 16}';
   Params := '-NoProfile -NonInteractive -Command "' + Script + '"';
   ExitCode := -1;
@@ -346,7 +349,7 @@ begin
   except
     Started := False;
   end;
-  if Started and (ExitCode >= 0) and (ExitCode <= 7) then
+  if Started and (ExitCode >= 0) and (ExitCode <= 15) then
     Result := ExitCode
   else
     Result := 16;
@@ -426,12 +429,12 @@ begin
   end;
   if (CurPageID = AgentPage.ID) and (not WizardSilent) then
   begin
-    if AgentPage.Values[0] or AgentPage.Values[1] or AgentPage.Values[2] then
+    if AgentPage.Values[0] or AgentPage.Values[1] or AgentPage.Values[2] or AgentPage.Values[3] then
     begin
       Mask := RunningAgentMask;
       if Mask = 16 then
       begin
-        MsgBox('无法检查 Codex / Claude Code / DeepSeek Harness 的进程状态。'
+        MsgBox('无法检查 Codex / Claude Code / DeepSeek Harness / Antigravity 的进程状态。'
           + #13#10 + '请检查 Windows Management Instrumentation 服务后重试。',
           mbError, MB_OK);
         Result := False;
@@ -444,6 +447,8 @@ begin
         RunningList := RunningList + 'Claude Code' + #13#10;
       if AgentPage.Values[2] and ((Mask and 4) <> 0) then
         RunningList := RunningList + 'DeepSeek Harness' + #13#10;
+      if AgentPage.Values[3] and ((Mask and 8) <> 0) then
+        RunningList := RunningList + 'Antigravity' + #13#10;
       if RunningList <> '' then
       begin
         MsgBox('以下已选 Agent 正在运行，请完全退出后再安装：'
@@ -618,7 +623,10 @@ begin
     CodexKnowledgeCommand + #13#10 +
     CodexRuntimeCommand + #13#10 +
     ClaudeKnowledgeCommand + #13#10 +
-    ClaudeRuntimeCommand;
+    ClaudeRuntimeCommand + #13#10 +
+    'agy mcp add halcon "' + ExePath + '" serve' + #13#10 +
+    'agy mcp add' + RuntimePythonEnvArg('--env')
+      + ' halcon-runtime "' + ExePath + '" runtime serve';
 end;
 
 function AgentSelected(Index: Integer): Boolean;
@@ -670,6 +678,14 @@ begin
       Lines.Add('# Runtime 通过时，以上命令追加：--runtime-python "'
         + DetectedRuntimePython + '"');
     Lines.Add('"' + ExePath + '" guidance install --client dsh');
+    Lines.Add('# Antigravity 桌面端及 CLI：关闭客户端后统一同步；仅 Knowledge 时省略 Runtime 参数。');
+    if RuntimeSetupSucceeded and (DetectedRuntimePython <> '') then
+      Lines.Add('"' + ExePath + '" --home "' + ExpandConstant('{app}')
+        + '" lifecycle sync --client antigravity --runtime-python "' + DetectedRuntimePython + '"')
+    else
+      Lines.Add('"' + ExePath + '" --home "' + ExpandConstant('{app}')
+        + '" lifecycle sync --client antigravity');
+    Lines.Add('"' + ExePath + '" guidance install --client antigravity');
     Lines.SaveToFile(Path);
   finally
     Lines.Free;
@@ -870,6 +886,66 @@ begin
       + '；确认 DSH 0.2.0 及以上及 ' + ProfileName + ' Profile 后重试。');
   end;
 end;
+function SyncSelectedAntigravity(Receipt: TStringList): Boolean;
+var
+  ResultCode: Integer;
+  CommandLine, CheckUser, DetailPath: String;
+  DetailLines: TArrayOfString;
+  SameUser, Started: Boolean;
+begin
+  Result := False;
+  CheckUser := '--home "' + ExpandConstant('{app}')
+    + '" lifecycle same-user --profile "' + GetEnv('USERPROFILE') + '"';
+  ResultCode := -1;
+  try
+    SameUser := ExecAsOriginalUser(ExePath, CheckUser, '',
+      SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  except
+    SameUser := False;
+  end;
+  if not SameUser or (ResultCode <> 0) then
+  begin
+    Receipt.Add('[FAILED] Antigravity：安装账户与原始用户不一致，保留配置。');
+    Exit;
+  end;
+  if (RunningAgentMask and 24) <> 0 then
+  begin
+    Receipt.Add('[FAILED] Antigravity：客户端仍在运行或进程检查失败，请退出后手动重试。');
+    Exit;
+  end;
+  CommandLine := '--home "' + ExpandConstant('{app}')
+    + '" lifecycle sync --client antigravity';
+  if RuntimeSetupSucceeded and (DetectedRuntimePython <> '') then
+    CommandLine := CommandLine + ' --runtime-python "' + DetectedRuntimePython + '"';
+  ResultCode := -1;
+  try
+    Started := Exec(ExePath, CommandLine, ExpandConstant('{app}'),
+      SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  except
+    Started := False;
+  end;
+  if Started and (ResultCode = 0) then
+  begin
+    Receipt.Add('[OK] Antigravity/halcon：共享配置注册成功。');
+    if RuntimeSetupSucceeded then
+      Receipt.Add('[OK] Antigravity/halcon-runtime：共享配置注册成功。')
+    else
+      Receipt.Add('[FAILED] Antigravity/halcon-runtime: ' + RuntimeBootstrapNote);
+    Result := RunAgentGuidance('Antigravity', 'install', 'antigravity', Receipt);
+    if not RuntimeSetupSucceeded then
+      Result := False;
+  end
+  else
+  begin
+    Receipt.Add('[FAILED] Antigravity/lifecycle sync (exit=' + IntToStr(ResultCode) + ')');
+    DetailPath := ExpandConstant('{app}\logs\antigravity-sync-error.txt');
+    if FileExists(DetailPath) and LoadStringsFromFile(DetailPath, DetailLines) then
+      if GetArrayLength(DetailLines) > 0 then
+        Receipt.Add('[DETAIL] ' + DetailLines[0]);
+    Receipt.Add('请查看 client-commands.txt；诊断路径：' + DetailPath);
+  end;
+end;
+
 procedure RegisterSelectedAgents;
 var
   Receipt: TStringList;
@@ -886,7 +962,8 @@ begin
     Receipt.Add('# Runtime 引导: ' + RuntimeBootstrapNote);
     Receipt.Add('# 选择: Codex=' + YesNo(AgentSelected(0))
       + ' Claude Code=' + YesNo(AgentSelected(1))
-      + ' DeepSeek Harness=' + YesNo(AgentSelected(2)));
+      + ' DeepSeek Harness=' + YesNo(AgentSelected(2))
+      + ' Antigravity=' + YesNo(AgentSelected(3)));
     if AgentSelected(2) and not WizardSilent then
       Receipt.Add('# DSH Profile 选择: web=' + YesNo(DshProfilePage.Values[0])
         + ' desktop=' + YesNo(DshProfilePage.Values[1])
@@ -943,6 +1020,13 @@ begin
       end
       else
         Receipt.Add('[SKIPPED] DeepSeek Harness：未勾选，配置保持不变。');
+      if AgentSelected(3) then
+      begin
+        if not SyncSelectedAntigravity(Receipt) then
+          Failures := Failures + 1;
+      end
+      else
+        Receipt.Add('[SKIPPED] Antigravity：未勾选，配置保持不变。');
     end;
     Receipt.Add('');
     Receipt.Add('# 可重试命令（客户端命令缺失或注册失败时手动执行）：');
@@ -1013,6 +1097,32 @@ begin
   Result := True;
   if not FileExists(ExePath) then
     Exit;
+  Started := RunLifecycleUninstall('antigravity-tracked', ResultCode);
+  if not Started or ((ResultCode <> 0) and (ResultCode <> 10)) then
+  begin
+    if not UninstallSilent then
+      MsgBox('无法检查 Antigravity 注册归属，请检查安装配置后重试。', mbError, MB_OK);
+    Result := False;
+    Exit;
+  end;
+  if ResultCode = 10 then
+  begin
+    while (RunningAgentMask and 24) <> 0 do
+    begin
+      if UninstallSilent then
+      begin
+        Result := False;
+        Exit;
+      end;
+      Choice := MsgBox('Antigravity 正在运行或进程状态无法确认。请退出桌面端和 CLI，或取消卸载。',
+        mbConfirmation, MB_RETRYCANCEL);
+      if Choice <> IDRETRY then
+      begin
+        Result := False;
+        Exit;
+      end;
+    end;
+  end;
   while True do
   begin
     Started := RunLifecycleUninstall('processes', ResultCode);
@@ -1033,7 +1143,7 @@ begin
     end;
     Choice := MsgBox(
       '发现正在运行的 HALCON MCP 服务或属于本安装目录的 Runtime Python。'
-      + #13#10 + '请先关闭相关 Codex / Claude Code 会话。'
+      + #13#10 + '请先关闭相关 Codex / Claude Code / DeepSeek Harness / Antigravity 会话。'
       + #13#10#13#10
       + '【是】强制停止本安装目录中的服务进程，可能中断正在进行的任务。'
       + #13#10 + '【否】我已经自行关闭，重新检查。'
@@ -1093,6 +1203,7 @@ begin
   RemoveTrackedClient('Codex', 'codex', UninstallReceipt);
   RemoveTrackedClient('Claude Code', 'claude', UninstallReceipt);
   RemoveTrackedDsh(UninstallReceipt);
+  RemoveTrackedClient('Antigravity', 'antigravity', UninstallReceipt);
   UninstallReceiptPath := AddBackslash(AppDir) + 'logs\uninstall-registration.txt';
   try
     { 卸载删除文件之前立即写回执，默认保留在安装根 logs 中。 }

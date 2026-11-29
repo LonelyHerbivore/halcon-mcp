@@ -139,11 +139,11 @@ To keep read-only lookup lightweight and execution strictly opt-in, HALCON MCP s
 
 ### Option 1: Windows Installer (Recommended, no Python required)
 
-1. Run `HALCON-MCP-0.2.0-Setup.exe` as Administrator, pick a **single installation root** (all binaries, configs, indexes, logs, and the isolated runtime stay inside this folder), and point it to your local **HALCON 24.11 installation directory**.
+1. Run `HALCON-MCP-0.2.1-Setup.exe` as Administrator, pick a **single installation root** (all binaries, configs, indexes, logs, and the isolated runtime stay inside this folder), and point it to your local **HALCON 24.11 installation directory**.
 2. The installer handles three steps automatically:
    - **Builds the knowledge index** from your local HALCON 24.11 docs and examples (usually 20–40 seconds).
    - **Bootstraps an isolated Runtime environment**: reuses a local 64-bit Python 3.11/3.12 if found (or downloads official CPython 3.12.10 into `<install-root>\runtime\python`), creates `<install-root>\runtime\.venv`, installs the exact matching `mvtec-halcon` binding from PyPI, and runs a real verification script. **Your system Python is never modified.**
-   - **Optionally registers Agent clients**: check **Codex**, **Claude Code**, or **DeepSeek Harness (DSH)** in the wizard to register MCP servers and manage the marker-delimited guidance block (`<!-- halcon-mcp:begin -->` … `<!-- halcon-mcp:end -->`) without touching your other notes.
+   - **Optionally registers Agent clients**: check **Codex**, **Claude Code**, **DeepSeek Harness (DSH)**, or **Antigravity** in the wizard to register MCP servers and manage the marker-delimited guidance block (`<!-- halcon-mcp:begin -->` … `<!-- halcon-mcp:end -->`) without touching your other notes.
 3. If Runtime bootstrap fails (e.g., offline machine), the `halcon` knowledge server still works normally. Details are written to `<install-root>\runtime\bootstrap-result.json`, and you can retry anytime:
 
 ```powershell
@@ -204,7 +204,7 @@ codex mcp add halcon-runtime --env "HALCON_MCP_RUNTIME_PYTHON=D:\Tools\HALCON-MC
 The installer also writes exact ready-to-copy commands into `<install-root>\client-commands.txt`. To refresh managed guidance blocks after an upgrade:
 
 ```powershell
-"D:\Tools\HALCON-MCP\halcon-mcp.exe" guidance install --client codex   # codex | claude | dsh
+"D:\Tools\HALCON-MCP\halcon-mcp.exe" guidance install --client codex   # codex | claude | dsh | antigravity
 ```
 
 ### DeepSeek Harness (DSH)
@@ -216,6 +216,24 @@ DSH connects via the official `@deepseek-ai/dsh-mcp-client` over stdio (**no `ds
 dsh --profile web --dump-config
 "D:\Tools\HALCON-MCP\halcon-mcp.exe" --home "D:\Tools\HALCON-MCP" lifecycle dsh-remove --json
 ```
+
+### Antigravity
+
+Select **Antigravity** in Setup. The current desktop App and agy CLI share `%USERPROFILE%\.gemini\config\mcp_config.json` and `%USERPROFILE%\.gemini\AGENTS.md`; CLI installation is not required for the App. Close both clients before synchronization. Setup preserves unrelated entries and legacy configurations. If Runtime is unavailable, omit its Python argument to register Knowledge only. For managed manual retry (run in the original user's environment with write access to the installation root):
+
+```powershell
+& "D:\Tools\HALCON-MCP\halcon-mcp.exe" --home "D:\Tools\HALCON-MCP" lifecycle sync --client antigravity --runtime-python "D:\Tools\HALCON-MCP\runtime\.venv\Scripts\python.exe"
+& "D:\Tools\HALCON-MCP\halcon-mcp.exe" guidance install --client antigravity
+```
+
+Native CLI alternatives (manual registrations are not installer-managed until adopted by lifecycle sync):
+
+```powershell
+agy mcp add halcon "D:\Tools\HALCON-MCP\halcon-mcp.exe" serve
+agy mcp add --env "HALCON_MCP_RUNTIME_PYTHON=D:\Tools\HALCON-MCP\runtime\.venv\Scripts\python.exe" halcon-runtime "D:\Tools\HALCON-MCP\halcon-mcp.exe" runtime serve
+```
+
+Managed uninstall uses `lifecycle remove --client antigravity` with the same explicit installation root. Older independent configuration layouts are not migrated automatically. Actual App/CLI compatibility and installation behavior are pending owner verification.
 
 ### WebCodex & Other MCP Clients
 
@@ -272,7 +290,7 @@ bash packaging/build_installer.sh --frozen-only # PyInstaller freeze only
 python -m halcon_mcp.packaging licenses
 python -m halcon_mcp.packaging manifest \
     --frozen build/pyinstaller/dist/halcon-mcp \
-    --installer dist/HALCON-MCP-0.2.0-Setup.exe \
+    --installer dist/HALCON-MCP-0.2.1-Setup.exe \
     --out dist/release-manifest.json
 ```
 
@@ -283,7 +301,7 @@ The build script only writes under `build/` and `dist/`; it never runs the insta
 <a id="limitations"></a>
 ## Honest Limitations & Current Boundaries
 
-This is an early `0.2.0` release. A few things to know upfront before you rely on it:
+This is an early `0.2.1` release. A few things to know upfront before you rely on it:
 
 - **Platform & version**: Windows x64 + **HALCON 24.11.x (HDevelop)** only. C# / C++ / Python operator signatures and other HALCON versions are not covered.
 - **Bring your own HALCON**: neither this repository nor the installer ships MVTec documentation, examples, binaries, or licenses. `mvtec-halcon` is installed on your machine during bootstrap from PyPI or a local wheel.

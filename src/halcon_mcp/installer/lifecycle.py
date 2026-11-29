@@ -54,6 +54,8 @@ def _config_path(client: str) -> Path:
         return Path(os.environ.get("CLAUDE_CONFIG_DIR") or home) / ".claude.json"
     if client == "codex":
         return Path(os.environ.get("CODEX_HOME") or home / ".codex") / "config.toml"
+    if client == "antigravity":
+        return home / ".gemini" / "config" / "mcp_config.json"
     raise LifecycleError(f"不支持的客户端: {client}")
 
 
@@ -94,7 +96,7 @@ def _replace(path: Path, old: bytes | None, new: bytes) -> bool:
 def _json_config(raw: bytes | None) -> dict[str, Any]:
     data = json.loads(raw.decode("utf-8-sig")) if raw else {}
     if not isinstance(data, dict) or not isinstance(data.setdefault("mcpServers", {}), dict):
-        raise LifecycleError("Claude 配置 mcpServers 结构异常")
+        raise LifecycleError("JSON 配置 mcpServers 结构异常")
     return data
 
 
@@ -263,7 +265,169 @@ def _read_owners(home: Path, exe: Path) -> dict[str, Any]:
     return data
 
 
-def sync_client(client: str, home: Path, worker: Path) -> dict[str, Any]:
+def _antigravity_edit(
+    path: Path, exe: Path, worker: Path | None, *, remove: bool = False
+) -> tuple[dict[str, str], bytes | None, bytes | None]:
+    """Plan only; the caller owns the CAS update and rollback."""
+    old = _read_file(path)
+    data = _json_config(old)
+    servers = data["mcpServers"]
+    statuses: dict[str, str] = {}
+    for name in NAMES[:2]:
+        present = name in servers
+        existing = servers.get(name)
+        if present and not _owned(existing, name, exe):
+            statuses[name] = "foreign"
+            continue
+        if remove:
+            statuses[name] = "removed" if present else "missing"
+            if present:
+                del servers[name]
+            continue
+        if name == "halcon-runtime" and worker is None:
+            statuses[name] = "preserved" if present else "runtime_unavailable"
+            continue
+        wanted = dict(existing) if present else {}
+        wanted.update(command=str(exe), args=_args_for(name))
+        if name == "halcon-runtime":
+            env = wanted.get("env", {})
+            if not isinstance(env, dict):
+                raise LifecycleError(f"Antigravity MCP env 结构异常: {name}")
+            wanted["env"] = {**env, "HALCON_MCP_RUNTIME_PYTHON": str(worker)}
+        statuses[name] = (
+            "unchanged" if wanted == existing else ("updated" if present else "created")
+        )
+        servers[name] = wanted
+    if not remove and "foreign" in statuses.values():
+        raise LifecycleError(f"Antigravity 存在其他项目的同名 MCP，拒绝覆盖: {statuses}")
+    changed = any(s in {"removed", "updated", "created"} for s in statuses.values())
+    return statuses, old, _json_dump(data, old) if changed else old
+
+
+def inspect_antigravity() -> dict[str, Any]:
+    """Detect native App or CLI without launching a host or editing a profile."""
+    home = Path(os.environ.get("USERPROFILE") or Path.home())
+    gemini = home / ".gemini"
+    shared = gemini / "config" / "mcp_config.json"
+    legacy = gemini / "antigravity" / "mcp_config.json"
+    migrated = gemini / "config" / ".migrated"
+    local = Path(os.environ.get("LOCALAPPDATA") or home / "AppData" / "Local")
+    cli = shutil.which("agy.exe") or shutil.which("agy")
+    if not cli:
+        candidate = local / "agy" / "bin" / "agy.exe"
+        if candidate.is_file():
+            cli = str(candidate)
+    app_paths = [
+        local / "Programs" / "Antigravity" / "Antigravity.exe",
+        local / "Programs" / "Google Antigravity" / "Antigravity.exe",
+        local / "Antigravity" / "Antigravity.exe",
+    ]
+    for key in ("ProgramFiles", "ProgramFiles(x86)"):
+        if os.environ.get(key):
+            app_paths.extend(
+                Path(os.environ[key]) / name / "Antigravity.exe"
+                for name in ("Antigravity", "Google Antigravity")
+            )
+    app = any(p.is_file() for p in app_paths)
+    if os.name == "nt":
+        import winreg
+
+        for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+            for view in (winreg.KEY_WOW64_32KEY, winreg.KEY_WOW64_64KEY):
+                try:
+                    with winreg.OpenKey(
+                        hive, r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+                        0, winreg.KEY_READ | view,
+                    ) as root:
+                        for i in range(winreg.QueryInfoKey(root)[0]):
+                            try:
+                                with winreg.OpenKey(root, winreg.EnumKey(root, i)) as sub:
+                                    name = str(winreg.QueryValueEx(sub, "DisplayName")[0]).lower()
+                                    if "antigravity" in name and "cli" not in name:
+                                        app = True
+                            except OSError:
+                                continue
+                except OSError:
+                    continue
+    version = ""
+    cli_mcp = False
+    if cli:
+        try:
+            kwargs = {"capture_output": True, "text": True, "timeout": 8,
+                      "encoding": "utf-8", "errors": "replace"}
+            if os.name == "nt":
+                kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+            v = subprocess.run([cli, "--version"], **kwargs)
+            h = subprocess.run([cli, "mcp", "--help"], **kwargs)
+            version = (v.stdout or v.stderr).strip()[:200]
+            help_text = h.stdout + h.stderr
+            cli_mcp = v.returncode == 0 and h.returncode == 0 and all(
+                re.search(r"\b" + name + r"\b", help_text)
+                for name in ("add", "remove", "list")
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    ambiguous = legacy.is_file() and not shared.is_file() and not migrated.is_file()
+    supported = (app or cli_mcp) and not ambiguous
+    reason = (
+        "存在旧版独立配置，无法确认新版共享配置生效；请按客户端实际配置手动接入"
+        if ambiguous else
+        "未检测到 Antigravity 桌面端或支持原生 MCP 的 CLI"
+        if not supported else ""
+    )
+    return {
+        "app": app, "cli": bool(cli), "cli_version": version, "cli_mcp": cli_mcp,
+        "supported": supported, "reason": reason, "config": str(shared),
+        "legacy_config": legacy.is_file(),
+    }
+
+
+def _sync_antigravity(home: Path, worker: Path | None) -> dict[str, Any]:
+    from halcon_mcp.guidance import guidance_path
+
+    probe = inspect_antigravity()
+    if not probe["supported"]:
+        raise LifecycleError(str(probe["reason"]))
+    exe = home / "halcon-mcp.exe"
+    path = _config_path("antigravity").absolute()
+    owners = _read_owners(home, exe)
+    prior = owners["clients"].get("antigravity")
+    if prior and _norm(prior.get("config", "")) != _norm(path):
+        raise LifecycleError("既有 Antigravity 注册属于另一用户配置目录")
+    if worker is not None and not worker.is_file():
+        raise LifecycleError(f"Runtime Python 未就绪: {worker}")
+    owners["clients"]["antigravity"] = {
+        "config": str(path), "guidance": str(guidance_path("antigravity")),
+    }
+    record_path = _owners_path(home)
+    prior_raw = _read_file(record_path)
+    statuses, old, new = _antigravity_edit(path, exe, worker)
+    if new is not None and new != old:
+        _replace(path, old, new)
+    try:
+        _replace(record_path, prior_raw, _json_dump(owners, prior_raw))
+    except (OSError, LifecycleError):
+        if new != old:
+            if _read_file(path) != new:
+                raise LifecycleError("Antigravity 配置并发修改，无法安全回滚归属记录")
+            if old is None:
+                path.unlink()
+            else:
+                _replace(path, new, old)
+        raise
+    return {"client": "antigravity", "config": str(path), "results": statuses,
+            "runtime": "ready" if worker is not None else "unavailable"}
+
+
+def antigravity_tracked(home: Path) -> bool:
+    return "antigravity" in _read_owners(home, home / "halcon-mcp.exe")["clients"]
+
+
+def sync_client(client: str, home: Path, worker: Path | None) -> dict[str, Any]:
+    if client == "antigravity":
+        return _sync_antigravity(home, worker)
+    if worker is None:
+        raise LifecycleError("Runtime Python 未就绪")
     exe = home / "halcon-mcp.exe"
     path = _config_path(client).absolute()
     owners = _read_owners(home, exe)
@@ -303,7 +467,15 @@ def remove_client(client: str, home: Path) -> dict[str, Any]:
     path = Path(tracked["config"])
     if not path.is_absolute():
         raise LifecycleError(f"归属配置路径不是绝对路径: {path}")
-    results = (_edit_claude if client == "claude" else _edit_codex)(path, exe, None)
+    if client == "antigravity":
+        results, old, new = _antigravity_edit(path, exe, None, remove=True)
+        if new is not None and new != old:
+            _replace(path, old, new)
+        if "foreign" in results.values():
+            return {"client": client, "config": str(path), "results": results,
+                    "guidance": "preserved_foreign"}
+    else:
+        results = (_edit_claude if client == "claude" else _edit_codex)(path, exe, None)
     # Remove only the managed guidance block in the recorded original-user profile.
     from halcon_mcp.guidance import update_guidance
 

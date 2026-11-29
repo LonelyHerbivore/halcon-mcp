@@ -98,7 +98,7 @@ class GuidanceResult:
 
 def guidance_path(client: str, *, env: Mapping[str, str] | None = None) -> Path:
     """Resolve the original user's real Agent configuration directory."""
-    if client not in ("codex", "claude", "dsh"):
+    if client not in ("codex", "claude", "dsh", "antigravity"):
         raise ValueError(f"unsupported agent: {client}")
     values = os.environ if env is None else env
     profile = values.get("USERPROFILE")
@@ -108,6 +108,9 @@ def guidance_path(client: str, *, env: Mapping[str, str] | None = None) -> Path:
         name = "AGENTS.md"
     elif client == "dsh":
         root = Path(values.get("DSH_HOME") or home / ".dsh")
+        name = "AGENTS.md"
+    elif client == "antigravity":
+        root = home / ".gemini"
         name = "AGENTS.md"
     else:
         root = Path(values.get("CLAUDE_CONFIG_DIR") or home / ".claude")

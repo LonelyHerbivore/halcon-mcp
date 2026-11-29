@@ -91,13 +91,13 @@ def build_parser() -> argparse.ArgumentParser:
         "guidance", help="管理当前用户的 HALCON MCP 全局 Agent 指导区块"
     )
     guidance_parser.add_argument("action", choices=("install", "remove"))
-    guidance_parser.add_argument("--client", choices=("codex", "claude", "dsh"), required=True)
+    guidance_parser.add_argument("--client", choices=("codex", "claude", "dsh", "antigravity"), required=True)
 
     lifecycle_parser = sub.add_parser("lifecycle", help="安装器的 Agent 注册和卸载进程管理")
     lifecycle_parser.add_argument(
-        "action", choices=("sync", "remove", "processes", "stop", "same-user", "dsh-probe", "dsh-sync", "dsh-remove")
+        "action", choices=("sync", "remove", "processes", "stop", "same-user", "dsh-probe", "dsh-sync", "dsh-remove", "antigravity-probe", "antigravity-tracked")
     )
-    lifecycle_parser.add_argument("--client", choices=("codex", "claude"))
+    lifecycle_parser.add_argument("--client", choices=("codex", "claude", "antigravity"))
     lifecycle_parser.add_argument("--runtime-python", type=Path)
     lifecycle_parser.add_argument("--profile", type=Path)
     lifecycle_parser.add_argument("--dsh-profile", default="web")
@@ -2295,12 +2295,13 @@ def cmd_lifecycle(args: argparse.Namespace) -> int:
         sync_client,
     )
 
-    if args.home is None and args.action != "dsh-probe":
+    if args.home is None and args.action not in ("dsh-probe", "antigravity-probe"):
         _err("lifecycle 要求显式 --home 指向安装根目录")
         return 2
     home = args.home.resolve() if args.home is not None else Path.cwd()
-    failure_report = home / "logs" / "dsh-sync-error.txt"
-    if args.action == "dsh-sync":
+    is_antigravity_sync = args.action == "sync" and args.client == "antigravity"
+    failure_report = home / "logs" / ("antigravity-sync-error.txt" if is_antigravity_sync else "dsh-sync-error.txt")
+    if args.action == "dsh-sync" or is_antigravity_sync:
         with suppress(OSError):
             failure_report.unlink(missing_ok=True)
     try:
@@ -2335,10 +2336,18 @@ def cmd_lifecycle(args: argparse.Namespace) -> int:
             from halcon_mcp.installer.dsh_client_bundle import remove_dsh
 
             payload = remove_dsh(home)
+        elif args.action == "antigravity-probe":
+            from halcon_mcp.installer.lifecycle import inspect_antigravity
+
+            payload = inspect_antigravity()
+        elif args.action == "antigravity-tracked":
+            from halcon_mcp.installer.lifecycle import antigravity_tracked
+
+            payload = {"tracked": antigravity_tracked(home)}
         elif args.action == "sync":
-            if args.client is None or args.runtime_python is None:
-                raise LifecycleError("sync 必须提供 --client 和 --runtime-python")
-            payload = sync_client(args.client, home, args.runtime_python.resolve())
+            if args.client is None or (args.runtime_python is None and args.client != "antigravity"):
+                raise LifecycleError("sync 必须提供 --client 和 --runtime-python（Antigravity 可仅接入 Knowledge）")
+            payload = sync_client(args.client, home, args.runtime_python.resolve() if args.runtime_python else None)
         elif args.action == "remove":
             if args.client is None:
                 raise LifecycleError("remove 必须提供 --client")
@@ -2361,12 +2370,12 @@ def cmd_lifecycle(args: argparse.Namespace) -> int:
             raise LifecycleError(f"未知生命周期操作: {args.action}")
     except (LifecycleError, OSError, ValueError, json.JSONDecodeError) as exc:
         _err(f"lifecycle {args.action} failed: {exc}")
-        if args.action == "dsh-sync":
+        if args.action == "dsh-sync" or is_antigravity_sync:
             try:
                 failure_report.parent.mkdir(parents=True, exist_ok=True)
                 failure_report.write_text(
-                    f"DSH 注册失败: {exc}\n"
-                    "检查 DSH >=0.2.0、web Profile、DSH CLI 与原始用户环境。\n",
+                    (f"Antigravity 注册失败: {exc}\n" if is_antigravity_sync else
+                     f"DSH 注册失败: {exc}\n检查 DSH >=0.2.0、web Profile、DSH CLI 与原始用户环境。\n"),
                     encoding="utf-8",
                 )
             except OSError:
@@ -2376,6 +2385,10 @@ def cmd_lifecycle(args: argparse.Namespace) -> int:
         print(json.dumps(payload, ensure_ascii=False))
     else:
         _info(json.dumps(payload, ensure_ascii=False))
+    if args.action == "antigravity-probe" and not payload["supported"]:
+        return 12
+    if args.action == "antigravity-tracked" and payload["tracked"]:
+        return 10
     if args.action == "dsh-sync" and payload["status"] != "configured":
         return 12
     if args.action == "processes" and payload["count"]:

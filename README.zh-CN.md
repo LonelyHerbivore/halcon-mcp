@@ -139,11 +139,11 @@
 
 ### 方式一：Windows 安装包（推荐，无需预装 Python）
 
-1. 以管理员权限运行 `HALCON-MCP-0.2.0-Setup.exe`，选择**安装根目录**（所有程序、配置、索引、日志和专用运行时都会收在这一个目录里，不往系统别处乱放文件），并指定本机 **HALCON 24.11 安装目录**。
+1. 以管理员权限运行 `HALCON-MCP-0.2.1-Setup.exe`，选择**安装根目录**（所有程序、配置、索引、日志和专用运行时都会收在这一个目录里，不往系统别处乱放文件），并指定本机 **HALCON 24.11 安装目录**。
 2. 安装器会自动完成三件事：
    - **初始化知识索引**：扫描本机 HALCON 24.11 官方文档和范例并建立本地 FTS5 索引（通常需要 20–40 秒）。
    - **准备独立 Runtime 环境**：优先复用本机 64 位 Python 3.11/3.12（找不到时自动下载官方 CPython 3.12.10 到 `<安装目录>\runtime\python`），在 `<安装目录>\runtime\.venv` 中安装与本机 HALCON 精确匹配的 `mvtec-halcon` 并真跑一次验证脚本。**不会往你的系统 Python 里装任何依赖。**
-   - **可选注册 Agent 客户端**：在向导里勾选 **Codex**、**Claude Code** 或 **DeepSeek Harness（DSH）**，安装器会自动注册 MCP 并写入带标记的全局使用指导区块（`<!-- halcon-mcp:begin -->` 至 `<!-- halcon-mcp:end -->`，不动你的其他文字）。
+   - **可选注册 Agent 客户端**：在向导里勾选 **Codex**、**Claude Code**、**DeepSeek Harness（DSH）** 或 **Antigravity**，安装器会自动注册 MCP 并写入带标记的全局使用指导区块（`<!-- halcon-mcp:begin -->` 至 `<!-- halcon-mcp:end -->`，不动你的其他文字）。
 3. 如果 Runtime 引导失败（例如离线环境），知识服务 `halcon` 依然可以正常使用，具体原因会写在 `<安装目录>\runtime\bootstrap-result.json` 和 `agent-registration.txt`。事后可手动重试：
 
 ```powershell
@@ -208,7 +208,7 @@ codex mcp add halcon-runtime --env "HALCON_MCP_RUNTIME_PYTHON=D:\Tools\HALCON-MC
 安装完成后，安装目录里也会生成一份 `client-commands.txt`，可以直接照抄实际路径。升级后如需刷新全局指导区块，可运行：
 
 ```powershell
-"D:\Tools\HALCON-MCP\halcon-mcp.exe" guidance install --client codex   # 可选 codex | claude | dsh
+"D:\Tools\HALCON-MCP\halcon-mcp.exe" guidance install --client codex   # 可选 codex | claude | dsh | antigravity
 ```
 
 ### DeepSeek Harness（DSH）
@@ -222,6 +222,24 @@ DSH 通过官方 `@deepseek-ai/dsh-mcp-client` 以 stdio 接入，**不需要装
 dsh --profile web --dump-config
 "D:\Tools\HALCON-MCP\halcon-mcp.exe" --home "D:\Tools\HALCON-MCP" lifecycle dsh-remove --json
 ```
+
+### Antigravity
+
+安装向导勾选 **Antigravity** 即可。新版桌面端与 agy CLI 共用 `%USERPROFILE%\.gemini\config\mcp_config.json` 和 `%USERPROFILE%\.gemini\AGENTS.md`；仅安装桌面端也可接入，无需 CLI。同步前完全退出两个客户端。未初始化 Runtime 时省略 Runtime Python 参数，仅注册 Knowledge MCP。手动重试使用原始用户环境，并确保安装根可写：
+
+```powershell
+& "D:\Tools\HALCON-MCP\halcon-mcp.exe" --home "D:\Tools\HALCON-MCP" lifecycle sync --client antigravity --runtime-python "D:\Tools\HALCON-MCP\runtime\.venv\Scripts\python.exe"
+& "D:\Tools\HALCON-MCP\halcon-mcp.exe" guidance install --client antigravity
+```
+
+也可使用 agy 原生命令（手动条目需经 lifecycle sync 接管后才归安装器管理）：
+
+```powershell
+agy mcp add halcon "D:\Tools\HALCON-MCP\halcon-mcp.exe" serve
+agy mcp add --env "HALCON_MCP_RUNTIME_PYTHON=D:\Tools\HALCON-MCP\runtime\.venv\Scripts\python.exe" halcon-runtime "D:\Tools\HALCON-MCP\halcon-mcp.exe" runtime serve
+```
+
+受管卸载使用同一安装根的 `lifecycle remove --client antigravity`，只清理本安装实例的注册与指导。历史独立配置不自动迁移或删除；真实安装及两端调用由项目负责人验证。
 
 ### WebCodex 或其他标准 MCP 客户端
 
@@ -286,7 +304,7 @@ bash packaging/build_installer.sh --frozen-only
 python -m halcon_mcp.packaging licenses
 python -m halcon_mcp.packaging manifest \
     --frozen build/pyinstaller/dist/halcon-mcp \
-    --installer dist/HALCON-MCP-0.2.0-Setup.exe \
+    --installer dist/HALCON-MCP-0.2.1-Setup.exe \
     --out dist/release-manifest.json
 ```
 
@@ -297,7 +315,7 @@ python -m halcon_mcp.packaging manifest \
 <a id="limitations"></a>
 ## 先把丑话说在前头（当前限制与未验证项）
 
-这个项目目前还在早期版本（`0.2.0`），有些边界和还没测透的地方直接写明白，省得你踩坑：
+这个项目目前还在早期版本（`0.2.1`），有些边界和还没测透的地方直接写明白，省得你踩坑：
 
 - **平台与版本**：只支持 **Windows x64 + HALCON 24.11.x + HDevelop**。暂不提供 C# / C++ / Python 版算子签名，也没有在 24.11 以外的 HALCON 版本上做过兼容验证。
 - **不自带 HALCON**：本仓库和安装包都不包含 MVTec 官方文档、范例、HALCON 本体或授权许可；Runtime 依赖的 `mvtec-halcon` 绑定也是安装时在目标机按授权自行从 PyPI 或本地 wheel 安装。
