@@ -63,7 +63,8 @@ tests/.tmp/
 # ---- 仅保存在本地的开发材料（不公开推送）----
 /docs/
 /halcon test/
-/tests/
+/tests/*
+!/tests/test_create_hdpl.py
 /AGENTS.md
 /CLAUDE.md
 /scripts/e2e_ticket08_cancellation.py
