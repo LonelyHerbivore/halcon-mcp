@@ -12,6 +12,7 @@ import re
 import stat
 import tempfile
 import xml.etree.ElementTree as ET
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -22,6 +23,7 @@ from halcon_mcp.readers.cleanup import cleanup_source_paths
 from halcon_mcp.readers.source import (
     SourceDocument,
     SourceError,
+    SourceLine,
     documentation_view,
     parse_source,
     tag_end,
@@ -57,8 +59,19 @@ class _Body:
     element_end: int = 0
 
 
-def _error(code: str, message: str, **extra: Any) -> dict[str, Any]:
+class _EditError(ValueError):
+    """保留编辑拒绝的结构化上下文，供所有工具回执原样返回。"""
+
+    def __init__(self, code: str, message: str, **details: Any) -> None:
+        super().__init__(message)
+        self.code = code
+        self.details = details
+
+
+def _error(code: str, message: str, *, details: dict[str, Any] | None = None,
+           **extra: Any) -> dict[str, Any]:
     payload: dict[str, Any] = {"ok": False, "error": {"code": code, "kind": code, "message": message}}
+    payload["error"].update(details or {})
     payload.update(extra)
     return payload
 
@@ -250,8 +263,66 @@ def _line_ending(raw: bytes) -> bytes:
     return b"\r\n" if b"\r\n" in raw else b"\n"
 
 
-def _expected_range(nodes: list[_Node]) -> str:
+def _expected_range(nodes: Sequence[_Node | SourceLine]) -> str:
     return "\n".join(node.text for node in nodes)
+
+
+def _line_details(nodes: Sequence[_Node | SourceLine]) -> list[dict[str, Any]]:
+    return [{"body_line": node.body_line, "kind": node.kind, "text": node.text} for node in nodes]
+
+
+def _closest_match(nodes: Sequence[_Node | SourceLine], expected: Any) -> dict[str, Any]:
+    """同一 Procedure 内按请求行数查找唯一最佳候选；并列时如实报告歧义。"""
+    if not isinstance(expected, str):
+        return {"status": "unavailable", "reason": "expected_text 须为字符串才能查找匹配"}
+    width = len(expected.split("\n"))
+    matcher = difflib.SequenceMatcher(None, b=expected)
+    best_score = 0.6
+    best: dict[str, Any] | None = None
+    ties = 0
+    for index in range(len(nodes) - width + 1):
+        selected = nodes[index:index + width]
+        text = _expected_range(selected)
+        matcher.set_seq1(text)
+        if matcher.real_quick_ratio() < best_score or matcher.quick_ratio() < best_score:
+            continue
+        score = matcher.ratio()
+        if score < best_score:
+            continue
+        if best is not None and score == best_score:
+            ties += 1
+            continue
+        best_score, ties = score, 1
+        best = {"status": "unique", "start_line": selected[0].body_line,
+                "end_line": selected[-1].body_line, "text": text, "similarity": score,
+                "method": "exact" if text == expected else "similar"}
+    if ties > 1:
+        return {"status": "ambiguous", "similarity": best_score, "candidates": ties,
+                "reason": "最高相似度有多个候选，请结合 context 确认目标"}
+    return best or {"status": "unavailable", "reason": "同一 Procedure 内无相似度至少 0.6 的候选"}
+
+
+def _text_mismatch(procedure: str, selected: Sequence[_Node | SourceLine],
+                   siblings: Sequence[_Node | SourceLine], expected: Any) -> _EditError:
+    start = selected[0].body_line if selected else 1
+    end = selected[-1].body_line if selected else 0
+    return _EditError(
+        "expected_text_mismatch", f"expected_text 与 {procedure}:{start}-{end} 当前代码不匹配",
+        procedure=procedure, start_line=start, end_line=end, expected_text=expected,
+        actual_text=_expected_range(selected),
+        context=_line_details(siblings[max(0, start - 4):end + 3]),
+        closest_match=_closest_match(siblings, expected),
+        suggestion="结合 actual_text/context 或唯一 closest_match 修正请求，先 dry_run 再提交同一 SHA。",
+    )
+
+
+def _kind_conflict(selected: list[_Node], message: str) -> _EditError:
+    return _EditError(
+        "invalid_edit", message, procedure=selected[0].procedure,
+        start_line=selected[0].body_line, end_line=selected[-1].body_line,
+        lines=_line_details(selected),
+        suggestion="按 lines 中相同 kind 分段 replace；转换单个节点类型请使用 delete + insert。",
+    )
 
 
 def _validate_edit_shape(edit: Any) -> dict[str, Any]:
@@ -332,13 +403,13 @@ def _closing_indent(raw: bytes, body: _Body, newline: bytes) -> bytes:
 
 
 def _replacement_kind(selected: list[_Node], edit: dict[str, Any]) -> str:
-    """多节点替换沿用统一节点类型；选中的节点类型不一致时要求显式声明。"""
+    """省略 kind 或 auto 时沿用统一节点类型；显式类型保留区间重建语义。"""
     declared = edit.get("kind")
-    if declared is not None:
+    if declared is not None and declared != "auto":
         return str(declared)
     kinds = {node.kind for node in selected}
     if len(kinds) != 1:
-        raise ValueError("选中的节点类型不一致，替换时须显式指定 kind")
+        raise _kind_conflict(selected, "选中的节点类型不一致，省略 kind 或 kind=auto 时请按类型分段替换")
     return selected[0].kind
 
 
@@ -414,8 +485,8 @@ def _procedure_patches(
         view = next(item for item in document.procedures if item.name == name)
         if view.locked or view.semantic_warnings:
             raise ValueError(f"Procedure 语义不完整，已拒绝修改: {name}")
-        if "expected_text" in edit and edit["expected_text"] != "\n".join(line.text for line in view.lines):
-            raise RuntimeError(f"expected_text 与 {name} 当前正文不匹配")
+        if "expected_text" in edit and edit["expected_text"] != _expected_range(view.lines):
+            raise _text_mismatch(name, view.lines, view.lines, edit["expected_text"])
     if operation == "delete_procedure":
         assert element is not None
         if view.documentation["incomplete_semantic_view"]:
@@ -537,6 +608,8 @@ def _apply(
             if start > len(proc_nodes) + 1:
                 raise ValueError(f"insert 行号超出范围: {procedure}:{start}")
             kind = edit.get("kind", "statement")
+            if kind == "auto":
+                raise ValueError("kind=auto 仅支持 replace；insert 请显式指定 kind=statement 或 comment")
             selected = proc_nodes[start - 1:start] if start <= len(proc_nodes) else []
             body = body_by_proc.get(procedure)
             if body is None:
@@ -552,9 +625,7 @@ def _apply(
         selected = proc_nodes[start - 1:end]
         expected = edit.get("expected_text", edit.get("old_text"))
         if expected is not None and expected != _expected_range(selected):
-            raise RuntimeError(
-                f"expected_text 与 {procedure}:{start}-{end} 当前代码不匹配"
-            )
+            raise _text_mismatch(procedure, selected, proc_nodes, expected)
         if operation == "delete":
             # 只有整行都是被删节点时才移除行尾换行，避免留下空代码行；
             # 同一物理行上还有别的节点时只删节点本身，绝不连带删掉兄弟节点。
@@ -573,9 +644,9 @@ def _apply(
         kind = _replacement_kind(selected, edit)
         if len(selected) == 1 and len(values) == 1 and "\n" not in values[0]:
             if kind != selected[0].kind:
-                raise ValueError(
-                    f"{procedure}:{start} 的节点类型是 {selected[0].kind}，"
-                    f"改写为 {kind} 请改用 delete + insert"
+                raise _kind_conflict(
+                    selected, f"{procedure}:{start} 的节点类型是 {selected[0].kind}，"
+                    f"改写为 {kind} 请改用 delete + insert",
                 )
             _validate_node_text(kind, values[0])
             if _is_self_closing(raw, selected[0]):
@@ -689,6 +760,8 @@ def edit_hdevelop_code(
                 or any(item.semantic_warnings for item in candidate_document.procedures
                        if item.name in selected_names)):
             return _error("invalid_edit", "编辑候选的 Procedure 结构无效")
+    except _EditError as exc:
+        return _error(exc.code, str(exc), details=exc.details)
     except RuntimeError as exc:
         return _error("expected_text_mismatch", str(exc))
     except (SourceError, ValueError, UnicodeError) as exc:

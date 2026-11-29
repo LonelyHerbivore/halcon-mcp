@@ -351,6 +351,12 @@ def edit_hdevelop_code(
     执行未启用或候选无变化时只做 XML 结构校验，并在 ``validation`` 里如实写明
     层级——不会把「只解析了 XML」说成「HALCON 已确认可加载」。
 
+    编辑拒绝（Issue #67）的诊断在 ``error`` 内原样透传：文本不匹配含 ``procedure``、
+    ``start_line/end_line``、``expected_text/actual_text``、目标前后各三行 ``context`` 与
+    ``closest_match``；类型冲突含逐行 ``lines``（``body_line/kind/text``）及修正建议。
+    replace 的 ``kind="auto"`` 仅沿用同类选中节点的类型，混合时返回 ``invalid_edit``；
+    insert 使用显式 ``statement/comment``（省略时仍默认 statement）。
+
     ``detail``（Issue #65 / #71）：``compact``（默认）在成功提交时以 ``diff_summary``
     替代全文 ``diff``（create 模式替代 ``preview``），保留全部哈希、``validation`` 与
     ``edits_applied``；``full`` 逐字段保持既有完整回执，``dry_run=true`` 始终保留预览。

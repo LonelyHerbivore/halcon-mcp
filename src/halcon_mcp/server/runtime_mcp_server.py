@@ -163,6 +163,12 @@ INSTRUCTIONS = (
     "（约 500 行级 Procedure 可一次读完，上限 text 1000 行 / json 500 行且受 128 KiB 字节预算约束）；"
     '需要原有 JSON 行对象结构时显式传 format="json" 或 detail="full"。后续分页传 expected_sha256，'
     "文件变化后重新读取首屏；incomplete_semantic_view 表示存在尚未可靠解释的内容。读取无需 Worker。\n"
+    "**编辑诊断**：edit_hdevelop_code 的 expected_text_mismatch 在 error 内返回 procedure、"
+    "start_line/end_line、expected_text/actual_text、前后各三行 context 和 closest_match"
+    "（unique 才给匹配行区间与文本；ambiguous/unavailable 附原因）。类型冲突仍为 invalid_edit，"
+    "error.lines 逐行列出 body_line/kind/text，按类型分段修正后先 dry_run 再提交同一 SHA。"
+    'replace 可传 kind="auto" 沿用同类节点类型，混合类型时拒绝并返回逐行 kind；'
+    "insert 请显式指定 statement/comment（省略默认 statement）。诊断在 compact/full 和预览/提交中一致。\n"
     "**多 Procedure 工程**：在原生 .hdpl 上用 edit_hdevelop_code 的 create_procedure/"
     "update_procedure/delete_procedure 新增、修改、删除正文或接口，先 dry_run 再提交同一 SHA。"
     "修复时依据 failure.errors[] 的 source_file/source_sha256/procedure/body_line 定位确切文件；"
@@ -389,6 +395,14 @@ def create_server(
             "先 dry_run=true 检查 create 的 preview/预测 SHA 或 edit 的 HDevelop 风格 diff，"
             "再 dry_run=false 提交；create 独占写入，edit 原子替换。"
             "文件操作继承运行进程的 Windows 用户权限；expected_text、重叠/歧义目标或语义不完整源码会拒绝且保持原文件。"
+            "expected_text_mismatch 的 error 含 procedure、start_line/end_line、expected_text、actual_text、"
+            "前后各三行 context（body_line/kind/text）与 closest_match（unique 时给行区间、text、similarity；"
+            "ambiguous/unavailable 附原因）；覆盖单行、多行及 Procedure 正文。"
+            "节点类型冲突仍为 invalid_edit，error.lines 逐行返回 body_line/kind/text，按类型分段 replace。"
+            'replace 支持 kind="auto"：选中节点同类时沿用类型，混合时拒绝并附 lines；'
+            "省略 kind 同样沿用节点类型。显式 statement/comment 保持既有行为，解析后的类型继续校验新文本。"
+            "insert 的 kind 默认 statement，可显式 comment；auto 仅用于 replace。"
+            "上述诊断在 dry_run/提交和 compact/full 中一致，SHA 校验及 file_changed 拒绝顺序保持原样。"
             "此工具只做结构校验和可选非执行加载验证，绝不隐式运行编辑后的用户代码。"
             "detail=compact（默认）提交成功时以 diff_summary（文件/hunk/增删行数）替代全文 diff，"
             "create 提交同样省略 preview 正文；保留哈希、validation 与 edits_applied。"
