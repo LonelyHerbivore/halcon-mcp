@@ -117,7 +117,7 @@ To keep read-only lookup lightweight and execution strictly opt-in, HALCON MCP s
 | Category | Tool | Purpose |
 | --- | --- | --- |
 | **Source & Protection** | `read_hdevelop_code` | Read clean HDevelop code, procedure inventory, visibility, interfaces, and docs from `.hdev/.hdvp/.hdpl` |
-| | `edit_hdevelop_code` | Create `.hdev/.hdvp` (`mode="create"`), or preview and apply SHA-checked line/procedure edits (`mode="edit"`) |
+| | `edit_hdevelop_code` | Create `.hdev/.hdvp` from `code` or native `.hdpl` from `procedures` (`mode="create"`), or preview and apply SHA-checked line/procedure edits (`mode="edit"`) |
 | | `convert_hdevelop_source` | Call official `hdevelop.exe` with per-call password authorization to `unprotect`, `reprotect`, or `discard` temporary copies |
 | **Validation & Run** | `validate_hdevelop` | Non-executing validation (`structure` / `load` / `body`) with cross-file error location |
 | | `run_hdevelop` | Execute scripts or procedures with inputs, isolated constant overrides, object capture, and optional one-shot `observe` stats/overlays |

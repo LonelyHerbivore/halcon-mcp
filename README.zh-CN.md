@@ -117,7 +117,7 @@
 | 分类 | 工具名 | 干什么用 |
 | --- | --- | --- |
 | **源码读写与加密转换** | `read_hdevelop_code` | 读取 `.hdev/.hdvp/.hdpl` 的纯代码、Procedure 清单、可见性、接口参数与文档 |
-| | `edit_hdevelop_code` | 新建 `.hdev/.hdvp`（`mode="create"`），或先预览再按 SHA 精准编辑行/增删改 `.hdpl` 过程（`mode="edit"`） |
+| | `edit_hdevelop_code` | 用 `code` 新建 `.hdev/.hdvp`、用 `procedures` 新建原生 `.hdpl`（`mode="create"`），或先预览再按 SHA 精准编辑行/增删改 `.hdpl` 过程（`mode="edit"`） |
 | | `convert_hdevelop_source` | 凭用户当次密码调用官方 `hdevelop.exe` 解锁临时副本（`unprotect`）、验证复保提交（`reprotect`）或清理（`discard`） |
 | **校验与运行** | `validate_hdevelop` | 不执行代码，按 `structure / load / body` 分层验证指定文件与 Procedure，带跨文件错误定位 |
 | | `run_hdevelop` | 真实运行脚本或 Procedure，支持传参、图像输入、隔离副本改常量、捕获对象，也支持用 `observe` 一次顺带拿统计和叠加图 |

@@ -155,16 +155,20 @@ USAGE_GUIDE: dict[str, dict[str, str]] = {
         "title": "用纯 HDevelop 源码创建、读取、编辑和验证程序",
         "body": (
             "**新建首选：独立 Runtime MCP 的 edit_hdevelop_code(mode=\"create\")。**\n"
-            "将纯 HDevelop body 作为 code 提交；共享生成器负责原生文件格式。示例：\n"
+            "将纯 HDevelop body 提交给共享生成器，按文件后缀选择参数。示例：\n"
             '  edit_hdevelop_code(path="D:/work/new.hdev", mode="create", '
             'code="* 示例\\nCount := 3", dry_run=true)\n'
+            '  edit_hdevelop_code(path="D:/work/math.hdpl", mode="create", procedures=['
+            '{"name":"AddValues","code":"Sum := A + B","parameters":[...],"visibility":"public"}], dry_run=true)\n'
             "检查 preview、predicted_sha256 与 validation；再以相同输入 dry_run=false 创建。"
             "文件操作继承运行 MCP 进程的 Windows 用户权限；不要求 --allow-root，目标已存在返回 target_exists。"
             "每条语句占一个物理行，注释、空行、缩进、中文和字符串按源码保留；"
             "多行或续行结构请先合并为完整单行。\n"
-            ".hdev 默认无接口 main；.hdvp 显式提供与文件主名一致的 procedure，"
-            "可传 parameters 列表：每项含 name、base_type=ctrl|iconic、direction=in|out、dimension=0。"
-            "create 省略 expected_sha256/edits；默认 mode=\"edit\" 仍要求它们。\n"
+            ".hdev 仅接收 code，入口固定 main；.hdvp 接收 code、与文件主名一致的 procedure 和可选 parameters；"
+            ".hdpl 仅接收非空 procedures 列表，项含唯一合法且非 main 的 name、非空 code，可选 parameters、"
+            "visibility=public|private、documentation 字符串或 fields/parameters 结构；文件名不绑定过程名，生成原生 <library />。"
+            "未知字段及超过 4 MiB 的源码会拒绝；procedures 只适用于 .hdpl。create 省略 expected_sha256/edits；"
+            "默认 mode=\"edit\" 仍要求它们。\n"
             "**已有文件：read → edit。** read_hdevelop_code 返回 file_sha256 与 Procedure 内"
             "1 起 body_line；将该 SHA 作为 expected_sha256，使用 edits 做精准修改，"
             "先 dry_run=true 看 diff，再 dry_run=false 提交。\n"

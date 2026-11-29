@@ -31,10 +31,12 @@ else
   run "ruff" "$BIN/ruff.exe" check src scripts packaging
 fi
 run "mypy"        "$BIN/mypy.exe"
-# 完整测试套件仅保存在维护者本地；公开仓库不随附 tests/。
+# 仓库携带的回归测试始终运行；维护者专用门禁测试按文件存在性运行。
 if [ -d "$PROJECT_ROOT/tests" ]; then
   # 门禁自测会再调用 check.sh，HALCON_MCP_GATE_INNER 防止递归。
-  if [ "${HALCON_MCP_GATE_INNER:-0}" = "1" ]; then
+  if [ ! -f "$PROJECT_ROOT/tests/test_check_gate.py" ]; then
+    echo "[SKIP] gate-self-test: tests/test_check_gate.py not present"
+  elif [ "${HALCON_MCP_GATE_INNER:-0}" = "1" ]; then
     echo "[SKIP] gate-self-test: nested check"
   else
     run "gate-self-test" "$PY" -m pytest -q tests/test_check_gate.py

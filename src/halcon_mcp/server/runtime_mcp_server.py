@@ -216,8 +216,10 @@ INSTRUCTIONS = (
     "**典型流程**：1) 用知识 MCP 的 get_operator(batch=[...], detail=\"compact\") 一次核对"
     "本任务真正要用的算子；需要参数细节时只对那一个算子查 detail=\"full\"；写多个对象的"
     "操作时优先用控制元组与原生批量算子。2) 新建程序优先用 "
-    'edit_hdevelop_code(mode="create", path=..., code=...) 提交纯 HDevelop body；'
-    '.hdev 默认 main，.hdvp 须提供同文件主名的 procedure，可用 parameters 声明四类接口。'
+    'edit_hdevelop_code(mode="create") 创建新文件：.hdev 用 code 且入口固定 main；'
+    '.hdvp 用 code、与文件主名一致的 procedure 和可选 parameters；.hdpl 仅用非空 procedures 列表，'
+    '每项含唯一合法 name、非空 code，可选 parameters、visibility=public|private、documentation（字符串或 fields/parameters 结构）。'
+    '.hdpl 不允许 main，文件名不绑定过程名，并生成空 <library /> 标记；顶层须省略 code/procedure/parameters。'
     '先 dry_run=true 检查 preview、predicted_sha256 和 validation，再 dry_run=false 创建；'
     '已有目标返回 target_exists。已有文件先 read_hdevelop_code，再用 mode="edit"、'
     'expected_sha256、edits 精准编辑；创建字段与编辑字段按模式分别提供。'
@@ -395,8 +397,11 @@ def create_server(
 
     @tool(
         description=(
-            'mode="create" 接收 path、纯 HDevelop code 创建新文件并拒绝覆盖；'
-            '.hdev 默认 main；.hdvp 须提供同文件主名的 procedure，可传 parameters 接口列表。'
+            'mode="create" 按后缀创建原生 HDevelop 文件并拒绝覆盖：.hdev 仅接收 code、入口固定 main；'
+            '.hdvp 接收 code、procedure（须与文件主名一致）及可选 parameters；.hdpl 仅接收非空 procedures 列表，'
+            '每项须含唯一合法 name 与非空 code，可选 parameters、visibility=public|private、documentation（字符串或 fields/parameters 结构）。'
+            '.hdpl Procedure 名不能为 main，文件名不绑定过程名；生成包含空 <library /> 标记的原生库。'
+            'create 的 .hdpl 须省略顶层 code/procedure/parameters；procedures 不适用于 .hdev/.hdvp；未知字段及超过 4 MiB 的源码拒绝。'
             'mode="edit"（默认）按 Procedure 与 body_line 对已保存 .hdev/.hdvp/.hdpl 执行 insert/replace/delete 多编辑。'
             'edits[] 还支持 operation=create_procedure|update_procedure|delete_procedure；以 procedure 名唯一定位。'
             'create_procedure 在已有原生 .hdpl 中新增，须提供 code；update_procedure 可传 code（完整替换正文）、'
@@ -432,11 +437,12 @@ def create_server(
         procedure: str | None = None,
         parameters: list[dict[str, Any]] | None = None,
         detail: str = DEFAULT_RESPONSE_DETAIL,
+        procedures: list[dict[str, Any]] | None = None,
     ) -> str:
         return runtime_tools.dumps_tool(runtime_tools.edit_hdevelop_code(
             context, path, expected_sha256, edits, dry_run=dry_run,
             mode=mode, code=code, procedure=procedure, parameters=parameters,
-            detail=detail,
+            detail=detail, procedures=procedures,
         ))
 
     @tool_with_watch(
