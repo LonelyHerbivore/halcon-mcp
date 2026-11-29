@@ -103,6 +103,11 @@ USAGE_GUIDE: dict[str, dict[str, str]] = {
             '7. 要落地脚本时优先用独立 Runtime MCP 的 edit_hdevelop_code(mode="create") '
             "提交纯 HDevelop code；详情见 topic=generating，`halcon-mcp hdev new` 为备选。"
             "再用 validate_hdevelop 确认加载，并显式 run_hdevelop 验证变量。"
+            "outputs 默认空集合，默认不作即时采样；显式 outputs 的采样进入回执。"
+            'capture_policy="lightweight" 默认在成功后将其余标量/小元组仅写 run.json，'
+            '"none" 关闭；get_run_variables 按名读取值或 skipped 与原因。'
+            "预算为字符串 4 KiB、元组 64 项、单变量 16 KiB、每次 256 变量/4096 项/1 MiB。"
+            "capture_control 用于在 Worker 内留存控制变量引用，供 inspect_runtime。"
             'Runtime 的 validate_hdevelop/run_hdevelop/read_hdevelop_code/capture_view/'
             'edit_hdevelop_code 均接受可选 detail="compact"（默认）/"full"（落盘记录始终完整）。'
             "Runtime 为无头（无 GUI）执行：dev_display/dev_disp_text 仅记录不渲染，触发 "
@@ -239,6 +244,11 @@ USAGE_GUIDE: dict[str, dict[str, str]] = {
             "run_hdevelop 真实执行并返回控制变量、错误位置与耗时。脚本必须位于该服务"
             "授权的本机目录内；首次得到有效 Image/Region/XLD 后，可在同一次 "
             "run_hdevelop 里用 observe 取统计与诊断叠加图，无需重复执行。"
+            "outputs 默认空集合，默认不作即时采样；显式 outputs 采样进入回执。"
+            'capture_policy="lightweight" 默认成功后将其余轻量控制值仅写 run.json，'
+            '"none" 关闭；get_run_variables 读取值或 skipped 与原因。'
+            "预算为字符串 4 KiB、元组 64 项、单变量 16 KiB、每次 256 变量/4096 项/1 MiB。"
+            "capture_control 用于在 Worker 内留存控制变量引用，供 inspect_runtime。"
             "Runtime 无 GUI：dev_display/dev_disp_text 仅记录不渲染并触发 warnings[]"
             '（code="display_not_rendered"），无头窗口下 dump_window_image 会得到空窗口；'
             "需要预览或输出图像请改用 observe 预览、open_view+capture_view 图层或脚本内显式 write_image。"

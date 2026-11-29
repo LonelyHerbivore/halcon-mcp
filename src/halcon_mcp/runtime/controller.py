@@ -792,6 +792,7 @@ class RuntimeController:
                     for name, path in request.iconic_inputs.items()
                 },
                 "outputs": list(request.outputs),
+                "capture_policy": request.capture_policy,
                 "iconic": [],
                 "sample": request.sample.as_dict(),
                 # M10：捕获清单交给 Worker，执行成功后引用留在**同一个** Worker 进程里，
@@ -870,6 +871,7 @@ class RuntimeController:
                 "mapping_declared": bool(request.mapping_declared),
                 "capture_iconic": list(request.capture_iconic),
                 "capture_control": list(request.capture_control),
+                "capture_policy": request.capture_policy,
                 "timeout_seconds": request.timeout_seconds,
             },
             source_unchanged=_sha_unchanged(script, script_sha),
@@ -912,7 +914,19 @@ class RuntimeController:
         }
         result["ok"] = status == STATUS_OK
         result["run_dir"] = str(run_dir)
-        self._finish_run_record(run_dir, result)
+        lightweight = payload.get("lightweight_capture") or {}
+        sampled = result["variables"]
+        if status == STATUS_OK and request.capture_policy == contract.CAPTURE_POLICY_LIGHTWEIGHT:
+            result["variables"] = {**lightweight.get("variables", {}), **sampled}
+            result["skipped"] = dict(lightweight.get("skipped") or {})
+            result["lightweight_capture"] = dict(lightweight.get("budget") or {})
+        try:
+            self._finish_run_record(run_dir, result)
+        finally:
+            # 轻量值与 skipped 只写磁盘；compact/full 均只回传 outputs 的采样。
+            result["variables"] = sampled
+            result.pop("skipped", None)
+            result.pop("lightweight_capture", None)
         self._attach_owner_note(result)
         return result
 
@@ -2093,8 +2107,10 @@ def select_variables(
     不会假装能取到未保存的尾部。
     """
     stored = record.get("variables") or {}
+    skipped = record.get("skipped") or {}
     selected = list(names) if names else list(stored)
-    missing = [name for name in selected if name not in stored]
+    selected_skipped = {name: skipped[name] for name in (names or skipped) if name in skipped}
+    missing = [name for name in selected if name not in stored and name not in skipped]
     payload: dict[str, Any] = {
         "run_id": record.get("run_id"),
         "status": record.get("status"),
@@ -2105,8 +2121,8 @@ def select_variables(
         "variables": {},
         "missing": missing,
         "missing_note": (
-            "这些变量不在本 run 的采集结果里：可能未在 outputs 中请求，"
-            "或执行失败后无法读取。"
+            "这些变量不在本 run 的采集结果里：可能使用了 capture_policy=none、"
+            "未在 outputs 中请求，或执行失败后无法读取。"
         )
         if missing
         else None,
@@ -2116,6 +2132,8 @@ def select_variables(
             "需要对原脚本重新 run_hdevelop 并扩大 sample.limit。"
         ),
     }
+    if selected_skipped:
+        payload["skipped"] = selected_skipped
     for name in selected:
         entry = stored.get(name)
         if entry is None:

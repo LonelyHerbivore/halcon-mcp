@@ -109,6 +109,18 @@ RESPONSE_DETAIL_FULL = "full"
 RESPONSE_DETAILS = (RESPONSE_DETAIL_COMPACT, RESPONSE_DETAIL_FULL)
 DEFAULT_RESPONSE_DETAIL = RESPONSE_DETAIL_COMPACT
 
+# Issue #68：成功后持久化轻量控制值；与 Worker 对象引用表、显式 outputs 采样独立。
+CAPTURE_POLICY_LIGHTWEIGHT = "lightweight"
+CAPTURE_POLICY_NONE = "none"
+CAPTURE_POLICIES = (CAPTURE_POLICY_LIGHTWEIGHT, CAPTURE_POLICY_NONE)
+DEFAULT_CAPTURE_POLICY = CAPTURE_POLICY_LIGHTWEIGHT
+LIGHTWEIGHT_MAX_STRING_BYTES = 4096
+LIGHTWEIGHT_MAX_TUPLE_ITEMS = 64
+LIGHTWEIGHT_MAX_VARIABLE_BYTES = 16 * 1024
+LIGHTWEIGHT_MAX_VARIABLES = 256
+LIGHTWEIGHT_MAX_TOTAL_ITEMS = 4096
+LIGHTWEIGHT_MAX_TOTAL_BYTES = 1024 * 1024
+
 # 无头绘制告警（Issue #66 / 父规格 #64）：
 # Runtime 的 SilentDevOperators 只记录以下绘制算子而不渲染到窗口帧缓冲；
 # dev_open_window / dev_close_window / dev_get_window 属于不可见窗口管理，不触发本告警。
@@ -1251,9 +1263,12 @@ class RunRequest:
     # 哈希、改写隔离副本、``ensure_worker``）消耗的时间同样计入总预算，候选不会
     # 因为「clamp 发生在准备之前」而重新获得一份旧预算。
     deadline_at: float | None = None
+    capture_policy: str = DEFAULT_CAPTURE_POLICY
 
     def __post_init__(self) -> None:
         _check_timeout(self.timeout_seconds)
+        if self.capture_policy not in CAPTURE_POLICIES:
+            raise ContractError("capture_policy 必须是 lightweight/none", field="capture_policy")
         for name, value in self.parameters.items():
             if not _IDENTIFIER.fullmatch(name):
                 raise ContractError(f"参数名不是合法标识符: {name!r}")
@@ -2222,6 +2237,16 @@ def stat_metric_sources(metrics: Iterable[str]) -> dict[str, str]:
 
 __all__ = [
     "ALLOWED_METRICS",
+    "CAPTURE_POLICIES",
+    "CAPTURE_POLICY_LIGHTWEIGHT",
+    "CAPTURE_POLICY_NONE",
+    "DEFAULT_CAPTURE_POLICY",
+    "LIGHTWEIGHT_MAX_STRING_BYTES",
+    "LIGHTWEIGHT_MAX_TOTAL_BYTES",
+    "LIGHTWEIGHT_MAX_TOTAL_ITEMS",
+    "LIGHTWEIGHT_MAX_TUPLE_ITEMS",
+    "LIGHTWEIGHT_MAX_VARIABLE_BYTES",
+    "LIGHTWEIGHT_MAX_VARIABLES",
     "CHANNEL_ALL",
     "COORDINATE_NOTE",
     "DEFAULT_INSPECT_BYTES",

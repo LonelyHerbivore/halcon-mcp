@@ -43,8 +43,16 @@ if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
 from halcon_mcp.runtime.contract import (  # noqa: E402
+    CAPTURE_POLICY_LIGHTWEIGHT,
+    DEFAULT_CAPTURE_POLICY,
     KIND_INVALID_REQUEST,
     KIND_UNKNOWN,
+    LIGHTWEIGHT_MAX_STRING_BYTES,
+    LIGHTWEIGHT_MAX_TOTAL_BYTES,
+    LIGHTWEIGHT_MAX_TOTAL_ITEMS,
+    LIGHTWEIGHT_MAX_TUPLE_ITEMS,
+    LIGHTWEIGHT_MAX_VARIABLE_BYTES,
+    LIGHTWEIGHT_MAX_VARIABLES,
     STATUS_FAILED,
     STATUS_OK,
     ContractError,
@@ -357,6 +365,72 @@ def _read_control_vars(
     return variables, errors
 
 
+def _read_lightweight_vars(reader: Any, names: list[str], outputs: list[str]) -> dict[str, Any]:
+    """只在成功后读取控制值；整变量保存或跳过，避免生成误导性的截断记录。"""
+    variables: dict[str, Any] = {}
+    skipped: dict[str, Any] = {}
+    used_bytes = 0
+    used_items = 0
+    for name in sorted(set(names).difference(outputs)):
+        reason = None
+        if len(variables) >= LIGHTWEIGHT_MAX_VARIABLES or used_bytes >= LIGHTWEIGHT_MAX_TOTAL_BYTES:
+            skipped[name] = {"reason": "total_budget_exceeded"}
+            continue
+        try:
+            raw = reader(name)
+        except Exception:
+            skipped[name] = {"reason": "read_error"}
+            continue
+        values = raw if isinstance(raw, (list, tuple)) else [raw]
+        if len(values) > LIGHTWEIGHT_MAX_TUPLE_ITEMS:
+            reason = "tuple_too_large"
+        else:
+            for value in values:
+                if not isinstance(value, (int, float, str, bool)):
+                    reason = "unsupported_type"
+                    break
+                if isinstance(value, str) and (
+                    len(value) > LIGHTWEIGHT_MAX_STRING_BYTES
+                    or len(value.encode("utf-8")) > LIGHTWEIGHT_MAX_STRING_BYTES
+                ):
+                    reason = "string_too_long"
+                    break
+        if reason:
+            skipped[name] = {"reason": reason}
+            continue
+        entry = describe_value(values, limit=LIGHTWEIGHT_MAX_TUPLE_ITEMS, offset=0, mode="items")
+        # 按 run.json 的 indent=2 编码计费，额外缩进和分隔符取保守上界。
+        encoded = json.dumps({name: entry}, ensure_ascii=False, indent=2, allow_nan=False)
+        size = len(encoded.encode("utf-8")) + 2 * len(encoded.splitlines()) + 2
+        if size > LIGHTWEIGHT_MAX_VARIABLE_BYTES:
+            reason = "variable_too_large"
+        elif (used_bytes + size > LIGHTWEIGHT_MAX_TOTAL_BYTES
+              or used_items + len(values) > LIGHTWEIGHT_MAX_TOTAL_ITEMS):
+            reason = "total_budget_exceeded"
+        if reason:
+            skipped[name] = {"reason": reason}
+            continue
+        variables[name] = entry
+        used_bytes += size
+        used_items += len(values)
+    return {
+        "variables": variables,
+        "skipped": skipped,
+        "budget": {
+            "max_string_bytes": LIGHTWEIGHT_MAX_STRING_BYTES,
+            "max_tuple_items": LIGHTWEIGHT_MAX_TUPLE_ITEMS,
+            "max_variable_bytes": LIGHTWEIGHT_MAX_VARIABLE_BYTES,
+            "max_variables": LIGHTWEIGHT_MAX_VARIABLES,
+            "max_total_items": LIGHTWEIGHT_MAX_TOTAL_ITEMS,
+            "max_total_bytes": LIGHTWEIGHT_MAX_TOTAL_BYTES,
+            "captured": len(variables),
+            "skipped": len(skipped),
+            "used_items": used_items,
+            "used_bytes": used_bytes,
+        },
+    }
+
+
 def _read_iconic(ha: Any, reader: Any, names: list[str]) -> dict[str, dict[str, Any]]:
     """只在**执行成功后**调用：读取失败也绝不重试（原生访问违例）。"""
     iconic: dict[str, dict[str, Any]] = {}
@@ -470,6 +544,10 @@ def _run_program_call(
     )
     if errors:
         result["variable_errors"] = errors
+    if job.get("capture_policy", DEFAULT_CAPTURE_POLICY) == CAPTURE_POLICY_LIGHTWEIGHT:
+        result["lightweight_capture"] = _read_lightweight_vars(
+            call.get_control_var_by_name, available, outputs
+        )
     if iconic_names:
         result["iconic"] = _read_iconic(ha, call.get_iconic_var_by_name, iconic_names)
     with contextlib.suppress(Exception):
@@ -636,6 +714,10 @@ def _run_procedure_call(
     payload["variables"] = variables
     if errors:
         payload["variable_errors"] = errors
+    if job.get("capture_policy", DEFAULT_CAPTURE_POLICY) == CAPTURE_POLICY_LIGHTWEIGHT:
+        payload["lightweight_capture"] = _read_lightweight_vars(
+            call.get_output_control_param_by_name, declared_outputs, outputs
+        )
     if iconic_names:
         payload["iconic"] = _read_iconic(
             ha, call.get_output_iconic_param_by_name, iconic_names

@@ -52,7 +52,7 @@ from halcon_mcp.runtime.cancellation import (
     peer_cancel_event,
     remember_session,
 )
-from halcon_mcp.runtime.contract import DEFAULT_RESPONSE_DETAIL
+from halcon_mcp.runtime.contract import DEFAULT_CAPTURE_POLICY, DEFAULT_RESPONSE_DETAIL
 from halcon_mcp.runtime.controller import RuntimeController, RuntimeWorkerConfig
 from halcon_mcp.runtime.experiment_contract import GOLDEN_PURPOSE_CANDIDATE
 
@@ -185,6 +185,13 @@ INSTRUCTIONS = (
     "body 为指定过程及可达依赖的非执行正文解析；coverage 分别披露执行和算法精度。"
     "库实际调用用独立 .hdev driver 精确 import 后 run_hdevelop，核对输出断言。"
     "会话结束先 discard 未提交候选、release_runtime_objects，再关闭 stdio 连接回收 Worker。\n"
+    "**控制变量留存**：outputs 默认空集合，默认不作即时采样；显式 outputs 的采样进入回执。"
+    'capture_policy="lightweight"（默认）在成功后将其余标量/小元组保存到 run.json，'
+    'capture_policy="none" 关闭此项。字符串上限 4 KiB、元组 64 项、单变量 16 KiB，'
+    "每次最多 256 变量/4096 项/1 MiB（预算常量见 runtime.contract）；超限写 skipped 与原因。"
+    "get_run_variables 按名读取值或 skipped；compact/full 均不内联轻量值与 skipped。"
+    "capture_control 仅在 Worker 内留存控制变量引用，供 inspect_runtime；三种机制独立。"
+    "失败路径仅保留既有显式 outputs 采样。\n"
     "**回执分层**：validate_hdevelop/run_hdevelop/read_hdevelop_code/capture_view/"
     'edit_hdevelop_code 均接受可选 detail="compact"（默认）或 "full"；'
     "compact 裁剪冗余明细（如 validate_hdevelop 将内置 procedure 清单替换为计数、"
@@ -516,6 +523,11 @@ def create_server(
             "如 {Image: 'D:/data/a.png'}），用于带 Image 输入的 .hdvp / procedure。"
             "没有输入参数的 main 程序要用 constants——它只在隔离目录的临时 XML "
             "副本中改写指定常量，用户原始 .hdev 字节不变。"
+            "outputs 默认空集合，默认不作即时采样；显式 outputs 采样进入回执。"
+            'capture_policy="lightweight"（默认）成功后将其余轻量控制值仅写 run.json，'
+            '"none" 关闭；用 get_run_variables 事后读取值或 skipped 与原因。'
+            "预算：字符串 4 KiB、元组 64 项、单变量 16 KiB、每次 256 变量/4096 项/1 MiB。"
+            "compact/full 均不内联轻量值；失败路径沿用显式 outputs 行为。"
             "capture_iconic / capture_control 指定执行成功后要留给 inspect_runtime "
             "的对象/变量名（不指定就不保留引用）。"
             "**observe（可选，M13）**：一次执行后直接拿到指定 Image/Region/XLD 的统计，"
@@ -549,6 +561,7 @@ def create_server(
         outputs: list[str] | None = None,
         capture_iconic: list[str] | None = None,
         capture_control: list[str] | None = None,
+        capture_policy: str = DEFAULT_CAPTURE_POLICY,
         observe: dict[str, Any] | None = None,
         limit: int = 16,
         offset: int = 0,
@@ -582,6 +595,7 @@ def create_server(
                 timeout_seconds=timeout_seconds,
                 capture_iconic=capture_iconic,
                 capture_control=capture_control,
+                capture_policy=capture_policy,
                 observe=observe,
                 cancel_event=signal,
                 detail=detail,
@@ -598,6 +612,8 @@ def create_server(
         description=(
             "读取某次 run_hdevelop 已采集的变量（**不重新执行** HALCON）。"
             "names 为空时返回该 run 的全部已采集变量；limit/offset/mode=items 可翻页。"
+            "读取 outputs 采样和 capture_policy=lightweight 保存的值；超预算名字返回 skipped 与原因，"
+            "其余未捕获名字返回 missing；names 省略时同时列出全部 skipped。"
             "记录里没保存的元素无法事后补取，会明确返回 truncated/available_from_record。"
         )
     )

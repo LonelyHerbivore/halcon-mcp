@@ -22,7 +22,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
 from halcon_mcp.runtime.contract import (
+    CAPTURE_POLICIES,
     CHANNEL_ALL,
+    DEFAULT_CAPTURE_POLICY,
     DEFAULT_INSPECT_BYTES,
     DEFAULT_INSPECT_LIMIT,
     DEFAULT_RESPONSE_DETAIL,
@@ -567,6 +569,7 @@ def run_hdevelop(
     *,
     capture_iconic: list[str] | None = None,
     capture_control: list[str] | None = None,
+    capture_policy: str = DEFAULT_CAPTURE_POLICY,
     observe: Mapping[str, Any] | None = None,
     cancel_event: Any = None,
     detail: str = DEFAULT_RESPONSE_DETAIL,
@@ -577,6 +580,11 @@ def run_hdevelop(
     优先作为 Procedure 的输入控制/图标参数；对没有输入参数的 ``main`` 程序只能
     用 ``constants``，后者只在**隔离目录的临时 XML 副本**里改写，原文件保持
     字节不变。
+
+    ``outputs`` 默认空集合，只对显式声明的名字即时采样并写入回执。
+    ``capture_policy="lightweight"`` 默认在成功后把其余标量/小元组写入 run.json，
+    通过 get_run_variables 读取；超预算以 skipped 原因披露，值与 skipped 均不内联回执。
+    ``capture_policy="none"`` 关闭轻量捕获；失败路径沿用显式 outputs 的行为。
 
     M10：``capture_iconic`` / ``capture_control`` 指定「执行成功后把哪些原始对象
     留在 Worker 里」，供之后的 ``inspect_runtime`` 按 run_id/object_ref 使用。
@@ -596,6 +604,9 @@ def run_hdevelop(
     invalid = _check_response_detail(detail)
     if invalid is not None:
         return invalid
+    if capture_policy not in CAPTURE_POLICIES:
+        return _error("invalid_argument", "capture_policy 必须是 lightweight/none",
+                      field="capture_policy", expected="/".join(CAPTURE_POLICIES), actual=capture_policy)
     if not ctx.enabled:
         return ctx.disabled()
     if not (path or "").strip():
@@ -633,6 +644,7 @@ def run_hdevelop(
             iconic_inputs={name: Path(value) for name, value in (iconic_inputs or {}).items()},
             constants=dict(constants or {}),
             outputs=tuple(outputs or ()),
+            capture_policy=capture_policy,
             sample=sample,
             timeout_seconds=float(timeout_seconds or DEFAULT_TIMEOUT_SECONDS),
             capture_iconic=(
@@ -702,7 +714,7 @@ def get_run_variables(
     offset: int = 0,
     mode: str = MODE_ITEMS,
 ) -> dict[str, Any]:
-    """按需取某次运行已采集的变量（**不重新执行** HALCON）。"""
+    """读取 outputs 采样或成功后的轻量控制值；超预算名字返回 skipped 与原因。"""
     if not ctx.enabled:
         return ctx.disabled()
     if mode not in MODES:
