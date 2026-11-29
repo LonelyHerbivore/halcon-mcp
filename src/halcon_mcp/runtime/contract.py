@@ -180,6 +180,146 @@ def validate_response_detail(detail: Any) -> str:
     return detail
 
 
+# Issue #69：validate_hdevelop / run_hdevelop 的 compact 回执裁剪规则。
+# 裁剪只作用于工具层返回给调用方的回执；controller 落盘的 run.json 与 detail="full" 始终完整。
+_WORKER_COMPACT_OMIT_KEYS: tuple[str, ...] = ("deadline", "timing")
+_RUN_COMPACT_OMIT_KEYS: tuple[str, ...] = (
+    "request",
+    "sample",
+    "available_control_vars",
+    "inputs_note",
+)
+
+
+def _compact_worker_summary(worker: Mapping[str, Any]) -> dict[str, Any]:
+    """裁剪 ``worker`` 内部调度明细，保留进程/生命周期摘要与非空异常诊断。"""
+    summary: dict[str, Any] = {}
+    for key, value in worker.items():
+        if key in _WORKER_COMPACT_OMIT_KEYS:
+            continue
+        if key == "stdout" and isinstance(value, Mapping) and value.get("available") is False:
+            continue
+        if key == "stderr_tail" and value == "":
+            continue
+        summary[key] = value
+    return summary
+
+
+def aggregate_dev_calls(dev_calls: Sequence[str] | Mapping[str, Any]) -> dict[str, int]:
+    """将平铺的 ``dev_calls`` 列表聚合为按键名升序稳定的频次字典（Issue #69）。
+
+    若输入已是映射（例如幂等调用），仍按键名升序返回新的 ``dict[str, int]``。
+    """
+    counts: dict[str, int] = {}
+    if isinstance(dev_calls, Mapping):
+        for name in sorted(dev_calls):
+            counts[str(name)] = int(dev_calls[name])
+        return counts
+    for call in dev_calls:
+        name = str(call)
+        counts[name] = counts.get(name, 0) + 1
+    return {name: counts[name] for name in sorted(counts)}
+
+
+def _compact_validate_target(
+    target: Mapping[str, Any], *, script: Any, script_sha256: Any
+) -> dict[str, Any]:
+    """裁剪 ``validate_hdevelop`` 中 ``target`` 与顶层/候选完全重复的字段。
+
+    仅在值与顶层 ``script``/``script_sha256`` 或原件字段一致时省略重复项；
+    若候选快照与原件出现差异则保留差异字段，避免丢失诊断信号。
+    """
+    file_sha = target.get("file_sha256")
+    procedures = target.get("procedures")
+    compacted: dict[str, Any] = {}
+    for key, value in target.items():
+        if key == "candidate_file":
+            continue
+        if key == "source_file" and script is not None and value == script:
+            continue
+        if key == "file_sha256" and script_sha256 is not None and value == script_sha256:
+            continue
+        if key == "candidate_sha256" and file_sha is not None and value == file_sha:
+            continue
+        if key == "candidate_procedures" and procedures is not None and value == procedures:
+            continue
+        compacted[key] = value
+    return compacted
+
+
+def compact_validate_result(result: Mapping[str, Any]) -> dict[str, Any]:
+    """生成 ``validate_hdevelop(detail="compact")`` 精简回执（Issue #69）。
+
+    - ``environment`` 中的内置 procedure 全量清单（``initial_loaded_procedures`` /
+      ``initial_available_procedures``）替换为对应计数，保留版本、关键路径与 Worker 标识；
+    - ``worker`` 保留摘要与非空排障信息，省略内部单调时钟/不可用 stdout 明细；
+    - ``target`` 省略与顶层/候选一致的重复路径、哈希与 procedure 镜像（保留接口与差异项）；
+    - 完整保留 ``coverage``、脚本 SHA、procedure 清单、依赖绑定与失败诊断等判定信息；
+    - 不修改输入字典，磁盘 ``run.json`` 与 ``detail="full"`` 保持完整。
+    """
+    script = result.get("script")
+    script_sha256 = result.get("script_sha256")
+    compacted: dict[str, Any] = {}
+    for key, value in result.items():
+        if key == "environment" and isinstance(value, Mapping):
+            env: dict[str, Any] = {}
+            for env_key, env_value in value.items():
+                if env_key == "initial_loaded_procedures" and isinstance(env_value, (list, tuple)):
+                    env["initial_loaded_procedures_count"] = len(env_value)
+                elif env_key == "initial_available_procedures" and isinstance(env_value, (list, tuple)):
+                    env["initial_available_procedures_count"] = len(env_value)
+                else:
+                    env[env_key] = env_value
+            compacted[key] = env
+        elif key == "target" and isinstance(value, Mapping):
+            compacted[key] = _compact_validate_target(
+                value, script=script, script_sha256=script_sha256
+            )
+        elif key == "worker" and isinstance(value, Mapping):
+            compacted[key] = _compact_worker_summary(value)
+        else:
+            compacted[key] = value
+    return compacted
+
+
+def compact_run_result(result: Mapping[str, Any]) -> dict[str, Any]:
+    """生成 ``run_hdevelop(detail="compact")`` 精简回执（Issue #69）。
+
+    - ``dev_calls`` 聚合为按算子名升序稳定的频次字典；
+    - 省略 ``request`` / ``sample`` 回显、``available_control_vars``（仅 ``full`` 返回）
+      与重复固定说明（``inputs_note``、``object_refs.note``、``capture_plan.note``）；
+    - 当 ``object_refs`` 已提供且 ``objects`` 无捕获错误时，省略与 ``object_refs`` 重复的
+      ``objects`` 块；若存在捕获失败（``error`` 或非空 ``capture_errors``）则保留；
+    - ``worker`` 保留摘要与非空排障信息；
+    - 完整保留 ``warnings``（Issue #66）、``failure``、``variables``、关键 SHA/耗时与
+      ``run_dir``/``run_json`` 路径；不修改输入字典，磁盘 ``run.json`` 与 ``detail="full"`` 完整。
+    """
+    has_object_refs = isinstance(result.get("object_refs"), Mapping)
+    compacted: dict[str, Any] = {}
+    for key, value in result.items():
+        if key in _RUN_COMPACT_OMIT_KEYS:
+            continue
+        if key == "dev_calls" and (
+            isinstance(value, Mapping)
+            or (isinstance(value, Sequence) and not isinstance(value, (str, bytes)))
+        ):
+            compacted[key] = aggregate_dev_calls(value)
+        elif key == "object_refs" and isinstance(value, Mapping):
+            compacted[key] = {k: v for k, v in value.items() if k != "note"}
+        elif key == "objects" and isinstance(value, Mapping):
+            has_capture_error = bool(value.get("error")) or bool(value.get("capture_errors"))
+            if has_object_refs and not has_capture_error:
+                continue
+            compacted[key] = dict(value)
+        elif key == "capture_plan" and isinstance(value, Mapping):
+            compacted[key] = {k: v for k, v in value.items() if k != "note"}
+        elif key == "worker" and isinstance(value, Mapping):
+            compacted[key] = _compact_worker_summary(value)
+        else:
+            compacted[key] = value
+    return compacted
+
+
 def build_display_warnings(dev_calls: Sequence[str] | None) -> list[dict[str, Any]]:
     """根据 ``dev_calls`` 组装无头绘制告警列表（Issue #66）。
 
@@ -2121,8 +2261,11 @@ __all__ = [
     "RunRequest",
     "RuntimeFailure",
     "SampleSpec",
+    "aggregate_dev_calls",
     "body_nodes",
     "classify_runtime_error",
+    "compact_run_result",
+    "compact_validate_result",
     "describe_value",
     "discover_input_paths",
     "dumps",

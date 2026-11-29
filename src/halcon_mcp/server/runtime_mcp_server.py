@@ -177,7 +177,9 @@ INSTRUCTIONS = (
     "会话结束先 discard 未提交候选、release_runtime_objects，再关闭 stdio 连接回收 Worker。\n"
     "**回执分层**：validate_hdevelop/run_hdevelop/read_hdevelop_code/capture_view/"
     'edit_hdevelop_code 均接受可选 detail="compact"（默认）或 "full"；'
-    "默认 compact 便于控制上下文体积，需要完整明细时显式传 detail=\"full\"（落盘 run 记录始终完整）。\n"
+    "compact 裁剪冗余明细（如 validate_hdevelop 将内置 procedure 清单替换为计数、"
+    "run_hdevelop 将 dev_calls 聚合为频次字典并省略 request/sample/available_control_vars "
+    '与重复说明），需要完整明细时显式传 detail="full"（落盘 run.json 始终完整）。\n'
     "**无头显示语义**：本服务无 GUI，dev_open_window 只打开不可见空窗口，dev_display/"
     "dev_disp_text 仅拦截记录而不渲染；脚本含此类绘制调用时，run_hdevelop 回执新增结构化 "
     'warnings[]（code="display_not_rendered"，含被忽略调用的名称与次数，compact/full 均保留，'
@@ -441,7 +443,8 @@ def create_server(
             "validation_level=structure/load/body；库的 load 只加载 import 声明，body 用含调用语句的 driver 触发正文解析。"
             "expected_sha256 可锁定版本；返回目标/依赖候选 SHA、相对布局快照、独占 Worker 与 HALCON 环境及分层覆盖。"
             "结构、声明加载、正文解析、执行和算法精度分别披露；显式运行仍用 run_hdevelop。"
-            "可选 detail=compact（默认）/full。"
+            "可选 detail=compact（默认，将 environment 内置 procedure 清单替换为计数并精简 worker 明细）/"
+            "full（逐字段返回完整环境清单与全部明细；落盘 run.json 始终完整）。"
         )
     )
     def validate_hdevelop(
@@ -498,7 +501,10 @@ def create_server(
             "Runtime 无 GUI：dev_display/dev_disp_text 仅记录不渲染并触发 warnings[]"
             '（code="display_not_rendered"），无头窗口下 dump_window_image 会得到空窗口；'
             "预览/写图请改用 observe、open_view+capture_view 或显式 write_image。"
-            "超时会强制结束 Worker 进程树并在下次运行时自动重启。可选 detail=compact（默认）/full。"
+            "超时会强制结束 Worker 进程树并在下次运行时自动重启。"
+            "可选 detail=compact（默认，dev_calls 聚合为频次字典，省略 request/sample/available_control_vars "
+            "与重复说明，保留 warnings/failure/variables/SHA/路径）/"
+            "full（逐字段返回平铺 dev_calls 与全部明细；落盘 run.json 始终完整）。"
         )
     )
     def run_hdevelop(

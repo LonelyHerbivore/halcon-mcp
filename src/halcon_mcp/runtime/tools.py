@@ -42,12 +42,15 @@ from halcon_mcp.runtime.contract import (
     MODES,
     OBJECT_TYPES,
     REGION_STAT_METRICS,
+    RESPONSE_DETAIL_COMPACT,
     RESPONSE_DETAILS,
     ContractError,
     InspectRequest,
     RunRequest,
     SampleSpec,
     ValidateRequest,
+    compact_run_result,
+    compact_validate_result,
     dumps,
     normalize_metrics,
     validate_response_detail,
@@ -457,8 +460,10 @@ def validate_hdevelop(
     服务端把它桥接成取消信号；控制器在等待 Worker 的轮询里检查它，命中即结束
     整棵进程树并返回 ``cancelled``。
 
-    ``detail``（Issue #65）：可选 ``compact``（默认）/ ``full``。本阶段两者回执
-    等价，完整记录始终写入 run 目录；后续瘦身票在此按 ``detail`` 裁剪回执。
+    ``detail``（Issue #65 / #69）：可选 ``compact``（默认）/ ``full``。``compact`` 将
+    ``environment`` 中的内置 procedure 全量清单替换为计数并精简 ``worker`` 内部调度明细，
+    保留版本、关键路径、``coverage``、脚本 SHA 与 procedure 信息；``full`` 逐字段保持完整
+    结构，磁盘 ``run.json`` 始终完整。
     """
     invalid = _check_response_detail(detail)
     if invalid is not None:
@@ -483,7 +488,7 @@ def validate_hdevelop(
     assert ctx.controller is not None
     with ctx.lock:
         try:
-            return ctx.controller.validate(request, cancel_event=cancel_event)
+            result = ctx.controller.validate(request, cancel_event=cancel_event)
         except ContractError as exc:
             from halcon_mcp.runtime.validation import coverage
 
@@ -504,6 +509,7 @@ def validate_hdevelop(
             if exc.field is not None:
                 result["error"]["field"] = exc.field
             return result
+    return compact_validate_result(result) if detail == RESPONSE_DETAIL_COMPACT else result
 
 
 def run_hdevelop(
@@ -541,10 +547,11 @@ def run_hdevelop(
     Inspector/Viewport 取统计与诊断预览；脚本**只执行一次**。省略时行为与返回
     结构与旧版逐字一致。
 
-    ``detail``（Issue #65）：可选 ``compact``（默认）/ ``full``。本阶段两者回执
-    等价，完整记录始终写入 run 目录；后续瘦身票在此按 ``detail`` 裁剪回执。
-    Issue #66 的结构化 ``warnings``（如 ``display_not_rendered``）在 ``compact``
-    与 ``full`` 两种回执下均须保留。
+    ``detail``（Issue #65 / #69）：可选 ``compact``（默认）/ ``full``。``compact`` 将
+    ``dev_calls`` 聚合为键序稳定的频次字典，省略 ``request`` / ``sample`` 回显、
+    ``available_control_vars`` 与重复引用说明，并精简 ``worker`` 内部调度明细；
+    保留 Issue #66 的 ``warnings``、``failure``、变量采样与关键 SHA/耗时/路径。
+    ``full`` 逐字段保持完整结构，磁盘 ``run.json`` 始终完整。
     """
     invalid = _check_response_detail(detail)
     if invalid is not None:
@@ -621,7 +628,7 @@ def run_hdevelop(
                 else "constants 未生效（脚本里没有匹配的字面量赋值）"
             )
         if observe_request is None:
-            return result
+            return compact_run_result(result) if detail == RESPONSE_DETAIL_COMPACT else result
         run_id = str(result.get("run_id") or "")
         assert capture_plan is not None
         observation = observe_run(
@@ -644,7 +651,7 @@ def run_hdevelop(
         "note": "observe 声明的变量在执行前并入捕获计划，不会在事后重跑脚本补捕获",
     }
     result["observation"] = observation
-    return result
+    return compact_run_result(result) if detail == RESPONSE_DETAIL_COMPACT else result
 
 
 def get_run_variables(
