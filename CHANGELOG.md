@@ -2,6 +2,47 @@
 
 本项目更新记录使用中文。版本遵循语义化版本号；以下测试状态均以仓库内验收报告为依据。
 
+## [0.2.0] — 2026-11-29
+
+### 新增
+- **回执分层 `detail=compact|full`**（Issue #65 / #69 / #70 / #71）：五类 Runtime 工具
+  默认紧凑回执，`full` 逐字段保持既有结构；磁盘 run 记录始终完整。实测
+  `validate` < 4 KiB、`run` < 8 KiB、`read` 500 行降幅约 74%、`capture_view`
+  -24%～-25%、`edit` 提交 -51%。
+- **无头绘制告警**（#66）：`dev_display` / `dev_disp_text` 被忽略时，`run_hdevelop`
+  返回 `warnings[].code="display_not_rendered"`，附调用计数与受支持的预览/写图路径。
+- **`read_hdevelop_code` 紧凑行文本与整段读取**（#70）：默认
+  `<body_line>:<l|c>|<text>`，约 500 行 Procedure 一次读完；`format="json"` 或
+  `detail="full"` 恢复既有 `lines[]` 结构。
+- **编辑诊断与 `kind=auto`**（#67）：`expected_text_mismatch` 返回 `actual_text`、
+  ±3 行上下文与唯一最近匹配；类型冲突返回逐行 kind；`replace` 支持 `kind="auto"`；
+  真实 `.hdev` 三类错误可只读首次失败回执完成一次往返修正。
+- **轻量控制变量捕获**（#68 / #72）：默认 `capture_policy="lightweight"`，成功后将
+  `outputs` 之外的标量与小元组写入 run 记录，事后经 `get_run_variables` 查询；
+  预算超限列入 `skipped` 并附原因；捕获时间预算避免超大元组拖垮已完成的运行。
+
+### 变更
+- `capture_view` 与 `edit_hdevelop_code` 的 compact 回执去重；失败回执保持与 `full`
+  相同的顶层结构。
+- `outputs` 契约文档修正：默认空集合、默认不采集；`capture_control` 用于在 Worker
+  内留存引用。
+
+### 修复
+- P2（#72）：默认轻量捕获在 2,000,000 项元组 + 64 别名、3 秒时限场景下不再超时或
+  终止 Worker，显式 `outputs` 与执行结果保留。
+
+### 验证
+- 七票与 P2 均由独立 Tester 复核，结论 `review_passed`；独立终审专属套件 195 passed，
+  P2 复验由独立审查员在隔离工作树完成。
+- 真实 HALCON 24.11.1.0 覆盖无头告警、compact/full 对照、500 行读取、capture 像素与
+  坐标、编辑三类一次往返、轻量变量查询与超大元组时间预算。
+- `ruff`、`mypy`（61 文件）、回归与 `scripts/check.sh` 结果见本次发布构建记录。
+
+### 未验证
+- 安装器未数字签名；清洁机安装/升级/卸载与客户端实机接入仍未验证（沿用 0.1.1 限制）。
+- 单次 HDevEngine getter 不可中断；捕获时间预算限制累计读取，极小运行时限仍建议
+  `capture_policy="none"`。
+
 ## [0.1.1] — 2026-11-29
 
 ### 修复
