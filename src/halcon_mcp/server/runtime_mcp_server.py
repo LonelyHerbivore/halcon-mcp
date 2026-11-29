@@ -178,6 +178,12 @@ INSTRUCTIONS = (
     "**回执分层**：validate_hdevelop/run_hdevelop/read_hdevelop_code/capture_view/"
     'edit_hdevelop_code 均接受可选 detail="compact"（默认）或 "full"；'
     "默认 compact 便于控制上下文体积，需要完整明细时显式传 detail=\"full\"（落盘 run 记录始终完整）。\n"
+    "**无头显示语义**：本服务无 GUI，dev_open_window 只打开不可见空窗口，dev_display/"
+    "dev_disp_text 仅拦截记录而不渲染；脚本含此类绘制调用时，run_hdevelop 回执新增结构化 "
+    'warnings[]（code="display_not_rendered"，含被忽略调用的名称与次数，compact/full 均保留，'
+    "不改变 status/exit_status）。无头窗口下 dump_window_image 会得到空窗口（不含 dev_display "
+    "的底图或区域）；可视化预览或写图请改用 observe 预览、open_view+capture_view 图层或显式 "
+    "write_image（需叠加区域时先 paint_region/paint_xld 再 write_image）。\n"
     "**典型流程**：1) 用知识 MCP 的 get_operator(batch=[...], detail=\"compact\") 一次核对"
     "本任务真正要用的算子；需要参数细节时只对那一个算子查 detail=\"full\"；写多个对象的"
     "操作时优先用控制元组与原生批量算子。2) 新建程序优先用 "
@@ -489,6 +495,9 @@ def create_server(
             "执行成功与观察成功都不等于算法正确：预览是诊断图，不构成 PASS，"
             "精度仍需独立 Golden 经 sweep_parameters/compare_runs 判定。"
             "variables 默认只返回摘要，按需用 limit/offset/mode=items 展开。"
+            "Runtime 无 GUI：dev_display/dev_disp_text 仅记录不渲染并触发 warnings[]"
+            '（code="display_not_rendered"），无头窗口下 dump_window_image 会得到空窗口；'
+            "预览/写图请改用 observe、open_view+capture_view 或显式 write_image。"
             "超时会强制结束 Worker 进程树并在下次运行时自动重启。可选 detail=compact（默认）/full。"
         )
     )

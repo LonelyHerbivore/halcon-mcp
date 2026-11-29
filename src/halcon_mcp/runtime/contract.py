@@ -109,6 +109,15 @@ RESPONSE_DETAIL_FULL = "full"
 RESPONSE_DETAILS = (RESPONSE_DETAIL_COMPACT, RESPONSE_DETAIL_FULL)
 DEFAULT_RESPONSE_DETAIL = RESPONSE_DETAIL_COMPACT
 
+# 无头绘制告警（Issue #66 / 父规格 #64）：
+# Runtime 的 SilentDevOperators 只记录以下绘制算子而不渲染到窗口帧缓冲；
+# dev_open_window / dev_close_window / dev_get_window 属于不可见窗口管理，不触发本告警。
+WARNING_DISPLAY_NOT_RENDERED = "display_not_rendered"
+UNRENDERED_DEV_DISPLAY_OPS: tuple[str, ...] = (
+    "dev_display",
+    "dev_disp_text",
+)
+
 DEFAULT_SAMPLE_LIMIT = 16
 MAX_SAMPLE_LIMIT = 500
 DEFAULT_TIMEOUT_SECONDS = 60.0
@@ -169,6 +178,55 @@ def validate_response_detail(detail: Any) -> str:
             field="detail",
         )
     return detail
+
+
+def build_display_warnings(dev_calls: Sequence[str] | None) -> list[dict[str, Any]]:
+    """根据 ``dev_calls`` 组装无头绘制告警列表（Issue #66）。
+
+    只在出现被拦截记录但未实际渲染的绘制调用（``dev_display`` / ``dev_disp_text``）
+    时返回结构化告警；没有绘制调用时返回空列表（调用方据此省略 ``warnings`` 字段）。
+    """
+    if not dev_calls:
+        return []
+    counts: dict[str, int] = {}
+    for op in UNRENDERED_DEV_DISPLAY_OPS:
+        count = sum(1 for call in dev_calls if call == op)
+        if count > 0:
+            counts[op] = count
+    if not counts:
+        return []
+    total = sum(counts.values())
+    summary = ", ".join(f"{name}: {count}" for name, count in counts.items())
+    return [
+        {
+            "code": WARNING_DISPLAY_NOT_RENDERED,
+            "message": (
+                f"Runtime 无头执行拦截记录了 {total} 次绘制调用但未渲染（{summary}）。"
+                "无头窗口下调用 dump_window_image 会得到空窗口（不含 dev_display 的图像/区域）；"
+                "请改用受支持的预览或显式写图路径。"
+            ),
+            "ignored_calls": counts,
+            "total_ignored_calls": total,
+            "dump_window_image_note": (
+                "dev_open_window 创建的是不可见空窗口，dev_display/dev_disp_text 不会绘制到窗口缓冲，"
+                "直接调用 dump_window_image 会得到空窗口（或仅含直接写入窗口的文字，缺少底图与区域叠加）。"
+            ),
+            "alternatives": [
+                {
+                    "method": "observe",
+                    "usage": "run_hdevelop(observe={image, regions/xld, preview: true}) 在同一次执行中获取统计与诊断叠加图",
+                },
+                {
+                    "method": "open_view + capture_view",
+                    "usage": "通过 capture_iconic 留存引用后，用 open_view(image_ref=..., layers=...) 与 capture_view 渲染图层并取图",
+                },
+                {
+                    "method": "write_image",
+                    "usage": "在脚本中对目标图像对象显式调用 write_image 落盘（需叠加区域时先 paint_region/paint_xld 再 write_image）",
+                },
+            ],
+        }
+    ]
 
 
 def _text(exc: BaseException) -> str:

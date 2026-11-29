@@ -449,6 +449,7 @@ def _run_program_call(
         with contextlib.suppress(Exception):
             engine.unset_hdev_operator_impl()
         recorder.close()
+        result["dev_calls"] = recorder.calls
         result["dev_closed_windows"] = recorder._closed_windows
         return result
 
@@ -600,6 +601,7 @@ def _run_procedure_call(
         with contextlib.suppress(Exception):
             engine.unset_hdev_operator_impl()
         recorder.close()
+        result["dev_calls"] = recorder.calls
         result["dev_closed_windows"] = recorder._closed_windows
         return result
 

@@ -543,6 +543,8 @@ def run_hdevelop(
 
     ``detail``（Issue #65）：可选 ``compact``（默认）/ ``full``。本阶段两者回执
     等价，完整记录始终写入 run 目录；后续瘦身票在此按 ``detail`` 裁剪回执。
+    Issue #66 的结构化 ``warnings``（如 ``display_not_rendered``）在 ``compact``
+    与 ``full`` 两种回执下均须保留。
     """
     invalid = _check_response_detail(detail)
     if invalid is not None:

@@ -105,6 +105,10 @@ USAGE_GUIDE: dict[str, dict[str, str]] = {
             "再用 validate_hdevelop 确认加载，并显式 run_hdevelop 验证变量。"
             'Runtime 的 validate_hdevelop/run_hdevelop/read_hdevelop_code/capture_view/'
             'edit_hdevelop_code 均接受可选 detail="compact"（默认）/"full"（落盘记录始终完整）。'
+            "Runtime 为无头（无 GUI）执行：dev_display/dev_disp_text 仅记录不渲染，触发 "
+            'run_hdevelop 回执中的 warnings[]（code="display_not_rendered"，含被忽略调用名与次数），'
+            "无头窗口下 dump_window_image 会得到空窗口；可视化预览或写图请改用 observe 预览、"
+            "open_view+capture_view 图层或显式 write_image（需叠加区域时先 paint_region/paint_xld）。"
             "顺序上**先出可加载"
             "初稿再回头补细节**，不要先把整份文档读完。\n"
             "8. **错误处理要据实归因**：算子名查不到时按返回的 kind 与 next_steps 处理，"
@@ -227,6 +231,9 @@ USAGE_GUIDE: dict[str, dict[str, str]] = {
             "run_hdevelop 真实执行并返回控制变量、错误位置与耗时。脚本必须位于该服务"
             "授权的本机目录内；首次得到有效 Image/Region/XLD 后，可在同一次 "
             "run_hdevelop 里用 observe 取统计与诊断叠加图，无需重复执行。"
+            "Runtime 无 GUI：dev_display/dev_disp_text 仅记录不渲染并触发 warnings[]"
+            '（code="display_not_rendered"），无头窗口下 dump_window_image 会得到空窗口；'
+            "需要预览或输出图像请改用 observe 预览、open_view+capture_view 图层或脚本内显式 write_image。"
             "执行成功与观察成功都不等于算法正确，精度仍需独立 Golden 判定。"
         ),
     },

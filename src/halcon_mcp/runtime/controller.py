@@ -63,6 +63,7 @@ from halcon_mcp.runtime.contract import (
     RunRequest,
     RuntimeFailure,
     ValidateRequest,
+    build_display_warnings,
     discover_input_paths,
     file_sha256,
     fit_budget,
@@ -885,6 +886,10 @@ class RuntimeController:
         ):
             if key in payload:
                 result[key] = payload[key]
+        # Issue #66：无头绘制被拦截记录但未渲染时追加增量 warnings[]（不改变状态语义）。
+        display_warnings = build_display_warnings(payload.get("dev_calls"))
+        if display_warnings:
+            result["warnings"] = display_warnings
         # M10：对象引用留在 Worker 内存里，run.json 只记「有哪些引用 + 属于哪个 epoch」。
         objects = payload.get("objects")
         if isinstance(objects, dict):
