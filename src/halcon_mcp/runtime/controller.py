@@ -793,6 +793,7 @@ class RuntimeController:
                 },
                 "outputs": list(request.outputs),
                 "capture_policy": request.capture_policy,
+                "timeout_seconds": request.timeout_seconds,
                 "iconic": [],
                 "sample": request.sample.as_dict(),
                 # M10：捕获清单交给 Worker，执行成功后引用留在**同一个** Worker 进程里，

@@ -34,6 +34,7 @@ import sys
 import time
 import traceback
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -45,6 +46,7 @@ if str(_SRC) not in sys.path:
 from halcon_mcp.runtime.contract import (  # noqa: E402
     CAPTURE_POLICY_LIGHTWEIGHT,
     DEFAULT_CAPTURE_POLICY,
+    DEFAULT_TIMEOUT_SECONDS,
     KIND_INVALID_REQUEST,
     KIND_UNKNOWN,
     LIGHTWEIGHT_MAX_STRING_BYTES,
@@ -59,6 +61,7 @@ from halcon_mcp.runtime.contract import (  # noqa: E402
     classify_runtime_error,
     describe_diagnostic_error,
     describe_value,
+    lightweight_capture_budget_seconds,
     map_error_locations,
     parse_error_location,
     parse_operator_name,
@@ -365,13 +368,25 @@ def _read_control_vars(
     return variables, errors
 
 
-def _read_lightweight_vars(reader: Any, names: list[str], outputs: list[str]) -> dict[str, Any]:
-    """只在成功后读取控制值；整变量保存或跳过，避免生成误导性的截断记录。"""
+def _read_lightweight_vars(
+    reader: Any, names: list[str], outputs: list[str], *,
+    timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
+    clock: Callable[[], float] | None = None,
+) -> dict[str, Any]:
+    """成功后有界读取控制值；单次 getter 不可中断，超时即停止后续读取。"""
+    clock = clock or time.monotonic
+    budget_seconds = lightweight_capture_budget_seconds(timeout_seconds)
+    started = clock()
     variables: dict[str, Any] = {}
     skipped: dict[str, Any] = {}
     used_bytes = 0
     used_items = 0
-    for name in sorted(set(names).difference(outputs)):
+    stopped_reason = None
+    candidates = sorted(set(names).difference(outputs))
+    for _index, name in enumerate(candidates):
+        if clock() - started >= budget_seconds:
+            stopped_reason = "capture_time_budget_exceeded"
+            break
         reason = None
         if len(variables) >= LIGHTWEIGHT_MAX_VARIABLES or used_bytes >= LIGHTWEIGHT_MAX_TOTAL_BYTES:
             skipped[name] = {"reason": "total_budget_exceeded"}
@@ -379,7 +394,12 @@ def _read_lightweight_vars(reader: Any, names: list[str], outputs: list[str]) ->
         try:
             raw = reader(name)
         except Exception:
+            raw = None
             skipped[name] = {"reason": "read_error"}
+        if clock() - started >= budget_seconds:
+            stopped_reason = "capture_time_budget_exceeded"
+            break
+        if name in skipped:
             continue
         values = raw if isinstance(raw, (list, tuple)) else [raw]
         if len(values) > LIGHTWEIGHT_MAX_TUPLE_ITEMS:
@@ -413,6 +433,8 @@ def _read_lightweight_vars(reader: Any, names: list[str], outputs: list[str]) ->
         variables[name] = entry
         used_bytes += size
         used_items += len(values)
+    if stopped_reason:
+        skipped.update({name: {"reason": stopped_reason} for name in candidates[_index:]})
     return {
         "variables": variables,
         "skipped": skipped,
@@ -427,6 +449,9 @@ def _read_lightweight_vars(reader: Any, names: list[str], outputs: list[str]) ->
             "skipped": len(skipped),
             "used_items": used_items,
             "used_bytes": used_bytes,
+            "budget_ms": round(budget_seconds * 1000, 2),
+            "spent_ms": round((clock() - started) * 1000, 2),
+            "stopped_reason": stopped_reason,
         },
     }
 
@@ -546,7 +571,8 @@ def _run_program_call(
         result["variable_errors"] = errors
     if job.get("capture_policy", DEFAULT_CAPTURE_POLICY) == CAPTURE_POLICY_LIGHTWEIGHT:
         result["lightweight_capture"] = _read_lightweight_vars(
-            call.get_control_var_by_name, available, outputs
+            call.get_control_var_by_name, available, outputs,
+            timeout_seconds=job.get("timeout_seconds", DEFAULT_TIMEOUT_SECONDS),
         )
     if iconic_names:
         result["iconic"] = _read_iconic(ha, call.get_iconic_var_by_name, iconic_names)
@@ -716,7 +742,8 @@ def _run_procedure_call(
         payload["variable_errors"] = errors
     if job.get("capture_policy", DEFAULT_CAPTURE_POLICY) == CAPTURE_POLICY_LIGHTWEIGHT:
         payload["lightweight_capture"] = _read_lightweight_vars(
-            call.get_output_control_param_by_name, declared_outputs, outputs
+            call.get_output_control_param_by_name, declared_outputs, outputs,
+            timeout_seconds=job.get("timeout_seconds", DEFAULT_TIMEOUT_SECONDS),
         )
     if iconic_names:
         payload["iconic"] = _read_iconic(

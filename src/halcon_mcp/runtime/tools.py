@@ -584,6 +584,9 @@ def run_hdevelop(
     ``outputs`` 默认空集合，只对显式声明的名字即时采样并写入回执。
     ``capture_policy="lightweight"`` 默认在成功后把其余标量/小元组写入 run.json，
     通过 get_run_variables 读取；超预算以 skipped 原因披露，值与 skipped 均不内联回执。
+    时间预算从 timeout_seconds 派生（见 contract.lightweight_capture_budget_seconds），
+    每次读取前后检查，耗尽即记 capture_time_budget_exceeded 并停止后续读取。
+    显式 outputs 优先且不占轻量预算；单次 getter 本身不可中断。
     ``capture_policy="none"`` 关闭轻量捕获；失败路径沿用显式 outputs 的行为。
 
     M10：``capture_iconic`` / ``capture_control`` 指定「执行成功后把哪些原始对象

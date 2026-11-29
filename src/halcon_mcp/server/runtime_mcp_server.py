@@ -52,7 +52,11 @@ from halcon_mcp.runtime.cancellation import (
     peer_cancel_event,
     remember_session,
 )
-from halcon_mcp.runtime.contract import DEFAULT_CAPTURE_POLICY, DEFAULT_RESPONSE_DETAIL
+from halcon_mcp.runtime.contract import (
+    DEFAULT_CAPTURE_POLICY,
+    DEFAULT_RESPONSE_DETAIL,
+    LIGHTWEIGHT_CAPTURE_TIME_DESCRIPTION,
+)
 from halcon_mcp.runtime.controller import RuntimeController, RuntimeWorkerConfig
 from halcon_mcp.runtime.experiment_contract import GOLDEN_PURPOSE_CANDIDATE
 
@@ -189,7 +193,8 @@ INSTRUCTIONS = (
     'capture_policy="lightweight"（默认）在成功后将其余标量/小元组保存到 run.json，'
     'capture_policy="none" 关闭此项。字符串上限 4 KiB、元组 64 项、单变量 16 KiB，'
     "每次最多 256 变量/4096 项/1 MiB（预算常量见 runtime.contract）；超限写 skipped 与原因。"
-    "get_run_variables 按名读取值或 skipped；compact/full 均不内联轻量值与 skipped。"
+    + LIGHTWEIGHT_CAPTURE_TIME_DESCRIPTION
+    + "get_run_variables 按名读取值或 skipped；compact/full 均不内联轻量值与 skipped。"
     "capture_control 仅在 Worker 内留存控制变量引用，供 inspect_runtime；三种机制独立。"
     "失败路径仅保留既有显式 outputs 采样。\n"
     "**回执分层**：validate_hdevelop/run_hdevelop/read_hdevelop_code/capture_view/"
@@ -527,7 +532,8 @@ def create_server(
             'capture_policy="lightweight"（默认）成功后将其余轻量控制值仅写 run.json，'
             '"none" 关闭；用 get_run_variables 事后读取值或 skipped 与原因。'
             "预算：字符串 4 KiB、元组 64 项、单变量 16 KiB、每次 256 变量/4096 项/1 MiB。"
-            "compact/full 均不内联轻量值；失败路径沿用显式 outputs 行为。"
+            + LIGHTWEIGHT_CAPTURE_TIME_DESCRIPTION
+            + "compact/full 均不内联轻量值；失败路径沿用显式 outputs 行为。"
             "capture_iconic / capture_control 指定执行成功后要留给 inspect_runtime "
             "的对象/变量名（不指定就不保留引用）。"
             "**observe（可选，M13）**：一次执行后直接拿到指定 Image/Region/XLD 的统计，"

@@ -120,6 +120,17 @@ LIGHTWEIGHT_MAX_VARIABLE_BYTES = 16 * 1024
 LIGHTWEIGHT_MAX_VARIABLES = 256
 LIGHTWEIGHT_MAX_TOTAL_ITEMS = 4096
 LIGHTWEIGHT_MAX_TOTAL_BYTES = 1024 * 1024
+LIGHTWEIGHT_CAPTURE_TIME_MIN_SECONDS = 0.05
+LIGHTWEIGHT_CAPTURE_TIME_MAX_SECONDS = 1.0
+LIGHTWEIGHT_CAPTURE_TIME_TIMEOUT_RATIO = 0.2
+LIGHTWEIGHT_CAPTURE_TIME_DESCRIPTION = (
+    "轻量捕获时间预算为 min("
+    f"{LIGHTWEIGHT_CAPTURE_TIME_MAX_SECONDS}, max({LIGHTWEIGHT_CAPTURE_TIME_MIN_SECONDS}, "
+    f"timeout_seconds * {LIGHTWEIGHT_CAPTURE_TIME_TIMEOUT_RATIO})) 秒，使用单调时钟在每次读取前后检查；"
+    "耗尽即停止后续读取，当前与剩余候选记 skipped.reason=capture_time_budget_exceeded。"
+    "显式 outputs 优先采样且不占此预算；单次 getter 本身不可中断，可能超过预算并占用瞬时内存。"
+    "run.json.lightweight_capture 保存 budget_ms/spent_ms/stopped_reason；回执保持精简。"
+)
 
 # 无头绘制告警（Issue #66 / 父规格 #64）：
 # Runtime 的 SilentDevOperators 只记录以下绘制算子而不渲染到窗口帧缓冲；
@@ -179,6 +190,13 @@ class ContractError(ValueError):
         self.kind = kind
         self.field = field
         self.details = details or {}
+
+
+def lightweight_capture_budget_seconds(timeout_seconds: float) -> float:
+    """从本次运行时限派生自动捕获预算（Issue #72）。"""
+    return min(LIGHTWEIGHT_CAPTURE_TIME_MAX_SECONDS, max(
+        LIGHTWEIGHT_CAPTURE_TIME_MIN_SECONDS, timeout_seconds * LIGHTWEIGHT_CAPTURE_TIME_TIMEOUT_RATIO
+    ))
 
 
 def validate_response_detail(detail: Any) -> str:

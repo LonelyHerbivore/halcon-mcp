@@ -30,6 +30,7 @@ from halcon_mcp.knowledge.query import (
 from halcon_mcp.knowledge.schema import KnowledgeError
 from halcon_mcp.readers import guides as guide_reader
 from halcon_mcp.readers.hdevelop import HDevelopParseError, read_hdevelop
+from halcon_mcp.runtime.contract import LIGHTWEIGHT_CAPTURE_TIME_DESCRIPTION
 from halcon_mcp.security.paths import UnsafePathError, validate_child_path
 
 MAX_QUERY_CHARS = 200
@@ -107,7 +108,8 @@ USAGE_GUIDE: dict[str, dict[str, str]] = {
             'capture_policy="lightweight" 默认在成功后将其余标量/小元组仅写 run.json，'
             '"none" 关闭；get_run_variables 按名读取值或 skipped 与原因。'
             "预算为字符串 4 KiB、元组 64 项、单变量 16 KiB、每次 256 变量/4096 项/1 MiB。"
-            "capture_control 用于在 Worker 内留存控制变量引用，供 inspect_runtime。"
+            + LIGHTWEIGHT_CAPTURE_TIME_DESCRIPTION
+            + "capture_control 用于在 Worker 内留存控制变量引用，供 inspect_runtime。"
             'Runtime 的 validate_hdevelop/run_hdevelop/read_hdevelop_code/capture_view/'
             'edit_hdevelop_code 均接受可选 detail="compact"（默认）/"full"（落盘记录始终完整）。'
             "Runtime 为无头（无 GUI）执行：dev_display/dev_disp_text 仅记录不渲染，触发 "
@@ -248,7 +250,8 @@ USAGE_GUIDE: dict[str, dict[str, str]] = {
             'capture_policy="lightweight" 默认成功后将其余轻量控制值仅写 run.json，'
             '"none" 关闭；get_run_variables 读取值或 skipped 与原因。'
             "预算为字符串 4 KiB、元组 64 项、单变量 16 KiB、每次 256 变量/4096 项/1 MiB。"
-            "capture_control 用于在 Worker 内留存控制变量引用，供 inspect_runtime。"
+            + LIGHTWEIGHT_CAPTURE_TIME_DESCRIPTION
+            + "capture_control 用于在 Worker 内留存控制变量引用，供 inspect_runtime。"
             "Runtime 无 GUI：dev_display/dev_disp_text 仅记录不渲染并触发 warnings[]"
             '（code="display_not_rendered"），无头窗口下 dump_window_image 会得到空窗口；'
             "需要预览或输出图像请改用 observe 预览、open_view+capture_view 图层或脚本内显式 write_image。"
