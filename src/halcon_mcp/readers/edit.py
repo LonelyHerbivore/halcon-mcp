@@ -33,6 +33,10 @@ from halcon_mcp.security.paths import UnsafePathError, validate_child_path
 MAX_SOURCE_BYTES = 4 * 1024 * 1024
 _MAX_EDITS = 200
 _HEX_SHA = re.compile(r"[0-9a-f]{64}")
+_ERROR_DETAIL_KEYS = (
+    "procedure", "start_line", "end_line", "expected_text", "actual_text",
+    "context", "closest_match", "lines", "suggestion",
+)
 
 
 @dataclass(frozen=True)
@@ -71,7 +75,8 @@ class _EditError(ValueError):
 def _error(code: str, message: str, *, details: dict[str, Any] | None = None,
            **extra: Any) -> dict[str, Any]:
     payload: dict[str, Any] = {"ok": False, "error": {"code": code, "kind": code, "message": message}}
-    payload["error"].update(details or {})
+    payload["error"].update({key: value for key, value in (details or {}).items()
+                             if key in _ERROR_DETAIL_KEYS})
     payload.update(extra)
     return payload
 
@@ -303,14 +308,15 @@ def _closest_match(nodes: Sequence[_Node | SourceLine], expected: Any) -> dict[s
 
 
 def _text_mismatch(procedure: str, selected: Sequence[_Node | SourceLine],
-                   siblings: Sequence[_Node | SourceLine], expected: Any) -> _EditError:
+                   siblings: Sequence[_Node | SourceLine], expected: Any, *,
+                   procedure_level: bool = False) -> _EditError:
     start = selected[0].body_line if selected else 1
     end = selected[-1].body_line if selected else 0
     return _EditError(
         "expected_text_mismatch", f"expected_text 与 {procedure}:{start}-{end} 当前代码不匹配",
         procedure=procedure, start_line=start, end_line=end, expected_text=expected,
         actual_text=_expected_range(selected),
-        context=_line_details(siblings[max(0, start - 4):end + 3]),
+        context=[] if procedure_level else _line_details(siblings[max(0, start - 4):end + 3]),
         closest_match=_closest_match(siblings, expected),
         suggestion="结合 actual_text/context 或唯一 closest_match 修正请求，先 dry_run 再提交同一 SHA。",
     )
@@ -486,7 +492,7 @@ def _procedure_patches(
         if view.locked or view.semantic_warnings:
             raise ValueError(f"Procedure 语义不完整，已拒绝修改: {name}")
         if "expected_text" in edit and edit["expected_text"] != _expected_range(view.lines):
-            raise _text_mismatch(name, view.lines, view.lines, edit["expected_text"])
+            raise _text_mismatch(name, view.lines, view.lines, edit["expected_text"], procedure_level=True)
     if operation == "delete_procedure":
         assert element is not None
         if view.documentation["incomplete_semantic_view"]:
@@ -762,8 +768,6 @@ def edit_hdevelop_code(
             return _error("invalid_edit", "编辑候选的 Procedure 结构无效")
     except _EditError as exc:
         return _error(exc.code, str(exc), details=exc.details)
-    except RuntimeError as exc:
-        return _error("expected_text_mismatch", str(exc))
     except (SourceError, ValueError, UnicodeError) as exc:
         return _error("invalid_edit", str(exc))
     candidate_sha = hashlib.sha256(candidate).hexdigest()

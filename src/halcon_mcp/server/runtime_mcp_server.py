@@ -165,7 +165,8 @@ INSTRUCTIONS = (
     "文件变化后重新读取首屏；incomplete_semantic_view 表示存在尚未可靠解释的内容。读取无需 Worker。\n"
     "**编辑诊断**：edit_hdevelop_code 的 expected_text_mismatch 在 error 内返回 procedure、"
     "start_line/end_line、expected_text/actual_text、前后各三行 context 和 closest_match"
-    "（unique 才给匹配行区间与文本；ambiguous/unavailable 附原因）。类型冲突仍为 invalid_edit，"
+    "（unique 才给匹配行区间与文本；ambiguous/unavailable 附原因）；Procedure 级以 context=[] 去重完整正文。"
+    "类型冲突仍为 invalid_edit，"
     "error.lines 逐行列出 body_line/kind/text，按类型分段修正后先 dry_run 再提交同一 SHA。"
     'replace 可传 kind="auto" 沿用同类节点类型，混合类型时拒绝并返回逐行 kind；'
     "insert 请显式指定 statement/comment（省略默认 statement）。诊断在 compact/full 和预览/提交中一致。\n"
@@ -397,7 +398,7 @@ def create_server(
             "文件操作继承运行进程的 Windows 用户权限；expected_text、重叠/歧义目标或语义不完整源码会拒绝且保持原文件。"
             "expected_text_mismatch 的 error 含 procedure、start_line/end_line、expected_text、actual_text、"
             "前后各三行 context（body_line/kind/text）与 closest_match（unique 时给行区间、text、similarity；"
-            "ambiguous/unavailable 附原因）；覆盖单行、多行及 Procedure 正文。"
+            "ambiguous/unavailable 附原因）；覆盖单行、多行及 Procedure 正文，Procedure 级 context=[] 去重。"
             "节点类型冲突仍为 invalid_edit，error.lines 逐行返回 body_line/kind/text，按类型分段 replace。"
             'replace 支持 kind="auto"：选中节点同类时沿用类型，混合时拒绝并附 lines；'
             "省略 kind 同样沿用节点类型。显式 statement/comment 保持既有行为，解析后的类型继续校验新文本。"

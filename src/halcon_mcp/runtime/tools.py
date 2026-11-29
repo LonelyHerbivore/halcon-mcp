@@ -353,7 +353,8 @@ def edit_hdevelop_code(
 
     编辑拒绝（Issue #67）的诊断在 ``error`` 内原样透传：文本不匹配含 ``procedure``、
     ``start_line/end_line``、``expected_text/actual_text``、目标前后各三行 ``context`` 与
-    ``closest_match``；类型冲突含逐行 ``lines``（``body_line/kind/text``）及修正建议。
+    ``closest_match``；Procedure 级正文由 ``actual_text`` 完整返回，``context=[]`` 去重。
+    类型冲突含逐行 ``lines``（``body_line/kind/text``）及修正建议。
     replace 的 ``kind="auto"`` 仅沿用同类选中节点的类型，混合时返回 ``invalid_edit``；
     insert 使用显式 ``statement/comment``（省略时仍默认 statement）。
 
