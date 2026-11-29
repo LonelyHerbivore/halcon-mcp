@@ -268,6 +268,12 @@ halcon-mcp index status                       # 查看当前版本、哈希与�
 halcon-mcp index verify                       # 校验索引完整性
 halcon-mcp index cleanup                      # 清理旧版本（被占用只报告不强删）
 
+# HDevelop 风格只读扫描与全局风格库
+halcon-mcp style scan "D:\\work\\hdevelop" --format json
+halcon-mcp style scan . --format table --max-files 200
+halcon-mcp style list
+halcon-mcp style use default --dest . --force
+
 # HDevelop 源码小工具（不执行算法）
 halcon-mcp hdev new coins.hdev                # 生成合法可加载的 .hdev 骨架
 halcon-mcp hdev new lib.hdvp --procedure lib --verify-driver
@@ -284,6 +290,8 @@ halcon-mcp runtime inspect --script detect.hdev --region SelectedRegions --image
 halcon-mcp runtime view capture --image sample.png --zoom 2 --mode display
 halcon-mcp runtime sweep / compare / golden / evidence status|list|clean
 ```
+
+`style scan` 的 `skipped[]` 收录所有非 `ok` 文件（包括解析失败）；`totals.skipped` 等于该数组长度，`totals.error` 则单独统计 `status: "error"` 的文件。
 
 ---
 

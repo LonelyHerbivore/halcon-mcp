@@ -48,11 +48,25 @@ WORKER_IMPORT_SOURCES = [
     ],
 ]
 
+ASSET_DIR = os.path.join(SRC, "halcon_mcp", "assets")
+ASSET_DATAS = []
+for current, dirs, files in os.walk(ASSET_DIR):
+    dirs[:] = sorted(name for name in dirs if name != "__pycache__")
+    relative = os.path.relpath(current, ASSET_DIR)
+    destination = "halcon_mcp/assets"
+    if relative != ".":
+        destination = os.path.join(destination, relative)
+    ASSET_DATAS.extend(
+        (os.path.join(current, name), destination)
+        for name in sorted(files)
+        if not name.endswith((".pyc", ".pyo"))
+    )
+
 a = Analysis(
     [os.path.join(ROOT, "packaging", "entry_halcon_mcp.py")],
     pathex=[SRC],
     binaries=[],
-    datas=[*WORKER_IMPORT_SOURCES, (os.path.join(ROOT, "LICENSE"), ".")],
+    datas=[*WORKER_IMPORT_SOURCES, *ASSET_DATAS, (os.path.join(ROOT, "LICENSE"), ".")],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},

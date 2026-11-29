@@ -686,6 +686,13 @@ begin
       Lines.Add('"' + ExePath + '" --home "' + ExpandConstant('{app}')
         + '" lifecycle sync --client antigravity');
     Lines.Add('"' + ExePath + '" guidance install --client antigravity');
+    Lines.Add('# Skills：Codex ~/.agents/skills；Claude Code ~/.claude/skills。其他 harness 请先核实用户级 skills 根目录，再手动复制完整目录且保留同名自定义 skill。');
+    Lines.Add('# 来源：' + ExpandConstant('{app}')
+      + '\_internal\halcon_mcp\assets\skills\halcon-style-author 与 halcon-style-develop');
+    Lines.Add('"' + ExePath + '" --home "' + ExpandConstant('{app}')
+      + '" lifecycle skills-sync --client codex');
+    Lines.Add('"' + ExePath + '" --home "' + ExpandConstant('{app}')
+      + '" lifecycle skills-sync --client claude');
     Lines.SaveToFile(Path);
   finally
     Lines.Free;
@@ -722,6 +729,64 @@ begin
         + ' (无法启动 halcon-mcp.exe)');
     Result := False;
   end;
+end;
+
+function SyncSelectedSkills(ClientLabel, Client: String;
+  Receipt: TStringList): Boolean;
+var
+  ResultCode, Index: Integer;
+  CheckUser, CommandLine, ReportPath: String;
+  DetailLines: TArrayOfString;
+  SameUser, Started: Boolean;
+begin
+  Result := False;
+  CheckUser := '--home "' + ExpandConstant('{app}')
+    + '" lifecycle same-user --profile "' + GetEnv('USERPROFILE') + '"';
+  ResultCode := -1;
+  try
+    SameUser := ExecAsOriginalUser(ExePath, CheckUser, '',
+      SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  except
+    SameUser := False;
+  end;
+  if not SameUser or (ResultCode <> 0) then
+  begin
+    Receipt.Add('[FAILED] ' + ClientLabel
+      + '/skills：无法确认原始登录用户，保留其全局目录。');
+    Exit;
+  end;
+  CommandLine := '--home "' + ExpandConstant('{app}')
+    + '" lifecycle skills-sync --client ' + Client + ' --asset-report';
+  ResultCode := -1;
+  try
+    Started := Exec(ExePath, CommandLine, ExpandConstant('{app}'),
+      SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  except
+    Started := False;
+  end;
+  if Started and (ResultCode = 0) then
+  begin
+    ReportPath := ExpandConstant('{app}\logs\skills-sync-result.json');
+    if not FileExists(ReportPath) or not LoadStringsFromFile(ReportPath, DetailLines) then
+    begin
+      Receipt.Add('[FAILED] ' + ClientLabel + '/skills-sync：无法读取资源归属结果。');
+      Exit;
+    end;
+    for Index := 0 to GetArrayLength(DetailLines) - 1 do
+      Receipt.Add('[INFO] ' + DetailLines[Index]);
+    DeleteFile(ReportPath);
+    if (Client = 'codex') or (Client = 'claude') then
+      Receipt.Add('[OK] ' + ClientLabel
+        + '/skills-sync：默认规范及技能目录已按 SHA 归属规则更新或保留。')
+    else
+      Receipt.Add('[MANUAL] ' + ClientLabel
+        + ' 未核实全局 skills 目录；default 规范已同步。'
+        + '请参考 client-commands.txt 手动安装两个 skill。');
+    Result := True;
+  end
+  else
+    Receipt.Add('[FAILED] ' + ClientLabel + '/skills-sync (exit='
+      + IntToStr(ResultCode) + ')；请检查安装根资源与用户目录权限。');
 end;
 
 { ---------- Agent 全局注册（按勾选、逐条记录状态） ---------- }
@@ -989,6 +1054,8 @@ begin
         end;
         if not RunAgentGuidance('Codex', 'install', 'codex', Receipt) then
           Failures := Failures + 1;
+        if not SyncSelectedSkills('Codex', 'codex', Receipt) then
+          Failures := Failures + 1;
       end
       else
         Receipt.Add('[SKIPPED] Codex：未勾选，配置保持不变。');
@@ -1008,6 +1075,8 @@ begin
         end;
         if not RunAgentGuidance('Claude Code', 'install', 'claude', Receipt) then
           Failures := Failures + 1;
+        if not SyncSelectedSkills('Claude Code', 'claude', Receipt) then
+          Failures := Failures + 1;
       end
       else
         Receipt.Add('[SKIPPED] Claude Code：未勾选，配置保持不变。');
@@ -1017,12 +1086,16 @@ begin
           if DshProfilePage.Values[ProfileIndex] then
             if not SyncSelectedDsh(DshProfileName(ProfileIndex), Receipt) then
               Failures := Failures + 1;
+        if not SyncSelectedSkills('DeepSeek Harness', 'dsh', Receipt) then
+          Failures := Failures + 1;
       end
       else
         Receipt.Add('[SKIPPED] DeepSeek Harness：未勾选，配置保持不变。');
       if AgentSelected(3) then
       begin
         if not SyncSelectedAntigravity(Receipt) then
+          Failures := Failures + 1;
+        if not SyncSelectedSkills('Antigravity', 'antigravity', Receipt) then
           Failures := Failures + 1;
       end
       else
@@ -1195,6 +1268,20 @@ begin
       + IntToStr(ResultCode) + ')；保留用户其它插件及官方 MCP Client。');
 end;
 
+procedure RemoveTrackedAssets(Receipt: TStringList);
+var
+  ResultCode: Integer;
+  Started: Boolean;
+begin
+  ResultCode := -1;
+  Started := RunLifecycleUninstall('assets-remove', ResultCode);
+  if Started and (ResultCode = 0) then
+    Receipt.Add('[OK] HALCON skills/default：按资源校验和清理归属目录，用户修改内容保留。')
+  else
+    Receipt.Add('[FAILED] HALCON skills/default 清理失败 (exit='
+      + IntToStr(ResultCode) + ')；请检查 installer-agent-owners.json。');
+end;
+
 procedure RemoveClientRegistrations(const AppDir: String);
 begin
   UninstallReceipt := TStringList.Create;
@@ -1204,6 +1291,7 @@ begin
   RemoveTrackedClient('Claude Code', 'claude', UninstallReceipt);
   RemoveTrackedDsh(UninstallReceipt);
   RemoveTrackedClient('Antigravity', 'antigravity', UninstallReceipt);
+  RemoveTrackedAssets(UninstallReceipt);
   UninstallReceiptPath := AddBackslash(AppDir) + 'logs\uninstall-registration.txt';
   try
     { 卸载删除文件之前立即写回执，默认保留在安装根 logs 中。 }

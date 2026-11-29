@@ -81,6 +81,11 @@ For cross-file failures, inspect every `failure.errors[]` entry and its `source_
 Algorithm accuracy requires an independent reviewed Golden and spatial matching; otherwise report `UNVERIFIED`. Record tool traces with passwords redacted, and keep credentials out of source files, logs, and reports.
 Before closing a session, discard outstanding plaintext candidates with `convert_hdevelop_source(action="discard")`, release captured references with `release_runtime_objects`, then close the MCP stdio connection so the service recycles its Worker.
 Report actual results, unresolved failures, and relevant artifact paths.
+## HALCON 代码风格
+- 最终交付的 HALCON 代码先调用 halcon-style-develop：读项目规范、按规范实现、经独立只读 subagent 审查通过。
+- 探针/实验代码不受该规范约束。
+- 提炼或切换代码风格只能由用户显式调用 halcon-style-author，不要自行触发。
+- 项目规范不存在时先问用户，不要自行生成。
 """
 BEGIN_LINE = re.compile(r"^[ \t]*" + re.escape(BEGIN) + r"[ \t]*\r?$", re.MULTILINE)
 END_LINE = re.compile(r"^[ \t]*" + re.escape(END) + r"[ \t]*(?=\r?$)", re.MULTILINE)
@@ -173,7 +178,10 @@ def update_guidance(path: Path, action: Literal["install", "remove"] = "install"
         start, end = bounds
         if text[end:].startswith(newline):
             end += len(newline)
-        updated = text[:start] + text[end:]
+        prefix, suffix = text[:start], text[end:]
+        if prefix.endswith(newline):
+            prefix = prefix[:-len(newline)]
+        updated = prefix + suffix
         outcome: Literal["created", "updated", "unchanged", "removed", "missing"] = "removed"
     else:
         block = BEGIN + newline + GUIDANCE_TEXT.rstrip().replace("\n", newline) + newline + END

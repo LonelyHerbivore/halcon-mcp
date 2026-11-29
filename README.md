@@ -258,6 +258,12 @@ halcon-mcp index status
 halcon-mcp index verify
 halcon-mcp index cleanup
 
+# Read-only coding-style scan and global profile library
+halcon-mcp style scan "D:\\work\\hdevelop" --format json
+halcon-mcp style scan . --format table --max-files 200
+halcon-mcp style list
+halcon-mcp style use default --dest . --force
+
 # HDevelop source utilities (non-executing)
 halcon-mcp hdev new coins.hdev
 halcon-mcp hdev new lib.hdvp --procedure lib --verify-driver
@@ -274,6 +280,8 @@ halcon-mcp runtime inspect --script detect.hdev --region SelectedRegions --image
 halcon-mcp runtime view capture --image sample.png --zoom 2 --mode display
 halcon-mcp runtime sweep / compare / golden / evidence status|list|clean
 ```
+
+`style scan` reports all non-`ok` files in `skipped[]` (including parse errors); `totals.skipped` equals that array's length, while `totals.error` separately counts files with `status: "error"`.
 
 ---
 
