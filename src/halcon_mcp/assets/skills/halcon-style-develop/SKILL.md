@@ -1,18 +1,25 @@
 ---
 name: halcon-style-develop
-description: 最终交付 HALCON 代码时使用：定稿、交付或编写最终 HDevelop .hdev/.hdpl/.hdvp 前，读取项目规范并通过独立只读审查；探针/实验代码不适用。
+description: 创建或修改将保留/交付的 HALCON HDevelop .hdev、.hdpl、.hdvp 前加载本 Skill：先读项目规范，再按规范编写、验证，并通过独立只读审查；仅明确标注的 probe/experiment 可豁免，晋级交付时必须重新检查。
 ---
 
 # 按项目规范交付 HALCON 代码
 
-探针/实验代码保持自由；用户要求“定稿 / 交付 / 最终代码”时进入本流程，准备交付而阶段尚未确认时先确认 final。风格 profile 的提炼或切换由用户显式调用 halcon-style-author。
+探针/实验代码在豁免范围内保持自由；创建或修改将保留/交付的 HALCON 代码前进入本流程，默认按最终代码处理。风格 profile 的提炼或切换由用户显式调用 halcon-style-author。
 
 ## 读取与实现
 
-1. 确认项目根，读取 `<项目根>/halcon-mcp/HALCON_CODING_STANDARDS.md`、`metadata.json` 及继承/拆分索引，校验全部 `files` SHA。项目规范不存在时请用户显式调用 `halcon-style-author` 选用 profile，暂停 final。项目风格事实源与内置 engineering E01–E03 共同生效；旧项目需通过 `style use` 组合基线（迁移见 author 的 profile-layout）。
+1. 确认项目根，读取 `<项目根>/halcon-mcp/HALCON_CODING_STANDARDS.md`、`metadata.json` 及继承/拆分索引，校验全部 `files` SHA。项目规范不存在时，先运行 `halcon-mcp style use default --dest <项目根>` 使用已安装的默认规范（不生成、不改写规则），再读取校验；命令失败或用户指定了其他 profile 时，暂停并询问用户。项目风格事实源与内置 engineering E01–E03 共同生效；旧项目需通过 `style use` 组合基线（迁移见 author 的 profile-layout）。
 2. 按“最终交付文件”的角色、glob 与豁免展开最终清单，直接使用已确认范围；报告新增、改名、缺失并由维护者确认差异。保存全部输入、输出契约和 hard 原子项清单，逐项标明适用性及所需证据。
 3. 按规范实现。已有文件先 `read_hdevelop_code`，按 Procedure-local `body_line` 与 `file_sha256` 定位，修改先 dry-run 再提交同一 SHA；按需查官方签名/示例。R06 循环保留须有候选算子语义比较及差分实验，单句注释仅作线索。
 4. 建立 `evidence/review_session.json`：稳定的 `review_session`、任务目标、标准版本/hash、全部代码 SHA、累计轮数、当前预算与历史预算、历史 FAIL/UNVERIFIED 和证据路径。恢复、换 Worker、换 Task 时先读账本并延续同一 session，目标与同一交付链保持关联。
+
+## 豁免与晋级
+
+- 豁免只认可两种情况：用户明确说明该文件为探针/实验，或文件位于项目约定的 probe/experiments 路径、带项目探针标记。
+- 豁免只免风格规则；代码正确性、异常处理、资源释放照常要求。
+- 以下任一情况触发重新检查：探针转正式、代码被复制进交付目录、文件被最终入口调用、用户要求定稿。
+- 豁免范围与理由写入交付报告。
 
 ## Pre-review 确定性预检门
 

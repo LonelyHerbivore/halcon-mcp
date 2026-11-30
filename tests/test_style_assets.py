@@ -33,8 +33,11 @@ def test_skill_frontmatter_triggers_and_author_guard() -> None:
     assert "无用户显式请求则立即中止，不写文件" in author
 
     develop = bundled_files("skills/halcon-style-develop")["SKILL.md"].decode()
-    assert "description: 最终交付 HALCON 代码" in develop
-    assert "探针/实验代码不适用" in develop
+    develop_parts = develop.split("---", 2)
+    assert "description: 创建或修改将保留/交付" in develop_parts[1]
+    assert "仅明确标注的 probe/experiment 可豁免，晋级交付时必须重新检查。" in develop_parts[1]
+    assert "## 豁免与晋级" in develop_parts[2]
+    assert "halcon-mcp style use default --dest <项目根>" in develop_parts[2]
     assert "reviewed_files" in develop and "code_sha256" in develop
     assert "最多 3 轮" in develop
     assert "REVIEW_DEGRADED" in develop
@@ -103,6 +106,10 @@ def test_hard_cards_engineering_baseline_and_skill_gate_contract() -> None:
     assert "schema 1 → 2 迁移" in layout
 
 
+def test_guidance_text_is_english() -> None:
+    assert GUIDANCE_TEXT.isascii()
+
+
 def test_guidance_create_idempotent_update_remove_preserves_outside(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     path = tmp_path / "CLAUDE.md"
     prefix, suffix = "user-before" + chr(10), chr(10) + "user-after" + chr(10)
@@ -112,7 +119,10 @@ def test_guidance_create_idempotent_update_remove_preserves_outside(tmp_path: Pa
     first = path.read_text(encoding="utf-8")
     assert first.startswith(prefix) and suffix in first
     assert first.count(BEGIN) == first.count(END) == 1
-    assert "## HALCON 代码风格" in first
+    assert "## HALCON Coding Style" in first
+    assert "MUST load the `halcon-style-develop` skill" in first
+    assert "halcon-mcp style use default --dest" in first
+    assert "separate subagent" in first
     assert update_guidance(path).status == "unchanged"
     assert path.read_text(encoding="utf-8") == first
 
