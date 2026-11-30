@@ -36,6 +36,7 @@ OutputBaseFilename=HALCON-MCP-{#MyAppVersion}-Setup
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
+DisableWelcomePage=no
 ; 机器级安装，需要管理员权限；安装后权限模型属部署环境责任（UNVERIFIED）。
 PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
@@ -43,9 +44,8 @@ ArchitecturesInstallIn64BitMode=x64compatible
 ; 升级沿用用户上次选的安装根，不悄悄换目录。
 UsePreviousAppDir=yes
 UsePreviousTasks=yes
-; 升级时允许关闭正在运行的 halcon-mcp.exe（被只读客户端持有的索引文件不受影响，
-; M4 的版本文件 + 指针发布不需要替换它们）。
-CloseApplications=yes
+; 仅在用户选择先卸载时清理服务进程；覆盖升级交由文件占用提示处理。
+CloseApplications=no
 RestartApplications=no
 ChangesEnvironment=no
 SetupLogging=yes
@@ -100,8 +100,20 @@ Type: dirifempty; Name: "{app}"
 const
   HalconVersionPrefix = '24.11';
   MaxRegistryCandidates = 16;
+  McpUninstallKey = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\'
+    + '{7C1B4F52-9E3B-4A6E-9F1D-2B6C8A5D4E30}_is1';
+
+type
+  TPreviousInstallation = record
+    RootKey: Integer;
+    RegistryLabel, DisplayName, Version, Location, UninstallCommand: String;
+    Uninstalled: Boolean;
+  end;
 
 var
+  PreviousInstallations: array of TPreviousInstallation;
+  PreviousInstallPage: TInputOptionWizardPage;
+  UpgradeReceipt: TStringList;
   HalconPage: TInputDirWizardPage;
   AgentPage: TInputOptionWizardPage;
   DshProfilePage: TInputOptionWizardPage;
@@ -114,6 +126,201 @@ var
   RegistrationReceiptPath: String;
   UninstallReceipt: TStringList;
   UninstallReceiptPath: String;
+
+{ ---------- 旧版 HALCON MCP：只读检测，显式选择后卸载 ---------- }
+
+function SetEnvironmentVariable(Name, Value: String): Boolean;
+  external 'SetEnvironmentVariableW@kernel32.dll stdcall';
+
+procedure RecordUpgrade(const Line: String);
+begin
+  UpgradeReceipt.Add(Line);
+  Log(Line);
+end;
+
+procedure DetectPreviousInstallation(RootKey: Integer; const RegistryLabel: String);
+var
+  Index: Integer;
+begin
+  if not RegKeyExists(RootKey, McpUninstallKey) then
+    Exit;
+  Index := GetArrayLength(PreviousInstallations);
+  SetArrayLength(PreviousInstallations, Index + 1);
+  PreviousInstallations[Index].RootKey := RootKey;
+  PreviousInstallations[Index].RegistryLabel := RegistryLabel;
+  RegQueryStringValue(RootKey, McpUninstallKey, 'DisplayName',
+    PreviousInstallations[Index].DisplayName);
+  RegQueryStringValue(RootKey, McpUninstallKey, 'DisplayVersion',
+    PreviousInstallations[Index].Version);
+  RegQueryStringValue(RootKey, McpUninstallKey, 'InstallLocation',
+    PreviousInstallations[Index].Location);
+  RegQueryStringValue(RootKey, McpUninstallKey, 'UninstallString',
+    PreviousInstallations[Index].UninstallCommand);
+  PreviousInstallations[Index].Location :=
+    RemoveQuotes(Trim(PreviousInstallations[Index].Location));
+  RecordUpgrade('[DETECTED] ' + RegistryLabel + ': '
+    + PreviousInstallations[Index].DisplayName
+    + '；版本=' + PreviousInstallations[Index].Version
+    + '；路径=' + PreviousInstallations[Index].Location
+    + '；卸载命令=' + PreviousInstallations[Index].UninstallCommand);
+end;
+
+procedure InitializePreviousInstallPage;
+var
+  Index: Integer;
+  Description: String;
+begin
+  UpgradeReceipt := TStringList.Create;
+  RecordUpgrade('# HALCON MCP 旧版本检测与升级回执');
+  DetectPreviousInstallation(HKCU32, 'HKCU32');
+  DetectPreviousInstallation(HKLM32, 'HKLM32');
+  if IsWin64 then
+  begin
+    DetectPreviousInstallation(HKCU64, 'HKCU64');
+    DetectPreviousInstallation(HKLM64, 'HKLM64');
+  end;
+  if GetArrayLength(PreviousInstallations) = 0 then
+  begin
+    RecordUpgrade('[INFO] 未检测到现有 HALCON MCP 安装。');
+    Exit;
+  end;
+  if WizardSilent then
+    Exit;
+  Description := '';
+  for Index := 0 to GetArrayLength(PreviousInstallations) - 1 do
+    Description := Description + '检测到已安装 HALCON-MCP「'
+      + PreviousInstallations[Index].Version + '」于「'
+      + PreviousInstallations[Index].Location + '」（'
+      + PreviousInstallations[Index].RegistryLabel + '）' + #13#10;
+  Description := Description + #13#10
+    + '选择先卸载将结束所有 halcon-mcp.exe 及其子进程，并静默卸载旧版本。'
+    + '旧安装的数据保留与归属清理沿用其卸载策略。取消勾选则在原目录覆盖升级。';
+  PreviousInstallPage := CreateInputOptionPage(wpWelcome,
+    '现有 HALCON MCP 安装', '请选择旧版本处理方式', Description, False, False);
+  PreviousInstallPage.Add('先卸载现有版本，再安装新版本');
+  PreviousInstallPage.Values[0] := True;
+end;
+
+function UninstallPreviousInstallation(Index: Integer): String;
+var
+  Earlier, ExitCode: Integer;
+  CommandLine, Location: String;
+  Started, AlreadyUninstalled: Boolean;
+begin
+  Result := '';
+  if PreviousInstallations[Index].Uninstalled then
+    Exit;
+  Location := PreviousInstallations[Index].Location;
+  CommandLine := Trim(PreviousInstallations[Index].UninstallCommand);
+  if CommandLine = '' then
+  begin
+    Result := '旧安装缺少 UninstallString：' + Location + '（'
+      + PreviousInstallations[Index].RegistryLabel + '）；卸载退出码=未执行。';
+    Exit;
+  end;
+  AlreadyUninstalled := False;
+  for Earlier := 0 to Index - 1 do
+    if PreviousInstallations[Earlier].Uninstalled and
+      (PreviousInstallations[Earlier].UninstallCommand =
+        PreviousInstallations[Index].UninstallCommand) then
+      AlreadyUninstalled := True;
+  if AlreadyUninstalled then
+    RecordUpgrade('[INFO] 该卸载命令已成功执行，复核注册表视图：'
+      + PreviousInstallations[Index].RegistryLabel + '；卸载退出码=0')
+  else
+  begin
+    ExitCode := -1;
+    try
+      { > 交由 Inno 解析完整命令行，保留已有参数与带空格的引号路径。 }
+      Started := Exec('>', CommandLine + ' /VERYSILENT /SUPPRESSMSGBOXES /NORESTART',
+        '', SW_HIDE, ewWaitUntilTerminated, ExitCode);
+    except
+      Started := False;
+    end;
+    if not Started then
+    begin
+      Result := '无法启动旧版本卸载：' + CommandLine + '；安装路径=' + Location
+        + '；错误码=' + IntToStr(ExitCode) + '；卸载退出码=未执行。';
+      Exit;
+    end;
+    RecordUpgrade('[UNINSTALL] 已执行卸载；安装路径=' + Location
+      + '；命令=' + CommandLine + '；卸载退出码=' + IntToStr(ExitCode));
+    if ExitCode <> 0 then
+    begin
+      Result := '旧版本卸载失败：' + CommandLine + '；安装路径=' + Location
+        + '；卸载退出码=' + IntToStr(ExitCode) + '。';
+      Exit;
+    end;
+  end;
+  { 静默卸载通常保留 config/data/logs；注册表项消失也可证明卸载完成。 }
+  if RegKeyExists(PreviousInstallations[Index].RootKey, McpUninstallKey)
+    and ((Location = '') or DirExists(Location)) then
+  begin
+    Result := '旧版本卸载后仍检测到安装目录与卸载键：' + Location + '（'
+      + PreviousInstallations[Index].RegistryLabel + '）；卸载退出码=0。';
+    Exit;
+  end;
+  PreviousInstallations[Index].Uninstalled := True;
+  RecordUpgrade('[OK] 旧安装目录或卸载键已消失：' + Location + '（'
+    + PreviousInstallations[Index].RegistryLabel + '）');
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Index, ExitCode: Integer;
+  Started: Boolean;
+begin
+  Result := '';
+  if WizardSilent then
+  begin
+    RecordUpgrade('[SKIPPED] 静默安装：沿用覆盖安装；已执行卸载=否；'
+      + '进程清理=未执行；卸载退出码=未执行。');
+    Exit;
+  end;
+  if PreviousInstallPage = nil then
+  begin
+    RecordUpgrade('[SKIPPED] 无旧版本；已执行卸载=否；'
+      + '进程清理=未执行；卸载退出码=未执行。');
+    Exit;
+  end;
+  if not PreviousInstallPage.Values[0] then
+  begin
+    RecordUpgrade('[SKIPPED] 用户选择覆盖升级；已执行卸载=否；'
+      + '进程清理=未执行；卸载退出码=未执行。');
+    Exit;
+  end;
+  RecordUpgrade('[INFO] 用户选择先卸载现有版本，再安装新版本。');
+  ExitCode := -1;
+  try
+    Started := Exec(ExpandConstant('{sys}\taskkill.exe'),
+      '/F /IM halcon-mcp.exe /T', '', SW_HIDE, ewWaitUntilTerminated, ExitCode);
+  except
+    Started := False;
+  end;
+  if Started and ((ExitCode = 0) or (ExitCode = 128)) then
+  begin
+    if ExitCode = 0 then
+      RecordUpgrade('[OK] 进程清理完成：halcon-mcp.exe 及子进程；taskkill exit=0')
+    else
+      RecordUpgrade('[OK] 进程清理：无匹配进程；taskkill exit=128');
+  end
+  else
+  begin
+    Result := '清理 halcon-mcp.exe 进程失败，已停止安装；taskkill 错误/退出码='
+      + IntToStr(ExitCode) + '；已执行卸载=否；卸载退出码=未执行。';
+    RecordUpgrade('[FAILED] ' + Result);
+    Exit;
+  end;
+  for Index := 0 to GetArrayLength(PreviousInstallations) - 1 do
+  begin
+    Result := UninstallPreviousInstallation(Index);
+    if Result <> '' then
+    begin
+      RecordUpgrade('[FAILED] ' + Result);
+      Exit;
+    end;
+  end;
+end;
 
 { ---------- HALCON 发现（只读：环境变量 + 卸载注册表项） ---------- }
 
@@ -259,6 +466,7 @@ var
 begin
   RegistrationFailures := 0;
   RegistrationReceiptPath := '';
+  InitializePreviousInstallPage;
   DetectedHalconRoot := DetectHalconRoot;
   HalconPage := CreateInputDirPage(wpSelectDir,
     'HALCON 24.11 安装位置',
@@ -755,6 +963,12 @@ begin
       + '/skills：无法确认原始登录用户，保留其全局目录。');
     Exit;
   end;
+  { 各所选客户端的独立子进程共用本次安装的备份运行标识。 }
+  if not SetEnvironmentVariable('HALCON_MCP_SKILL_BACKUP_RUN', ExpandConstant('{tmp}')) then
+  begin
+    Receipt.Add('[FAILED] ' + ClientLabel + '/skills：无法设置本次安装的技能同步运行标识。');
+    Exit;
+  end;
   CommandLine := '--home "' + ExpandConstant('{app}')
     + '" lifecycle skills-sync --client ' + Client + ' --asset-report';
   ResultCode := -1;
@@ -778,7 +992,7 @@ begin
     if (Client = 'codex') or (Client = 'claude')
       or (Client = 'antigravity') or (Client = 'dsh') then
       Receipt.Add('[OK] ' + ClientLabel
-        + '/skills-sync：默认规范及技能目录已按 SHA 归属规则更新或保留。')
+        + '/skills-sync：两个技能已更新，逐项结果见上述回执；默认规范按归属规则同步。')
     else
       Receipt.Add('[MANUAL] ' + ClientLabel
         + ' 未核实全局 skills 目录；default 规范已同步。'
@@ -1023,6 +1237,7 @@ begin
   Path := '';
   try
     Receipt.Add('# HALCON MCP Agent 全局注册回执');
+    Receipt.AddStrings(UpgradeReceipt);
     Receipt.Add('# 安装根: ' + ExpandConstant('{app}'));
     Receipt.Add('# 可执行文件: ' + ExePath);
     Receipt.Add('# Runtime 引导: ' + RuntimeBootstrapNote);
@@ -1146,6 +1361,12 @@ begin
       MsgBox(Summary, mbInformation, MB_OK);
     end;
   end;
+end;
+
+procedure DeinitializeSetup;
+begin
+  if UpgradeReceipt <> nil then
+    UpgradeReceipt.Free;
 end;
 
 { ---------- 卸载：先清理可验证的本安装进程和原始用户注册 ---------- }

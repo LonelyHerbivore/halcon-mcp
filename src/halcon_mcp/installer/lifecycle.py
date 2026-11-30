@@ -18,6 +18,7 @@ import subprocess
 import tempfile
 import time
 import tomllib
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -398,28 +399,72 @@ def _read_skill_files(name: str) -> dict[str, bytes]:
     return files
 
 
+def _skill_backup_root(assets: dict[str, Any]) -> Path:
+    from halcon_mcp.style import style_home
+
+    product_home = style_home().parent.absolute()
+    _asset_path_safe(product_home)
+    run = os.environ.get("HALCON_MCP_SKILL_BACKUP_RUN")
+    previous = assets.get("skill_backup_run")
+    if run and isinstance(previous, dict) and previous.get("run") == run:
+        root = Path(previous.get("path", ""))
+        _asset_path_safe(root)
+        if root.parent != product_home or not root.is_dir():
+            raise LifecycleError(f"本次安装的 skill 备份根无效: {root}")
+        return root
+    product_home.mkdir(parents=True, exist_ok=True)
+    name = f".bak-{time.strftime('%Y%m%d%H%M%S')}"
+    root = product_home / name
+    sequence = 1
+    while True:
+        try:
+            root.mkdir()
+            break
+        except FileExistsError:
+            root = product_home / f"{name}-{sequence}"
+            sequence += 1
+    if run:
+        assets["skill_backup_run"] = {"run": run, "path": str(root)}
+    return root
+
+
 def _install_skill(
-    path: Path, files: dict[str, bytes], previous: dict[str, Any] | None
+    path: Path, files: dict[str, bytes], previous: dict[str, Any] | None,
+    backup_path_for: Callable[[str], Path],
 ) -> tuple[str, dict[str, str] | None]:
     wanted = _asset_digest(files)
-    _asset_path_safe(path)
-    if path.exists():
-        previous_path = previous.get("path") if isinstance(previous, dict) else None
-        previous_digest = previous.get("sha256") if isinstance(previous, dict) else None
-        existing = _directory_files(path)
-        if (
-            _norm(previous_path or "") != _norm(path)
-            or not isinstance(previous_digest, str)
-            or existing is None
-            or _asset_digest(existing) != previous_digest
-        ):
-            return "preserved_user_skill", None
-        if previous_digest == wanted:
-            return "unchanged", {"path": str(path), "sha256": wanted}
+    _asset_path_safe(path.parent)
+    record = {"path": str(path), "sha256": wanted}
+    if not os.path.lexists(path):
+        _replace_asset_directory(path, files, expect_absent=True)
+        return "installed", record
+    previous_path = previous.get("path") if isinstance(previous, dict) else None
+    previous_digest = previous.get("sha256") if isinstance(previous, dict) else None
+    existing = _directory_files(path)
+    if (
+        _norm(previous_path or "") == _norm(path)
+        and isinstance(previous_digest, str)
+        and existing is not None
+        and _asset_digest(existing) == previous_digest
+    ):
         _replace_asset_directory(path, files, expected_digest=previous_digest)
-        return "updated", {"path": str(path), "sha256": wanted}
-    _replace_asset_directory(path, files, expect_absent=True)
-    return "installed", {"path": str(path), "sha256": wanted}
+        return "updated", record
+    backup = backup_path_for(path.name)
+    _asset_path_safe(backup)
+    backup.parent.mkdir(parents=True, exist_ok=True)
+    if os.path.lexists(backup):
+        raise LifecycleError(f"skill 备份目标已存在，已停止更新: {backup}")
+    _asset_path_safe(path.parent)
+    try:
+        shutil.move(str(path), str(backup))
+    except OSError as exc:
+        raise LifecycleError(f"skill 备份失败，已停止更新: {path} -> {backup}: {exc}") from exc
+    try:
+        _replace_asset_directory(path, files, expect_absent=True)
+    except (OSError, LifecycleError) as exc:
+        raise LifecycleError(f"skill 安装失败，原内容已备份到 {backup}: {exc}") from exc
+    record["backup_path"] = str(backup)
+    return "updated_with_backup", record
 
 
 def _default_status(path: Path, files: dict[str, bytes], previous: object) -> tuple[str, dict[str, str] | None]:
@@ -476,6 +521,8 @@ def sync_assets(client: str, home: Path) -> dict[str, Any]:
     skill_owners = assets.setdefault("skills", {})
     prior_client = skill_owners.get(client, {})
     results: dict[str, str] = {}
+    backups: dict[str, str] = {}
+    skill_receipts: dict[str, str] = {}
     skill_root = _skills_root(client)
     if skill_root is None:
         results["skills"] = "manual_install_required"
@@ -483,18 +530,37 @@ def sync_assets(client: str, home: Path) -> dict[str, Any]:
         _asset_path_safe(skill_root)
         skill_root.mkdir(parents=True, exist_ok=True)
         _asset_path_safe(skill_root)
-        current_client: dict[str, dict[str, str]] = {}
+        backup_root: Path | None = None
+
+        def backup_path_for(name: str) -> Path:
+            nonlocal backup_root, prior_raw
+            if backup_root is None:
+                backup_root = _skill_backup_root(assets)
+                updated_raw = _json_dump(owners, prior_raw)
+                _replace(record_path, prior_raw, updated_raw)
+                prior_raw = updated_raw
+            return backup_root / client / name
+
+        current_client = dict(prior_client) if isinstance(prior_client, dict) else {}
         for name in ("halcon-style-author", "halcon-style-develop"):
             status, record = _install_skill(
                 skill_root / name, _read_skill_files(name),
                 prior_client.get(name) if isinstance(prior_client, dict) else None,
+                backup_path_for,
             )
             results[name] = status
             if record is not None:
                 current_client[name] = record
-            elif isinstance(prior_client, dict) and name in prior_client:
-                current_client[name] = prior_client[name]
-        skill_owners[client] = current_client
+                if "backup_path" in record:
+                    backups[name] = record["backup_path"]
+            skill_receipts[name] = (
+                f"已备份到 {backups[name]} 并更新" if name in backups
+                else "直接更新" if status == "updated" else "已安装"
+            )
+            skill_owners[client] = current_client
+            updated_raw = _json_dump(owners, prior_raw)
+            _replace(record_path, prior_raw, updated_raw)
+            prior_raw = updated_raw
     from halcon_mcp.style import style_home
 
     profile = style_home() / "default"
@@ -504,7 +570,7 @@ def sync_assets(client: str, home: Path) -> dict[str, Any]:
         assets["default"] = profile_record
     _replace(record_path, prior_raw, _json_dump(owners, prior_raw))
     return {"client": client, "results": results, "skills_root": str(skill_root) if skill_root else None,
-            "default_profile": str(profile)}
+            "backups": backups, "skill_receipts": skill_receipts, "default_profile": str(profile)}
 
 
 def remove_assets(home: Path) -> dict[str, Any]:

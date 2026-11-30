@@ -186,9 +186,14 @@ def test_skills_install_upgrade_owner_checksums_and_uninstall(
     default_record = owners["assets"]["default"]
     assert Path(default_record["path"]) == default_path
     assert default_record["sha256"] == lifecycle._asset_digest(lifecycle._directory_files(default_path) or {})
-    assert lifecycle.sync_assets("codex", root)["results"] == {
-        "halcon-style-author": "unchanged", "halcon-style-develop": "unchanged", "default": "unchanged",
+    repeated = lifecycle.sync_assets("codex", root)
+    assert repeated["results"] == {
+        "halcon-style-author": "updated", "halcon-style-develop": "updated", "default": "unchanged",
     }
+    assert repeated["backups"] == {}
+    assert not list((user / ".halcon-mcp").glob(".bak-*"))
+    assert set(repeated["skill_receipts"].values()) == {"直接更新"}
+    assert not list(skill_root.glob("*.bak-*"))
 
     original = lifecycle._read_skill_files
     monkeypatch.setattr(
@@ -211,7 +216,48 @@ def test_skills_install_upgrade_owner_checksums_and_uninstall(
     assert lifecycle.remove_assets(root)["results"] == {}
 
 
-def test_same_name_user_skill_and_modified_owned_skill_are_preserved(
+@pytest.mark.parametrize("modified", [False, True])
+def test_skill_receipt_and_backup_root_follow_actual_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str],
+    modified: bool,
+) -> None:
+    user, root = tmp_path / "user", tmp_path / "install"
+    product_home = user / ".halcon-mcp"
+    monkeypatch.setenv("USERPROFILE", str(user))
+    monkeypatch.setenv("HALCON_MCP_STYLE_HOME", str(product_home / "style"))
+    monkeypatch.setenv("HALCON_MCP_SKILL_BACKUP_RUN", "receipt-run")
+    monkeypatch.delenv("CODEX_HOME", raising=False)
+    lifecycle.sync_assets("codex", root)
+    assert not list(product_home.glob(".bak-*"))
+    if modified:
+        path = user / ".agents/skills/halcon-style-develop/SKILL.md"
+        path.write_bytes(b"user modified skill")
+    assert main([
+        "--home", str(root), "lifecycle", "skills-sync", "--client", "codex", "--asset-report",
+    ]) == 0
+    capsys.readouterr()
+    text = (root / "logs/skills-sync-result.json").read_text(encoding="utf-8")
+    report = json.loads(text)
+    assert ("备份" in text) == modified
+    assert report["skill_receipts"]["halcon-style-author"] == "直接更新"
+    backup_roots = list(product_home.glob(".bak-*"))
+    if modified:
+        assert len(backup_roots) == 1
+        assert [path.name for path in backup_roots[0].iterdir()] == ["codex"]
+        backup = backup_roots[0] / "codex/halcon-style-develop"
+        assert [path.name for path in backup.parent.iterdir()] == ["halcon-style-develop"]
+        assert (backup / "SKILL.md").read_bytes() == b"user modified skill"
+        assert report["backups"] == {"halcon-style-develop": str(backup)}
+        assert str(backup) in report["skill_receipts"]["halcon-style-develop"]
+    else:
+        assert backup_roots == [] and report["backups"] == {}
+        assert set(report["skill_receipts"].values()) == {"直接更新"}
+    script = (ROOT / "packaging/halcon-mcp.iss").read_text(encoding="utf-8")
+    summary = script.split("if (Client = 'codex')", 1)[1].split("Result := True;", 1)[0]
+    assert "备份" not in summary
+
+
+def test_user_skills_are_backed_up_before_update_and_uninstall_preserves_backups(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     user = tmp_path / "user"
@@ -224,15 +270,174 @@ def test_same_name_user_skill_and_modified_owned_skill_are_preserved(
     custom.write_text("user custom skill", encoding="utf-8")
 
     result = lifecycle.sync_assets("codex", root)
-    assert result["results"]["halcon-style-author"] == "preserved_user_skill"
-    assert custom.read_text(encoding="utf-8") == "user custom skill"
+    assert result["results"]["halcon-style-author"] == "updated_with_backup"
+    custom_backup = Path(result["backups"]["halcon-style-author"])
+    assert custom_backup.parent.name == "codex"
+    assert custom_backup.parent.parent.parent == user / ".halcon-mcp"
+    assert not list(skill_root.glob("*.bak-*"))
+    assert (custom_backup / "SKILL.md").read_text(encoding="utf-8") == "user custom skill"
+    assert custom.read_bytes() == lifecycle._read_skill_files("halcon-style-author")["SKILL.md"]
     owned = skill_root / "halcon-style-develop/SKILL.md"
-    owned.write_text(owned.read_text(encoding="utf-8") + "\nuser edit", encoding="utf-8")
+    modified = owned.read_bytes() + b"\nuser edit"
+    owned.write_bytes(modified)
+    updated = lifecycle.sync_assets("codex", root)
+    assert updated["results"]["halcon-style-develop"] == "updated_with_backup"
+    owned_backup = Path(updated["backups"]["halcon-style-develop"])
+    assert (owned_backup / "SKILL.md").read_bytes() == modified
+    assert owned.read_bytes() == lifecycle._read_skill_files("halcon-style-develop")["SKILL.md"]
+    owners = json.loads((root / lifecycle.OWNERS_FILE).read_text(encoding="utf-8"))
+    record = owners["assets"]["skills"]["codex"]["halcon-style-develop"]
+    assert record["backup_path"] == str(owned_backup)
+    assert record["sha256"] == lifecycle._asset_digest(lifecycle._read_skill_files("halcon-style-develop"))
+    owned.write_bytes(modified)
     removed = lifecycle.remove_assets(root)["results"]
-    assert "codex/halcon-style-author" not in removed
+    assert removed["codex/halcon-style-author"] == "removed"
     assert removed["codex/halcon-style-develop"] == "preserved_modified"
     assert removed["default"] == "removed"
-    assert custom.exists() and owned.exists()
+    assert not custom.exists() and owned.exists()
+    assert (custom_backup / "SKILL.md").is_file() and (owned_backup / "SKILL.md").is_file()
+
+
+@pytest.mark.parametrize("kind", ["file", "symlink", "dangling_symlink"])
+def test_same_name_skill_file_or_link_is_backed_up(
+    tmp_path: Path, kind: str,
+) -> None:
+    path = tmp_path / "halcon-style-develop"
+    target = tmp_path / "original"
+    if kind == "file":
+        path.write_bytes(b"user skill file")
+    else:
+        if kind == "symlink":
+            target.mkdir()
+            (target / "SKILL.md").write_bytes(b"linked skill")
+        try:
+            path.symlink_to(target, target_is_directory=True)
+        except OSError as exc:
+            pytest.skip(f"当前账户无法创建符号链接: {exc}")
+        original_link = path.readlink()
+    files = {"SKILL.md": b"bundled skill"}
+    status, record = lifecycle._install_skill(
+        path, files, None, lambda name: tmp_path / ".halcon-mcp/.bak-20261201123456/codex" / name,
+    )
+    assert status == "updated_with_backup" and record is not None
+    backup = Path(record["backup_path"])
+    assert path.is_dir() and not path.is_symlink()
+    assert (path / "SKILL.md").read_bytes() == files["SKILL.md"]
+    if kind == "file":
+        assert backup.read_bytes() == b"user skill file"
+    else:
+        assert backup.is_symlink() and backup.readlink() == original_link
+        if kind == "symlink":
+            assert (target / "SKILL.md").read_bytes() == b"linked skill"
+        else:
+            assert not target.exists()
+
+
+def test_skill_backup_collision_and_failure_preserve_original(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(lifecycle.time, "strftime", lambda _: "20261201123456")
+    monkeypatch.setenv("HALCON_MCP_STYLE_HOME", str(tmp_path / "product/style"))
+    monkeypatch.delenv("HALCON_MCP_SKILL_BACKUP_RUN", raising=False)
+    path = tmp_path / "halcon-style-author"
+    path.mkdir()
+    (path / "custom.txt").write_bytes(b"user content")
+    collision = tmp_path / "product/.bak-20261201123456"
+    collision.mkdir(parents=True)
+    backup_root = lifecycle._skill_backup_root({})
+    assert backup_root.name == collision.name + "-1"
+    status, record = lifecycle._install_skill(
+        path, {"SKILL.md": b"new"}, None, lambda name: backup_root / "codex" / name,
+    )
+    assert status == "updated_with_backup" and record is not None
+    backup = Path(record["backup_path"])
+    assert (backup / "custom.txt").read_bytes() == b"user content"
+    assert collision.is_dir()
+
+    def fail_move(src: str, dst: str) -> str:
+        raise OSError("备份失败测试")
+
+    monkeypatch.setattr(lifecycle.shutil, "move", fail_move)
+    with pytest.raises(lifecycle.LifecycleError, match="skill 备份失败"):
+        lifecycle._install_skill(
+            path, {"SKILL.md": b"next"}, None,
+            lambda name: lifecycle._skill_backup_root({}) / "codex" / name,
+        )
+    assert (path / "SKILL.md").read_bytes() == b"new"
+    assert (backup / "custom.txt").read_bytes() == b"user content"
+
+
+def test_selected_clients_share_install_backup_root_and_leave_other_clients_untouched(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user, root = tmp_path / "user", tmp_path / "install"
+    product_home = tmp_path / "custom-product"
+    monkeypatch.setenv("USERPROFILE", str(user))
+    monkeypatch.setenv("HALCON_MCP_STYLE_HOME", str(product_home / "style"))
+    monkeypatch.setenv("HALCON_MCP_SKILL_BACKUP_RUN", "installation-run")
+    monkeypatch.delenv("CODEX_HOME", raising=False)
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    selected_roots = (user / ".agents/skills", user / ".claude/skills")
+    for skill_root in selected_roots:
+        for name in ("halcon-style-author", "halcon-style-develop"):
+            path = skill_root / name / "SKILL.md"
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b"user skill")
+    unselected = user / ".dsh/skills/halcon-style-develop/SKILL.md"
+    unselected.parent.mkdir(parents=True)
+    unselected.write_bytes(b"unselected skill")
+    codex = lifecycle.sync_assets("codex", root)
+    claude = lifecycle.sync_assets("claude", root)
+    backup_roots = {
+        Path(path).parent.parent
+        for result in (codex, claude) for path in result["backups"].values()
+    }
+    assert len(backup_roots) == 1
+    backup_root = backup_roots.pop()
+    assert backup_root.parent == product_home
+    assert sorted(path.name for path in backup_root.iterdir()) == ["claude", "codex"]
+    for result in (codex, claude):
+        assert set(result["backups"]) == {"halcon-style-author", "halcon-style-develop"}
+        for path in result["backups"].values():
+            assert (Path(path) / "SKILL.md").read_bytes() == b"user skill"
+    for skill_root in selected_roots:
+        assert not list(skill_root.glob("*.bak-*"))
+    assert unselected.read_bytes() == b"unselected skill"
+    lifecycle.remove_assets(root)
+    assert unselected.read_bytes() == b"unselected skill"
+    assert len(list(backup_root.glob("*/*/SKILL.md"))) == 4
+
+
+def test_partial_skill_failure_keeps_ownership_and_shared_backup_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user, root = tmp_path / "user", tmp_path / "install"
+    monkeypatch.setenv("USERPROFILE", str(user))
+    monkeypatch.setenv("HALCON_MCP_SKILL_BACKUP_RUN", "partial-installation")
+    monkeypatch.delenv("CODEX_HOME", raising=False)
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    for directory in (user / ".agents/skills", user / ".claude/skills"):
+        path = directory / "halcon-style-author/SKILL.md"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"custom author")
+    original = lifecycle._read_skill_files
+
+    def fail_develop(name: str) -> dict[str, bytes]:
+        if name == "halcon-style-develop":
+            raise lifecycle.LifecycleError("第二个 skill 失败测试")
+        return original(name)
+
+    monkeypatch.setattr(lifecycle, "_read_skill_files", fail_develop)
+    with pytest.raises(lifecycle.LifecycleError, match="第二个 skill 失败"):
+        lifecycle.sync_assets("codex", root)
+    owners = json.loads((root / lifecycle.OWNERS_FILE).read_text(encoding="utf-8"))
+    installed = owners["assets"]["skills"]["codex"]["halcon-style-author"]
+    assert installed["sha256"] == lifecycle._asset_digest(original("halcon-style-author"))
+    first_backup = Path(installed["backup_path"])
+    assert (first_backup / "SKILL.md").read_bytes() == b"custom author"
+    monkeypatch.setattr(lifecycle, "_read_skill_files", original)
+    result = lifecycle.sync_assets("claude", root)
+    assert Path(result["backups"]["halcon-style-author"]).parent.parent == first_backup.parent.parent
 
 
 def test_unverified_harness_gets_manual_guidance_and_default_only(
