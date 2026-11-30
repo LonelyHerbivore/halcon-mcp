@@ -7,6 +7,7 @@ locations under the installation root so an elevated uninstaller can reach them.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import ntpath
 import os
@@ -254,7 +255,7 @@ def _owners_path(home: Path) -> Path:
 def _read_owners(home: Path, exe: Path) -> dict[str, Any]:
     raw = _read_file(_owners_path(home))
     if raw is None:
-        return {"schema": 1, "exe": str(exe), "clients": {}}
+        return {"schema": 1, "exe": str(exe), "clients": {}, "assets": {}}
     data = json.loads(raw.decode("utf-8-sig"))
     if not isinstance(data, dict):
         raise LifecycleError("Agent 注册归属记录必须为 JSON 对象")
@@ -262,7 +263,289 @@ def _read_owners(home: Path, exe: Path) -> dict[str, Any]:
         raise LifecycleError("Agent 注册归属记录与当前安装根不匹配")
     if not isinstance(data.get("clients"), dict):
         raise LifecycleError("Agent 注册归属记录格式错误")
+    if not isinstance(data.setdefault("assets", {}), dict):
+        raise LifecycleError("资源归属记录格式错误")
     return data
+
+
+def _asset_digest(files: dict[str, bytes]) -> str:
+    digest = hashlib.sha256()
+    for relative, content in sorted(files.items()):
+        digest.update(relative.replace("\\", "/").encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(content)
+        digest.update(b"\0")
+    return digest.hexdigest()
+
+
+def _directory_files(path: Path) -> dict[str, bytes] | None:
+    from halcon_mcp.security.paths import is_reparse_point
+
+    if not path.is_dir() or is_reparse_point(path):
+        return None
+    result: dict[str, bytes] = {}
+    for current, dirs, names in os.walk(path, followlinks=False):
+        parent = Path(current)
+        for name in dirs + names:
+            child = parent / name
+            if is_reparse_point(child):
+                return None
+        for name in names:
+            child = parent / name
+            try:
+                result[child.relative_to(path).as_posix()] = child.read_bytes()
+            except OSError:
+                return None
+    return result
+
+
+def _asset_path_safe(path: Path) -> None:
+    from halcon_mcp.security.paths import is_reparse_point
+
+    if not path.is_absolute():
+        raise LifecycleError(f"资源目标必须是绝对路径: {path}")
+    for parent in reversed((path, *path.parents)):
+        if is_reparse_point(parent):
+            raise LifecycleError(f"拒绝写入资源重解析路径: {parent}")
+
+
+def _replace_asset_directory(
+    path: Path,
+    files: dict[str, bytes],
+    *,
+    expected_digest: str | None = None,
+    expect_absent: bool = False,
+) -> None:
+    _asset_path_safe(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    stage = Path(tempfile.mkdtemp(prefix=f".{path.name}.halcon-mcp-", dir=path.parent))
+    backup: Path | None = None
+    try:
+        for relative, content in files.items():
+            target = stage.joinpath(*relative.split("/"))
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(content)
+        exists = path.exists()
+        current = _directory_files(path) if exists else None
+        if expect_absent and exists:
+            raise LifecycleError(f"资源目标在安装期间出现，保留现有目录: {path}")
+        if expected_digest is not None and (
+            current is None or _asset_digest(current) != expected_digest
+        ):
+            raise LifecycleError(f"资源目录在升级期间发生变化，保留现有目录: {path}")
+        if exists and expected_digest is None:
+            raise LifecycleError(f"拒绝覆盖未验证归属的资源目录: {path}")
+        _asset_path_safe(path)
+        if exists:
+            backup = Path(tempfile.mkdtemp(prefix=f".{path.name}.backup-", dir=path.parent))
+            backup.rmdir()
+            path.rename(backup)
+        try:
+            stage.rename(path)
+        except OSError:
+            if backup is not None and backup.exists() and not path.exists():
+                backup.rename(path)
+                backup = None
+            raise
+        if backup is not None:
+            shutil.rmtree(backup)
+    finally:
+        if stage.exists():
+            shutil.rmtree(stage, ignore_errors=True)
+
+
+def _bundled_default() -> dict[str, bytes]:
+    from halcon_mcp.assets import bundled_files
+
+    files = bundled_files("style/default")
+    document = files.get("HALCON_CODING_STANDARDS.md")
+    if document is None:
+        raise LifecycleError("内置 default 缺少主规范")
+    origin = hashlib.sha256(document).hexdigest()
+    metadata = json.loads(files.get("metadata.json", b"{}").decode("utf-8"))
+    if not isinstance(metadata, dict) or metadata.get("schema_version") != 2:
+        raise LifecycleError("内置 default metadata schema 无效")
+    metadata["origin_sha256"] = origin
+    metadata["files"] = {
+        name: hashlib.sha256(content).hexdigest()
+        for name, content in sorted(files.items()) if name != "metadata.json"
+    }
+    files["metadata.json"] = (json.dumps(metadata, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    return files
+
+
+def _skills_root(client: str) -> Path | None:
+    home = Path(os.environ.get("USERPROFILE") or Path.home())
+    if client == "claude":
+        return Path(os.environ.get("CLAUDE_CONFIG_DIR") or home / ".claude") / "skills"
+    if client == "codex":
+        codex_home = os.environ.get("CODEX_HOME")
+        return Path(codex_home) / "skills" if codex_home else home / ".agents" / "skills"
+    return None
+
+
+def _read_skill_files(name: str) -> dict[str, bytes]:
+    from halcon_mcp.assets import bundled_files
+
+    files = bundled_files(f"skills/{name}")
+    if "SKILL.md" not in files:
+        raise LifecycleError(f"内置 skill 缺少 SKILL.md: {name}")
+    return files
+
+
+def _install_skill(
+    path: Path, files: dict[str, bytes], previous: dict[str, Any] | None
+) -> tuple[str, dict[str, str] | None]:
+    wanted = _asset_digest(files)
+    _asset_path_safe(path)
+    if path.exists():
+        previous_path = previous.get("path") if isinstance(previous, dict) else None
+        previous_digest = previous.get("sha256") if isinstance(previous, dict) else None
+        existing = _directory_files(path)
+        if (
+            _norm(previous_path or "") != _norm(path)
+            or not isinstance(previous_digest, str)
+            or existing is None
+            or _asset_digest(existing) != previous_digest
+        ):
+            return "preserved_user_skill", None
+        if previous_digest == wanted:
+            return "unchanged", {"path": str(path), "sha256": wanted}
+        _replace_asset_directory(path, files, expected_digest=previous_digest)
+        return "updated", {"path": str(path), "sha256": wanted}
+    _replace_asset_directory(path, files, expect_absent=True)
+    return "installed", {"path": str(path), "sha256": wanted}
+
+
+def _default_status(path: Path, files: dict[str, bytes], previous: object) -> tuple[str, dict[str, str] | None]:
+    wanted = _asset_digest(files)
+    _asset_path_safe(path)
+    if not path.exists():
+        _replace_asset_directory(path, files, expect_absent=True)
+        return "installed", {"path": str(path), "sha256": wanted}
+    current = _directory_files(path)
+    if current is None:
+        return "preserved_unsafe_or_unreadable", None
+    metadata_raw = current.get("metadata.json")
+    try:
+        metadata = json.loads(metadata_raw.decode("utf-8")) if metadata_raw else None
+    except (UnicodeError, json.JSONDecodeError):
+        return "preserved_modified", None
+    if not isinstance(metadata, dict):
+        return "preserved_modified", None
+    main = current.get("HALCON_CODING_STANDARDS.md")
+    origin = metadata.get("origin_sha256")
+    previous_record = previous if isinstance(previous, dict) else {}
+    tracked = _norm(previous_record.get("path") or "") == _norm(path)
+    unchanged_origin = (
+        main is not None and isinstance(origin, str)
+        and hashlib.sha256(main).hexdigest() == origin
+    )
+    prior_digest = previous_record.get("sha256") if tracked else None
+    metadata_files = metadata.get("files")
+    intact_files = (
+        isinstance(metadata_files, dict)
+        and set(current) == set(metadata_files) | {"metadata.json"}
+        and all(
+            isinstance(digest, str) and name in current
+            and hashlib.sha256(current[name]).hexdigest() == digest
+            for name, digest in metadata_files.items()
+        )
+    )
+    if tracked and isinstance(prior_digest, str) and _asset_digest(current) != prior_digest:
+        return "preserved_modified", None
+    if not unchanged_origin or not intact_files:
+        return "preserved_modified", None
+    if _asset_digest(current) == wanted:
+        return "unchanged", {"path": str(path), "sha256": wanted}
+    _replace_asset_directory(path, files, expected_digest=_asset_digest(current))
+    return "updated", {"path": str(path), "sha256": wanted}
+
+
+def sync_assets(client: str, home: Path) -> dict[str, Any]:
+    """Install verified global skills and the built-in default for the logged-in user."""
+    record_path = _owners_path(home)
+    prior_raw = _read_file(record_path)
+    owners = _read_owners(home, home / "halcon-mcp.exe")
+    assets = owners["assets"]
+    skill_owners = assets.setdefault("skills", {})
+    prior_client = skill_owners.get(client, {})
+    results: dict[str, str] = {}
+    skill_root = _skills_root(client)
+    if skill_root is None:
+        results["skills"] = "manual_install_required"
+    else:
+        _asset_path_safe(skill_root)
+        skill_root.mkdir(parents=True, exist_ok=True)
+        _asset_path_safe(skill_root)
+        current_client: dict[str, dict[str, str]] = {}
+        for name in ("halcon-style-author", "halcon-style-develop"):
+            status, record = _install_skill(
+                skill_root / name, _read_skill_files(name),
+                prior_client.get(name) if isinstance(prior_client, dict) else None,
+            )
+            results[name] = status
+            if record is not None:
+                current_client[name] = record
+            elif isinstance(prior_client, dict) and name in prior_client:
+                current_client[name] = prior_client[name]
+        skill_owners[client] = current_client
+    from halcon_mcp.style import style_home
+
+    profile = style_home() / "default"
+    profile_status, profile_record = _default_status(profile, _bundled_default(), assets.get("default"))
+    results["default"] = profile_status
+    if profile_record is not None:
+        assets["default"] = profile_record
+    _replace(record_path, prior_raw, _json_dump(owners, prior_raw))
+    return {"client": client, "results": results, "skills_root": str(skill_root) if skill_root else None,
+            "default_profile": str(profile)}
+
+
+def remove_assets(home: Path) -> dict[str, Any]:
+    """Remove unchanged installer-owned assets; detach ownership of modified assets."""
+    record_path = _owners_path(home)
+    prior_raw = _read_file(record_path)
+    owners = _read_owners(home, home / "halcon-mcp.exe")
+    assets = owners["assets"]
+    if not assets:
+        return {"results": {}}
+    results: dict[str, str] = {}
+    skills = assets.get("skills", {})
+    if isinstance(skills, dict):
+        for client, entries in list(skills.items()):
+            if not isinstance(entries, dict):
+                continue
+            for name, record in list(entries.items()):
+                if not isinstance(record, dict) or not isinstance(record.get("path"), str):
+                    results[f"{client}/{name}"] = "preserved_invalid_ownership"
+                    continue
+                path = Path(record["path"])
+                _asset_path_safe(path)
+                current = _directory_files(path)
+                if current is None:
+                    results[f"{client}/{name}"] = "missing_or_unsafe"
+                elif _asset_digest(current) == record.get("sha256"):
+                    shutil.rmtree(path)
+                    results[f"{client}/{name}"] = "removed"
+                else:
+                    results[f"{client}/{name}"] = "preserved_modified"
+            del skills[client]
+    record = assets.get("default")
+    if isinstance(record, dict) and isinstance(record.get("path"), str):
+        path = Path(record["path"])
+        _asset_path_safe(path)
+        current = _directory_files(path)
+        if current is not None and _asset_digest(current) == record.get("sha256"):
+            shutil.rmtree(path)
+            results["default"] = "removed"
+        elif current is None:
+            results["default"] = "missing_or_unsafe"
+        else:
+            results["default"] = "preserved_modified"
+        assets.pop("default", None)
+    _replace(record_path, prior_raw, _json_dump(owners, prior_raw))
+    return {"results": results}
 
 
 def _antigravity_edit(
@@ -353,8 +636,8 @@ def inspect_antigravity() -> dict[str, Any]:
     cli_mcp = False
     if cli:
         try:
-            kwargs = {"capture_output": True, "text": True, "timeout": 8,
-                      "encoding": "utf-8", "errors": "replace"}
+            kwargs: dict[str, Any] = {"capture_output": True, "text": True, "timeout": 8,
+                                      "encoding": "utf-8", "errors": "replace"}
             if os.name == "nt":
                 kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
             v = subprocess.run([cli, "--version"], **kwargs)
@@ -409,7 +692,7 @@ def _sync_antigravity(home: Path, worker: Path | None) -> dict[str, Any]:
     except (OSError, LifecycleError):
         if new != old:
             if _read_file(path) != new:
-                raise LifecycleError("Antigravity 配置并发修改，无法安全回滚归属记录")
+                raise LifecycleError("Antigravity 配置并发修改，无法安全回滚归属记录") from None
             if old is None:
                 path.unlink()
             else:

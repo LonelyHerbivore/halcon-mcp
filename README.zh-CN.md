@@ -117,7 +117,7 @@
 | 分类 | 工具名 | 干什么用 |
 | --- | --- | --- |
 | **源码读写与加密转换** | `read_hdevelop_code` | 读取 `.hdev/.hdvp/.hdpl` 的纯代码、Procedure 清单、可见性、接口参数与文档 |
-| | `edit_hdevelop_code` | 新建 `.hdev/.hdvp`（`mode="create"`），或先预览再按 SHA 精准编辑行/增删改 `.hdpl` 过程（`mode="edit"`） |
+| | `edit_hdevelop_code` | 用 `code` 新建 `.hdev/.hdvp`、用 `procedures` 新建原生 `.hdpl`（`mode="create"`），或先预览再按 SHA 精准编辑行/增删改 `.hdpl` 过程（`mode="edit"`） |
 | | `convert_hdevelop_source` | 凭用户当次密码调用官方 `hdevelop.exe` 解锁临时副本（`unprotect`）、验证复保提交（`reprotect`）或清理（`discard`） |
 | **校验与运行** | `validate_hdevelop` | 不执行代码，按 `structure / load / body` 分层验证指定文件与 Procedure，带跨文件错误定位 |
 | | `run_hdevelop` | 真实运行脚本或 Procedure，支持传参、图像输入、隔离副本改常量、捕获对象，也支持用 `observe` 一次顺带拿统计和叠加图 |
@@ -268,6 +268,12 @@ halcon-mcp index status                       # 查看当前版本、哈希与�
 halcon-mcp index verify                       # 校验索引完整性
 halcon-mcp index cleanup                      # 清理旧版本（被占用只报告不强删）
 
+# HDevelop 风格只读扫描与全局风格库
+halcon-mcp style scan "D:\\work\\hdevelop" --format json
+halcon-mcp style scan . --format table --max-files 200
+halcon-mcp style list
+halcon-mcp style use default --dest . --force
+
 # HDevelop 源码小工具（不执行算法）
 halcon-mcp hdev new coins.hdev                # 生成合法可加载的 .hdev 骨架
 halcon-mcp hdev new lib.hdvp --procedure lib --verify-driver
@@ -284,6 +290,10 @@ halcon-mcp runtime inspect --script detect.hdev --region SelectedRegions --image
 halcon-mcp runtime view capture --image sample.png --zoom 2 --mode display
 halcon-mcp runtime sweep / compare / golden / evidence status|list|clean
 ```
+
+`style scan` schema 2 输出 `enforced_files[]`、`skipped_exempt[]` 和含规则来源、位置、置信度、级别的 `checks[]`。受约束但未读的文件列入 `skipped[]`；退出码 0 为确定性检查通过，1 为 hard FAIL 或命令错误，2 为覆盖 UNVERIFIED。通过 profile 的 `forbidden_operators` 或可重复的 `--forbid-operator` 配置禁用算子。资源配对和同源图像覆写为 advisory，其余 hard 验收卡继续由独立 reviewer 核对。
+
+`style list` 始终列出 builtin `engineering` 基线；`style use` 组合它与选中 profile 的递归 `inherits`，通过 `composition` 留存来源快照并校验全部复制文件哈希。schema 1 profile 保持可读，生成 schema 2 项目副本；已有项目在明确覆盖授权后用 `--force` 迁移并保留 `.bak`。完整迁移与审查证据格式见安装后的 author skill `references/profile-layout.md`。
 
 ---
 

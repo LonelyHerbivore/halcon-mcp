@@ -1,6 +1,6 @@
 """HALCON 24.11 原生 HDevelop XML 生成器。
 
-HALCON 24.11 的 ``.hdev`` / ``.hdvp`` 是 UTF-8 XML（本机官方示例实测）::
+HALCON 24.11 的 ``.hdev`` / ``.hdvp`` / ``.hdpl`` 是 UTF-8 XML（本机官方示例实测）::
 
     <hdevelop file_version="1.2" halcon_version="24.11.1.0">
       <procedure name="main">
@@ -19,7 +19,8 @@ HALCON 24.11 的 ``.hdev`` / ``.hdvp`` 是 UTF-8 XML（本机官方示例实测�
   不带 ``*`` 的 ``<c>`` 会被判为 ``invalid program line``。
 - 纯文本文件改名成 ``.hdev`` 一律加载失败（``not a valid XML file``），
   本模块因此只生成 XML，绝不提供"纯文本直写"的旁路。
-- 执行入口是名为 ``main`` 的 procedure；``.hdvp`` 存放单个可复用 procedure。
+- 执行入口是名为 ``main`` 的 procedure；``.hdvp`` 存放单个可复用 procedure，``.hdpl`` 库包含
+  多个可复用 procedure，并须带空的 ``<library />`` 标记。
 - 一个语句一行：官方 916 个示例中 ``<l>`` 内没有换行，因此本生成器拒绝
   含换行的语句，而不是把它折行后静默改变语义。
 
@@ -297,8 +298,9 @@ def render(
     halcon_version: str = DEFAULT_HALCON_VERSION,
     file_version: str = DEFAULT_FILE_VERSION,
     preserve_source: bool = False,
+    library: bool = False,
 ) -> str:
-    """把若个 procedure 渲染成完整的 .hdev/.hdvp 文本（末尾带换行）。"""
+    """渲染完整 HDevelop 文本；library=True 时生成原生 .hdpl 标记。"""
     if not procedures:
         raise HDevelopWriteError("至少需要一个 procedure")
     # 重名 procedure 必须在渲染阶段（也就是写盘之前）拒绝：否则会先落一个
@@ -319,6 +321,8 @@ def render(
         f'<hdevelop file_version="{_escape_attr(file_version)}" '
         f'halcon_version="{_escape_attr(halcon_version)}">'
     )
+    if library:
+        lines.append(f"{INDENT}<library />")
     for procedure in procedures:
         lines.extend(_procedure_lines(procedure, preserve_source=preserve_source))
     lines.append("</hdevelop>")

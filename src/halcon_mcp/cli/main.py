@@ -1,4 +1,4 @@
-"""CLI 入口：init / doctor / index update|verify / serve / hdev。
+"""CLI 入口：init / doctor / index / serve / hdev / style scan|list|use。
 
 约定：
 - 诊断信息一律走 stderr；``serve`` 的 stdout 只输出 MCP 协议消息；
@@ -28,7 +28,7 @@ from halcon_mcp.knowledge.publish import index_status, resolve_db_path
 from halcon_mcp.knowledge.schema import KnowledgeError, connect_readonly, schema_problem
 from halcon_mcp.writers.hdevelop import ProcedureSpec
 
-COMMANDS = ("init", "doctor", "serve", "index", "setup", "hdev", "runtime", "guidance", "lifecycle")
+COMMANDS = ("init", "doctor", "serve", "index", "setup", "hdev", "runtime", "guidance", "lifecycle", "style")
 
 
 def _err(message: str) -> None:
@@ -95,9 +95,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     lifecycle_parser = sub.add_parser("lifecycle", help="安装器的 Agent 注册和卸载进程管理")
     lifecycle_parser.add_argument(
-        "action", choices=("sync", "remove", "processes", "stop", "same-user", "dsh-probe", "dsh-sync", "dsh-remove", "antigravity-probe", "antigravity-tracked")
+        "action", choices=("sync", "remove", "processes", "stop", "same-user", "skills-sync", "assets-remove", "dsh-probe", "dsh-sync", "dsh-remove", "antigravity-probe", "antigravity-tracked")
     )
-    lifecycle_parser.add_argument("--client", choices=("codex", "claude", "antigravity"))
+    lifecycle_parser.add_argument("--client", choices=("codex", "claude", "dsh", "antigravity"))
     lifecycle_parser.add_argument("--runtime-python", type=Path)
     lifecycle_parser.add_argument("--profile", type=Path)
     lifecycle_parser.add_argument("--dsh-profile", default="web")
@@ -105,6 +105,28 @@ def build_parser() -> argparse.ArgumentParser:
     lifecycle_parser.add_argument("--report", action="store_true", help="将 DSH 兼容性与手动接入指引写入安装根")
     lifecycle_parser.add_argument("--force", action="store_true")
     lifecycle_parser.add_argument("--json", action="store_true")
+    lifecycle_parser.add_argument("--asset-report", action="store_true", help="将 skills-sync 结果写入安装根 logs")
+
+    style_parser = sub.add_parser("style", help="扫描 HDevelop 风格并管理全局风格库")
+    style_sub = style_parser.add_subparsers(dest="style_action", required=True)
+
+    style_scan = style_sub.add_parser("scan", help="只读统计 .hdev/.hdpl/.hdvp 风格")
+    style_scan.add_argument("path", type=Path, help="待扫描的源码文件或目录")
+    style_scan.add_argument("--format", choices=("json", "table"), default="json")
+    style_scan.add_argument("--compact", action=argparse.BooleanOptionalAction, default=True)
+    style_scan.add_argument("--max-files", type=int, default=200)
+    style_scan.add_argument("--forbid-operator", action="append", default=[],
+                            help="追加禁用算子名称，可重复；同时读取项目 profile 配置")
+    style_scan.add_argument("--include-skipped-dirs", action="store_true",
+                            help="包含默认跳过的 .git、__pycache__、tmp 目录")
+
+    style_list = style_sub.add_parser("list", help="列出全局风格 profile")
+    style_list.add_argument("--format", choices=("json", "table"), default="table")
+
+    style_use = style_sub.add_parser("use", help="复制风格 profile 到当前目录")
+    style_use.add_argument("name", help="风格 profile slug")
+    style_use.add_argument("--dest", type=Path, default=Path.cwd(), help="复制目标父目录（默认当前目录）")
+    style_use.add_argument("--force", action="store_true", help="备份并替换现有 halcon-mcp 目录")
 
     sub.add_parser("serve", help="以 stdio 启动 MCP Server")
 
@@ -2271,6 +2293,73 @@ def _report_inspect(payload: dict[str, Any], as_json: bool) -> int:
     return 0 if payload.get("ok") else 1
 
 
+def cmd_style(args: argparse.Namespace) -> int:
+    from halcon_mcp import style
+
+    try:
+        if args.style_action == "scan":
+            report = style.scan(
+                args.path, max_files=args.max_files,
+                include_skipped_dirs=args.include_skipped_dirs, compact=args.compact,
+                forbidden_operators=args.forbid_operator,
+            )
+            if args.format == "json":
+                print(json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True))
+            else:
+                columns = (
+                    "relative_path", "sha256", "role_hint", "status", "reason", "procedure",
+                    "visibility", "lines", "comments", "interface_counts", "has_docu",
+                    "for_count", "max_for_depth", "has_try_catch", "dev_ops", "tuple_ops",
+                    "tuple_count", "variables", "proc_prefixes_top", "var_prefixes_top",
+                )
+                print("\t".join(columns))
+                for item in report["enforced_files"]:
+                    procedures = item["procedures"] or [{}]
+                    for proc in procedures:
+                        row = {
+                            **{key: item.get(key) for key in (
+                                "relative_path", "sha256", "role_hint", "status", "reason",
+                                "proc_prefixes_top", "var_prefixes_top",
+                            )},
+                            **proc,
+                            "procedure": proc.get("name"),
+                        }
+                        print("\t".join(
+                            json.dumps(row[key], ensure_ascii=False, separators=(",", ":"))
+                            if isinstance(row.get(key), (list, dict))
+                            else "" if row.get(key) is None else str(row[key])
+                            for key in columns
+                        ))
+                print(
+                    f"heuristic={report['heuristic']} compact={report['compact']} "
+                    f"totals={report['totals']}"
+                )
+                for check in report["checks"]:
+                    print(f"{check['severity']}\t{check['rule_id']}\t{check['location']}\t{check['message']}")
+            if report["scan_verdict"] == "FAIL":
+                return 1
+            return 2 if report["scan_verdict"] == "UNVERIFIED" else 0
+        if args.style_action == "list":
+            profiles = style.list_profiles()
+            if args.format == "json":
+                print(json.dumps(profiles, ensure_ascii=False, indent=2, sort_keys=True))
+            elif profiles:
+                print("name\tversion\tupdated_at\tsource_summary\tpath\tbuiltin\tinherits")
+                for item in profiles:
+                    print("\t".join(str(item.get(key, "")) for key in (
+                        "name", "version", "updated_at", "source_summary", "path", "builtin", "inherits")))
+            return 0
+        destination = style.use_profile(args.name, args.dest, force=args.force)
+        print(destination)
+        backup = destination.with_name(destination.name + ".bak")
+        if args.force and backup.exists():
+            _info(f"原风格目录已备份: {backup}")
+        return 0
+    except (OSError, ValueError, json.JSONDecodeError, UnicodeError) as exc:
+        _err(f"style {args.style_action} 失败: {exc}")
+        return 1
+
+
 def cmd_guidance(args: argparse.Namespace) -> int:
     """由安装器使用原始用户上下文调用；只更新本产品标记区块。"""
     from halcon_mcp.guidance import GuidanceConflict, guidance_path, update_guidance
@@ -2289,9 +2378,13 @@ def cmd_lifecycle(args: argparse.Namespace) -> int:
     from halcon_mcp.installer.lifecycle import (
         LifecycleError,
         _norm,
+        _read_file,
+        _replace,
         active_processes,
+        remove_assets,
         remove_client,
         stop_processes,
+        sync_assets,
         sync_client,
     )
 
@@ -2305,6 +2398,8 @@ def cmd_lifecycle(args: argparse.Namespace) -> int:
         with suppress(OSError):
             failure_report.unlink(missing_ok=True)
     try:
+        if args.asset_report and args.action != "skills-sync":
+            raise LifecycleError("--asset-report 仅适用于 skills-sync")
         if args.action == "dsh-probe":
             from halcon_mcp.installer.dsh import encode_receipt, inspect_dsh, manual_receipt
 
@@ -2344,6 +2439,16 @@ def cmd_lifecycle(args: argparse.Namespace) -> int:
             from halcon_mcp.installer.lifecycle import antigravity_tracked
 
             payload = {"tracked": antigravity_tracked(home)}
+        elif args.action == "skills-sync":
+            if args.client is None:
+                raise LifecycleError("skills-sync 必须提供 --client")
+            payload = sync_assets(args.client, home)
+            if args.asset_report:
+                report = home / "logs" / "skills-sync-result.json"
+                report_raw = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
+                _replace(report, _read_file(report), report_raw)
+        elif args.action == "assets-remove":
+            payload = remove_assets(home)
         elif args.action == "sync":
             if args.client is None or (args.runtime_python is None and args.client != "antigravity"):
                 raise LifecycleError("sync 必须提供 --client 和 --runtime-python（Antigravity 可仅接入 Knowledge）")
@@ -2406,7 +2511,21 @@ def cmd_serve(args: argparse.Namespace) -> int:
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
-    args = parser.parse_args(argv)
+    cli_args = list(argv) if argv is not None else sys.argv[1:]
+    try:
+        args = parser.parse_args(cli_args)
+    except SystemExit as exc:
+        if exc.code == 2:
+            command_args = cli_args[:]
+            while command_args and command_args[0].startswith("--home"):
+                option = command_args.pop(0)
+                if option == "--home" and command_args:
+                    command_args.pop(0)
+                elif option == "--home" or "=" not in option:
+                    break
+            if command_args and command_args[0] == "style":
+                return 1
+        raise
     handlers = {
         "init": cmd_init,
         "doctor": cmd_doctor,
@@ -2417,6 +2536,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "runtime": cmd_runtime,
         "guidance": cmd_guidance,
         "lifecycle": cmd_lifecycle,
+        "style": cmd_style,
     }
     handler = handlers.get(args.command)
     if handler is None:  # pragma: no cover - argparse 已限制

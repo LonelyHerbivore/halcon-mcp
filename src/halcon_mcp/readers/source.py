@@ -8,6 +8,8 @@ from dataclasses import dataclass, field
 from typing import Any
 from xml.parsers import expat
 
+_KNOWN_LINE_METADATA_ATTRS = frozenset({"as_id", "as_name", "as_grp", "as_ord"})
+
 
 class SourceError(ValueError):
     """可读源码模型构建失败，解析错误可附原始位置。"""
@@ -232,7 +234,7 @@ def parse_source(raw: bytes | str, *, require_hdevelop: bool = True) -> SourceDo
                 if child.tag not in ("l", "c"):
                     warn("代码体包含无法投影为纯代码的内容")
                     continue
-                if child.attrib:
+                if set(child.attrib) - _KNOWN_LINE_METADATA_ATTRS:
                     warn("代码行包含未解释的行为属性，执行状态尚未核验")
                 if len(child):
                     warn("代码行包含嵌套结构，纯代码视图存在遗漏")

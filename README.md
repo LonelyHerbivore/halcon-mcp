@@ -117,7 +117,7 @@ To keep read-only lookup lightweight and execution strictly opt-in, HALCON MCP s
 | Category | Tool | Purpose |
 | --- | --- | --- |
 | **Source & Protection** | `read_hdevelop_code` | Read clean HDevelop code, procedure inventory, visibility, interfaces, and docs from `.hdev/.hdvp/.hdpl` |
-| | `edit_hdevelop_code` | Create `.hdev/.hdvp` (`mode="create"`), or preview and apply SHA-checked line/procedure edits (`mode="edit"`) |
+| | `edit_hdevelop_code` | Create `.hdev/.hdvp` from `code` or native `.hdpl` from `procedures` (`mode="create"`), or preview and apply SHA-checked line/procedure edits (`mode="edit"`) |
 | | `convert_hdevelop_source` | Call official `hdevelop.exe` with per-call password authorization to `unprotect`, `reprotect`, or `discard` temporary copies |
 | **Validation & Run** | `validate_hdevelop` | Non-executing validation (`structure` / `load` / `body`) with cross-file error location |
 | | `run_hdevelop` | Execute scripts or procedures with inputs, isolated constant overrides, object capture, and optional one-shot `observe` stats/overlays |
@@ -258,6 +258,12 @@ halcon-mcp index status
 halcon-mcp index verify
 halcon-mcp index cleanup
 
+# Read-only coding-style scan and global profile library
+halcon-mcp style scan "D:\\work\\hdevelop" --format json
+halcon-mcp style scan . --format table --max-files 200
+halcon-mcp style list
+halcon-mcp style use default --dest . --force
+
 # HDevelop source utilities (non-executing)
 halcon-mcp hdev new coins.hdev
 halcon-mcp hdev new lib.hdvp --procedure lib --verify-driver
@@ -274,6 +280,10 @@ halcon-mcp runtime inspect --script detect.hdev --region SelectedRegions --image
 halcon-mcp runtime view capture --image sample.png --zoom 2 --mode display
 halcon-mcp runtime sweep / compare / golden / evidence status|list|clean
 ```
+
+`style scan` schema 2 reports `enforced_files[]`, `skipped_exempt[]`, and located `checks[]` with rule source, confidence and severity. Unread enforced files remain in `skipped[]`; exit 0 means the deterministic checks passed, 1 means a hard failure or command error, and 2 means incomplete coverage. Add forbidden operators through profile `forbidden_operators` or repeatable `--forbid-operator`. Resource pairing and same-source image writes are advisory; independent review covers the remaining hard acceptance cards.
+
+`style list` always exposes the `engineering` builtin baseline. `style use` combines it with the selected profile and recursive `inherits`, records source snapshots in `composition`, and verifies all copied file hashes. Schema 1 profiles remain readable and produce schema 2 project copies; existing projects migrate with an authorized `--force` copy and retained `.bak`. The installed author skill's `references/profile-layout.md` describes the migration and review-session evidence format.
 
 ---
 

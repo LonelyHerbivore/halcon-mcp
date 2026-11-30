@@ -346,9 +346,12 @@ def edit_hdevelop_code(
     procedure: str | None = None,
     parameters: list[dict[str, Any]] | None = None,
     detail: str = DEFAULT_RESPONSE_DETAIL,
+    procedures: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """显式创建或按原始源码快照精准编辑；保留旧参数位置。
 
+    create 支持 .hdev/.hdvp 的单 Procedure code 与 .hdpl 的 procedures 列表；
+    edit 沿用原始源码 SHA 快照执行多编辑。
     执行能力可用时，候选源码还会走一次 ``validate_hdevelop`` 的非执行加载；
     执行未启用或候选无变化时只做 XML 结构校验，并在 ``validation`` 里如实写明
     层级——不会把「只解析了 XML」说成「HALCON 已确认可加载」。
@@ -378,13 +381,13 @@ def edit_hdevelop_code(
         from halcon_mcp.writers.create import create_hdevelop_source
 
         result = create_hdevelop_source(
-            path, code, procedure=procedure, parameters=parameters, dry_run=dry_run,
-            allowed_roots=ctx.allowed_roots, validator=validator, home=ctx.home,
-            detail=detail,
+            path, code, procedure=procedure, parameters=parameters, procedures=procedures,
+            dry_run=dry_run, allowed_roots=ctx.allowed_roots, validator=validator,
+            home=ctx.home, detail=detail,
         )
         return compact_edit_result(result) if detail == RESPONSE_DETAIL_COMPACT else result
-    if code is not None or procedure is not None or parameters is not None:
-        return _error("invalid_argument", "edit 模式请省略 code、procedure 和 parameters")
+    if code is not None or procedure is not None or parameters is not None or procedures is not None:
+        return _error("invalid_argument", "edit 模式请省略 code、procedure、parameters 和 procedures")
     if expected_sha256 is None or edits is None:
         return _error("invalid_argument", "edit 模式须提供 expected_sha256 和 edits")
     result = _edit(

@@ -33,6 +33,7 @@ packaging = [
 halcon-mcp = "halcon_mcp.cli.main:main"
 
 [tool.hatch.build.targets.wheel]
+# The package directory is recursively included, including its non-Python assets.
 packages = ["src/halcon_mcp"]
 
 [tool.pytest.ini_options]

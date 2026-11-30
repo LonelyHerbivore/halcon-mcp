@@ -46,15 +46,26 @@ def _read(path: Path) -> SourceDocument:
     return parse_source(raw)
 
 
+def _is_plain_library(elem: ET.Element) -> bool:
+    return (elem.tag == "library" and not elem.attrib and not len(elem)
+            and not (elem.text or "").strip())
+
+
+def _is_protected_library(elem: ET.Element) -> bool:
+    return (elem.tag == "library" and elem.attrib == {"prot": "1"}
+            and len(elem) == 1 and elem[0].tag == "xb"
+            and not elem[0].attrib and not len(elem[0])
+            and not (elem.text or "").strip() and not (elem[0].tail or "").strip()
+            and _is_valid_xb_payload(elem[0].text or ""))
+
+
 def _layout(document: SourceDocument, scope: list[str], suffix: str) -> None:
     names = [item.name for item in document.procedures]
     locked = [item.name for item in document.procedures if item.locked]
     libraries = document.root.findall("library")
     valid_library = (
         len(libraries) == 1
-        and not libraries[0].attrib
-        and not len(libraries[0])
-        and not (libraries[0].text or "").strip()
+        and (_is_plain_library(libraries[0]) or _is_protected_library(libraries[0]))
     )
     if (not names or len(set(names)) != len(names) or set(locked) != set(names)
             or len(scope) != len(set(scope)) or set(scope) != set(locked)
@@ -133,10 +144,14 @@ _PROTECTED_BODY_WARNING = "Procedure 含不透明的受保护正文，需授权�
 _DIRECT_XB_WARNINGS = frozenset({
     _PROTECTED_BODY_WARNING,
     "Procedure 结构包含未解释或缺失的内容",
+    "Procedure 含未解释的行为属性",
+    "库标记包含未解释的内容",
 })
 _WRAPPED_XB_WARNINGS = frozenset({
     _PROTECTED_BODY_WARNING,
     "代码体包含无法投影为纯代码的内容",
+    "Procedure 含未解释的行为属性",
+    "库标记包含未解释的内容",
 })
 _XML_WS = " \t\r\n"
 _HALCON_2411_VERSION_RE = re.compile(r"^24\.11\.\d+(?:\.\d+)*$")
@@ -232,6 +247,13 @@ def _canonical_probe_xml(raw: bytes, *, locked: bool) -> tuple[Any, ...] | None:
             if raw_text.strip(_XML_WS):
                 raise _ProbeXmlRejected
             text = ""
+        xb_node = ("xb", (), "__XB__", ())
+        if locked and tag == "library" and pairs == (("prot", "1"),) and children == [xb_node]:
+            pairs, children = (), []
+        if locked and tag == "procedure" and any(
+            child == xb_node or child == ("body", (), "", (xb_node,)) for child in children
+        ):
+            pairs = tuple(pair for pair in pairs if pair != ("prot", "1"))
         node: tuple[Any, ...] = (tag, pairs, text, tuple(children))
         if stack:
             stack[-1][3].append(node)
@@ -401,9 +423,14 @@ def _semantic(element: ET.Element) -> tuple[Any, ...]:
 
 def _metadata(document: SourceDocument) -> tuple[Any, ...]:
     is_library = document.root.find("library") is not None
-    non_procs = tuple(_semantic(item) for item in document.root if item.tag != "procedure")
+    non_procs = tuple(
+        (item.tag, [], "", (item.tail or "").strip(), ())
+        if _is_protected_library(item) else _semantic(item)
+        for item in document.root if item.tag != "procedure"
+    )
     procs = [
-        (item.tag, sorted(item.attrib.items()),
+        (item.tag, sorted((key, value) for key, value in item.attrib.items()
+                          if (key, value) != ("prot", "1") or item.find(".//xb") is None),
          tuple(_semantic(child) for child in item if child.tag not in ("body", "xb")))
         for item in document.root if item.tag == "procedure"
     ]
