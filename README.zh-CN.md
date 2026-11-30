@@ -291,7 +291,9 @@ halcon-mcp runtime view capture --image sample.png --zoom 2 --mode display
 halcon-mcp runtime sweep / compare / golden / evidence status|list|clean
 ```
 
-`style scan` 的 `skipped[]` 收录所有非 `ok` 文件（包括解析失败）；`totals.skipped` 等于该数组长度，`totals.error` 则单独统计 `status: "error"` 的文件。
+`style scan` schema 2 输出 `enforced_files[]`、`skipped_exempt[]` 和含规则来源、位置、置信度、级别的 `checks[]`。受约束但未读的文件列入 `skipped[]`；退出码 0 为确定性检查通过，1 为 hard FAIL 或命令错误，2 为覆盖 UNVERIFIED。通过 profile 的 `forbidden_operators` 或可重复的 `--forbid-operator` 配置禁用算子。资源配对和同源图像覆写为 advisory，其余 hard 验收卡继续由独立 reviewer 核对。
+
+`style list` 始终列出 builtin `engineering` 基线；`style use` 组合它与选中 profile 的递归 `inherits`，通过 `composition` 留存来源快照并校验全部复制文件哈希。schema 1 profile 保持可读，生成 schema 2 项目副本；已有项目在明确覆盖授权后用 `--force` 迁移并保留 `.bak`。完整迁移与审查证据格式见安装后的 author skill `references/profile-layout.md`。
 
 ---
 

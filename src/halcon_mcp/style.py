@@ -12,11 +12,15 @@ from collections import Counter
 from pathlib import Path, PureWindowsPath
 from typing import Any
 
+from halcon_mcp.assets import bundled_files
 from halcon_mcp.readers.source import SourceError, SourceProcedure, parse_source
 from halcon_mcp.security.paths import is_reparse_point
 
 _SUFFIXES = {".hdev", ".hdpl", ".hdvp"}
-_SKIPPED_DIRS = {".git", "__pycache__", "tmp"}
+_SKIPPED_DIRS = {".git", "__pycache__"}
+_EXEMPT_DIRS = {"probe", "probes", "tmp", "temp", "experiments", "logs"}
+_PROFILE_SCHEMA = 2
+_ENGINEERING = "engineering"
 _MAX_SOURCE_BYTES = 4 * 1024 * 1024
 _STRINGS = re.compile(r"'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"")
 _CALLS = re.compile(r"\b((?:dev|tuple)_[a-z0-9_]+)\s*\(")
@@ -74,13 +78,252 @@ def _procedure_stats(item: SourceProcedure, *, has_docu: bool) -> tuple[dict[str
     }, sorted(variables)
 
 
+def _call(text: str) -> tuple[str, list[str]]:
+    match = re.fullmatch(r"\s*([a-z][a-z0-9_]*)\s*\((.*)\)\s*", text)
+    if not match:
+        return "", []
+    parts = []
+    start = depth = 0
+    for index, char in enumerate(match[2]):
+        if char in "([":
+            depth += 1
+        elif char in ")]":
+            depth -= 1
+        elif char == "," and depth == 0:
+            parts.append(match[2][start:index].strip())
+            start = index + 1
+    parts.append(match[2][start:].strip())
+    return (match[1], parts) if depth == 0 else ("", [])
+
+
+def _check(rule: str, file: str, procedure: str, line: int, *, hard: bool,
+           message: str) -> dict[str, Any]:
+    source = ("builtin:engineering/HALCON_CODING_STANDARDS.md" if rule.startswith("E")
+              else "HALCON_CODING_STANDARDS.md")
+    return {
+        "rule_id": rule, "source": source, "file": file, "procedure": procedure,
+        "body_line": line, "location": f"{file}:{procedure}:{line}",
+        "confidence": "high" if hard else "medium",
+        "severity": "hard" if hard else "advisory",
+        "verdict": "FAIL" if hard else "REVIEW", "message": message,
+    }
+
+
+def _is_tautology(expression: str, counts: set[str],
+                  previous_assignment: tuple[str, str] | None) -> bool:
+    expression = re.sub(r"\s+", "", expression).strip("()")
+    if any(expression in (f"{name}>=0", f"0<={name}") for name in counts):
+        return True
+    literal = re.fullmatch(r"(-?\d+)(==|=|>=|<=|>|<)(-?\d+)", expression)
+    if literal:
+        left, right = int(literal[1]), int(literal[3])
+        return {"=": left == right, "==": left == right, ">=": left >= right,
+                "<=": left <= right, ">": left > right, "<": left < right}[literal[2]]
+    if previous_assignment:
+        variable, value = previous_assignment
+        if (re.fullmatch(r"[A-Z_]\w*\+[A-Z_]\w*", value)
+                and set(value.split("+")) <= counts):
+            return expression in (f"{variable}={value}", f"{variable}=={value}",
+                                  f"{value}={variable}", f"{value}=={variable}")
+    return False
+
+
+def _assertion_checks(lines: list[tuple[int, str]], file: str,
+                      procedure: str, acceptance: set[str]) -> list[dict[str, Any]]:
+    checks = []
+    counts: set[str] = set()
+    previous_assignment: tuple[str, str] | None = None
+    for line, text in lines:
+        assignment = re.fullmatch(r"([A-Z_]\w*)\s*:=\s*(.+)", text)
+        operator, args = _call(text)
+        expression = ""
+        confirmed = operator == "assert" and len(args) == 1
+        if confirmed:
+            expression = args[0]
+        elif assignment and (assignment[1] in acceptance
+                             or re.search(r"check|assert|valid|pass|success", assignment[1], re.I)):
+            expression = assignment[2]
+            confirmed = assignment[1] in acceptance
+        if expression and _is_tautology(expression, counts, previous_assignment):
+            checks.append(_check("E02", file, procedure, line, hard=confirmed,
+                                 message=("已声明验收条件恒真或仅复核刚定义的计数恒等式" if confirmed
+                                          else "候选条件恒真或仅计数自洽；核对其是否承担验收")))
+        if assignment:
+            counts.discard(assignment[1])
+        elif operator in {"count_obj", "tuple_length"} and len(args) == 2:
+            counts.discard(args[1])
+        elif operator:
+            # 普通调用可能改写控制输出，保守丢弃此前证明。
+            counts.clear()
+        else:
+            counts.clear()
+        if (operator in {"count_obj", "tuple_length"} and len(args) == 2
+                and re.fullmatch(r"[A-Z_]\w*", args[1])):
+            counts.add(args[1])
+        previous_assignment = ((assignment[1], re.sub(r"\s+", "", assignment[2]))
+                               if assignment else None)
+    return checks
+
+
+def _branch_assertion_checks(lines: list[tuple[int, str]], file: str,
+                             procedure: str, acceptance: set[str]) -> list[dict[str, Any]]:
+    # ponytail: 只沿直线赋值收集标志；嵌套控制、调用及分支汇合后重新建立数值证据。
+    checks = []
+    counts: set[str] = set()
+    constants: dict[str, int] = {}
+    previous: tuple[str, str] | None = None
+    branches: list[tuple[set[str], dict[str, int], tuple[str, str] | None]] = []
+    for index, (line, text) in enumerate(lines):
+        condition = re.fullmatch(r"(if|elseif)\s*\((.*)\)", text)
+        if condition:
+            if condition[1] == "if":
+                branches.append((counts.copy(), constants.copy(), previous))
+            elif branches:
+                saved_counts, saved_constants, previous = branches[-1]
+                counts, constants = saved_counts.copy(), saved_constants.copy()
+            else:
+                counts, constants, previous = set(), {}, None
+            expression = re.sub(r"\b[A-Z_]\w*\b",
+                                lambda match, values=constants: str(values.get(match[0], match[0])),
+                                condition[2])
+            if _is_tautology(expression, counts, previous):
+                flags = []
+                for _, following in lines[index + 1:]:
+                    assignment = re.fullmatch(r"([A-Z_]\w*)\s*:=\s*(.+)", following)
+                    if not assignment:
+                        break
+                    if (assignment[1] in acceptance
+                            or re.search(r"check|assert|valid|pass|success", assignment[1], re.I)):
+                        flags.append(assignment[1])
+                if flags:
+                    hard = any(name in acceptance for name in flags)
+                    checks.append(_check("E02", file, procedure, line, hard=hard,
+                                         message="恒真或仅计数自洽的分支为验收标志赋值："
+                                         + ", ".join(flags)))
+            previous = None
+            continue
+        if text in {"else", "endif"}:
+            if text == "else" and branches:
+                saved_counts, saved_constants, _ = branches[-1]
+                counts, constants = saved_counts.copy(), saved_constants.copy()
+            else:
+                if branches:
+                    branches.pop()
+                counts, constants = set(), {}
+            previous = None
+            continue
+        assignment = re.fullmatch(r"([A-Z_]\w*)\s*:=\s*(.+)", text)
+        operator, args = _call(text)
+        if assignment:
+            name, value = assignment[1], re.sub(r"\s+", "", assignment[2])
+            counts.discard(name)
+            constants.pop(name, None)
+            if re.fullmatch(r"-?\d+", value):
+                constants[name] = int(value)
+            previous = name, value
+        elif (operator in {"count_obj", "tuple_length"} and len(args) == 2
+              and re.fullmatch(r"[A-Z_]\w*", args[1])):
+            counts.add(args[1])
+            constants.pop(args[1], None)
+            previous = None
+        else:
+            counts, constants, previous = set(), {}, None
+    return checks
+
+
+def _resource_checks(lines: list[tuple[int, str]], file: str,
+                     procedure: str) -> list[dict[str, Any]]:
+    checks = []
+    calls = [(line, *_call(text)) for line, text in lines]
+    for index, (line, operator, args) in enumerate(calls):
+        release = ""
+        if operator.startswith("read_ocr_class_"):
+            release = operator.replace("read_", "clear_", 1)
+        elif operator.startswith("create_"):
+            release = operator.replace("create_", "clear_", 1)
+        elif operator in {"open_file", "open_window"}:
+            release = operator.replace("open_", "close_", 1)
+        elif operator.startswith("gen_measure_"):
+            release = "close_measure"
+        if (release and args and re.fullmatch(r"[A-Z_]\w*", args[-1])
+                and not any(op == release and args[-1] in following
+                            for _, op, following in calls[index + 1:])):
+            checks.append(_check("E01", file, procedure, line, hard=False,
+                                 message=f"同 Procedure 未发现资源配对 {operator} / {release}；核对所有权和异常路径"))
+        if (operator == "compose3" and len(args) == 4 and args[0] == args[1] == args[2]
+                and all(re.fullmatch(r"[A-Z_]\w*", value) for value in args)):
+            for following_line, next_op, following in calls[index + 1:]:
+                if next_op == "compose3" and following and following[-1] == args[3]:
+                    break
+                if (next_op == "paint_region" and len(following) == 5
+                        and following[1] == following[2] == args[3]):
+                    checks.append(_check("A-IMAGE", file, procedure, following_line, hard=False,
+                                         message="同源 compose3 后原地 paint_region；按明确图像输出契约复核通道语义"))
+                    break
+    return checks
+
+
+def _procedure_checks(item: SourceProcedure, file: str,
+                      forbidden: set[str]) -> list[dict[str, Any]]:
+    # ponytail: 只识别单行和同过程词法模式；跨过程别名、分支资源寿命交给 reviewer。
+    lines = [(line.body_line, _STRINGS.sub("''", line.text).strip())
+             for line in item.lines if line.kind == "statement"
+             and not line.text.lstrip().startswith("*")]
+    checks: list[dict[str, Any]] = []
+
+    def add(rule: str, line: int, message: str, *, hard: bool = True) -> None:
+        checks.append(_check(rule, file, item.name, line, hard=hard, message=message))
+
+    for index, (line, text) in enumerate(lines):
+        operator, _ = _call(text)
+        if operator in forbidden:
+            add("R-OP", line, f"调用已配置的禁用算子 {operator}")
+        catch = re.fullmatch(r"catch\s*\(\s*([A-Z_]\w*)\s*\)", text)
+        if catch:
+            depth = 1
+            block: list[str] = []
+            for _, following in lines[index + 1:]:
+                if following == "try":
+                    depth += 1
+                elif following == "endtry":
+                    depth -= 1
+                    if depth == 0:
+                        break
+                block.append(following)
+            variable = re.compile(rf"\b{re.escape(catch[1])}\b")
+            reads = [re.sub(r"^[A-Z_]\w*\s*:=", "", part) for part in block]
+            used = any(variable.search(part) for part in reads)
+            straight = not any(re.match(
+                r"(?:if|elseif|else|endif|for|endfor|while|endwhile|repeat|until|try|catch|endtry|switch|case)\b",
+                part) for part in block)
+            if used and straight:
+                for part, read in zip(block, reads, strict=True):
+                    if variable.search(read):
+                        break
+                    if re.match(rf"{re.escape(catch[1])}\s*:=", part):
+                        used = False
+                        break
+            if depth == 0 and not used:
+                add("R07.2", line, "catch 原异常未被读取或在读取前清空；固定日志及无关重抛未传递原异常")
+    acceptance = {match[1] for line in item.lines if line.kind == "comment"
+                  and (match := re.fullmatch(r"\s*\* @halcon:acceptance\s+([A-Z_]\w*)\s*", line.text))}
+    for _, text in lines:
+        operator, args = _call(text)
+        if operator == "assert" and len(args) == 1:
+            acceptance.update(_VARIABLES.findall(args[0]))
+    checks.extend(_assertion_checks(lines, file, item.name, acceptance))
+    checks.extend(_branch_assertion_checks(lines, file, item.name, acceptance))
+    checks.extend(_resource_checks(lines, file, item.name))
+    return checks
+
+
 def _scan_file(path: Path, relative_path: str, *, limited: bool = False,
-               compact: bool = True) -> dict[str, Any]:
+               compact: bool = True, forbidden: set[str] | None = None) -> dict[str, Any]:
     entry: dict[str, Any] = {
         "relative_path": relative_path, "sha256": None,
         "role_hint": {".hdev": "entry", ".hdpl": "library", ".hdvp": "procedure"}[path.suffix.lower()],
         "status": "skipped", "reason": None, "procedures": [],
-        "proc_prefixes_top": [], "var_prefixes_top": [],
+        "proc_prefixes_top": [], "var_prefixes_top": [], "checks": [],
     }
     if limited or is_reparse_point(path):
         entry["reason"] = "max_files" if limited else "reparse_point"
@@ -122,6 +365,10 @@ def _scan_file(path: Path, relative_path: str, *, limited: bool = False,
             or (path.suffix.lower() == ".hdvp" and len(document.procedures) != 1)):
         entry["reason"] = "semantic_warnings"
         return entry
+    first = document.procedures[0].lines
+    if first and "* @halcon:probe" in first[0].text:
+        entry.update(status="exempt", reason="probe_marker")
+        return entry
     variables: list[str] = []
     elements = document.root.findall("procedure")
     for item, element in zip(document.procedures, elements, strict=True):
@@ -129,6 +376,7 @@ def _scan_file(path: Path, relative_path: str, *, limited: bool = False,
         if not compact:
             stats["variables"] = names
         entry["procedures"].append(stats)
+        entry["checks"].extend(_procedure_checks(item, relative_path, forbidden or set()))
         variables.extend(names)
     entry.update(status="ok", proc_prefixes_top=_top([item.name for item in document.procedures]),
                  var_prefixes_top=_top(variables))
@@ -136,7 +384,7 @@ def _scan_file(path: Path, relative_path: str, *, limited: bool = False,
 
 
 def scan(path: Path, *, max_files: int = 200, include_skipped_dirs: bool = False,
-         compact: bool = True) -> dict[str, Any]:
+         compact: bool = True, forbidden_operators: list[str] | None = None) -> dict[str, Any]:
     if max_files < 1:
         raise ValueError("--max-files 须为正整数")
     root = path.expanduser().resolve(strict=True)
@@ -161,27 +409,69 @@ def scan(path: Path, *, max_files: int = 200, include_skipped_dirs: bool = False
             )
     else:
         raise ValueError("扫描路径须为普通文件或目录")
+    forbidden = set(_operator_names(forbidden_operators or []))
+    policy_source = None
+    scope_root = base
+    for parent in (base, *base.parents):
+        metadata_file = parent / "halcon-mcp" / "metadata.json"
+        if metadata_file.is_file():
+            metadata = _verify_profile(metadata_file.parent)
+            forbidden.update(_operator_names(metadata.get("forbidden_operators", [])))
+            policy_source = {"path": str(metadata_file),
+                             "sha256": hashlib.sha256(metadata_file.read_bytes()).hexdigest()}
+            scope_root = parent
+            break
+        if (parent / ".git").exists():
+            scope_root = parent
+            break
     candidates = sorted(candidates, key=lambda item: item.relative_to(base).as_posix())
-    file_reports: list[dict[str, Any]] = [
-        _scan_file(candidate, candidate.relative_to(base).as_posix(),
-                   limited=index >= max_files, compact=compact)
-        for index, candidate in enumerate(candidates)
-    ]
+    file_reports: list[dict[str, Any]] = []
+    exempt: list[dict[str, Any]] = []
+    for candidate in candidates:
+        relative = candidate.relative_to(base)
+        scope_dirs = (*candidate.relative_to(scope_root).parts[:-1], scope_root.name)
+        reason = ("exempt_directory" if any(part.lower() in _EXEMPT_DIRS for part in scope_dirs)
+                  else "exempt_prefix" if candidate.stem.lower().startswith(("probe_", "diag_", "test_"))
+                  else None)
+        if reason:
+            exempt.append({"relative_path": relative.as_posix(), "reason": reason})
+            continue
+        entry = _scan_file(candidate, relative.as_posix(), limited=len(file_reports) >= max_files,
+                           compact=compact, forbidden=forbidden)
+        if entry["status"] == "exempt":
+            exempt.append({"relative_path": entry["relative_path"], "reason": entry["reason"],
+                           "sha256": entry["sha256"]})
+        else:
+            file_reports.append(entry)
     skipped = [
         {"relative_path": item["relative_path"], "reason": item["reason"]}
         for item in file_reports if item["status"] != "ok"
     ]
+    checks = [check for item in file_reports for check in item["checks"]]
+    hard_fail = any(check["severity"] == "hard" for check in checks)
     return {
-        "schema_version": 1, "root": str(root),
+        "schema_version": 2, "root": str(root),
         "totals": {
-            "files": len(file_reports), "ok": sum(item["status"] == "ok" for item in file_reports),
-            "skipped": len(skipped),
+            "files": len(file_reports) + len(exempt),
+            "ok": sum(item["status"] == "ok" for item in file_reports),
+            "skipped": len(skipped), "exempt": len(exempt),
             "error": sum(item["status"] == "error" for item in file_reports),
             "procedures": sum(len(item["procedures"]) for item in file_reports),
         },
-        "heuristic": True, "files": file_reports, "skipped": skipped,
+        "heuristic": True, "enforced_files": file_reports, "skipped_exempt": exempt,
+        "skipped": skipped, "checks": checks, "policy_source": policy_source,
+        "forbidden_operators": sorted(forbidden),
+        "scan_verdict": "FAIL" if hard_fail else "UNVERIFIED" if skipped or not file_reports else "PASS",
         "compact": compact,
     }
+
+
+def _operator_names(value: Any) -> list[str]:
+    if not isinstance(value, list) or any(
+        not isinstance(name, str) or not re.fullmatch(r"[a-z][a-z0-9_]*", name) for name in value
+    ):
+        raise ValueError("forbidden_operators 须为算子名称列表")
+    return value
 
 
 def style_home() -> Path:
@@ -191,27 +481,28 @@ def style_home() -> Path:
 
 def list_profiles() -> list[dict[str, Any]]:
     root = style_home()
-    if not root.is_dir():
-        raise FileNotFoundError(f"风格库目录不存在: {root}")
-    profiles = []
+    builtin = json.loads(bundled_files("style/engineering")["metadata.json"])
+    profiles = [{
+        "name": _ENGINEERING, "version": builtin["version"], "updated_at": builtin["updated_at"],
+        "source_summary": builtin["source_summary"], "path": "builtin:engineering",
+        "builtin": True, "inherits": [],
+    }]
     for metadata_file in sorted(
         root.glob("*/metadata.json"),
         key=lambda item: (item.parent.name.casefold(), item.parent.name),
     ):
+        if metadata_file.parent.name == _ENGINEERING:
+            continue
         if is_reparse_point(metadata_file) or is_reparse_point(metadata_file.parent):
             raise ValueError(f"拒绝读取风格库重解析路径: {metadata_file}")
-        try:
-            metadata = json.loads(metadata_file.read_text(encoding="utf-8"))
-        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
-            raise ValueError(f"无法读取 profile metadata: {metadata_file}") from exc
-        if not isinstance(metadata, dict):
-            raise ValueError(f"profile metadata 须为 JSON 对象: {metadata_file}")
+        metadata = _verify_profile(metadata_file.parent)
         profiles.append({
             "name": metadata.get("name", metadata_file.parent.name),
             "version": metadata.get("version"), "updated_at": metadata.get("updated_at"),
             "source_summary": metadata.get("source_summary"), "path": str(metadata_file.parent),
+            "builtin": False, "inherits": list(dict.fromkeys([_ENGINEERING, *metadata.get("inherits", [])])),
         })
-    return profiles
+    return sorted(profiles, key=lambda item: (str(item["name"]).casefold(), str(item["name"])))
 
 
 def _profile_file(profile: Path, raw_path: str) -> tuple[str, Path]:
@@ -244,15 +535,25 @@ def _verify_profile(profile: Path) -> dict[str, Any]:
     if not metadata_file.is_file() or is_reparse_point(metadata_file):
         raise ValueError("profile 缺少普通 metadata.json 文件")
     metadata = json.loads(metadata_file.read_text(encoding="utf-8"))
-    if not isinstance(metadata, dict) or metadata.get("schema_version") != 1:
-        raise ValueError("metadata.json schema_version 须为 1")
+    if not isinstance(metadata, dict) or metadata.get("schema_version") not in (1, _PROFILE_SCHEMA):
+        raise ValueError("metadata.json schema_version 须为 1 或 2")
+    inherits = metadata.get("inherits", [])
+    if not isinstance(inherits, list) or any(not isinstance(name, str) for name in inherits):
+        raise ValueError("metadata.json inherits 须为 profile slug 列表")
+    for name in inherits:
+        _profile_slug(name)
+    _operator_names(metadata.get("forbidden_operators", []))
     if not isinstance(metadata.get("files"), dict):
         raise ValueError("metadata.json 缺少 files 哈希映射")
     files = metadata["files"]
     if _MAIN_DOCUMENT not in {str(name).replace("\\", "/") for name in files}:
         raise ValueError(f"metadata.json files 须包含主文档 {_MAIN_DOCUMENT}")
+    normalized_files: set[str] = set()
     for raw_path, expected in files.items():
         relative, target = _profile_file(profile, raw_path)
+        if relative == "metadata.json" or relative in normalized_files:
+            raise ValueError(f"metadata.json files 包含自引用或重复路径: {relative}")
+        normalized_files.add(relative)
         if not isinstance(expected, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", expected):
             raise ValueError(f"无效 SHA-256: {relative}")
         if not target.is_file():
@@ -260,21 +561,95 @@ def _verify_profile(profile: Path) -> dict[str, Any]:
         actual = hashlib.sha256(target.read_bytes()).hexdigest()
         if actual.lower() != expected.lower():
             raise ValueError(f"SHA-256 不符: {relative}")
+    actual_files = {file.relative_to(profile).as_posix() for file in profile.rglob("*")
+                    if file.is_file() and file != metadata_file}
+    if actual_files != normalized_files:
+        raise ValueError("metadata.json files 未覆盖完整 profile 文件")
     return metadata
 
 
-def use_profile(name: str, dest: Path, *, force: bool = False) -> Path:
+def _profile_slug(name: str) -> str:
     if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name)
             or ".." in name or "/" in name or "\\" in name or Path(name).is_absolute()
             or PureWindowsPath(name).drive):
         raise ValueError(f"非法 profile slug: {name!r}")
+    return name
+
+
+def _resolve_profiles(name: str, library: Path, stage: Path) -> list[tuple[str, Path, dict[str, Any]]]:
+    builtin = stage / "builtin"
+    builtin.mkdir()
+    for relative, content in bundled_files("style/engineering").items():
+        _, target = _profile_file(builtin, relative)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
+    resolved: list[tuple[str, Path, dict[str, Any]]] = []
+    visited: set[str] = set()
+    active: set[str] = set()
+
+    def visit(slug: str) -> None:
+        _profile_slug(slug)
+        if slug in active:
+            raise ValueError(f"profile inherits 存在循环: {slug}")
+        if slug in visited:
+            return
+        active.add(slug)
+        profile = builtin if slug == _ENGINEERING else library / slug
+        if is_reparse_point(profile) or not profile.is_dir():
+            raise FileNotFoundError(f"风格 profile 不存在或路径无效: {profile}")
+        metadata = _verify_profile(profile)
+        for parent in metadata.get("inherits", []):
+            visit(parent)
+        resolved.append((slug, profile, metadata))
+        active.remove(slug)
+        visited.add(slug)
+
+    visit(_ENGINEERING)
+    visit(name)
+    return resolved
+
+
+def _compose_profile(name: str, library: Path, stage: Path) -> Path:
+    profiles = _resolve_profiles(name, library, stage)
+    selected = next(item for item in profiles if item[0] == name)
+    staged = stage / "profile"
+    shutil.copytree(selected[1], staged)
+    _verify_profile(staged)
+    if (staged / "inherited").exists():
+        raise ValueError("profile 的 inherited 目录由 style use 保留")
+    metadata = dict(selected[2])
+    links = []
+    composition = []
+    operators: set[str] = set()
+    for slug, profile, source in profiles:
+        operators.update(source.get("forbidden_operators", []))
+        composition.append({"name": slug, "version": source.get("version"),
+                            "main_sha256": source["files"][_MAIN_DOCUMENT]})
+        if slug == name:
+            continue
+        target = staged / "inherited" / slug
+        shutil.copytree(profile, target)
+        _verify_profile(target)
+        links.append(f"- [{slug}](inherited/{slug}/{_MAIN_DOCUMENT})")
+    if links:
+        main = staged / _MAIN_DOCUMENT
+        with main.open("a", encoding="utf-8", newline="\n") as stream:
+            stream.write("\n继承规范（全部适用 hard 项参与同一门禁）：\n\n" + "\n".join(links) + "\n")
+    metadata.update(schema_version=_PROFILE_SCHEMA, inherits=[item[0] for item in profiles if item[0] != name],
+                    composition=composition, forbidden_operators=sorted(operators))
+    metadata["files"] = {
+        file.relative_to(staged).as_posix(): hashlib.sha256(file.read_bytes()).hexdigest()
+        for file in sorted(staged.rglob("*")) if file.is_file() and file != staged / "metadata.json"
+    }
+    (staged / "metadata.json").write_text(
+        json.dumps(metadata, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    _verify_profile(staged)
+    return staged
+
+
+def use_profile(name: str, dest: Path, *, force: bool = False) -> Path:
+    _profile_slug(name)
     library = style_home()
-    if not library.is_dir():
-        raise FileNotFoundError(f"风格库目录不存在: {library}")
-    profile = library / name
-    if is_reparse_point(profile) or not profile.is_dir():
-        raise FileNotFoundError(f"风格 profile 不存在或路径无效: {profile}")
-    _verify_profile(profile)
     destination = dest.expanduser().resolve() / "halcon-mcp"
     if is_reparse_point(destination):
         raise ValueError(f"拒绝覆盖重解析路径: {destination}")
@@ -284,9 +659,7 @@ def use_profile(name: str, dest: Path, *, force: bool = False) -> Path:
     stage = Path(tempfile.mkdtemp(prefix=".halcon-mcp-style-", dir=destination.parent))
     backup: Path | None = None
     try:
-        shutil.copytree(profile, stage / "profile", dirs_exist_ok=True)
-        staged = stage / "profile"
-        _verify_profile(staged)
+        staged = _compose_profile(name, library, stage)
         if destination.exists():
             backup = destination.with_name(destination.name + ".bak")
             if backup.exists():

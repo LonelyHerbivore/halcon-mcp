@@ -363,7 +363,7 @@ def _bundled_default() -> dict[str, bytes]:
         raise LifecycleError("内置 default 缺少主规范")
     origin = hashlib.sha256(document).hexdigest()
     metadata = json.loads(files.get("metadata.json", b"{}").decode("utf-8"))
-    if not isinstance(metadata, dict) or metadata.get("schema_version") != 1:
+    if not isinstance(metadata, dict) or metadata.get("schema_version") != 2:
         raise LifecycleError("内置 default metadata schema 无效")
     metadata["origin_sha256"] = origin
     metadata["files"] = {

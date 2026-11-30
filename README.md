@@ -281,7 +281,9 @@ halcon-mcp runtime view capture --image sample.png --zoom 2 --mode display
 halcon-mcp runtime sweep / compare / golden / evidence status|list|clean
 ```
 
-`style scan` reports all non-`ok` files in `skipped[]` (including parse errors); `totals.skipped` equals that array's length, while `totals.error` separately counts files with `status: "error"`.
+`style scan` schema 2 reports `enforced_files[]`, `skipped_exempt[]`, and located `checks[]` with rule source, confidence and severity. Unread enforced files remain in `skipped[]`; exit 0 means the deterministic checks passed, 1 means a hard failure or command error, and 2 means incomplete coverage. Add forbidden operators through profile `forbidden_operators` or repeatable `--forbid-operator`. Resource pairing and same-source image writes are advisory; independent review covers the remaining hard acceptance cards.
+
+`style list` always exposes the `engineering` builtin baseline. `style use` combines it with the selected profile and recursive `inherits`, records source snapshots in `composition`, and verifies all copied file hashes. Schema 1 profiles remain readable and produce schema 2 project copies; existing projects migrate with an authorized `--force` copy and retained `.bak`. The installed author skill's `references/profile-layout.md` describes the migration and review-session evidence format.
 
 ---
 

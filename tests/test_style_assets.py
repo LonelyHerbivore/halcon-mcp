@@ -54,9 +54,11 @@ def test_default_profile_sections_metadata_and_packaging() -> None:
     metadata = json.loads(files["metadata.json"])
     assert set(metadata) == {
         "schema_version", "name", "version", "updated_at", "halcon_version",
-        "source_summary", "skill_version", "origin_sha256", "files",
+        "source_summary", "skill_version", "origin_sha256", "files", "inherits", "forbidden_operators",
     }
-    assert metadata["schema_version"] == 1
+    assert metadata["schema_version"] == 2
+    assert metadata["inherits"] == ["engineering"]
+    assert metadata["version"] == "2"
     assert metadata["name"] == "default"
     assert metadata["files"]["HALCON_CODING_STANDARDS.md"] == _sha(files["HALCON_CODING_STANDARDS.md"])
     assert metadata["origin_sha256"] == metadata["files"]["HALCON_CODING_STANDARDS.md"]
@@ -71,6 +73,34 @@ def test_default_profile_sections_metadata_and_packaging() -> None:
     assert "profile-layout.md" in bundled_files(
         "skills/halcon-style-author/references"
     )
+
+
+def test_hard_cards_engineering_baseline_and_skill_gate_contract() -> None:
+    document = bundled_files("style/default")["HALCON_CODING_STANDARDS.md"].decode()
+    cards = document.split("**R")[1:]
+    assert len(cards) == 13
+    for card in cards:
+        assert "severity: hard" in card
+        for field in ("适用对象", "满足条件", "反例", "所需证据", "PASS·FAIL·UNVERIFIED"):
+            assert field in card
+    assert "注释替代证明为 FAIL" in document
+    baseline = bundled_files("style/engineering")
+    metadata = json.loads(baseline["metadata.json"])
+    assert metadata["files"]["HALCON_CODING_STANDARDS.md"] == _sha(baseline["HALCON_CODING_STANDARDS.md"])
+    body = baseline["HALCON_CODING_STANDARDS.md"].decode()
+    for rule in ("E01", "E02", "E03"):
+        assert f"## {rule}" in body
+    develop = bundled_files("skills/halcon-style-develop")["SKILL.md"].decode()
+    for field in ("style_verdict", "execution_status", "accuracy_status", "evidence_status",
+                  "gate_verdict", "framework_effectiveness", "approval_source", "parent_budget",
+                  "new_budget", "review_round_<n>.md", "review_session", "Pre-review",
+                  "rule_self_consistency_acceptance_rate", "golden_accuracy"):
+        assert field in develop
+    assert "重开次数不设硬上限" in develop
+    layout = bundled_files("skills/halcon-style-author/references")["profile-layout.md"].decode()
+    assert "scope: universal | project-specific" in layout
+    assert "severity: hard | advisory" in layout
+    assert "schema 1 → 2 迁移" in layout
 
 
 def test_guidance_create_idempotent_update_remove_preserves_outside(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

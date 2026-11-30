@@ -115,6 +115,8 @@ def build_parser() -> argparse.ArgumentParser:
     style_scan.add_argument("--format", choices=("json", "table"), default="json")
     style_scan.add_argument("--compact", action=argparse.BooleanOptionalAction, default=True)
     style_scan.add_argument("--max-files", type=int, default=200)
+    style_scan.add_argument("--forbid-operator", action="append", default=[],
+                            help="追加禁用算子名称，可重复；同时读取项目 profile 配置")
     style_scan.add_argument("--include-skipped-dirs", action="store_true",
                             help="包含默认跳过的 .git、__pycache__、tmp 目录")
 
@@ -2299,6 +2301,7 @@ def cmd_style(args: argparse.Namespace) -> int:
             report = style.scan(
                 args.path, max_files=args.max_files,
                 include_skipped_dirs=args.include_skipped_dirs, compact=args.compact,
+                forbidden_operators=args.forbid_operator,
             )
             if args.format == "json":
                 print(json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True))
@@ -2310,7 +2313,7 @@ def cmd_style(args: argparse.Namespace) -> int:
                     "tuple_count", "variables", "proc_prefixes_top", "var_prefixes_top",
                 )
                 print("\t".join(columns))
-                for item in report["files"]:
+                for item in report["enforced_files"]:
                     procedures = item["procedures"] or [{}]
                     for proc in procedures:
                         row = {
@@ -2331,22 +2334,20 @@ def cmd_style(args: argparse.Namespace) -> int:
                     f"heuristic={report['heuristic']} compact={report['compact']} "
                     f"totals={report['totals']}"
                 )
-            return 2 if report["skipped"] else 0
+                for check in report["checks"]:
+                    print(f"{check['severity']}\t{check['rule_id']}\t{check['location']}\t{check['message']}")
+            if report["scan_verdict"] == "FAIL":
+                return 1
+            return 2 if report["scan_verdict"] == "UNVERIFIED" else 0
         if args.style_action == "list":
-            if not style.style_home().is_dir():
-                profiles = []
-                _info(f"全局风格库目录不存在: {style.style_home()}")
-            else:
-                profiles = style.list_profiles()
-                if not profiles:
-                    _info(f"风格库中暂无 profile: {style.style_home()}")
+            profiles = style.list_profiles()
             if args.format == "json":
                 print(json.dumps(profiles, ensure_ascii=False, indent=2, sort_keys=True))
             elif profiles:
-                print("name\tversion\tupdated_at\tsource_summary\tpath")
+                print("name\tversion\tupdated_at\tsource_summary\tpath\tbuiltin\tinherits")
                 for item in profiles:
-                    print("\t".join(str(item.get(key) or "") for key in (
-                        "name", "version", "updated_at", "source_summary", "path")))
+                    print("\t".join(str(item.get(key, "")) for key in (
+                        "name", "version", "updated_at", "source_summary", "path", "builtin", "inherits")))
             return 0
         destination = style.use_profile(args.name, args.dest, force=args.force)
         print(destination)

@@ -1,0 +1,15 @@
+{
+  "schema_version": 2,
+  "name": "engineering",
+  "version": "1",
+  "inherits": [],
+  "forbidden_operators": [],
+  "updated_at": "2026-11-30T00:00:00+08:00",
+  "halcon_version": "24.11",
+  "source_summary": "builtin engineering baseline: resource ownership, discriminating assertions, reproducible evidence",
+  "skill_version": "2",
+  "origin_sha256": "53be341aea4b28343dab0a3f0c4ec9b3dd0496819f65732a8dd38a3cf7ee6f2e",
+  "files": {
+    "HALCON_CODING_STANDARDS.md": "53be341aea4b28343dab0a3f0c4ec9b3dd0496819f65732a8dd38a3cf7ee6f2e"
+  }
+}
