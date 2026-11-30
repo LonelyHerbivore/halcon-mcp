@@ -146,12 +146,17 @@ def test_original_user_paths_and_custom_harness_roots(monkeypatch: pytest.Monkey
     profile = tmp_path / "logged-in-user"
     codex = tmp_path / "codex-home"
     claude = tmp_path / "claude-config"
+    dsh = tmp_path / "dsh-home"
     monkeypatch.setenv("USERPROFILE", str(profile))
     monkeypatch.setenv("CODEX_HOME", str(codex))
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(claude))
+    monkeypatch.delenv("DSH_HOME", raising=False)
     assert lifecycle._skills_root("codex") == codex / "skills"
     assert lifecycle._skills_root("claude") == claude / "skills"
-    assert lifecycle._skills_root("dsh") is None
+    assert lifecycle._skills_root("antigravity") == profile / ".gemini" / "config" / "skills"
+    assert lifecycle._skills_root("dsh") == profile / ".dsh" / "skills"
+    monkeypatch.setenv("DSH_HOME", str(dsh))
+    assert lifecycle._skills_root("dsh") == dsh / "skills"
     assert profile / ".halcon-mcp" / "style" / "default" == Path(
         str(profile / ".halcon-mcp" / "style" / "default")
     )
@@ -236,11 +241,62 @@ def test_unverified_harness_gets_manual_guidance_and_default_only(
     user = tmp_path / "user"
     root = tmp_path / "install"
     monkeypatch.setenv("USERPROFILE", str(user))
-    result = lifecycle.sync_assets("antigravity", root)
+    result = lifecycle.sync_assets("unknown-harness", root)
     assert result["results"] == {"skills": "manual_install_required", "default": "installed"}
     assert result["skills_root"] is None
     assert (user / ".halcon-mcp/style/default/HALCON_CODING_STANDARDS.md").is_file()
-    assert not (user / ".gemini/skills").exists()
+
+
+def test_antigravity_and_dsh_skills_install_to_configured_roots(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    user = tmp_path / "user"
+    root = tmp_path / "install"
+    dsh_home = tmp_path / "custom-dsh"
+    monkeypatch.setenv("USERPROFILE", str(user))
+    monkeypatch.delenv("DSH_HOME", raising=False)
+
+    antigravity_skills = user / ".gemini" / "config" / "skills"
+    antigravity = lifecycle.sync_assets("antigravity", root)
+    assert antigravity["skills_root"] == str(antigravity_skills)
+    assert antigravity["results"] == {
+        "halcon-style-author": "installed",
+        "halcon-style-develop": "installed",
+        "default": "installed",
+    }
+    for name in ("halcon-style-author", "halcon-style-develop"):
+        assert (antigravity_skills / name / "SKILL.md").is_file()
+
+    monkeypatch.setenv("DSH_HOME", str(dsh_home))
+    dsh_skills = dsh_home / "skills"
+    dsh = lifecycle.sync_assets("dsh", root)
+    assert dsh["skills_root"] == str(dsh_skills)
+    assert dsh["results"] == {
+        "halcon-style-author": "installed",
+        "halcon-style-develop": "installed",
+        "default": "unchanged",
+    }
+    for name in ("halcon-style-author", "halcon-style-develop"):
+        assert (dsh_skills / name / "SKILL.md").is_file()
+
+    owners = json.loads((root / lifecycle.OWNERS_FILE).read_text(encoding="utf-8"))
+    skills = owners["assets"]["skills"]
+    assert set(skills) == {"antigravity", "dsh"}
+    assert Path(skills["antigravity"]["halcon-style-author"]["path"]) == (
+        antigravity_skills / "halcon-style-author"
+    )
+    assert Path(skills["dsh"]["halcon-style-develop"]["path"]) == (
+        dsh_skills / "halcon-style-develop"
+    )
+
+    removed = lifecycle.remove_assets(root)["results"]
+    for client in ("antigravity", "dsh"):
+        for name in ("halcon-style-author", "halcon-style-develop"):
+            assert removed[f"{client}/{name}"] == "removed"
+    assert removed["default"] == "removed"
+    for skill_root in (antigravity_skills, dsh_skills):
+        assert not (skill_root / "halcon-style-author").exists()
+        assert not (skill_root / "halcon-style-develop").exists()
 
 
 def test_default_upgrade_preserves_user_edits_and_lifecycle_cli_dispatch(

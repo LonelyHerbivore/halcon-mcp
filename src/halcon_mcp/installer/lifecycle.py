@@ -381,6 +381,11 @@ def _skills_root(client: str) -> Path | None:
     if client == "codex":
         codex_home = os.environ.get("CODEX_HOME")
         return Path(codex_home) / "skills" if codex_home else home / ".agents" / "skills"
+    if client == "antigravity":
+        return home / ".gemini" / "config" / "skills"
+    if client == "dsh":
+        dsh_home = os.environ.get("DSH_HOME")
+        return Path(dsh_home) / "skills" if dsh_home else home / ".dsh" / "skills"
     return None
 
 

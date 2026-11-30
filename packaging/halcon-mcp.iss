@@ -775,7 +775,8 @@ begin
     for Index := 0 to GetArrayLength(DetailLines) - 1 do
       Receipt.Add('[INFO] ' + DetailLines[Index]);
     DeleteFile(ReportPath);
-    if (Client = 'codex') or (Client = 'claude') then
+    if (Client = 'codex') or (Client = 'claude')
+      or (Client = 'antigravity') or (Client = 'dsh') then
       Receipt.Add('[OK] ' + ClientLabel
         + '/skills-sync：默认规范及技能目录已按 SHA 归属规则更新或保留。')
     else
