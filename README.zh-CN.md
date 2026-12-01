@@ -8,22 +8,26 @@
 
 <p><strong>给 AI 用的 MVTec HALCON 24.11（HDevelop）本地工具箱。</strong></p>
 
-<p>离线查官方算子、范例和技术指南——还能直接在你本机精准读写 <code>.hdev/.hdvp/.hdpl</code>、真跑 HDevEngine、看叠加结果图、做参数实验。</p>
+<p>离线查官方算子、范例和技术指南——还能直接在你本机精准读写 <code>.hdev/.hdvp/.hdpl</code>、真跑 HDevEngine、看叠加结果图、做参数实验，并用编码规范扫描与独立审查门禁把代码做到可交付。</p>
 
 <p>
   <a href="#showcase">实战案例</a> ·
   <a href="#two-servers">两大服务</a> ·
+  <a href="#style-framework">编码规范与 Skills</a> ·
   <a href="#tools">22 个工具</a> ·
   <a href="#installation">安装上手</a> ·
   <a href="#clients">客户端接入</a> ·
+  <a href="#usage-example">使用示例</a> ·
   <a href="#limitations">限制说明</a>
 </p>
 
 <p>
+  <img src="https://img.shields.io/badge/version-0.3.1-blue?style=flat-square" alt="版本 0.3.1" />
   <img src="https://img.shields.io/badge/protocol-MCP-1f6feb?style=flat-square" alt="MCP" />
   <img src="https://img.shields.io/badge/HALCON-24.11-2ea043?style=flat-square" alt="HALCON 24.11" />
   <img src="https://img.shields.io/badge/platform-Windows%20x64-0969da?style=flat-square" alt="Windows x64" />
   <img src="https://img.shields.io/badge/python-3.11%2B-3776ab?style=flat-square" alt="Python 3.11+" />
+  <img src="https://img.shields.io/badge/license-Apache--2.0-lightgrey?style=flat-square" alt="Apache-2.0" />
 </p>
 
 </div>
@@ -39,33 +43,41 @@
 - **写完只能「盲调」**：跑不了真实 HDevEngine，看不到分割出来的 Region 叠在原图上长什么样，只能靠嘴猜阈值。
 - **「个数对了」的假象**：目标数碰巧和预期一致，实际上一处粘连加一处漏检，不按空间位置核对根本发现不了。
 - **改库和改加密脚本麻烦**：多 Procedure 工程报错很难直接定位到跨文件行号；带密码保护的脚本/库更是无从下手。
+- **交付代码像一次性草稿**：句柄不配对释放、放着原生批量算子不用硬写低效循环，甚至拿 `NgCount >= 0` 这类恒真断言充当「已通过」。
 
-这个项目最初只是想给 AI 挂一本「本机 HALCON 24.11 离线手册」，让它写代码前先核对签名。后来顺着实际写算法、调参数、改现场工程的痛点一路补齐，就变成了现在这套 **知识查询 + 真实运行与调试** 拆分的本地 MCP 服务——所有索引、执行与看图都在你本机跑，不上传产线图像，也不捆绑 MVTec 商业资料。
+这个项目最初只是想给 AI 挂一本「本机 HALCON 24.11 离线手册」，让它写代码前先核对签名。后来顺着实际写算法、调参数、改现场工程和验收交付的痛点一路补齐，就变成了现在这套 **知识查询 + 真实运行与调试 + 编码规范与审查闭环** 的本地 MCP 工具箱——所有索引、执行、看图与审查都在你本机跑，不上传产线图像，也不捆绑 MVTec 商业资料。
 
 ---
 
 <a id="showcase"></a>
 ## 实战案例
 
+下面四组都是通过 HALCON MCP 在本机 **HALCON 24.11** 上真实编写、校验、运行并直接出图验证的案例：
+
 > 本节所有案例均在 Claude Code 中使用 **deepseek-v4.1-flash-1017** 模型，以 **high（高）推理强度** 完成。
 
-下面三组都是通过 HALCON MCP 在本机 **HALCON 24.11** 上真实编写、校验、运行并直接出图验证的案例：
+### 1. 包装点阵喷码日期 OCR 识别（纯传统算法）
+零深度学习 / 禁用 Deep OCR，覆盖 36 张跨 JPG/TIFF 包装实拍图：先用 `mean_image` + `dyn_threshold` + `closing_rectangle1` 定位双行点阵喷码区，以 `segment_characters` + `select_characters` 切分单个字符，再用自训练传统 MLP 分类器（`pack_digit.omc`，11 类 `B` + `0–9`）结合内置 `DotPrint` 分类器完成批次码与保质期日期批量识读，单图平均耗时 **10.6 ms**（完整工具调用闭环见下方[使用示例](#usage-example)）。
 
-### 1. 齿轮端面发白缺陷检测
+<p align="center">
+  <img src="./assets/showcase/pack-code-ocr-result.png" width="700" alt="包装点阵喷码日期 OCR 识别叠加结果图" />
+</p>
+
+### 2. 齿轮端面发白缺陷检测
 先定位齿轮本体并扣除齿圈与中心孔，只在端面工作区做 `mean_image` + `threshold` + 形态学筛选，检出低对比度发白区域，绘制红色边界轮廓并输出缺陷个数、面积与占比。
 
 | 原图 | 检测结果 |
 | :---: | :---: |
 | <img src="./assets/showcase/gear-whitening-input.jpg" width="380" alt="齿轮原图" /> | <img src="./assets/showcase/gear-whitening-result.jpg" width="380" alt="齿轮发白缺陷检测结果" /> |
 
-### 2. 光照渐变与粘连硬币分割
+### 3. 光照渐变与粘连硬币分割
 用 `binomial_filter` + 大核 `mean_image` + `dyn_threshold` 抵消背景亮度渐变，按连通域特征自动判定前景极性，再结合距离变换与分水岭（`distance_transform` + `watersheds_threshold`）拆分重叠硬币，标出绿色轮廓与红色中心十字。
 
 | 原图 | 分割结果 |
 | :---: | :---: |
 | <img src="./assets/showcase/coins-input.png" width="320" alt="硬币原图" /> | <img src="./assets/showcase/coins-result.png" width="320" alt="硬币分割结果" /> |
 
-### 3. 被遮挡白色矩形边界还原
+### 4. 被遮挡白色矩形边界还原
 针对左右两侧被暗色轮廓侵入的白色目标，利用最大类间方差阈值（`binary_threshold('max_separability')`）提取主连通域，通过 `smallest_rectangle1` 还原原始矩形外框，在原图叠加红框核对边界并统计侵入面积。
 
 | 原图 | 还原叠加图 |
@@ -82,18 +94,36 @@
 1. **`halcon`（知识服务，7 个只读工具）**
    - 专门查你本机安装的 HALCON 24.11 官方算子、HDevelop 范例和 Solution Guide / User Guide。
    - **纯本地 SQLite FTS5 检索**，不装 Embedding / 向量库，不导入 `halcon` 运行时，永远不执行任何脚本。
-   - 查算子支持一次批量查最多 10 个（含精简模式省 Token）；能分清官方 `procedures/`（如 `disp_message`）和原生算子；查不到就明确返回 `unavailable`，绝不瞎编。
+   - 查算子支持一次批量查最多 10 个（含 `detail="compact"` 精简模式省 Token）；能分清官方 `procedures/`（如 `disp_message`）和原生算子；查不到就明确返回 `unavailable`，绝不瞎编。
 
 2. **`halcon-runtime`（执行与调试服务，15 个工具，可选）**
    - 需要本机安装 HALCON 24.11 及对应的 `mvtec-halcon` Python 绑定，只有显式启用才会跑代码。
    - 覆盖从**读/写源码 → 分层校验 → 真实执行 → 查对象与灰度统计 → 看叠加图 → 参数网格实验**的完整闭环：
-     - **像读普通代码一样读写 HDevelop 文件**：把 `.hdev`/`.hdvp`/`.hdpl` 里的 XML 解析成纯 HDevelop 代码和接口列表；支持新建文件，也支持先 `dry_run` 看 diff 再按文件 SHA-256 精准修改，不用手搓 XML。
-     - **授权编辑受保护源码**：遇到带密码的 `.hdev`/`.hdvp`/全库同密码 `.hdpl`，在用户当次给密码授权后，调用官方 `hdevelop.exe` 在用户授权目录解出临时明文副本修改并实测（全库同密码 `.hdpl` 支持显式授权 Procedure 新增、改名与接口调整），通过后再复保并以 Windows 文件事务原子替换原件；产品不存密码，放弃时一键清理明文。
+     - **像读普通代码一样读写 HDevelop 文件**：把 `.hdev`/`.hdvp`/`.hdpl` 里的 XML 解析成纯 HDevelop 代码和接口列表，支持紧凑文本输出与自适应分页；支持从零创建 `.hdev`、`.hdvp` 及多 Procedure 原生 `.hdpl` 库（`mode="create"`），也支持先 `dry_run` 看 diff 再按文件 SHA-256 精准修改（`mode="edit"`），编辑时支持 `kind="auto"` 保持原语句/注释节点类型，失配时直接返回 `actual_text`、前后上下文与 `closest_match` 定位诊断，不用手搓 XML。
+     - **授权编辑受保护源码**：遇到 `allowed_roots` 内带密码的 `.hdev`/`.hdvp`/全库同密码 `.hdpl`，在用户当次给密码授权后，调用官方 `hdevelop.exe` 在授权目录解出临时明文副本修改并实测（全库同密码 `.hdpl` 支持显式授权 Procedure 新增、改名与接口调整，兼容 HALCON 24.11 受保护元数据并在解码失败时经官方探针保守归因），通过后再复保并以 Windows 文件事务原子替换原件；产品不存密码，放弃时一键清理明文。
      - **分层校验与跨文件报错定位**：支持 `structure`（纯结构）、`load`（导入声明）、`body`（零执行真实 HDevEngine 解析目标过程与可达依赖）；报错精确反查到具体文件、Procedure 和行号。
-     - **真实执行与安全隔离**：独立 Worker 子进程运行，原脚本和原图只读保护（修改 `:=` 常量只动隔离副本，跑完复核 SHA-256）；超时或取消直接结束整棵 Worker 进程树，下次自动拉起新进程。
+     - **真实执行、安全隔离与省 Token 回执**：独立 Worker 子进程运行，原脚本和原图只读保护（修改 `:=` 常量只动隔离副本，跑完复核 SHA-256）；超时或取消直接结束整棵 Worker 进程树，下次自动拉起新进程。五个高频工具（`read_hdevelop_code`、`edit_hdevelop_code`、`validate_hdevelop`、`run_hdevelop`、`capture_view`）默认返回 `detail="compact"` 精简去重回执（可随时切 `detail="full"`，磁盘 `run.json` 始终保留完整记录）。`run_hdevelop` 还会对无头环境未实际绘制的 `dev_*` 调用显式发出 `display_not_rendered` 告警，并默认开启 `capture_policy="lightweight"` 持久化轻量控制变量，事后可直接用 `get_run_variables` 翻查而无需重跑。
      - **对象检查与灰度/多通道统计**：可直接查看运行后捕获的 `HTuple` / `Image` / `Region` / `XLD` 属性，以及 `Region × Image` 的均值、标准差、极值、直方图、分位数和熵；多通道图必须显式指定通道或 `'all'`，不偷偷把 RGB 混成灰度。
      - **给 AI 装一双「眼睛」（Viewport）**：支持持久化缩放、平移、聚焦目标对象，自由开关 Region/XLD/编号叠加层，直接返回 PNG 给多模态模型看，支持 1:1 无损原图裁剪（`native_roi`），并如实标明保真度。
      - **拒绝「数对个数就算过」的调参实验**：支持受限网格搜索，按 IoU + 质心距离与独立 Golden 做空间一一对应，把差异细分为 `merged / split / shifted / false_positive / missed`。
+
+---
+
+<a id="style-framework"></a>
+## HDevelop 编码规范框架与内置 Agent Skills
+
+为了让 AI 写出的 HALCON 代码不只是一次性跑通的脚本，而是可长期维护、可复算审计的工程交付物，项目内置了一套编码规范框架（`halcon-mcp style` + 两个内置 Skill）：
+
+- **可组合规范与不可绕过的工程底线**：
+  - 内置 `engineering` 工程基线（`E01` 正常/异常路径资源创建与释放配对、`E02` 具备判别力且有正反例验证的验收断言、`E03` 含 SHA-256 快照与指标分母的可复算证据）以及 `default` v2 编码规范（命名、格式、优先原生批量能力、易失败过程输出初值前置、禁用算子清单等）。
+  - 运行 `halcon-mcp style use <profile> --dest <项目根>` 会把内置 `engineering` 基线、选中 profile 及递归 `inherits` 组合落盘到项目的 `halcon-mcp/` 目录，生成 schema 2 的 `metadata.json`，在 `composition` 中留存来源快照并校验全部复制文件的 SHA-256。
+- **确定性静态扫描（`halcon-mcp style scan`）**：
+  - Schema 2 结构化输出区分 `enforced_files[]`（受约束文件）、`skipped_exempt[]`（豁免探针）、未读 `skipped[]` 与带规则来源、坐标、置信度和 `hard` / `advisory` 级别的 `checks[]`。
+  - 支持通过 profile 的 `forbidden_operators` 或可重复参数 `--forbid-operator` 拦截禁用算子（例如在纯传统视觉项目中一票否决 `dl_*` / Deep OCR），并确定性检查恒真验收断言（`E02`）、输出晚初始化（`R07.2`），同时给出资源配对（`E01`）与同源通道覆写（`A-IMAGE`）的 advisory 告警。
+  - 清晰的自动化门禁退出码：`0` 确定性检查通过，`1` hard FAIL 或命令错误，`2` 覆盖不完整（`UNVERIFIED`）。
+- **两个内置 Agent Skills（由安装器自动同步至 Codex、Claude Code、DSH、Antigravity）**：
+  - **`halcon-style-develop`**：创建或修改将保留/交付的 `.hdev`/`.hdvp`/`.hdpl` 前自动触发（明确标注的探针/实验可豁免，转正交付时重检）。强制执行 Pre-review 确定性预检门（`validate_hdevelop(validation_level="body")` + `style scan` + 真实 `run_hdevelop`）、分预算独立只读子代理审查（累计轮次与历史记录写入 `evidence/review_session.json`），以及 `style / execution / accuracy / evidence` 四状态门禁合成。
+  - **`halcon-style-author`** *（仅手动触发）*：仅在用户显式要求时启动，用于从既有 HALCON 工程提炼团队代码风格（逐条经用户确认后写入 `~/.halcon-mcp/style/` 或 `HALCON_MCP_STYLE_HOME`），或列出、切换并应用全局风格库中的 Profile。
 
 ---
 
@@ -116,17 +146,17 @@
 
 | 分类 | 工具名 | 干什么用 |
 | --- | --- | --- |
-| **源码读写与加密转换** | `read_hdevelop_code` | 读取 `.hdev/.hdvp/.hdpl` 的纯代码、Procedure 清单、可见性、接口参数与文档 |
-| | `edit_hdevelop_code` | 用 `code` 新建 `.hdev/.hdvp`、用 `procedures` 新建原生 `.hdpl`（`mode="create"`），或先预览再按 SHA 精准编辑行/增删改 `.hdpl` 过程（`mode="edit"`） |
+| **源码读写与加密转换** | `read_hdevelop_code` | 读取 `.hdev/.hdvp/.hdpl` 的纯代码、Procedure 清单、可见性、接口参数与文档（支持自适应分页与 `detail="compact"\|"full"`） |
+| | `edit_hdevelop_code` | 用 `code` 新建 `.hdev/.hdvp`、用 `procedures` 新建多过程原生 `.hdpl`（`mode="create"`），或先预览再按 SHA 精准编辑行/增删改 `.hdpl` 过程（`mode="edit"`，支持 `kind="auto"`、失配上下文诊断与 `detail="compact"\|"full"`） |
 | | `convert_hdevelop_source` | 凭用户当次密码调用官方 `hdevelop.exe` 解锁临时副本（`unprotect`）、验证复保提交（`reprotect`）或清理（`discard`） |
-| **校验与运行** | `validate_hdevelop` | 不执行代码，按 `structure / load / body` 分层验证指定文件与 Procedure，带跨文件错误定位 |
-| | `run_hdevelop` | 真实运行脚本或 Procedure，支持传参、图像输入、隔离副本改常量、捕获对象，也支持用 `observe` 一次顺带拿统计和叠加图 |
-| | `get_run_variables` | 分页读取某次运行已采集的变量记录（不重跑 HALCON） |
-| **对象检查** | `inspect_runtime` | 查看捕获的 `HTuple / Image / Region / XLD` 属性，或做 `Region × Image` 灰度/颜色统计 |
+| **校验与运行** | `validate_hdevelop` | 不执行代码，按 `structure / load / body` 分层验证指定文件与 Procedure，带跨文件错误定位（`detail="compact"\|"full"`） |
+| | `run_hdevelop` | 真实运行脚本或 Procedure，支持传参、图像输入、隔离副本改常量、捕获对象、`observe` 一次拿统计和叠加图、无头 `display_not_rendered` 告警与轻量控制变量持久化（`detail="compact"\|"full"`） |
+| | `get_run_variables` | 分页读取某次运行已采集或轻量持久化的控制变量记录（不重跑 HALCON） |
+| **对象检查** | `inspect_runtime` | 查看捕获的 `HTuple / Image / Region / XLD` 属性（`detail="summary"\|"items"`），或做 `Region × Image` 灰度/颜色统计 |
 | | `release_runtime_objects` | 主动释放 Worker 内存里某个 run（或全部）的对象引用 |
 | **看图调试（Viewport）** | `open_view` | 打开一个持久视图，绑定磁盘图像或运行期捕获的 Image 对象 |
 | | `update_view` | 缩放（`zoom` / `zoom_factor`）、平移（`pan`）、定位中心、聚焦某个对象、开关叠加图层 |
-| | `capture_view` | 输出当前视野呈现图（`display`）或 1:1 无损原图裁剪（`native_roi`）PNG 给模型看 |
+| | `capture_view` | 输出当前视野呈现图（`display`）或 1:1 无损原图裁剪（`native_roi`）PNG 给模型看（`detail="compact"\|"full"`） |
 | **参数实验与回归** | `sweep_parameters` | 受限网格搜索参数组合，逐个真实运行并落盘 JSON/CSV/叠加图证据 |
 | | `compare_runs` | 对比多次运行的分割轮廓，并与独立 Golden 做空间一一匹配与五类错误归因 |
 | | `build_golden` | 用独立管线生成候选 Golden（默认 `mark_verified=false`，须人工复核才算验收真值） |
@@ -140,10 +170,11 @@
 ### 方式一：Windows 安装包（推荐，无需预装 Python）
 
 1. 以管理员权限运行 `HALCON-MCP-0.3.1-Setup.exe`，选择**安装根目录**（所有程序、配置、索引、日志和专用运行时都会收在这一个目录里，不往系统别处乱放文件），并指定本机 **HALCON 24.11 安装目录**。
+   - 若检测到本机已安装旧版 HALCON MCP，向导会提示并允许勾选**「先卸载现有版本，再安装新版本」**（自动结束占用中的 `halcon-mcp.exe` 及其子进程并静默卸载旧版）；取消勾选则沿用原目录覆盖升级。
 2. 安装器会自动完成三件事：
    - **初始化知识索引**：扫描本机 HALCON 24.11 官方文档和范例并建立本地 FTS5 索引（通常需要 20–40 秒）。
    - **准备独立 Runtime 环境**：优先复用本机 64 位 Python 3.11/3.12（找不到时自动下载官方 CPython 3.12.10 到 `<安装目录>\runtime\python`），在 `<安装目录>\runtime\.venv` 中安装与本机 HALCON 精确匹配的 `mvtec-halcon` 并真跑一次验证脚本。**不会往你的系统 Python 里装任何依赖。**
-   - **可选注册 Agent 客户端**：在向导里勾选 **Codex**、**Claude Code**、**DeepSeek Harness（DSH）** 或 **Antigravity**，安装器会自动注册 MCP 并写入带标记的全局使用指导区块（`<!-- halcon-mcp:begin -->` 至 `<!-- halcon-mcp:end -->`，不动你的其他文字）。
+   - **可选注册 Agent 客户端并同步 Skills**：在向导里勾选 **Codex**、**Claude Code**、**DeepSeek Harness（DSH）** 或 **Antigravity**，安装器会自动注册 MCP、写入带标记的全局使用指导区块（`<!-- halcon-mcp:begin -->` 至 `<!-- halcon-mcp:end -->`，不动你的其他文字），并在 `~/.halcon-mcp/style/` 同步默认编码规范，同时向所选客户端同步/更新两个内置 Skill（`halcon-style-develop` 与 `halcon-style-author`；若存在非本安装器管理的同名目录，先自动备份至 `~/.halcon-mcp/.bak-*` 再更新）。
 3. 如果 Runtime 引导失败（例如离线环境），知识服务 `halcon` 依然可以正常使用，具体原因会写在 `<安装目录>\runtime\bootstrap-result.json` 和 `agent-registration.txt`。事后可手动重试：
 
 ```powershell
@@ -154,7 +185,7 @@
 "D:\Tools\HALCON-MCP\halcon-mcp.exe" runtime bootstrap --halcon-root "<HALCON 安装目录>" --python "<python.exe>" --wheel-dir "<wheel 目录>" --no-download --json
 ```
 
-> **升级与卸载**：升级会保留已有的 `config/`、`data/`、`users/`、`logs/` 和健康的 `runtime/`；卸载时会先检查本目录下的残留进程，并只清理归属可核验的本安装器客户端条目（记录在 `config\installer-agent-owners.json`），不会误删其他项目的同名 MCP 或你自己的插件。知识索引与日志在卸载时默认保留，由你决定是否一并删掉。
+> **升级与卸载**：覆盖升级会保留已有的 `config/`、`data/`、`users/`、`logs/` 和健康的 `runtime/`；卸载时会先检查本目录下的残留进程，并只清理归属可核验的本安装器客户端条目与 Skill/规范资产（记录在 `config\installer-agent-owners.json`），不会误删其他项目的同名 MCP 或你自己的插件。知识索引与日志在卸载时默认保留，由你决定是否一并删掉。
 
 ### 方式二：从源码直接运行（开发机）
 
@@ -205,34 +236,37 @@ codex mcp add halcon -- "D:\Tools\HALCON-MCP\halcon-mcp.exe" serve
 codex mcp add halcon-runtime --env "HALCON_MCP_RUNTIME_PYTHON=D:\Tools\HALCON-MCP\runtime\.venv\Scripts\python.exe" -- "D:\Tools\HALCON-MCP\halcon-mcp.exe" runtime serve
 ```
 
-安装完成后，安装目录里也会生成一份 `client-commands.txt`，可以直接照抄实际路径。升级后如需刷新全局指导区块，可运行：
+安装完成后，安装目录里也会生成一份 `client-commands.txt`，可以直接照抄实际路径。升级后如需刷新全局指导区块或内置 Skills，可运行：
 
 ```powershell
-"D:\Tools\HALCON-MCP\halcon-mcp.exe" guidance install --client codex   # 可选 codex | claude | dsh | antigravity
+"D:\Tools\HALCON-MCP\halcon-mcp.exe" guidance install --client codex                  # 可选 codex | claude | dsh | antigravity
+"D:\Tools\HALCON-MCP\halcon-mcp.exe" --home "D:\Tools\HALCON-MCP" lifecycle skills-sync --client codex --json
 ```
 
 ### DeepSeek Harness（DSH）
 
-DSH 通过官方 `@deepseek-ai/dsh-mcp-client` 以 stdio 接入，**不需要装 `dsh-mcp-manager`**。安装向导支持分别勾选 `web`、`desktop`、`headless`、`dsh-tui` 四个 Profile（每个已初始化的 Profile 生成独立受管 Bundle，全局 `~/.dsh/AGENTS.md` 只维护一份标记区块）。
+DSH 通过官方 `@deepseek-ai/dsh-mcp-client` 以 stdio 接入，**不需要装 `dsh-mcp-manager`**。安装向导支持分别勾选 `web`、`desktop`、`headless`、`dsh-tui` 四个 Profile（每个已初始化的 Profile 生成独立受管 Bundle，全局 `~/.dsh/AGENTS.md` 只维护一份标记区块，内置 Skills 同步至 `~/.dsh/skills`）。
 
 如需手动同步或清理（以 `web` 为例；`desktop` 需先启动一次桌面端初始化 Profile 并完全退出后再操作）：
 
 ```powershell
 "D:\Tools\HALCON-MCP\halcon-mcp.exe" --home "D:\Tools\HALCON-MCP" lifecycle dsh-sync --dsh-profile web --runtime-python "D:\Tools\HALCON-MCP\runtime\.venv\Scripts\python.exe" --json
+"D:\Tools\HALCON-MCP\halcon-mcp.exe" --home "D:\Tools\HALCON-MCP" lifecycle skills-sync --client dsh --json
 dsh --profile web --dump-config
 "D:\Tools\HALCON-MCP\halcon-mcp.exe" --home "D:\Tools\HALCON-MCP" lifecycle dsh-remove --json
 ```
 
 ### Antigravity
 
-安装向导勾选 **Antigravity** 即可。新版桌面端与 agy CLI 共用 `%USERPROFILE%\.gemini\config\mcp_config.json` 和 `%USERPROFILE%\.gemini\AGENTS.md`；仅安装桌面端也可接入，无需 CLI。同步前完全退出两个客户端。未初始化 Runtime 时省略 Runtime Python 参数，仅注册 Knowledge MCP。手动重试使用原始用户环境，并确保安装根可写：
+安装向导勾选 **Antigravity** 即可。新版桌面端与 `agy` CLI 共用 `%USERPROFILE%\.gemini\config\mcp_config.json`、`%USERPROFILE%\.gemini\AGENTS.md` 和 `%USERPROFILE%\.gemini\config\skills`；仅安装桌面端也可接入，无需 CLI。同步前完全退出两个客户端。未初始化 Runtime 时省略 Runtime Python 参数，仅注册 Knowledge MCP。手动重试使用原始用户环境，并确保安装根可写：
 
 ```powershell
 & "D:\Tools\HALCON-MCP\halcon-mcp.exe" --home "D:\Tools\HALCON-MCP" lifecycle sync --client antigravity --runtime-python "D:\Tools\HALCON-MCP\runtime\.venv\Scripts\python.exe"
+& "D:\Tools\HALCON-MCP\halcon-mcp.exe" --home "D:\Tools\HALCON-MCP" lifecycle skills-sync --client antigravity
 & "D:\Tools\HALCON-MCP\halcon-mcp.exe" guidance install --client antigravity
 ```
 
-也可使用 agy 原生命令（手动条目需经 lifecycle sync 接管后才归安装器管理）：
+也可使用 `agy` 原生命令（手动条目需经 `lifecycle sync` 接管后才归安装器管理）：
 
 ```powershell
 agy mcp add halcon "D:\Tools\HALCON-MCP\halcon-mcp.exe" serve
@@ -247,14 +281,41 @@ agy mcp add --env "HALCON_MCP_RUNTIME_PYTHON=D:\Tools\HALCON-MCP\runtime\.venv\S
 
 ---
 
+<a id="usage-example"></a>
+## 使用示例：在 Claude Code 中端到端完成点阵字符 OCR
+
+接好 `halcon`、`halcon-runtime` 与内置 Skills 之后，日常开发不需要自己手动逐个调 MCP 工具，直接用自然语言提出视觉任务与约束即可。下面是一次真实 Claude Code 会话（**deepseek-v4.1-flash-1017**，**high（高）推理强度**）从零开发纯传统 HALCON 24.11 点阵喷码字符识别流程的完整过程提炼：
+
+### 1. 给 AI 下达任务
+
+```text
+请使用纯传统 HALCON 24.11 算子（禁止 Deep OCR 及任何 dl_* 算子），
+为 D:\work\pack-ocr\input 下的包装喷码图像（混有 JPG/TIFF）编写一套双行点阵字符 OCR 识别程序，
+批量识读批次码与保质期日期。
+所有脚本、自训练传统 OCR 分类器、识别结果 CSV 及逐字符叠加图保存到 D:\work\pack-ocr，
+交付前需在本机真实 HALCON 上跑通验证。
+```
+
+### 2. HALCON MCP 实际自动跑通的 5 步闭环
+
+| 阶段 | 自动调用的工具与命令 | 真实执行过程与产出 |
+| --- | --- | --- |
+| **1. 查官方范例与批量核对算子** | `search_examples("dot print OCR")` · `read_example("dotprt" / "simple_training" / "gen_training_file" / "select_characters")` · `get_operator(batch=["dots_image", "segment_characters", "create_ocr_class_mlp", "trainf_ocr_class_mlp", "do_ocr_multi_class_mlp", "write_ocr_trainf", ...])` | 先按 HALCON 24.11 官方点阵 OCR 范例定下技术路线，再按批一次性核对全部候选算子的真实签名，避免瞎编参数。 |
+| **2. 写小探针实跑与带图观测** | `edit_hdevelop_code(mode="create", path="probe/seg_probe.hdev", ...)` · `run_hdevelop(..., outputs=["CountB", "ClassB", "ConfB", ...], observe={"image": "Gray", "regions": "Chars", "metrics": ["count", "bbox"], "preview": true})` | 连续跑 `seg_probe`、`line_probe`、`date_probe`、`clf_probe` 等轻量探针，一边看字符框计数与叠加预览图，一边调通 `mean_image` + `dyn_threshold` + `closing_rectangle1` 行定位与 `segment_characters('local_auto_shape', ...)` 字符分割。 |
+| **3. 加载编码规范 Skill 编写正式 `.hdev`** | 自动触发 `halcon-style-develop` · `halcon-mcp style use default --dest .` · `edit_hdevelop_code(mode="create", dry_run=true → false)` | 落地项目默认编码规范，并按 `dry_run` 预览 → 提交的方式写出两份原生 `.hdev`：`train_digit_ocr.hdev`（采集并增强 684 个字符样本，训练出 11 类 `B`+`0–9` 传统 MLP 模型 `model/pack_digit.omc`，训练误差 `0.0413`）与批量 OCR 主程序（自训练 MLP 结合内置 `DotPrint` 分类器联合识读）。 |
+| **4. 校验、静态扫描与批量实跑** | `validate_hdevelop(validation_level="body", expected_sha256=...)` · `halcon-mcp style scan . --format json` · `run_hdevelop` | 对最终保存 SHA 完成 HDevEngine 正文解析校验与 `style scan` 确定性检查（退出码 `0`，零禁用算子），随后实跑全部 36 张跨格式包装图，单图平均耗时 **10.6 ms**（例如 `sample_01.jpg` 识读为批次 `B2803050309`、保质期 `2029.03.05`，置信度 `0.9949`）。 |
+| **5. 独立只读审查与交付** | 独立只读审查子代理 + `evidence/review_session.json` | 对照项目规范逐项核对最终代码 SHA-256、原生批量算子写法、句柄释放配对（`clear_ocr_class_mlp` / `close_file`）与运行回执，全部通过后输出逐图/逐字符 CSV 与叠加结果图（效果见上方[实战案例 1](#showcase)）。 |
+
+---
+
 ## 几个刻意坚持的工程原则
 
 这套工具是按「真正在产线和开发机上长期用」来设计的，有几条底线一直没松过：
 
 - **更新索引不打断正在干活的 AI**：Windows 不允许覆盖正被占用的数据库文件，所以 `index update` 会先在临时目录建新库、跑 `PRAGMA integrity_check`，再发布到 `data/versions/knowledge-<时间戳>-<sha8>.db` 并原子切换 `data/current.json` 指针。老连接继续读旧文件，新连接自动切新库，源文件没变时重复执行完全幂等。
-- **把「静态检查」和「真跑通过」分得清清楚楚**：`hdev check` 只证明 XML 合法，`validate_hdevelop(validation_level="body")` 只证明 HDevEngine 能把正文和依赖解析通，它们都不是「算法跑通了」；只有真正跑完 `run_hdevelop` 并拿到输出与空间比对证据，才算实测。
+- **把「静态检查」和「真跑通过」分得清清楚楚**：`hdev check` 只证明 XML 合法，`validate_hdevelop(validation_level="body")` 只证明 HDevEngine 能把正文和依赖解析通，`style scan` 只证明确定性风格达标——它们都不是「算法跑通了」；只有真正跑完 `run_hdevelop` 并拿到输出与独立 Golden 比对证据，才算实测。
 - **保护原文件，不留脏状态**：改常量跑实验只动隔离目录里的临时 XML 副本；修改加密文件只有在复保、重开、实测、明文彻底清理之后，才会用 Windows 本地文件事务按 SHA-256 原子提交；任何一步失败原件都纹丝不动。
-- **不装懂，数据带边界**：查不到的算子不硬猜；`max_bytes` / 分页截断全部显式标出；非 PNG 原生类型（如 `real` / 2 通道 / 4 通道图）做显示映射时会老实写明映射方式，绝不假装原图无损。
+- **不装懂，数据带边界**：查不到的算子不硬猜；`max_bytes` / 分页截断全部显式标出；无头环境下未实际绘制的 `dev_*` 调用显式报 `display_not_rendered`；非 PNG 原生类型（如 `real` / 2 通道 / 4 通道图）做显示映射时会老实写明映射方式，绝不假装原图无损。
 
 ---
 
@@ -270,7 +331,7 @@ halcon-mcp index cleanup                      # 清理旧版本（被占用只�
 
 # HDevelop 风格只读扫描与全局风格库
 halcon-mcp style scan "D:\\work\\hdevelop" --format json
-halcon-mcp style scan . --format table --max-files 200
+halcon-mcp style scan . --format table --max-files 200 --forbid-operator create_deep_ocr
 halcon-mcp style list
 halcon-mcp style use default --dest . --force
 
@@ -291,9 +352,7 @@ halcon-mcp runtime view capture --image sample.png --zoom 2 --mode display
 halcon-mcp runtime sweep / compare / golden / evidence status|list|clean
 ```
 
-`style scan` schema 2 输出 `enforced_files[]`、`skipped_exempt[]` 和含规则来源、位置、置信度、级别的 `checks[]`。受约束但未读的文件列入 `skipped[]`；退出码 0 为确定性检查通过，1 为 hard FAIL 或命令错误，2 为覆盖 UNVERIFIED。通过 profile 的 `forbidden_operators` 或可重复的 `--forbid-operator` 配置禁用算子。资源配对和同源图像覆写为 advisory，其余 hard 验收卡继续由独立 reviewer 核对。
-
-`style list` 始终列出 builtin `engineering` 基线；`style use` 组合它与选中 profile 的递归 `inherits`，通过 `composition` 留存来源快照并校验全部复制文件哈希。schema 1 profile 保持可读，生成 schema 2 项目副本；已有项目在明确覆盖授权后用 `--force` 迁移并保留 `.bak`。完整迁移与审查证据格式见安装后的 author skill `references/profile-layout.md`。
+Schema 1 profile 仍保持可读，经 `style use` 生成 schema 2 项目副本；已有项目在明确覆盖授权后用 `--force` 迁移并保留 `.bak` 备份。完整规范结构、迁移说明与 `review_session.json` 审查证据格式见安装后的 `halcon-style-author` Skill 中 `references/profile-layout.md`。
 
 ---
 

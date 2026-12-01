@@ -8,22 +8,26 @@
 
 <p><strong>A local toolbox for AI agents working with MVTec HALCON 24.11 (HDevelop).</strong></p>
 
-<p>Look up official operators, examples, and guides offline — then edit <code>.hdev/.hdvp/.hdpl</code> files, run real HDevEngine code, inspect overlays, and sweep parameters on your own machine.</p>
+<p>Look up official operators, examples, and guides offline — then edit <code>.hdev/.hdvp/.hdpl</code> files, run real HDevEngine code, inspect overlays, sweep parameters, and enforce HDevelop coding standards on your own machine.</p>
 
 <p>
   <a href="#showcase">Showcase</a> ·
   <a href="#two-servers">Two Servers</a> ·
+  <a href="#style-framework">Coding Style &amp; Skills</a> ·
   <a href="#tools">22 Tools</a> ·
   <a href="#installation">Installation</a> ·
   <a href="#clients">Clients</a> ·
+  <a href="#usage-example">Usage Example</a> ·
   <a href="#limitations">Limitations</a>
 </p>
 
 <p>
+  <img src="https://img.shields.io/badge/version-0.3.1-blue?style=flat-square" alt="Version 0.3.1" />
   <img src="https://img.shields.io/badge/protocol-MCP-1f6feb?style=flat-square" alt="MCP" />
   <img src="https://img.shields.io/badge/HALCON-24.11-2ea043?style=flat-square" alt="HALCON 24.11" />
   <img src="https://img.shields.io/badge/platform-Windows%20x64-0969da?style=flat-square" alt="Windows x64" />
   <img src="https://img.shields.io/badge/python-3.11%2B-3776ab?style=flat-square" alt="Python 3.11+" />
+  <img src="https://img.shields.io/badge/license-Apache--2.0-lightgrey?style=flat-square" alt="Apache-2.0" />
 </p>
 
 </div>
@@ -39,33 +43,41 @@ If you have ever tried asking an AI coding agent to write HALCON algorithms, you
 - **Blind parameter tuning**: without a real HDevEngine worker and image overlays, the agent is guessing thresholds in the dark.
 - **The "right count" illusion**: getting the expected object count while actually having one merged blob and one missed object—impossible to catch without spatial matching.
 - **Painful multi-procedure & encrypted workflows**: tracing cross-file errors across `.hdpl` libraries or safely editing password-protected procedures is tedious by hand.
+- **Fragile one-off scripts**: AI-written `.hdev` files often skip resource cleanup, use slow per-object loops where native batch operators exist, or slip in tautological self-checks as "passing tests."
 
-This project started as a simple offline HALCON 24.11 reference manual for AI agents. As we kept hitting real inspection and debugging pain points on the shop floor, it grew into a split local MCP suite covering both **read-only official knowledge** and **real HDevelop execution & visual debugging**—all running locally on Windows without uploading your production images or bundling MVTec commercial assets.
+This project started as a simple offline HALCON 24.11 reference manual for AI agents. As we kept hitting real inspection, debugging, and delivery pain points on the shop floor, it grew into a split local MCP suite covering **read-only official knowledge**, **real HDevelop execution & visual debugging**, and a **coding style & review-gate framework**—all running locally on Windows without uploading your production images or bundling MVTec commercial assets.
 
 ---
 
 <a id="showcase"></a>
 ## Showcase
 
+Real HDevelop algorithms written, validated, and inspected end-to-end through HALCON MCP on **HALCON 24.11**:
+
 > All showcased examples were completed in Claude Code using the **deepseek-v4.1-flash-1017** model with **high** reasoning effort.
 
-Real HDevelop algorithms written, validated, and inspected end-to-end through HALCON MCP on HALCON 24.11:
+### 1. Packaging Dot-Matrix Inkjet Date OCR
+A pure traditional HALCON 24.11 OCR pipeline (zero deep learning / Deep OCR) across 36 mixed JPG/TIFF packaging images: locates dual dot-matrix code lines via `mean_image` + `dyn_threshold` + `closing_rectangle1`, segments individual characters with `segment_characters` + `select_characters`, and combines a self-trained traditional MLP classifier (`pack_digit.omc`, 11 classes `B` + `0–9`) with built-in `DotPrint` classifiers to read both the batch code and expiry date at **10.6 ms/image** on average (see the full walkthrough in [Usage Example](#usage-example)).
 
-### 1. Gear Face Whitening Defect Detection
+<p align="center">
+  <img src="./assets/showcase/pack-code-ocr-result.png" width="700" alt="Packaging dot-matrix inkjet date OCR overlay" />
+</p>
+
+### 2. Gear Face Whitening Defect Detection
 Extracts the machined gear face (excluding teeth and central hub), isolates low-contrast bright whitening patches via `mean_image` + `threshold` + morphology, draws red defect boundaries, and reports defect count, area, and area fraction.
 
 | Input | Result |
 | :---: | :---: |
 | <img src="./assets/showcase/gear-whitening-input.jpg" width="380" alt="Gear input image" /> | <img src="./assets/showcase/gear-whitening-result.jpg" width="380" alt="Gear whitening defect result" /> |
 
-### 2. Coin Segmentation under Uneven Lighting & Overlap
+### 3. Coin Segmentation under Uneven Lighting & Overlap
 Compensates illumination gradients with `binomial_filter` + large-kernel `mean_image` + `dyn_threshold`, selects foreground polarity automatically, and splits touching coins via `distance_transform` + `watersheds_threshold` with green contours and red center crosses.
 
 | Input | Result |
 | :---: | :---: |
 | <img src="./assets/showcase/coins-input.png" width="320" alt="Coins input image" /> | <img src="./assets/showcase/coins-result.png" width="320" alt="Coins segmentation result" /> |
 
-### 3. Occluded White Rectangle Restoration
+### 4. Occluded White Rectangle Restoration
 Recovers the original rectangular boundary when dark shapes intrude from the left and right edges using `binary_threshold('max_separability')`, main-component selection, and `smallest_rectangle1`, overlaying the restored outline and computing intrusion area.
 
 | Input | Result |
@@ -82,18 +94,36 @@ To keep read-only lookup lightweight and execution strictly opt-in, HALCON MCP s
 1. **`halcon` — Read-Only Knowledge Server (7 tools)**
    - Indexes the official HALCON 24.11 operators, HDevelop examples, and Solution/User Guides already installed on your machine.
    - Backed by local **SQLite FTS5**—no embeddings, no vector DB, never imports `halcon`, never executes code.
-   - Supports batch operator checks (up to 10 names per call, with a compact mode to save tokens), distinguishes official library procedures (like `disp_message`) from built-in operators, and returns `unavailable` rather than guessing.
+   - Supports batch operator checks (up to 10 names per call, with a `detail="compact"` mode to save tokens), distinguishes official library procedures (like `disp_message`) from built-in operators, and returns `unavailable` rather than guessing.
 
 2. **`halcon-runtime` — Execution & Debugging Server (15 tools, optional)**
    - Requires local HALCON 24.11 and the matching `mvtec-halcon` Python binding. Only runs code when you explicitly enable it.
    - Covers the full loop from **code editing → layered validation → execution → object/gray inspection → visual viewport → parameter sweeps**:
-     - **Read & edit HDevelop like normal code**: parses `.hdev/.hdvp/.hdpl` into clean HDevelop code, procedure lists, visibility, docs, and ordered interfaces. Supports creating new files and SHA-256-guarded `dry_run` + diff edits—no hand-editing XML.
-     - **Authorized editing of password-protected sources**: when encountering protected `.hdev`, `.hdvp`, or single-password full-library `.hdpl` files, prompts for the per-operation password and uses official `hdevelop.exe` to unlock an isolated plaintext copy in an authorized directory, verify changes (including explicitly authorized procedure additions, renames, and interface updates on single-password `.hdpl` libraries), re-protect, clean plaintext, and commit atomically via Windows file transactions. Passwords are never stored.
+     - **Read & edit HDevelop like normal code**: parses `.hdev/.hdvp/.hdpl` into clean HDevelop code, procedure lists, visibility, docs, and ordered interfaces, with adaptive paging and compact text output. Supports creating `.hdev`, `.hdvp`, and multi-procedure native `.hdpl` libraries from scratch (`mode="create"`), plus SHA-256-guarded `dry_run` + diff edits (`mode="edit"`), `kind="auto"` node-type preservation, and actionable mismatch diagnostics (`actual_text`, surrounding `context`, and `closest_match`)—no hand-editing XML.
+     - **Authorized editing of password-protected sources**: when encountering protected `.hdev`, `.hdvp`, or single-password full-library `.hdpl` files under `allowed_roots`, prompts for the per-operation password and uses official `hdevelop.exe` to unlock an isolated plaintext copy in an authorized directory, verify changes (including explicitly authorized procedure additions, renames, and interface updates on single-password `.hdpl` libraries, with HALCON 24.11 metadata compatibility and official probe-backed error attribution), re-protect, clean plaintext, and commit atomically via Windows file transactions. Passwords are never stored.
      - **Layered validation & cross-file error mapping**: supports `structure` (no HALCON needed), `load` (import declarations), and `body` (non-executing HDevEngine parse of target procedure + reachable dependencies), mapping errors back to exact file, procedure, and line numbers.
-     - **Isolated execution**: runs inside a dedicated Worker subprocess. Original scripts and images remain untouched (inline `:=` constant overrides only touch an isolated copy, verified by SHA-256). Timeouts or cancellations kill the entire Worker process tree and auto-restart cleanly on the next call.
+     - **Isolated execution with token-friendly receipts**: runs inside a dedicated Worker subprocess. Original scripts and images remain untouched (inline `:=` constant overrides only touch an isolated copy, verified by SHA-256). Timeouts or cancellations kill the entire Worker process tree and auto-restart cleanly on the next call. Five high-frequency tools (`read_hdevelop_code`, `edit_hdevelop_code`, `validate_hdevelop`, `run_hdevelop`, `capture_view`) default to `detail="compact"` (with `detail="full"` opt-in and complete `run.json` on disk) to keep agent context lean. `run_hdevelop` also emits explicit `display_not_rendered` warnings when headless `dev_*` draw calls do not paint to a buffer, and defaults to `capture_policy="lightweight"` so control variables can be queried later via `get_run_variables` without re-running HALCON.
      - **Object & gray/color inspection**: inspects captured `HTuple`, `Image`, `Region`, and `XLD` objects, plus `Region × Image` statistics (`mean`, `stddev`, `variance`, `min`, `max`, `range`, `percentiles`, `histogram`, `entropy`). Multi-channel images require an explicit channel or `'all'`—never silently mixed into grayscale.
      - **Visual Viewport for multimodal agents**: persistent zoom, pan, focus-on-object, toggleable Region/XLD/index overlays, returning real PNGs including lossless 1:1 `native_roi` crops with explicit fidelity reporting.
      - **Spatial parameter sweeps**: bounded grid search that matches every prediction 1-to-1 against an independent Golden reference (IoU + center distance), classifying mismatches into `merged`, `split`, `shifted`, `false_positive`, and `missed`.
+
+---
+
+<a id="style-framework"></a>
+## Coding Style Framework & Built-in Agent Skills
+
+Beyond running HALCON code, HALCON MCP includes a deterministic coding-style and delivery-gate framework (`halcon-mcp style` + two bundled Agent Skills) so production `.hdev/.hdvp/.hdpl` deliverables stay maintainable, auditable, and reproducible:
+
+- **Composable Standards with a Built-in Engineering Baseline**:
+  - Ships with the built-in `engineering` baseline (`E01` resource create/release pairing across normal and error paths, `E02` discriminative acceptance assertions with positive/negative counterexamples, `E03` reproducible evidence with SHA-256 snapshots and metric denominators) plus the `default` v2 standard (naming, formatting, native batch operators over unnecessary loops, output pre-initialization, forbidden operators).
+  - `halcon-mcp style use <profile> --dest <project-root>` composes the `engineering` baseline with the selected profile and recursive `inherits`, writes `halcon-mcp/HALCON_CODING_STANDARDS.md` and `metadata.json` (schema 2), records source snapshots in `composition`, and verifies every copied file hash.
+- **Deterministic Static Scanner (`halcon-mcp style scan`)**:
+  - Schema 2 output cleanly separates `enforced_files[]`, `skipped_exempt[]`, unread `skipped[]`, and located `checks[]` (with rule source, coordinates, confidence, and `hard` / `advisory` severity).
+  - Enforces custom `forbidden_operators` (via profile or repeatable `--forbid-operator`, e.g., banning `dl_*` / Deep OCR in traditional-vision deliverables) and flags tautological acceptance assertions (`E02`), late output initialization (`R07.2`), advisory resource pairing (`E01`), and same-source RGB writes (`A-IMAGE`).
+  - Clear exit codes for automation: `0` deterministic checks pass, `1` hard failure or command error, `2` incomplete coverage (`UNVERIFIED`).
+- **Two Bundled Agent Skills (auto-synced to Codex, Claude Code, DSH, and Antigravity)**:
+  - **`halcon-style-develop`**: triggered automatically when creating or modifying deliverable `.hdev/.hdvp/.hdpl` files (experimental/probe code stays exempt until promoted). Enforces a deterministic pre-review gate (`validate_hdevelop(validation_level="body")` + `style scan` + real `run_hdevelop`), an independent read-only reviewer loop with cumulative budgets tracked in `evidence/review_session.json`, and a 4-status synthesized gate verdict (`style`, `execution`, `accuracy`, `evidence`).
+  - **`halcon-style-author`** *(manual-only)*: invoked explicitly by the user to extract a team's coding standard from reference HDevelop code into the global library (`~/.halcon-mcp/style/` or `HALCON_MCP_STYLE_HOME`) with rule-by-rule confirmation, or to list and apply profiles to a project.
 
 ---
 
@@ -116,17 +146,17 @@ To keep read-only lookup lightweight and execution strictly opt-in, HALCON MCP s
 
 | Category | Tool | Purpose |
 | --- | --- | --- |
-| **Source & Protection** | `read_hdevelop_code` | Read clean HDevelop code, procedure inventory, visibility, interfaces, and docs from `.hdev/.hdvp/.hdpl` |
-| | `edit_hdevelop_code` | Create `.hdev/.hdvp` from `code` or native `.hdpl` from `procedures` (`mode="create"`), or preview and apply SHA-checked line/procedure edits (`mode="edit"`) |
+| **Source & Protection** | `read_hdevelop_code` | Read clean HDevelop code, procedure inventory, visibility, interfaces, and docs from `.hdev/.hdvp/.hdpl` (adaptive paging, `detail="compact"\|"full"`) |
+| | `edit_hdevelop_code` | Create `.hdev/.hdvp` from `code` or native `.hdpl` from `procedures` (`mode="create"`), or preview and apply SHA-checked line/procedure edits (`mode="edit"`, `kind="auto"`, actionable mismatch diagnostics, `detail="compact"\|"full"`) |
 | | `convert_hdevelop_source` | Call official `hdevelop.exe` with per-call password authorization to `unprotect`, `reprotect`, or `discard` temporary copies |
-| **Validation & Run** | `validate_hdevelop` | Non-executing validation (`structure` / `load` / `body`) with cross-file error location |
-| | `run_hdevelop` | Execute scripts or procedures with inputs, isolated constant overrides, object capture, and optional one-shot `observe` stats/overlays |
-| | `get_run_variables` | Paginate previously captured control variables without re-running HALCON |
-| **Inspection** | `inspect_runtime` | Inspect captured `HTuple / Image / Region / XLD` properties or compute `Region × Image` gray/color statistics |
+| **Validation & Run** | `validate_hdevelop` | Non-executing validation (`structure` / `load` / `body`) with cross-file error location (`detail="compact"\|"full"`) |
+| | `run_hdevelop` | Execute scripts or procedures with inputs, isolated constant overrides, object capture, optional `observe` stats/overlays, `display_not_rendered` warnings, and lightweight control-value persistence (`detail="compact"\|"full"`) |
+| | `get_run_variables` | Paginate previously captured or lightweight-persisted control variables without re-running HALCON |
+| **Inspection** | `inspect_runtime` | Inspect captured `HTuple / Image / Region / XLD` properties (`detail="summary"\|"items"`) or compute `Region × Image` gray/color statistics |
 | | `release_runtime_objects` | Explicitly free object references held in Worker memory for one run or all runs |
 | **Viewport** | `open_view` | Open a persistent view bound to an image file or a captured runtime Image |
 | | `update_view` | Adjust `zoom` / `zoom_factor`, `pan`, `center`, focus target objects, and overlay layers |
-| | `capture_view` | Export PNG of current display view (`display`) or lossless 1:1 crop (`native_roi`) |
+| | `capture_view` | Export PNG of current display view (`display`) or lossless 1:1 crop (`native_roi`, `detail="compact"\|"full"`) |
 | **Experiments** | `sweep_parameters` | Bounded parameter grid search with per-run JSON/CSV/overlay artifacts |
 | | `compare_runs` | Compare segmentation contours across runs and attribute spatial errors against an independent Golden |
 | | `build_golden` | Generate a candidate Golden via an independent pipeline (`mark_verified=false` by default until human review) |
@@ -140,10 +170,11 @@ To keep read-only lookup lightweight and execution strictly opt-in, HALCON MCP s
 ### Option 1: Windows Installer (Recommended, no Python required)
 
 1. Run `HALCON-MCP-0.3.1-Setup.exe` as Administrator, pick a **single installation root** (all binaries, configs, indexes, logs, and the isolated runtime stay inside this folder), and point it to your local **HALCON 24.11 installation directory**.
+   - If an earlier HALCON MCP installation is detected, the wizard lets you choose **"Uninstall existing version first, then install"** (stops running `halcon-mcp.exe` process trees and silently removes the previous version) or uncheck it for an in-place upgrade.
 2. The installer handles three steps automatically:
    - **Builds the knowledge index** from your local HALCON 24.11 docs and examples (usually 20–40 seconds).
    - **Bootstraps an isolated Runtime environment**: reuses a local 64-bit Python 3.11/3.12 if found (or downloads official CPython 3.12.10 into `<install-root>\runtime\python`), creates `<install-root>\runtime\.venv`, installs the exact matching `mvtec-halcon` binding from PyPI, and runs a real verification script. **Your system Python is never modified.**
-   - **Optionally registers Agent clients**: check **Codex**, **Claude Code**, **DeepSeek Harness (DSH)**, or **Antigravity** in the wizard to register MCP servers and manage the marker-delimited guidance block (`<!-- halcon-mcp:begin -->` … `<!-- halcon-mcp:end -->`) without touching your other notes.
+   - **Optionally registers Agent clients & syncs Skills**: check **Codex**, **Claude Code**, **DeepSeek Harness (DSH)**, or **Antigravity** in the wizard to register MCP servers, write the marker-delimited guidance block (`<!-- halcon-mcp:begin -->` … `<!-- halcon-mcp:end -->`) without touching your other notes, install the `default` style profile into `~/.halcon-mcp/style/`, and sync/update both bundled Skills (`halcon-style-develop` and `halcon-style-author`; unmanaged existing skill folders are backed up to `~/.halcon-mcp/.bak-*` before replacement).
 3. If Runtime bootstrap fails (e.g., offline machine), the `halcon` knowledge server still works normally. Details are written to `<install-root>\runtime\bootstrap-result.json`, and you can retry anytime:
 
 ```powershell
@@ -154,7 +185,7 @@ To keep read-only lookup lightweight and execution strictly opt-in, HALCON MCP s
 "D:\Tools\HALCON-MCP\halcon-mcp.exe" runtime bootstrap --halcon-root "<HALCON install dir>" --python "<python.exe>" --wheel-dir "<wheel dir>" --no-download --json
 ```
 
-> **Upgrades & uninstalls**: Upgrades preserve `config/`, `data/`, `users/`, `logs/`, and healthy `runtime/` environments. Uninstall checks for active processes under the install root and only removes client registrations verified to belong to this installation (`config\installer-agent-owners.json`). Indexes and logs are kept by default unless you choose to delete them.
+> **Upgrades & uninstalls**: In-place upgrades preserve `config/`, `data/`, `users/`, `logs/`, and healthy `runtime/` environments. Uninstall checks for active processes under the install root and only removes client registrations and skill/style assets verified to belong to this installation (`config\installer-agent-owners.json`). Indexes and logs are kept by default unless you choose to delete them.
 
 ### Option 2: Run from Source (Dev Machine)
 
@@ -201,32 +232,35 @@ codex mcp add halcon -- "D:\Tools\HALCON-MCP\halcon-mcp.exe" serve
 codex mcp add halcon-runtime --env "HALCON_MCP_RUNTIME_PYTHON=D:\Tools\HALCON-MCP\runtime\.venv\Scripts\python.exe" -- "D:\Tools\HALCON-MCP\halcon-mcp.exe" runtime serve
 ```
 
-The installer also writes exact ready-to-copy commands into `<install-root>\client-commands.txt`. To refresh managed guidance blocks after an upgrade:
+The installer also writes exact ready-to-copy commands into `<install-root>\client-commands.txt`. To refresh managed guidance blocks or bundled Skills after an upgrade:
 
 ```powershell
-"D:\Tools\HALCON-MCP\halcon-mcp.exe" guidance install --client codex   # codex | claude | dsh | antigravity
+"D:\Tools\HALCON-MCP\halcon-mcp.exe" guidance install --client codex                  # codex | claude | dsh | antigravity
+"D:\Tools\HALCON-MCP\halcon-mcp.exe" --home "D:\Tools\HALCON-MCP" lifecycle skills-sync --client codex --json
 ```
 
 ### DeepSeek Harness (DSH)
 
-DSH connects via the official `@deepseek-ai/dsh-mcp-client` over stdio (**no `dsh-mcp-manager` needed**). The wizard offers independent checkboxes for `web`, `desktop`, `headless`, and `dsh-tui` profiles. To sync or clean manually (example for `web`; for `desktop`, launch Desktop once to initialize its profile and exit completely first):
+DSH connects via the official `@deepseek-ai/dsh-mcp-client` over stdio (**no `dsh-mcp-manager` needed**). The wizard offers independent checkboxes for `web`, `desktop`, `headless`, and `dsh-tui` profiles, and also syncs bundled Skills to `~/.dsh/skills`. To sync or clean manually (example for `web`; for `desktop`, launch Desktop once to initialize its profile and exit completely first):
 
 ```powershell
 "D:\Tools\HALCON-MCP\halcon-mcp.exe" --home "D:\Tools\HALCON-MCP" lifecycle dsh-sync --dsh-profile web --runtime-python "D:\Tools\HALCON-MCP\runtime\.venv\Scripts\python.exe" --json
+"D:\Tools\HALCON-MCP\halcon-mcp.exe" --home "D:\Tools\HALCON-MCP" lifecycle skills-sync --client dsh --json
 dsh --profile web --dump-config
 "D:\Tools\HALCON-MCP\halcon-mcp.exe" --home "D:\Tools\HALCON-MCP" lifecycle dsh-remove --json
 ```
 
 ### Antigravity
 
-Select **Antigravity** in Setup. The current desktop App and agy CLI share `%USERPROFILE%\.gemini\config\mcp_config.json` and `%USERPROFILE%\.gemini\AGENTS.md`; CLI installation is not required for the App. Close both clients before synchronization. Setup preserves unrelated entries and legacy configurations. If Runtime is unavailable, omit its Python argument to register Knowledge only. For managed manual retry (run in the original user's environment with write access to the installation root):
+Select **Antigravity** in Setup. The current desktop App and `agy` CLI share `%USERPROFILE%\.gemini\config\mcp_config.json`, `%USERPROFILE%\.gemini\AGENTS.md`, and `%USERPROFILE%\.gemini\config\skills`; CLI installation is not required for the App. Close both clients before synchronization. Setup preserves unrelated entries and legacy configurations. If Runtime is unavailable, omit its Python argument to register Knowledge only. For managed manual retry (run in the original user's environment with write access to the installation root):
 
 ```powershell
 & "D:\Tools\HALCON-MCP\halcon-mcp.exe" --home "D:\Tools\HALCON-MCP" lifecycle sync --client antigravity --runtime-python "D:\Tools\HALCON-MCP\runtime\.venv\Scripts\python.exe"
+& "D:\Tools\HALCON-MCP\halcon-mcp.exe" --home "D:\Tools\HALCON-MCP" lifecycle skills-sync --client antigravity
 & "D:\Tools\HALCON-MCP\halcon-mcp.exe" guidance install --client antigravity
 ```
 
-Native CLI alternatives (manual registrations are not installer-managed until adopted by lifecycle sync):
+Native CLI alternatives (manual registrations are not installer-managed until adopted by `lifecycle sync`):
 
 ```powershell
 agy mcp add halcon "D:\Tools\HALCON-MCP\halcon-mcp.exe" serve
@@ -241,12 +275,39 @@ Any client that supports local stdio MCP servers works with the same executable 
 
 ---
 
+<a id="usage-example"></a>
+## Usage Example: End-to-End Dot-Matrix OCR in Claude Code
+
+Once `halcon`, `halcon-runtime`, and the bundled Skills are connected, you do not have to call MCP tools manually—just describe the vision task and constraints. Below is a real workflow distilled from an end-to-end Claude Code session (**deepseek-v4.1-flash-1017**, **high** reasoning effort) building a pure traditional HALCON 24.11 dot-matrix character recognition pipeline:
+
+### 1. Prompt the Agent
+
+```text
+Write a pure traditional HALCON 24.11 HDevelop OCR pipeline (no Deep OCR or dl_* operators)
+to batch-recognize the two-line dot-matrix batch code and expiry date on packaging images
+in D:\work\pack-ocr\input (mixed JPG/TIFF).
+Save all scripts, trained traditional OCR classifier, CSV outputs, and character overlays
+under D:\work\pack-ocr, and verify everything on real HALCON before delivery.
+```
+
+### 2. How HALCON MCP Drives the Loop
+
+| Stage | Tools & Commands Called Automatically | What Happened in Real Execution |
+| --- | --- | --- |
+| **1. Lookup official patterns & signatures** | `search_examples("dot print OCR")` · `read_example("dotprt" / "simple_training" / "gen_training_file" / "select_characters")` · `get_operator(batch=["dots_image", "segment_characters", "create_ocr_class_mlp", "trainf_ocr_class_mlp", "do_ocr_multi_class_mlp", "write_ocr_trainf", ...])` | Grounded the approach in HALCON 24.11 official dot-matrix examples and verified every operator signature in batches instead of guessing parameters. |
+| **2. Probe segmentation on real images** | `edit_hdevelop_code(mode="create", path="probe/seg_probe.hdev", ...)` · `run_hdevelop(..., outputs=["CountB", "ClassB", "ConfB", ...], observe={"image": "Gray", "regions": "Chars", "metrics": ["count", "bbox"], "preview": true})` | Ran quick isolated probes (`seg_probe`, `line_probe`, `date_probe`, `clf_probe`) to tune `mean_image` + `dyn_threshold` + `closing_rectangle1` line localization and `segment_characters('local_auto_shape', ...)` character splitting with live bbox counts and overlay previews. |
+| **3. Load style standard & author deliverable `.hdev`** | `halcon-style-develop` Skill · `halcon-mcp style use default --dest .` · `edit_hdevelop_code(mode="create", dry_run=true → false)` | Applied the project coding standard and generated two clean native HDevelop scripts: `train_digit_ocr.hdev` (trains a 11-class `B`+`0–9` MLP `model/pack_digit.omc` from 684 augmented character samples, training error `0.0413`) and the main batch OCR script combining the trained MLP with built-in `DotPrint` classifiers. |
+| **4. Validate, scan & batch-run** | `validate_hdevelop(validation_level="body", expected_sha256=...)` · `halcon-mcp style scan . --format json` · `run_hdevelop` | Parsed both final `.hdev` files cleanly with HDevEngine, passed deterministic `style scan` (exit `0`, zero forbidden operators), and executed the full 36-image batch at **10.6 ms/image** on average (e.g., `sample_01.jpg` → batch `B2803050309`, expiry `2029.03.05`, min confidence `0.9949`). |
+| **5. Independent read-only review & delivery** | Read-only reviewer subagent + `evidence/review_session.json` | Audited final file SHA-256 hashes, native batch-operator usage, resource cleanup (`clear_ocr_class_mlp` / `close_file`), and reproducible evidence before finalizing the character CSVs and overlays (shown in [Showcase #1](#showcase)). |
+
+---
+
 ## Engineering Principles We Stick To
 
 - **Non-disruptive index updates**: Windows locks open SQLite files, so `index update` builds into a staging file, runs `PRAGMA integrity_check`, publishes to `data/versions/knowledge-<timestamp>-<sha8>.db`, and atomically swaps `data/current.json`. Active clients stay uninterrupted; unchanged sources are a no-op.
-- **No pretending static checks mean "it works"**: `hdev check` proves XML structure, `validate_hdevelop(validation_level="body")` proves HDevEngine can parse reachable code without execution—neither claims algorithm correctness until `run_hdevelop` actually runs with verified outputs.
+- **No pretending static checks mean "it works"**: `hdev check` proves XML structure, `validate_hdevelop(validation_level="body")` proves HDevEngine can parse reachable code without execution, and `style scan` proves deterministic style compliance—none of them claim algorithm correctness until `run_hdevelop` actually runs with verified outputs and independent Golden evaluation.
 - **Source files stay untouched unless explicitly committed**: constant sweeps edit isolated copies; protected-source edits only replace the original via a Windows file transaction after re-protection, re-open verification, real execution check, and full plaintext cleanup.
-- **Honest boundaries**: unknown operators return `unavailable`; truncated responses declare budget metadata; non-PNG-native images (`real`, 2-ch, 4-ch) disclose their display mapping instead of pretending to be lossless.
+- **Honest boundaries**: unknown operators return `unavailable`; truncated responses declare budget metadata; unrendered headless `dev_*` calls emit `display_not_rendered` warnings; non-PNG-native images (`real`, 2-ch, 4-ch) disclose their display mapping instead of pretending to be lossless.
 
 ---
 
@@ -260,7 +321,7 @@ halcon-mcp index cleanup
 
 # Read-only coding-style scan and global profile library
 halcon-mcp style scan "D:\\work\\hdevelop" --format json
-halcon-mcp style scan . --format table --max-files 200
+halcon-mcp style scan . --format table --max-files 200 --forbid-operator create_deep_ocr
 halcon-mcp style list
 halcon-mcp style use default --dest . --force
 
@@ -281,9 +342,7 @@ halcon-mcp runtime view capture --image sample.png --zoom 2 --mode display
 halcon-mcp runtime sweep / compare / golden / evidence status|list|clean
 ```
 
-`style scan` schema 2 reports `enforced_files[]`, `skipped_exempt[]`, and located `checks[]` with rule source, confidence and severity. Unread enforced files remain in `skipped[]`; exit 0 means the deterministic checks passed, 1 means a hard failure or command error, and 2 means incomplete coverage. Add forbidden operators through profile `forbidden_operators` or repeatable `--forbid-operator`. Resource pairing and same-source image writes are advisory; independent review covers the remaining hard acceptance cards.
-
-`style list` always exposes the `engineering` builtin baseline. `style use` combines it with the selected profile and recursive `inherits`, records source snapshots in `composition`, and verifies all copied file hashes. Schema 1 profiles remain readable and produce schema 2 project copies; existing projects migrate with an authorized `--force` copy and retained `.bak`. The installed author skill's `references/profile-layout.md` describes the migration and review-session evidence format.
+Schema 1 profiles remain readable and produce schema 2 project copies via `style use`; existing projects migrate with an authorized `--force` copy and retained `.bak`. The installed `halcon-style-author` skill's `references/profile-layout.md` describes the full profile schema, migration steps, and `review_session.json` evidence format.
 
 ---
 
