@@ -162,6 +162,21 @@ Beyond running HALCON code, HALCON MCP includes a deterministic coding-style and
 | | `build_golden` | Generate a candidate Golden via an independent pipeline (`mark_verified=false` by default until human review) |
 | | `get_experiment_status` | Read connection-scoped experiment ownership, status, Worker PID, and cancellation/interruption state |
 
+The optional `run_hdevelop` parameter `extra_inputs: list[str]` declares input images, models, and standards files for a run, including paths assembled from script variables that static discovery misses. For example:
+
+```json
+{
+  "path": "D:/project/inspect.hdev",
+  "extra_inputs": [
+    "D:/project/images/input.png",
+    "D:/project/models/digits.omc",
+    "D:/project/halcon-mcp/HALCON_CODING_STANDARDS.md"
+  ]
+}
+```
+
+Use absolute paths when possible; relative paths resolve from the MCP service's current working directory, and `~` expands to the user's home directory. Existing files receive SHA-256 fingerprints before and after execution, tied to the current `run_id` in `inputs[]` and `run.json`: `source="declared"`, `sha256` (after), `sha256_before` (before), and `bytes`; changed content adds `content_changed=true`. Static discoveries retain `source="static"`, and iconic inputs actually passed to a Procedure use `source="iconic_input"`; duplicate paths merge under the strongest source. A declaration records file identity, while the source indicates the evidence for actual loading. Missing files report `exists=false`. Omitting the parameter or passing `null` or `[]` preserves existing behavior and receipt fields.
+
 ---
 
 <a id="installation"></a>

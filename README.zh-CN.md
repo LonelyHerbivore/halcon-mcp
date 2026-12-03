@@ -162,6 +162,21 @@
 | | `build_golden` | 用独立管线生成候选 Golden（默认 `mark_verified=false`，须人工复核才算验收真值） |
 | | `get_experiment_status` | 查询本连接发起的实验归属、状态、Worker PID 与中断原因（只读本地记录） |
 
+`run_hdevelop` 的可选参数 `extra_inputs: list[str]` 可显式声明本次运行的输入图像、模型和规范文件，补齐脚本内变量拼接路径的静态发现缺口。例如：
+
+```json
+{
+  "path": "D:/project/inspect.hdev",
+  "extra_inputs": [
+    "D:/project/images/input.png",
+    "D:/project/models/digits.omc",
+    "D:/project/halcon-mcp/HALCON_CODING_STANDARDS.md"
+  ]
+}
+```
+
+声明路径建议使用绝对路径；相对路径按 MCP 服务的当前工作目录解析，`~` 展开为用户主目录。现有文件的执行前后 SHA-256 会随本次 `run_id` 记录在 `inputs[]` 和 `run.json` 中：`source="declared"`、`sha256`（运行后）、`sha256_before`（运行前）、`bytes`；内容变化时追加 `content_changed=true`。静态发现的路径保持 `source="static"`，实际送入 Procedure 的图标输入使用 `source="iconic_input"`；同一路径去重并保留最强来源。声明记录文件身份，脚本的实际加载情况仍按来源分级。缺失文件记录 `exists=false`。省略、传 `null` 或 `[]` 时沿用现有行为与回执字段。
+
 ---
 
 <a id="installation"></a>
