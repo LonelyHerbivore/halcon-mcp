@@ -10,6 +10,7 @@ import shutil
 import stat
 import tempfile
 from collections import Counter
+from collections.abc import Callable
 from pathlib import Path, PureWindowsPath
 from typing import Any
 
@@ -691,7 +692,7 @@ def _compose_profile(name: str, library: Path, stage: Path,
     profiles = _resolve_profiles(name, library, stage, fallbacks)
     selected = next(item for item in profiles if item[0] == name)
     staged = stage / "profile"
-    shutil.copytree(selected[1], staged)
+    shutil.copytree(selected[1], staged, copy_function=shutil.copyfile)
     _verify_profile(staged)
     if (staged / "inherited").exists():
         raise ValueError("profile 的 inherited 目录由 style use 保留")
@@ -706,7 +707,7 @@ def _compose_profile(name: str, library: Path, stage: Path,
         if slug == name:
             continue
         target = staged / "inherited" / slug
-        shutil.copytree(profile, target)
+        shutil.copytree(profile, target, copy_function=shutil.copyfile)
         _verify_profile(target)
         links.append(f"- [{slug}](inherited/{slug}/{_MAIN_DOCUMENT})")
     if links:
@@ -727,6 +728,21 @@ def _compose_profile(name: str, library: Path, stage: Path,
     return staged
 
 
+def _remove_style_stage(stage: Path) -> None:
+    def retry_writable(function: Callable[..., Any], path: str, exc_info: Any) -> None:
+        error = exc_info[1]
+        if isinstance(error, FileNotFoundError):
+            return
+        if (not isinstance(error, PermissionError) or function not in (os.unlink, os.rmdir)
+                or is_reparse_point(Path(path))):
+            raise error
+        target = Path(path)
+        target.chmod(target.stat().st_mode | stat.S_IWUSR)
+        function(path)
+
+    shutil.rmtree(stage, onerror=retry_writable)
+
+
 def use_profile(name: str, dest: Path, *, force: bool = False) -> dict[str, Any]:
     _profile_slug(name)
     library = style_home()
@@ -739,6 +755,8 @@ def use_profile(name: str, dest: Path, *, force: bool = False) -> dict[str, Any]
     stage = Path(tempfile.mkdtemp(prefix=".halcon-mcp-style-", dir=destination.parent))
     backup: Path | None = None
     fallbacks: list[dict[str, Any]] = []
+    operation_error: Exception | None = None
+    applied = False
     try:
         staged = _compose_profile(name, library, stage, fallbacks)
         if destination.exists():
@@ -748,12 +766,37 @@ def use_profile(name: str, dest: Path, *, force: bool = False) -> dict[str, Any]
             destination.rename(backup)
         try:
             staged.rename(destination)
+            applied = True
         except OSError:
             if backup is not None and backup.exists() and not destination.exists():
                 backup.rename(destination)
                 backup = None
             raise
+    except OSError as exc:
+        error = ProfileError(exc, Path(exc.filename) if exc.filename else stage)
+        error.details["repair"] = (
+            f"检查目标项目目录 {destination.parent} 的写入权限、文件占用和磁盘空间后重试。")
+        operation_error = error
+        raise error from exc
+    except Exception as exc:
+        operation_error = exc
+        raise
     finally:
-        shutil.rmtree(stage, ignore_errors=True)
+        try:
+            _remove_style_stage(stage)
+        except OSError as exc:
+            error = ProfileError(exc, stage)
+            message = f"暂存目录清理失败: {exc}"
+            if operation_error is not None:
+                message += f"；原操作错误: {operation_error}"
+            if applied:
+                message += f"；规范已写入 {destination}，原目录备份: {backup}"
+            error.details.update(
+                status="error", reason="cleanup_failed", message=message,
+                repair=f'关闭占用文件的程序，运行 attrib -R "{stage}\\*" /S /D 后，'
+                       f'运行 rmdir /S /Q "{stage}" 清理本次暂存目录。',
+            )
+            error.args = (message,)
+            raise error from exc
     return {"ok": True, "destination": str(destination),
             "backup": str(backup) if backup else None, "fallbacks": fallbacks}
