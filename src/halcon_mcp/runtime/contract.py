@@ -24,6 +24,7 @@ import hashlib
 import json
 import math
 import re
+import stat
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -1113,6 +1114,28 @@ def file_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def input_file_error(
+    path: Path | str, field: str, phase: str, exc: OSError | RuntimeError | ValueError,
+) -> dict[str, Any]:
+    """声明文件的分阶段诊断，保留操作系统原始原因。"""
+    if isinstance(exc, FileNotFoundError):
+        code = "input_missing"
+    elif isinstance(exc, PermissionError):
+        code = "input_permission_denied"
+    elif isinstance(exc, IsADirectoryError):
+        code = "input_not_file"
+    elif isinstance(exc, OSError):
+        code = "input_io_error"
+    else:
+        code = "input_path_error"
+    return {
+        "code": code, "kind": code, "message": str(exc),
+        "path": str(path), "field": field, "phase": phase,
+        "cause": {"type": type(exc).__name__, "message": str(exc),
+                  "errno": getattr(exc, "errno", None), "winerror": getattr(exc, "winerror", None)},
+    }
+
+
 def _source_rank(source: str) -> int:
     """证据强度：真正送进执行的图标输入 > 静态字面量候选 > 调用方声明。"""
     if source == INPUT_SOURCE_ICONIC:
@@ -1122,18 +1145,46 @@ def _source_rank(source: str) -> int:
     return 1
 
 
-def snapshot_hashes(paths: Iterable[Path]) -> dict[str, dict[str, Any]]:
+def _declared_input_snapshot(path: Path, field: str, phase: str) -> dict[str, Any]:
+    """声明入口检查常规文件类型并采样；证据采集失败独立于脚本执行状态。"""
+    entry: dict[str, Any] = {"path": str(path), "exists": None}
+    try:
+        info = path.stat()
+        entry["exists"] = True
+        if not stat.S_ISREG(info.st_mode):
+            entry["error"] = {
+                "code": "input_not_file", "kind": "input_not_file",
+                "message": "声明路径须指向常规文件", "path": str(path),
+                "field": field, "phase": phase,
+            }
+        else:
+            entry["sha256"] = file_sha256(path)
+            entry["bytes"] = info.st_size
+    except OSError as exc:
+        if isinstance(exc, FileNotFoundError):
+            entry["exists"] = False
+        entry["error"] = input_file_error(path, field, phase, exc)
+    return entry
+
+
+def snapshot_hashes(
+    paths: Iterable[Path], *, declared_fields: Mapping[str, str] | None = None,
+) -> dict[str, dict[str, Any]]:
     """执行**前**的输入指纹快照，按 ``str(Path)`` 建索引（Ticket #3 / P1）。
 
     这份快照只用于事后核对「同一路径内容是否在运行期间被换掉」，**不带来源**：
     来源是执行后才知道的事实（Worker 回执才说明哪个图标参数真的被加载），
     在执行前给它贴任何 ``INPUT_SOURCE_*`` 标签都会让记录看起来像已经确认过。
+    ``declared_fields`` 为显式声明路径提供字段位置与结构化文件诊断；其余候选沿用既有采样语义。
     """
     snapshot: dict[str, dict[str, Any]] = {}
     for path in paths:
         resolved = Path(path).expanduser()
         key = str(resolved)
         if key in snapshot:
+            continue
+        if declared_fields and key in declared_fields:
+            snapshot[key] = _declared_input_snapshot(resolved, declared_fields[key], "before")
             continue
         entry: dict[str, Any] = {
             "path": key,
@@ -1151,8 +1202,12 @@ def snapshot_hashes(paths: Iterable[Path]) -> dict[str, dict[str, Any]]:
 
 def hash_inputs(
     paths: Iterable[Path | tuple[Path, str]],
+    *,
+    declared_fields: Mapping[str, str] | None = None,
 ) -> list[dict[str, Any]]:
-    """为每个输入文件给出 ``path/exists/sha256/bytes/source``；缺失不当作错误。
+    """为输入给出 ``path/exists/sha256/bytes/source``；声明路径附结构化文件诊断。
+
+    ``declared_fields`` 之外的候选保持既有缺失/读取语义；声明路径的诊断独立于执行状态。
 
     ``source``（Ticket #3 / P1）区分**这份输入的证据等级**：
 
@@ -1172,17 +1227,19 @@ def hash_inputs(
             path, source = item[0], item[1]
         else:
             path, source = item, INPUT_SOURCE_STATIC
-        entry: dict[str, Any] = {
-            "path": str(path),
-            "exists": Path(path).is_file(),
-            "source": source,
-        }
         key = str(Path(path))
         existing = merged.get(key)
         if existing is not None:
             if _source_rank(source) > _source_rank(str(existing.get("source") or "")):
                 existing["source"] = source
             continue
+        if declared_fields and key in declared_fields:
+            entry = _declared_input_snapshot(Path(path), declared_fields[key], "after")
+            entry["source"] = source
+            merged[key] = entry
+            order.append(key)
+            continue
+        entry = {"path": str(path), "exists": Path(path).is_file(), "source": source}
         if entry["exists"]:
             try:
                 entry["sha256"] = file_sha256(Path(path))

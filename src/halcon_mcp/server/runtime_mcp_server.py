@@ -189,6 +189,18 @@ INSTRUCTIONS = (
     "body 为指定过程及可达依赖的非执行正文解析；coverage 分别披露执行和算法精度。"
     "库实际调用用独立 .hdev driver 精确 import 后 run_hdevelop，核对输出断言。"
     "会话结束先 discard 未提交候选、release_runtime_objects，再关闭 stdio 连接回收 Worker。\n"
+    "**输入/资源声明**：run_hdevelop 可用 extra_inputs=[本机文件路径, ...] 补齐变量拼接路径、"
+    "模型和规范文件；相对路径按服务当前工作目录解析，建议绝对路径。"
+    '回执 inputs[] 与 run.json 记录 source="declared"、sha256 和 sha256_before；'
+    '静态字面量发现保持 source="static"，重复路径合并并保留最强来源。'
+    "声明提供本次运行的文件身份，实际加载证据仍由 iconic_input 表示。"
+    "声明项逐项检查常规文件：缺失为 input_missing，目录等为 input_not_file；"
+    "权限/SHA 读取失败分别为 input_permission_denied/input_io_error。"
+    "inputs[].error 为结构化对象，errors[] 保留 before/after 各阶段的 code/kind、path、field 与原始 cause。"
+    "采样失败记 fingerprint_status=unverified，content_changed=true 仅用于两份有效 SHA 确认不同。"
+    "文件诊断与脚本执行状态独立；路径解析失败则在 Worker 启动前返回 ok=false，"
+    "error 含 phase=resolve、extra_inputs[index] 字段和原始原因。"
+    "省略 extra_inputs 时行为与回执字段保持不变。\n"
     "**控制变量留存**：outputs 默认空集合，默认不作即时采样；显式 outputs 的采样进入回执。"
     'capture_policy="lightweight"（默认）在成功后将其余标量/小元组保存到 run.json，'
     'capture_policy="none" 关闭此项。字符串上限 4 KiB、元组 64 项、单变量 16 KiB，'
@@ -532,6 +544,18 @@ def create_server(
             "parameters 是 Procedure 的输入控制参数（优先方式）；"
             "iconic_inputs 是 Procedure 的输入图标参数（名称 → 本机图像文件路径，"
             "如 {Image: 'D:/data/a.png'}），用于带 Image 输入的 .hdvp / procedure。"
+            "extra_inputs（可选 list[str]）显式声明输入/资源文件，补齐变量拼接图像路径、模型与规范；"
+            "相对路径按服务当前工作目录解析，建议绝对路径。"
+            'inputs[] 与 run.json 记录 source="declared"、sha256、sha256_before，'
+            '静态发现仍标 static；重复路径合并并保留最强来源。'
+            "声明提供文件身份，实际加载证据仍由 iconic_input 表示。"
+            "缺失文件/目录分别给 input_missing/input_not_file；权限与 SHA 读取故障分别给 "
+            "input_permission_denied/input_io_error。inputs[].error 为结构化对象，errors[] 保留 "
+            "before/after 阶段、code/kind、path、field 与原始 cause，写入 run.json；"
+            "采样失败记 fingerprint_status=unverified，content_changed=true 仅用于两份有效 SHA 确认不同。"
+            "文件诊断独立于执行状态；路径解析失败在启动 Worker 前返回 ok=false，"
+            "error 含 phase=resolve、extra_inputs[index] 字段、路径及原始原因。"
+            "省略声明时行为与回执字段保持不变。"
             "没有输入参数的 main 程序要用 constants——它只在隔离目录的临时 XML "
             "副本中改写指定常量，用户原始 .hdev 字节不变。"
             "outputs 默认空集合，默认不作即时采样；显式 outputs 采样进入回执。"
@@ -580,6 +604,7 @@ def create_server(
         mode: str = "summary",
         timeout_seconds: float | None = None,
         detail: str = DEFAULT_RESPONSE_DETAIL,
+        extra_inputs: list[str] | None = None,
         ctx: Context | None = NO_CONTEXT,
     ) -> str:
         # 注解必须保持 ``-> str``：旧接口的 outputSchema 是
@@ -605,6 +630,7 @@ def create_server(
                 offset=offset,
                 mode=mode,
                 timeout_seconds=timeout_seconds,
+                extra_inputs=extra_inputs,
                 capture_iconic=capture_iconic,
                 capture_control=capture_control,
                 capture_policy=capture_policy,
