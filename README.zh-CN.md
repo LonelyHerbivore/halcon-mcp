@@ -22,7 +22,7 @@
 </p>
 
 <p>
-  <img src="https://img.shields.io/badge/version-0.3.2-blue?style=flat-square" alt="版本 0.3.2" />
+  <img src="https://img.shields.io/badge/version-0.3.3-blue?style=flat-square" alt="版本 0.3.3" />
   <img src="https://img.shields.io/badge/protocol-MCP-1f6feb?style=flat-square" alt="MCP" />
   <img src="https://img.shields.io/badge/HALCON-24.11-2ea043?style=flat-square" alt="HALCON 24.11" />
   <img src="https://img.shields.io/badge/platform-Windows%20x64-0969da?style=flat-square" alt="Windows x64" />
@@ -188,7 +188,7 @@
 
 ### 方式一：Windows 安装包（推荐，无需预装 Python）
 
-1. 以管理员权限运行 `HALCON-MCP-0.3.2-Setup.exe`，选择**安装根目录**（所有程序、配置、索引、日志和专用运行时都会收在这一个目录里，不往系统别处乱放文件），并指定本机 **HALCON 24.11 安装目录**。
+1. 以管理员权限运行 `HALCON-MCP-0.3.3-Setup.exe`，选择**安装根目录**（所有程序、配置、索引、日志和专用运行时都会收在这一个目录里，不往系统别处乱放文件），并指定本机 **HALCON 24.11 安装目录**。
    - 若检测到本机已安装旧版 HALCON MCP，向导会提示并允许勾选**「先卸载现有版本，再安装新版本」**（自动结束占用中的 `halcon-mcp.exe` 及其子进程并静默卸载旧版）；取消勾选则沿用原目录覆盖升级。
 2. 安装器会自动完成三件事：
    - **初始化知识索引**：扫描本机 HALCON 24.11 官方文档和范例并建立本地 FTS5 索引（通常需要 20–40 秒）。
@@ -392,7 +392,7 @@ bash packaging/build_installer.sh --frozen-only
 python -m halcon_mcp.packaging licenses
 python -m halcon_mcp.packaging manifest \
     --frozen build/pyinstaller/dist/halcon-mcp \
-    --installer dist/HALCON-MCP-0.3.2-Setup.exe \
+    --installer dist/HALCON-MCP-0.3.3-Setup.exe \
     --out dist/release-manifest.json
 ```
 
@@ -403,7 +403,7 @@ python -m halcon_mcp.packaging manifest \
 <a id="limitations"></a>
 ## 先把丑话说在前头（当前限制与未验证项）
 
-这个项目目前还在早期版本（`0.3.2`），有些边界和还没测透的地方直接写明白，省得你踩坑：
+这个项目目前还在早期版本（`0.3.3`），有些边界和还没测透的地方直接写明白，省得你踩坑：
 
 - **平台与版本**：只支持 **Windows x64 + HALCON 24.11.x + HDevelop**。暂不提供 C# / C++ / Python 版算子签名，也没有在 24.11 以外的 HALCON 版本上做过兼容验证。
 - **不自带 HALCON**：本仓库和安装包都不包含 MVTec 官方文档、范例、HALCON 本体或授权许可；Runtime 依赖的 `mvtec-halcon` 绑定也是安装时在目标机按授权自行从 PyPI 或本地 wheel 安装。
