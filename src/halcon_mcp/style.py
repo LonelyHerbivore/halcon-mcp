@@ -7,6 +7,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import tempfile
 from collections import Counter
 from pathlib import Path, PureWindowsPath
@@ -479,6 +480,33 @@ def style_home() -> Path:
     return Path(override).expanduser() if override else Path.home() / ".halcon-mcp" / "style"
 
 
+class ProfileError(ValueError):
+    def __init__(self, error: OSError | ValueError, profile: Path) -> None:
+        self.details = {"path": str(profile), **profile_failure(error, profile)}
+        super().__init__(str(error))
+
+
+def profile_failure(error: OSError | ValueError, profile: Path) -> dict[str, str]:
+    if isinstance(error, ProfileError):
+        return error.details
+    if isinstance(error, PermissionError):
+        status, reason = "unreadable", "permission_denied"
+        repair = (f'运行 icacls "{profile}" 检查权限，再运行安装器为当前用户重新安装规范；'
+                  "也可设置 HALCON_MCP_STYLE_HOME 指向可读的风格库后重试。")
+    elif isinstance(error, FileNotFoundError):
+        status, reason = "missing", "missing_file"
+        repair = (f"从备份恢复 {profile} 中缺失的 metadata.json 和规范文件，"
+                  "或运行安装器重新安装规范后重试。")
+    elif isinstance(error, OSError):
+        status, reason = "unreadable", "read_error"
+        repair = f"检查 {profile} 所在磁盘和文件占用，恢复文件读取后重试。"
+    else:
+        status, reason = "invalid", "invalid_format"
+        repair = (f"从可信备份恢复 {profile} 的 UTF-8 metadata.json、规范及 files SHA-256；"
+                  "内置规范可运行安装器重新安装后重试。")
+    return {"status": status, "reason": reason, "message": str(error), "repair": repair}
+
+
 def list_profiles() -> list[dict[str, Any]]:
     root = style_home()
     builtin = json.loads(bundled_files("style/engineering")["metadata.json"])
@@ -487,19 +515,29 @@ def list_profiles() -> list[dict[str, Any]]:
         "source_summary": builtin["source_summary"], "path": "builtin:engineering",
         "builtin": True, "inherits": [],
     }]
-    for metadata_file in sorted(
-        root.glob("*/metadata.json"),
-        key=lambda item: (item.parent.name.casefold(), item.parent.name),
-    ):
-        if metadata_file.parent.name == _ENGINEERING:
+    try:
+        candidates = sorted(root.iterdir(), key=lambda item: (item.name.casefold(), item.name))
+    except FileNotFoundError:
+        candidates = []
+    except OSError as exc:
+        raise ProfileError(exc, root) from exc
+    for profile in candidates:
+        if profile.name == _ENGINEERING:
             continue
-        if is_reparse_point(metadata_file) or is_reparse_point(metadata_file.parent):
-            raise ValueError(f"拒绝读取风格库重解析路径: {metadata_file}")
-        metadata = _verify_profile(metadata_file.parent)
+        try:
+            if is_reparse_point(profile):
+                raise ValueError(f"拒绝读取风格库重解析路径: {profile}")
+            if not stat.S_ISDIR(profile.stat().st_mode):
+                continue
+            metadata = _verify_profile(profile)
+        except (OSError, ValueError) as exc:
+            profiles.append({"name": profile.name, "path": str(profile), "builtin": False,
+                             **profile_failure(exc, profile)})
+            continue
         profiles.append({
-            "name": metadata.get("name", metadata_file.parent.name),
+            "name": metadata.get("name", profile.name),
             "version": metadata.get("version"), "updated_at": metadata.get("updated_at"),
-            "source_summary": metadata.get("source_summary"), "path": str(metadata_file.parent),
+            "source_summary": metadata.get("source_summary"), "path": str(profile),
             "builtin": False, "inherits": list(dict.fromkeys([_ENGINEERING, *metadata.get("inherits", [])])),
         })
     return sorted(profiles, key=lambda item: (str(item["name"]).casefold(), str(item["name"])))
@@ -523,16 +561,34 @@ def _profile_file(profile: Path, raw_path: str) -> tuple[str, Path]:
     return "/".join(parts), target
 
 
+def _walk_error(error: OSError) -> None:
+    raise error
+
+
 def _verify_profile(profile: Path) -> dict[str, Any]:
-    for current, dirs, files in os.walk(profile, followlinks=False):
+    try:
+        return _verify_profile_files(profile)
+    except (OSError, ValueError) as exc:
+        raise ProfileError(exc, profile) from exc
+
+
+def _verify_profile_files(profile: Path) -> dict[str, Any]:
+    if is_reparse_point(profile) or not stat.S_ISDIR(profile.stat().st_mode):
+        raise ValueError(f"风格 profile 须为普通目录: {profile}")
+    metadata_file = profile / "metadata.json"
+    actual_files: set[str] = set()
+    for current, dirs, files in os.walk(profile, followlinks=False, onerror=_walk_error):
         current_path = Path(current)
         if is_reparse_point(current_path):
             raise ValueError(f"拒绝 profile 重解析路径: {current_path}")
         for name in dirs + files:
             if is_reparse_point(current_path / name):
                 raise ValueError(f"拒绝 profile 重解析路径: {current_path / name}")
-    metadata_file = profile / "metadata.json"
-    if not metadata_file.is_file() or is_reparse_point(metadata_file):
+        for name in files:
+            file = current_path / name
+            if file != metadata_file and stat.S_ISREG(file.stat().st_mode):
+                actual_files.add(file.relative_to(profile).as_posix())
+    if is_reparse_point(metadata_file) or not stat.S_ISREG(metadata_file.stat().st_mode):
         raise ValueError("profile 缺少普通 metadata.json 文件")
     metadata = json.loads(metadata_file.read_text(encoding="utf-8"))
     if not isinstance(metadata, dict) or metadata.get("schema_version") not in (1, _PROFILE_SCHEMA):
@@ -556,13 +612,11 @@ def _verify_profile(profile: Path) -> dict[str, Any]:
         normalized_files.add(relative)
         if not isinstance(expected, str) or not re.fullmatch(r"[0-9a-fA-F]{64}", expected):
             raise ValueError(f"无效 SHA-256: {relative}")
-        if not target.is_file():
-            raise ValueError(f"profile 文件缺失: {relative}")
+        if not stat.S_ISREG(target.stat().st_mode):
+            raise ValueError(f"profile 须使用普通文件: {relative}")
         actual = hashlib.sha256(target.read_bytes()).hexdigest()
         if actual.lower() != expected.lower():
             raise ValueError(f"SHA-256 不符: {relative}")
-    actual_files = {file.relative_to(profile).as_posix() for file in profile.rglob("*")
-                    if file.is_file() and file != metadata_file}
     if actual_files != normalized_files:
         raise ValueError("metadata.json files 未覆盖完整 profile 文件")
     return metadata
@@ -576,13 +630,29 @@ def _profile_slug(name: str) -> str:
     return name
 
 
-def _resolve_profiles(name: str, library: Path, stage: Path) -> list[tuple[str, Path, dict[str, Any]]]:
-    builtin = stage / "builtin"
-    builtin.mkdir()
-    for relative, content in bundled_files("style/engineering").items():
-        _, target = _profile_file(builtin, relative)
+def _stage_bundled_profile(name: str, stage: Path) -> tuple[Path, dict[str, Any]]:
+    profile = stage / "builtin" / name
+    profile.mkdir(parents=True)
+    try:
+        files = bundled_files(f"style/{name}")
+    except OSError as exc:
+        raise ProfileError(exc, profile) from exc
+    for relative, content in files.items():
+        _, target = _profile_file(profile, relative)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(content)
+    metadata = _verify_profile(profile)
+    origin = metadata.get("origin_sha256")
+    actual = hashlib.sha256((profile / _MAIN_DOCUMENT).read_bytes()).hexdigest()
+    if not isinstance(origin, str) or origin.lower() != actual:
+        raise ProfileError(ValueError(
+            f"包内 {name} origin_sha256 与 {_MAIN_DOCUMENT} SHA-256 不符"), profile)
+    return profile, metadata
+
+
+def _resolve_profiles(name: str, library: Path, stage: Path,
+                      fallbacks: list[dict[str, Any]]) -> list[tuple[str, Path, dict[str, Any]]]:
+    builtin, builtin_metadata = _stage_bundled_profile(_ENGINEERING, stage)
     resolved: list[tuple[str, Path, dict[str, Any]]] = []
     visited: set[str] = set()
     active: set[str] = set()
@@ -595,9 +665,16 @@ def _resolve_profiles(name: str, library: Path, stage: Path) -> list[tuple[str, 
             return
         active.add(slug)
         profile = builtin if slug == _ENGINEERING else library / slug
-        if is_reparse_point(profile) or not profile.is_dir():
-            raise FileNotFoundError(f"风格 profile 不存在或路径无效: {profile}")
-        metadata = _verify_profile(profile)
+        try:
+            metadata = builtin_metadata if slug == _ENGINEERING else _verify_profile(profile)
+        except ProfileError as exc:
+            if slug != "default" or exc.details["reason"] != "permission_denied":
+                raise
+            original = profile
+            profile, metadata = _stage_bundled_profile(slug, stage)
+            fallbacks.append({"name": slug, "from": str(original), "to": f"builtin:{slug}",
+                              **profile_failure(exc, original),
+                              "origin_sha256": metadata["origin_sha256"]})
         for parent in metadata.get("inherits", []):
             visit(parent)
         resolved.append((slug, profile, metadata))
@@ -609,8 +686,9 @@ def _resolve_profiles(name: str, library: Path, stage: Path) -> list[tuple[str, 
     return resolved
 
 
-def _compose_profile(name: str, library: Path, stage: Path) -> Path:
-    profiles = _resolve_profiles(name, library, stage)
+def _compose_profile(name: str, library: Path, stage: Path,
+                     fallbacks: list[dict[str, Any]]) -> Path:
+    profiles = _resolve_profiles(name, library, stage, fallbacks)
     selected = next(item for item in profiles if item[0] == name)
     staged = stage / "profile"
     shutil.copytree(selected[1], staged)
@@ -637,6 +715,8 @@ def _compose_profile(name: str, library: Path, stage: Path) -> Path:
             stream.write("\n继承规范（全部适用 hard 项参与同一门禁）：\n\n" + "\n".join(links) + "\n")
     metadata.update(schema_version=_PROFILE_SCHEMA, inherits=[item[0] for item in profiles if item[0] != name],
                     composition=composition, forbidden_operators=sorted(operators))
+    if fallbacks:
+        metadata["fallbacks"] = fallbacks
     metadata["files"] = {
         file.relative_to(staged).as_posix(): hashlib.sha256(file.read_bytes()).hexdigest()
         for file in sorted(staged.rglob("*")) if file.is_file() and file != staged / "metadata.json"
@@ -647,7 +727,7 @@ def _compose_profile(name: str, library: Path, stage: Path) -> Path:
     return staged
 
 
-def use_profile(name: str, dest: Path, *, force: bool = False) -> Path:
+def use_profile(name: str, dest: Path, *, force: bool = False) -> dict[str, Any]:
     _profile_slug(name)
     library = style_home()
     destination = dest.expanduser().resolve() / "halcon-mcp"
@@ -658,8 +738,9 @@ def use_profile(name: str, dest: Path, *, force: bool = False) -> Path:
     destination.parent.mkdir(parents=True, exist_ok=True)
     stage = Path(tempfile.mkdtemp(prefix=".halcon-mcp-style-", dir=destination.parent))
     backup: Path | None = None
+    fallbacks: list[dict[str, Any]] = []
     try:
-        staged = _compose_profile(name, library, stage)
+        staged = _compose_profile(name, library, stage, fallbacks)
         if destination.exists():
             backup = destination.with_name(destination.name + ".bak")
             if backup.exists():
@@ -674,4 +755,5 @@ def use_profile(name: str, dest: Path, *, force: bool = False) -> Path:
             raise
     finally:
         shutil.rmtree(stage, ignore_errors=True)
-    return destination
+    return {"ok": True, "destination": str(destination),
+            "backup": str(backup) if backup else None, "fallbacks": fallbacks}

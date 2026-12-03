@@ -127,6 +127,7 @@ def build_parser() -> argparse.ArgumentParser:
     style_use.add_argument("name", help="风格 profile slug")
     style_use.add_argument("--dest", type=Path, default=Path.cwd(), help="复制目标父目录（默认当前目录）")
     style_use.add_argument("--force", action="store_true", help="备份并替换现有 halcon-mcp 目录")
+    style_use.add_argument("--json", action="store_true", help="输出包含来源回退与错误原因的 JSON 回执")
 
     sub.add_parser("serve", help="以 stdio 启动 MCP Server")
 
@@ -2344,18 +2345,36 @@ def cmd_style(args: argparse.Namespace) -> int:
             if args.format == "json":
                 print(json.dumps(profiles, ensure_ascii=False, indent=2, sort_keys=True))
             elif profiles:
-                print("name\tversion\tupdated_at\tsource_summary\tpath\tbuiltin\tinherits")
+                list_columns = ("name", "version", "updated_at", "source_summary", "path", "builtin",
+                                "inherits", "status", "reason", "message", "repair")
+                print("\t".join(list_columns))
                 for item in profiles:
-                    print("\t".join(str(item.get(key, "")) for key in (
-                        "name", "version", "updated_at", "source_summary", "path", "builtin", "inherits")))
+                    print("\t".join(str(item.get(key, "ok" if key == "status" else ""))
+                                    for key in list_columns))
             return 0
-        destination = style.use_profile(args.name, args.dest, force=args.force)
-        print(destination)
-        backup = destination.with_name(destination.name + ".bak")
-        if args.force and backup.exists():
-            _info(f"原风格目录已备份: {backup}")
+        receipt = style.use_profile(args.name, args.dest, force=args.force)
+        for fallback in receipt["fallbacks"]:
+            _err(f"警告 [{fallback['reason']}]: {fallback['from']} 读取失败，"
+                 f"已回退到包内 {fallback['to']}（origin_sha256={fallback['origin_sha256']}）。"
+                 f"{fallback['message']}；{fallback['repair']}")
+        if args.json:
+            print(json.dumps(receipt, ensure_ascii=False, indent=2, sort_keys=True))
+        else:
+            print(receipt["destination"])
+        if receipt["backup"]:
+            _err(f"原风格目录已备份: {receipt['backup']}")
         return 0
+    except style.ProfileError as exc:
+        if getattr(args, "json", False) or (
+            args.style_action == "list" and args.format == "json"
+        ):
+            print(json.dumps({"ok": False, **exc.details}, ensure_ascii=False, indent=2, sort_keys=True))
+        _err(f"style {args.style_action} 失败 [{exc.details['reason']}]: "
+             f"{exc}；{exc.details['repair']}")
+        return 1
     except (OSError, ValueError, json.JSONDecodeError, UnicodeError) as exc:
+        if getattr(args, "json", False):
+            print(json.dumps({"ok": False, "message": str(exc)}, ensure_ascii=False, indent=2))
         _err(f"style {args.style_action} 失败: {exc}")
         return 1
 
