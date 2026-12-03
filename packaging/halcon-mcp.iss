@@ -14,7 +14,7 @@
 
 #define MyAppName "HALCON Knowledge MCP"
 #ifndef MyAppVersion
-  #define MyAppVersion "0.3.1"
+  #define MyAppVersion "0.3.2"
 #endif
 #define MyAppExeName "halcon-mcp.exe"
 #define MyAppPublisher "HALCON MCP Project"
