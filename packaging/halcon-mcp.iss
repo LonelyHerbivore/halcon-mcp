@@ -942,10 +942,10 @@ end;
 function SyncSelectedSkills(ClientLabel, Client: String;
   Receipt: TStringList): Boolean;
 var
-  ResultCode, Index: Integer;
-  CheckUser, CommandLine, ReportPath: String;
+  ResultCode, Index, VerifyResultCode: Integer;
+  CheckUser, CommandLine, ReportPath, VerifyReportPath, VerifyReceiptPath: String;
   DetailLines: TArrayOfString;
-  SameUser, Started: Boolean;
+  SameUser, Started, VerifyStarted, VerifyReceiptLoaded: Boolean;
 begin
   Result := False;
   CheckUser := '--home "' + ExpandConstant('{app}')
@@ -989,10 +989,43 @@ begin
     for Index := 0 to GetArrayLength(DetailLines) - 1 do
       Receipt.Add('[INFO] ' + DetailLines[Index]);
     DeleteFile(ReportPath);
+
+    VerifyReportPath := GetEnv('USERPROFILE') + '\.halcon-mcp\assets-verify-' + Client + '.json';
+    VerifyReceiptPath := ChangeFileExt(VerifyReportPath, '.txt');
+    DeleteFile(VerifyReportPath);
+    DeleteFile(VerifyReceiptPath);
+    CommandLine := '--home "' + ExpandConstant('{app}')
+      + '" lifecycle assets-verify --client ' + Client
+      + ' --asset-report --asset-report-path "' + VerifyReportPath + '"';
+    VerifyResultCode := -1;
+    try
+      VerifyStarted := ExecAsOriginalUser(ExePath, CommandLine, ExpandConstant('{app}'),
+        SW_HIDE, ewWaitUntilTerminated, VerifyResultCode);
+    except
+      VerifyStarted := False;
+    end;
+    VerifyReceiptLoaded := False;
+    if VerifyStarted and FileExists(VerifyReceiptPath) then
+      VerifyReceiptLoaded := LoadStringsFromFile(VerifyReceiptPath, DetailLines);
+    if VerifyReceiptLoaded then
+      for Index := 0 to GetArrayLength(DetailLines) - 1 do
+        Receipt.Add(DetailLines[Index]);
+    DeleteFile(VerifyReportPath);
+    DeleteFile(VerifyReceiptPath);
+    if not VerifyStarted or (VerifyResultCode <> 0) or not VerifyReceiptLoaded then
+    begin
+      if not VerifyReceiptLoaded then
+        Receipt.Add('[FAILED] ' + ClientLabel
+          + '/assets-verify：无法读取原始用户可读性校验回执。');
+      if VerifyStarted and (VerifyResultCode <> 0) then
+        Receipt.Add('[FAILED] ' + ClientLabel + '/assets-verify (exit='
+          + IntToStr(VerifyResultCode) + ')');
+      Exit;
+    end;
     if (Client = 'codex') or (Client = 'claude')
       or (Client = 'antigravity') or (Client = 'dsh') then
       Receipt.Add('[OK] ' + ClientLabel
-        + '/skills-sync：两个技能已更新，逐项结果见上述回执；默认规范按归属规则同步。')
+        + '/skills-sync：技能与 default profile 均可读且 SHA-256 与归属记录匹配。')
     else
       Receipt.Add('[MANUAL] ' + ClientLabel
         + ' 未核实全局 skills 目录；default 规范已同步。'
