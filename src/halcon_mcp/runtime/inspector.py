@@ -601,6 +601,8 @@ def _inspect_region(
         "precision": {
             "coordinate_system": "row/column，0 起；Region 为整数像素集合",
             "area_unit": "px²（整数像素个数）",
+            "bbox_width": "column2 - column1 + 1（inclusive，整数像素数）",
+            "bbox_height": "row2 - row1 + 1（inclusive，整数像素数）",
             "center": "HALCON area_center 的质心（浮点，亚像素精度仅表示统计意义）",
             "circularity": "HALCON circularity：4π·area/perimeter²，完全无关的形状细节不参与",
         },
@@ -625,8 +627,8 @@ def _inspect_region(
         if METRIC_BBOX in metrics:
             box = ha.smallest_rectangle1(single)
             entry["bbox"] = [int(value[0]) for value in box]
-            entry["bbox_width"] = entry["bbox"][2] - entry["bbox"][0] + 1
-            entry["bbox_height"] = entry["bbox"][3] - entry["bbox"][1] + 1
+            entry["bbox_width"] = entry["bbox"][3] - entry["bbox"][1] + 1
+            entry["bbox_height"] = entry["bbox"][2] - entry["bbox"][0] + 1
         objects.append(entry)
     payload["objects"] = objects
     payload["returned"] = len(objects)
@@ -728,7 +730,9 @@ def _inspect_xld(
         "allowed_metrics": list(XLD_METRICS),
         "bbox_order": ["row1", "column1", "row2", "column2"],
         "precision": {
-            "coordinate_system": "row/column，0 起；XLD 坐标为亚像素浮点",
+            "coordinate_system": "row/column，0 起；XLD 为连续坐标，亚像素浮点",
+            "bbox_width": "column2 - column1（连续坐标跨度，不加 1）",
+            "bbox_height": "row2 - row1（连续坐标跨度，不加 1）",
             "length": "HALCON length_xld（轮廓长度，非包围盒周长）",
         },
     }
@@ -749,8 +753,8 @@ def _inspect_xld(
         if METRIC_BBOX in metrics:
             box = ha.smallest_rectangle1_xld(single)
             entry["bbox"] = [float(value[0]) for value in box]
-            entry["bbox_width"] = entry["bbox"][2] - entry["bbox"][0]
-            entry["bbox_height"] = entry["bbox"][3] - entry["bbox"][1]
+            entry["bbox_width"] = entry["bbox"][3] - entry["bbox"][1]
+            entry["bbox_height"] = entry["bbox"][2] - entry["bbox"][0]
         rows, columns = ha.get_contour_xld(single)
         entry["point_count"] = len(rows)
         objects.append(entry)
