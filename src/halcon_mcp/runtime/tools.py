@@ -56,6 +56,7 @@ from halcon_mcp.runtime.contract import (
     compact_run_result,
     compact_validate_result,
     dumps,
+    input_file_error,
     normalize_metrics,
     validate_response_detail,
 )
@@ -589,7 +590,10 @@ def run_hdevelop(
     相对路径按服务当前工作目录解析为绝对路径。复用既有执行前后指纹核对，
     在 ``inputs[]`` 与 run.json 中记录 ``source="declared"``、``sha256``、
     ``sha256_before``；声明表示文件身份，实际读取证据仍按既有来源分级。
-    缺失文件保留 ``exists=false``；重复路径合并并保留最强来源。省略时行为和回执字段保持不变。
+    声明项的文件类型/读取诊断使用结构化 ``error``，``errors[]`` 分别保留 before/after 原因；
+    证据不足标记 ``fingerprint_status=unverified``，两份有效 SHA 不同时才标记内容变化。
+    文件诊断独立于执行状态；解析失败在 Worker 启动前返回字段级错误。
+    重复路径合并并保留最强来源。省略时行为和回执字段保持不变。
 
     ``outputs`` 默认空集合，只对显式声明的名字即时采样并写入回执。
     ``capture_policy="lightweight"`` 默认在成功后把其余标量/小元组写入 run.json，
@@ -632,6 +636,12 @@ def run_hdevelop(
     ):
         return _error("invalid_argument", "extra_inputs 必须是非空文件路径字符串组成的列表",
                       field="extra_inputs", expected="list[str]", actual=extra_inputs)
+    declared_paths: list[Path] = []
+    for index, value in enumerate(extra_inputs or ()):
+        try:
+            declared_paths.append(Path(value).expanduser().resolve())
+        except (OSError, RuntimeError, ValueError) as exc:
+            return {"ok": False, "error": input_file_error(value, f"extra_inputs[{index}]", "resolve", exc)}
     observe_request: ObserveRequest | None = None
     capture_plan: dict[str, Any] | None = None
     if observe is not None:
@@ -666,7 +676,7 @@ def run_hdevelop(
             capture_policy=capture_policy,
             sample=sample,
             timeout_seconds=float(timeout_seconds or DEFAULT_TIMEOUT_SECONDS),
-            extra_inputs=tuple(Path(value).expanduser().resolve() for value in (extra_inputs or ())),
+            extra_inputs=tuple(declared_paths),
             capture_iconic=(
                 capture_plan["iconic"] if capture_plan else tuple(capture_iconic or ())
             ),

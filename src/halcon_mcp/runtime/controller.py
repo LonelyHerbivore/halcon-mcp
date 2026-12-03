@@ -764,7 +764,8 @@ class RuntimeController:
             # 「运行期间同一路径被换成另一张图」误记成实际执行的输入（回执里的路径写
             # 的是 A，事后读到的却是 B 的内容）。执行后再采一次只用于核对稳定性。
             inputs_before = snapshot_hashes(
-                _candidate_input_paths(request, script_text, script.parent)
+                _candidate_input_paths(request, script_text, script.parent),
+                declared_fields=_declared_input_fields(request),
             )
 
             from halcon_mcp.runtime.source_location import collect_run_sources
@@ -1948,6 +1949,14 @@ def _sha_unchanged(path: Path, expected: str) -> bool:
         return False
 
 
+def _declared_input_fields(request: RunRequest) -> dict[str, str]:
+    """去重后仍能追溯到声明列表首次出现的位置。"""
+    fields: dict[str, str] = {}
+    for index, path in enumerate(request.extra_inputs):
+        fields.setdefault(str(path), f"extra_inputs[{index}]")
+    return fields
+
+
 def _candidate_input_paths(
     request: RunRequest, script_text: str, base_dir: Path
 ) -> tuple[Path, ...]:
@@ -1997,6 +2006,8 @@ def _hash_run_inputs(
     **时序**：每条都带执行前指纹 ``sha256_before``。执行后磁盘内容变了就标
     ``content_changed=true`` 并把两份指纹都留下——此时「读了哪一份」无法事后断定，
     因此不计入执行绑定（详见 :func:`experiment_contract.resolve_image_identity`）。
+    显式声明路径的 ``errors[]`` 合并 before/after 原因；缺少任一有效指纹记为 unverified，
+    两份有效 SHA 不同时才确认 content_changed。未声明候选保持既有合并语义。
     """
     applied: Mapping[str, Any] = {}
     if status == STATUS_OK:
@@ -2015,15 +2026,33 @@ def _hash_run_inputs(
         resolved = Path(path).expanduser().resolve()
         target = iconic if str(resolved) in loaded else requested_only
         target.append(resolved)
+    declared_fields = _declared_input_fields(request)
     entries = hash_inputs(
         (
             *((path, INPUT_SOURCE_STATIC) for path in discovered),
             *((path, INPUT_SOURCE_ICONIC) for path in iconic),
             *((path, INPUT_SOURCE_DECLARED) for path in (*request.extra_inputs, *requested_only)),
-        )
+        ),
+        declared_fields=declared_fields,
     )
     for entry in entries:
-        before = inputs_before.get(str(Path(entry["path"])))
+        key = str(Path(entry["path"]))
+        before = inputs_before.get(key)
+        if key in declared_fields:
+            entry["sha256_before"] = before.get("sha256") if before else None
+            errors = [snapshot["error"] for snapshot in (before, entry)
+                      if snapshot and snapshot.get("error")]
+            if errors:
+                entry["errors"] = errors
+                entry["error"] = errors[-1]
+            before_sha = entry["sha256_before"]
+            after_sha = entry.get("sha256")
+            if before_sha and after_sha:
+                if before_sha != after_sha:
+                    entry["content_changed"] = True
+            else:
+                entry["fingerprint_status"] = "unverified"
+            continue
         if before is None:
             # 执行前没能采样（例如路径在执行期间才出现）：无法证明稳定性。
             entry["sha256_before"] = None
