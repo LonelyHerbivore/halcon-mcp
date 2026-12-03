@@ -2486,14 +2486,20 @@ def cmd_lifecycle(args: argparse.Namespace) -> int:
                 report_raw = (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
                 _replace(report, _read_file(report), report_raw)
                 receipt = report.with_suffix(".txt")
-                receipt_lines = [
-                    (
-                        f"[OK] {args.client}/{item['name']}: 可读，SHA-256 与归属记录一致"
-                        if item["status"] == "ok"
-                        else f"[FAILED] {args.client}/{item['name']}: {item['failure']}"
+                receipt_lines = []
+                for item in payload["items"]:
+                    status = "OK" if item["status"] == "ok" else "FAILED"
+                    line = (
+                        f"[{status}] {args.client}/{item['name']} path=\"{item['path']}\" "
+                        f"sha256={item['sha256'] or '-'} "
+                        f"expected_sha256={item['expected_sha256'] or '-'} "
+                        f"profile={item['profile'] or '-'} "
+                        f"readable={str(item['readable']).lower()}"
                     )
-                    for item in payload["items"]
-                ]
+                    if item["failure"]:
+                        failure = str(item["failure"]).replace("\r", " ").replace("\n", " ")
+                        line += f" failure={failure}"
+                    receipt_lines.append(line)
                 _replace(
                     receipt, _read_file(receipt), ("\n".join(receipt_lines) + "\n").encode("utf-8"),
                 )
