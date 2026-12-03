@@ -12,6 +12,7 @@ import json
 import ntpath
 import os
 import re
+import secrets
 import shutil
 import stat
 import subprocess
@@ -25,6 +26,9 @@ from typing import Any
 OWNERS_FILE = Path("config") / "installer-agent-owners.json"
 NAMES = ("halcon", "halcon-runtime", "halcon-e", "halcon-runtime-e")
 TABLE = re.compile(r"(?m)^[ \t]*\[([^\]\r\n]+)\][ \t]*(?:\#[^\r\n]*)?(?:\r?\n|$)")
+SE_FILE_OBJECT = 1
+DACL_SECURITY_INFORMATION = 0x00000004
+SE_DACL_PROTECTED = 0x1000
 
 
 class LifecycleError(RuntimeError):
@@ -285,7 +289,13 @@ def _directory_files(path: Path) -> dict[str, bytes] | None:
     if not path.is_dir() or is_reparse_point(path):
         return None
     result: dict[str, bytes] = {}
-    for current, dirs, names in os.walk(path, followlinks=False):
+    walk_failed = False
+
+    def mark_walk_failed(_error: OSError) -> None:
+        nonlocal walk_failed
+        walk_failed = True
+
+    for current, dirs, names in os.walk(path, followlinks=False, onerror=mark_walk_failed):
         parent = Path(current)
         for name in dirs + names:
             child = parent / name
@@ -297,7 +307,7 @@ def _directory_files(path: Path) -> dict[str, bytes] | None:
                 result[child.relative_to(path).as_posix()] = child.read_bytes()
             except OSError:
                 return None
-    return result
+    return None if walk_failed else result
 
 
 def _asset_path_safe(path: Path) -> None:
@@ -310,6 +320,61 @@ def _asset_path_safe(path: Path) -> None:
             raise LifecycleError(f"拒绝写入资源重解析路径: {parent}")
 
 
+def _make_staging_dir(parent: Path, prefix: str) -> Path:
+    while True:
+        candidate = parent / f"{prefix}{secrets.token_hex(6)}"
+        try:
+            os.mkdir(candidate)
+        except FileExistsError:
+            continue
+        _asset_path_safe(candidate)
+        return candidate
+
+
+def _dacl_protected(path: Path) -> bool:
+    if os.name != "nt":
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        advapi32 = ctypes.WinDLL("advapi32", use_last_error=True)
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        get_security_info = advapi32.GetNamedSecurityInfoW
+        get_security_info.argtypes = [
+            wintypes.LPWSTR, wintypes.DWORD, wintypes.DWORD,
+            ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_void_p),
+            ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_void_p),
+            ctypes.POINTER(ctypes.c_void_p),
+        ]
+        get_security_info.restype = wintypes.DWORD
+        get_control = advapi32.GetSecurityDescriptorControl
+        get_control.argtypes = [
+            ctypes.c_void_p, ctypes.POINTER(wintypes.WORD), ctypes.POINTER(wintypes.DWORD),
+        ]
+        get_control.restype = wintypes.BOOL
+        descriptor = ctypes.c_void_p()
+        result = get_security_info(
+            str(path), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION,
+            None, None, None, None, ctypes.byref(descriptor),
+        )
+        if result != 0:
+            return False
+        try:
+            control = wintypes.WORD()
+            revision = wintypes.DWORD()
+            return bool(
+                get_control(descriptor, ctypes.byref(control), ctypes.byref(revision))
+                and control.value & SE_DACL_PROTECTED
+            )
+        finally:
+            kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+            kernel32.LocalFree.restype = ctypes.c_void_p
+            kernel32.LocalFree(descriptor)
+    except Exception:
+        return False
+
+
 def _replace_asset_directory(
     path: Path,
     files: dict[str, bytes],
@@ -319,7 +384,7 @@ def _replace_asset_directory(
 ) -> None:
     _asset_path_safe(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    stage = Path(tempfile.mkdtemp(prefix=f".{path.name}.halcon-mcp-", dir=path.parent))
+    stage = _make_staging_dir(path.parent, f".{path.name}.halcon-mcp-")
     backup: Path | None = None
     try:
         for relative, content in files.items():
@@ -338,7 +403,7 @@ def _replace_asset_directory(
             raise LifecycleError(f"拒绝覆盖未验证归属的资源目录: {path}")
         _asset_path_safe(path)
         if exists:
-            backup = Path(tempfile.mkdtemp(prefix=f".{path.name}.backup-", dir=path.parent))
+            backup = _make_staging_dir(path.parent, f".{path.name}.backup-")
             backup.rmdir()
             path.rename(backup)
         try:
@@ -506,9 +571,13 @@ def _default_status(path: Path, files: dict[str, bytes], previous: object) -> tu
         return "preserved_modified", None
     if not unchanged_origin or not intact_files:
         return "preserved_modified", None
-    if _asset_digest(current) == wanted:
-        return "unchanged", {"path": str(path), "sha256": wanted}
-    _replace_asset_directory(path, files, expected_digest=_asset_digest(current))
+    current_digest = _asset_digest(current)
+    if current_digest == wanted:
+        if not _dacl_protected(path):
+            return "unchanged", {"path": str(path), "sha256": wanted}
+        _replace_asset_directory(path, files, expected_digest=current_digest)
+        return "updated", {"path": str(path), "sha256": wanted}
+    _replace_asset_directory(path, files, expected_digest=current_digest)
     return "updated", {"path": str(path), "sha256": wanted}
 
 
@@ -571,6 +640,104 @@ def sync_assets(client: str, home: Path) -> dict[str, Any]:
     _replace(record_path, prior_raw, _json_dump(owners, prior_raw))
     return {"client": client, "results": results, "skills_root": str(skill_root) if skill_root else None,
             "backups": backups, "skill_receipts": skill_receipts, "default_profile": str(profile)}
+
+
+def _asset_verification_item(
+    name: str,
+    path: Path,
+    record: object,
+    *,
+    profile: str | None = None,
+    ownership_error: str | None = None,
+) -> dict[str, Any]:
+    failures: list[str] = []
+    if ownership_error:
+        failures.append(ownership_error)
+    expected_digest: str | None = None
+    if not isinstance(record, dict):
+        failures.append("installer-agent-owners.json 缺少资源归属记录")
+    else:
+        recorded_path = record.get("path")
+        if not isinstance(recorded_path, str) or not Path(recorded_path).is_absolute():
+            failures.append("资源归属记录缺少有效绝对路径")
+        elif os.path.normcase(os.path.abspath(recorded_path)) != os.path.normcase(os.path.abspath(path)):
+            failures.append("资源归属路径与客户端预期路径不一致")
+        digest = record.get("sha256")
+        if isinstance(digest, str):
+            expected_digest = digest
+        else:
+            failures.append("资源归属记录缺少 SHA-256")
+
+    readable = False
+    actual_digest: str | None = None
+    try:
+        _asset_path_safe(path)
+        info = path.stat()
+    except FileNotFoundError:
+        failures.append("资源目录不存在")
+    except PermissionError as exc:
+        failures.append(f"读取资源目录权限不足: {exc}")
+    except (LifecycleError, OSError) as exc:
+        failures.append(f"资源目录读取失败: {exc}")
+    else:
+        if not stat.S_ISDIR(info.st_mode):
+            failures.append("资源路径不是目录")
+        else:
+            files = _directory_files(path)
+            if files is None:
+                failures.append("资源目录不可读或包含重解析点")
+            else:
+                readable = True
+                actual_digest = _asset_digest(files)
+
+    sha_matches = readable and expected_digest is not None and actual_digest == expected_digest
+    if readable and expected_digest is not None and not sha_matches:
+        failures.append("资源 SHA-256 与 installer-agent-owners.json 不一致")
+    return {
+        "name": name,
+        "path": str(path),
+        "profile": profile,
+        "sha256": actual_digest,
+        "expected_sha256": expected_digest,
+        "readable": readable,
+        "sha256_matches": sha_matches,
+        "status": "ok" if not failures else "failed",
+        "failure": "; ".join(failures) or None,
+    }
+
+
+def verify_assets(client: str, home: Path) -> dict[str, Any]:
+    """Verify that the selected client's installed assets are readable and owned."""
+    skill_root = _skills_root(client)
+    if skill_root is None:
+        raise LifecycleError(f"不支持的客户端: {client}")
+    try:
+        owners = _read_owners(home, home / "halcon-mcp.exe")
+        ownership_error = None
+    except (LifecycleError, OSError, ValueError) as exc:
+        owners = {"assets": {}}
+        ownership_error = f"读取 installer-agent-owners.json 失败: {exc}"
+    assets = owners.get("assets", {})
+    skills = assets.get("skills", {}) if isinstance(assets, dict) else {}
+    client_skills = skills.get(client, {}) if isinstance(skills, dict) else {}
+    if not isinstance(client_skills, dict):
+        client_skills = {}
+    items = [
+        _asset_verification_item(
+            name, skill_root.absolute() / name, client_skills.get(name),
+            ownership_error=ownership_error,
+        )
+        for name in ("halcon-style-author", "halcon-style-develop")
+    ]
+    from halcon_mcp.style import style_home
+
+    profile_path = style_home().absolute() / "default"
+    default_record = assets.get("default") if isinstance(assets, dict) else None
+    items.append(_asset_verification_item(
+        "default", profile_path, default_record, profile="default", ownership_error=ownership_error,
+    ))
+    return {"client": client, "profile": "default", "ok": all(item["status"] == "ok" for item in items),
+            "items": items}
 
 
 def remove_assets(home: Path) -> dict[str, Any]:

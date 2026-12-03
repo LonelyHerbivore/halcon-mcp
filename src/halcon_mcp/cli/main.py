@@ -95,7 +95,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     lifecycle_parser = sub.add_parser("lifecycle", help="安装器的 Agent 注册和卸载进程管理")
     lifecycle_parser.add_argument(
-        "action", choices=("sync", "remove", "processes", "stop", "same-user", "skills-sync", "assets-remove", "dsh-probe", "dsh-sync", "dsh-remove", "antigravity-probe", "antigravity-tracked")
+        "action", choices=("sync", "remove", "processes", "stop", "same-user", "skills-sync", "assets-verify", "assets-remove", "dsh-probe", "dsh-sync", "dsh-remove", "antigravity-probe", "antigravity-tracked")
     )
     lifecycle_parser.add_argument("--client", choices=("codex", "claude", "dsh", "antigravity"))
     lifecycle_parser.add_argument("--runtime-python", type=Path)
@@ -105,7 +105,8 @@ def build_parser() -> argparse.ArgumentParser:
     lifecycle_parser.add_argument("--report", action="store_true", help="将 DSH 兼容性与手动接入指引写入安装根")
     lifecycle_parser.add_argument("--force", action="store_true")
     lifecycle_parser.add_argument("--json", action="store_true")
-    lifecycle_parser.add_argument("--asset-report", action="store_true", help="将 skills-sync 结果写入安装根 logs")
+    lifecycle_parser.add_argument("--asset-report", action="store_true", help="保存资源同步或可读性校验回执")
+    lifecycle_parser.add_argument("--asset-report-path", type=Path, help="指定 assets-verify 回执 JSON 路径")
 
     style_parser = sub.add_parser("style", help="扫描 HDevelop 风格并管理全局风格库")
     style_sub = style_parser.add_subparsers(dest="style_action", required=True)
@@ -2405,6 +2406,7 @@ def cmd_lifecycle(args: argparse.Namespace) -> int:
         stop_processes,
         sync_assets,
         sync_client,
+        verify_assets,
     )
 
     if args.home is None and args.action not in ("dsh-probe", "antigravity-probe"):
@@ -2417,8 +2419,12 @@ def cmd_lifecycle(args: argparse.Namespace) -> int:
         with suppress(OSError):
             failure_report.unlink(missing_ok=True)
     try:
-        if args.asset_report and args.action != "skills-sync":
-            raise LifecycleError("--asset-report 仅适用于 skills-sync")
+        if args.asset_report and args.action not in ("skills-sync", "assets-verify"):
+            raise LifecycleError("--asset-report 仅适用于 skills-sync 或 assets-verify")
+        if args.asset_report_path is not None and (
+            args.action != "assets-verify" or not args.asset_report
+        ):
+            raise LifecycleError("--asset-report-path 必须与 assets-verify --asset-report 同用")
         if args.action == "dsh-probe":
             from halcon_mcp.installer.dsh import encode_receipt, inspect_dsh, manual_receipt
 
@@ -2466,6 +2472,31 @@ def cmd_lifecycle(args: argparse.Namespace) -> int:
                 report = home / "logs" / "skills-sync-result.json"
                 report_raw = (json.dumps(payload, ensure_ascii=False) + "\n").encode("utf-8")
                 _replace(report, _read_file(report), report_raw)
+        elif args.action == "assets-verify":
+            if args.client is None:
+                raise LifecycleError("assets-verify 必须提供 --client")
+            payload = verify_assets(args.client, home)
+            if args.asset_report:
+                if args.asset_report_path is None:
+                    from halcon_mcp.style import style_home
+
+                    report = style_home().absolute().parent / "logs" / "assets-verify-result.json"
+                else:
+                    report = args.asset_report_path
+                report_raw = (json.dumps(payload, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+                _replace(report, _read_file(report), report_raw)
+                receipt = report.with_suffix(".txt")
+                receipt_lines = [
+                    (
+                        f"[OK] {args.client}/{item['name']}: 可读，SHA-256 与归属记录一致"
+                        if item["status"] == "ok"
+                        else f"[FAILED] {args.client}/{item['name']}: {item['failure']}"
+                    )
+                    for item in payload["items"]
+                ]
+                _replace(
+                    receipt, _read_file(receipt), ("\n".join(receipt_lines) + "\n").encode("utf-8"),
+                )
         elif args.action == "assets-remove":
             payload = remove_assets(home)
         elif args.action == "sync":
@@ -2509,6 +2540,8 @@ def cmd_lifecycle(args: argparse.Namespace) -> int:
         print(json.dumps(payload, ensure_ascii=False))
     else:
         _info(json.dumps(payload, ensure_ascii=False))
+    if args.action == "assets-verify" and not payload["ok"]:
+        return 1
     if args.action == "antigravity-probe" and not payload["supported"]:
         return 12
     if args.action == "antigravity-tracked" and payload["tracked"]:
