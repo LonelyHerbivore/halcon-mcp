@@ -26,6 +26,10 @@
 
 以“角色 + glob + 豁免”描述文件清单；从参考项目提炼角色，保持通用表达，避免固定业务文件名。基准清单可读取已安装 default 的同名章节；这里保留项目实际确认范围。列出入口、算法库、接口、探针等角色，明确新增、改名、缺失时由维护者确认更新范围。开发 skill 直接按此识别 final。
 
+## 模板与清单
+
+新 profile 必须包含 `templates_and_checklist.md`，并在主文档中索引。无专用模板时，从已安装 default 复制当前版本的同名文件；`metadata.json` 的 `template_source` 记录实际来源及版本或模板文件哈希。从 default 复制时，填写 `default@<实际 version>`（当前为 `default@4`）或 `default@<default 的 files 中该模板的 SHA-256>`。
+
 ## metadata.json
 
 ```json
@@ -38,15 +42,17 @@
   "updated_at": "<带时区的 ISO-8601 时间>",
   "halcon_version": "24.11",
   "source_summary": "<脱敏来源摘要和覆盖范围>",
+  "template_source": "default@4",
   "skill_version": "2",
   "origin_sha256": "<全局主文档原始字节的 SHA-256>",
   "files": {
-    "HALCON_CODING_STANDARDS.md": "<SHA-256>"
+    "HALCON_CODING_STANDARDS.md": "<SHA-256>",
+    "templates_and_checklist.md": "<SHA-256>"
   }
 }
 ```
 
-`files` 收录主文档、全部拆分文档与示例，每个值均为原始字节的 64 位十六进制 SHA-256；根 `metadata.json` 排除，避免自引用。路径相对 profile 根，统一 `/`，拒绝空段、`.`、`..`、绝对路径、盘符和链接。`origin_sha256` 保留全局原件哈希供安装升级判断，组合后的文件校验使用 `files`。
+`files` 收录主文档、`templates_and_checklist.md`、全部拆分文档与示例，每个值均为原始字节的 64 位十六进制 SHA-256；根 `metadata.json` 排除，避免自引用。路径相对 profile 根，统一 `/`，拒绝空段、`.`、`..`、绝对路径、盘符和链接。`origin_sha256` 保留全局原件哈希供安装升级判断，组合后的文件校验使用 `files`。
 
 `inherits` 为 profile slug 列表，递归解析并检测循环；同名依赖去重。所有非 engineering profile 均隐式继承包内 engineering，本层由包资源提供，global 同名目录保持旁路。用户 profile 的 `inherited/` 目录保留给组合器。各依赖复制到 `inherited/<slug>/`，主文档追加链接；组合根 metadata 升为 schema 2，含完整 inherits、各来源 name/version/main_sha256 的 composition、合并后的 forbidden_operators 与全部目标文件哈希（含依赖 metadata）。多层规范共同适用，hard 冲突需先解决。
 
