@@ -1,6 +1,6 @@
 # 编码骨架与首轮证据自检
 
-适用 default v3 / HALCON 24.11。编码前按任务选取骨架，替换路径、输入与验收契约；首轮审查前核对末尾 5 条清单。规则结论以主规范及继承的 engineering 基线为准。
+适用 default v4 / HALCON 24.11。编码前按任务选取骨架，替换路径、输入与验收契约；首轮审查前核对末尾 5 条清单。规则结论以主规范及继承的 engineering 基线为准；阶段与阶段注释之间留一个空行。
 
 ## R01 / R05 红线
 
@@ -166,5 +166,5 @@ endif
 1. **标准与代码 SHA**：profile/version、主规范、继承与拆分文件的 `files` SHA 全部核对；最终代码清单及每个保存版本 SHA 与被审版本一致。
 2. **body 三层 coverage**：保存 `validate_hdevelop(validation_level="body", expected_sha256=...)` 原回执，核对 `target_load`、`dependencies`、`body_parse` 三层及目标/可达 Procedure；`execution` 与 `algorithm_accuracy` 按实际证据分别记录。
 3. **style scan 覆盖**：保存命令、退出码和完整 JSON；`enforced_files[]` 覆盖交付清单，`skipped_exempt[]` 有豁免依据，`skipped[]` 缺口及 hard/advisory 逐项处置。
-4. **运行与断言正反例**：最终 `run_hdevelop` 的 exit/status、`script_sha256`、`outputs` 实际值完整，含异常/空输入的实测回执；每个验收变量列出正例及相关反例，证据显示反例确实被拒绝；库使用精确 import 的 driver。
+4. **运行与断言正反例**：最终 `run_hdevelop` 的 exit/status、`script_sha256`、`outputs` 实际值完整，含异常/空输入的实测回执；每个验收变量列出正例及相关反例，证据显示反例确实被拒绝；负例优先使用生产脚本配合隔离输入/常量覆盖，保留被引用的负例源码以免删除后断链；库使用精确 import 的 driver。
 5. **计时边界与分母**：每项数字写明定义、分母、输入集合及 SHA、配置/阈值差异、预热与 IO、开始/结束点；非计时或无分母项注明适用性理由。

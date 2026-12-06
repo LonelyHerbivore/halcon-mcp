@@ -842,6 +842,7 @@ def _validate(job: dict[str, Any], script: Path, script_text: str) -> dict[str, 
                     payload["output_control_params"] = interface["control_outputs"]
                 bindings = []
                 identities = [validation["target"], *validation["dependencies"]]
+                available_procedures = set(payload["environment"]["initial_available_procedures"])
                 for name in dict.fromkeys(payload["used_procedures"]):
                     sites = [site for site in validation.get("source_calls", [])
                              if site["called_procedure"] == name]
@@ -852,11 +853,14 @@ def _validate(job: dict[str, Any], script: Path, script_text: str) -> dict[str, 
                         candidates = [{"source_file": item["source_file"], "file_sha256": item["file_sha256"]}
                                       for item in identities
                                       if item["source_file"] in site.get("candidate_sources", [])]
+                        builtin_dev = (not site.get("candidate_sources") and name.startswith("dev_")
+                                       and name in available_procedures)
                         bindings.append({"procedure": name, "candidate_sources": candidates,
                                          "call_site": {key: value for key, value in site.items()
                                                        if key != "candidate_sources"},
-                                         "status": "PASS" if len(candidates) == 1 else "UNVERIFIED",
-                                         "basis": "native_used_names_and_lexical_call_scope"})
+                                         "status": "PASS" if len(candidates) == 1 or builtin_dev else "UNVERIFIED",
+                                         "basis": ("halcon_available_dev_procedure" if builtin_dev else
+                                                   "native_used_names_and_lexical_call_scope")})
                 payload["dependency_bindings"] = bindings
                 unresolved = [item for item in bindings if item["status"] != "PASS"]
                 if unresolved:
@@ -872,8 +876,9 @@ def _validate(job: dict[str, Any], script: Path, script_text: str) -> dict[str, 
                 payload["coverage"]["dependencies"] = {
                     "status": "UNVERIFIED" if any(edge.get("status") == "UNVERIFIED"
                                                   for edge in validation["imports"]) else "PASS",
-                    "scope": "native_used_procedures_in_explicit_import_snapshot",
-                    "binding_details": "原生 used name 已唯一绑定；未使用缺失声明仍在 imports 保留 UNVERIFIED"}
+                    "scope": "native_used_procedures_in_import_snapshot_or_available_dev_procedures",
+                    "binding_details": "原生 used name 已从显式来源或 HALCON 可用 dev Procedure 核验；"
+                    "未使用缺失声明仍在 imports 保留 UNVERIFIED"}
                 if level == "body":
                     payload["body_verified"] = True
                     payload["coverage"]["body_parse"] = {
