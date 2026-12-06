@@ -23,7 +23,7 @@ description: 创建或修改将保留/交付的 HALCON HDevelop .hdev、.hdpl、
 
 ## 首轮证据自检
 
-首轮审查前读取项目规范索引中的 `templates_and_checklist.md`，按末尾 5 条清单核对：①标准与代码 SHA；②body 三层 coverage；③style scan 的 enforced/skipped；④run exit/script_sha/outputs 与每个断言的正反例；⑤计时边界与分母。将证据及缺口写入既有审查记录；缺项沿用 UNVERIFIED 规则处理。
+首轮审查前读取项目规范索引中的 `templates_and_checklist.md`，按末尾 5 条清单核对（若 profile 缺少该文件，按下列内联 5 条清单核对并记录 `template_missing` 缺口，不做跨目录寻址）：①标准与代码 SHA；②body 三层 coverage；③style scan 的 enforced/skipped；④run exit/script_sha/outputs 与每个断言的正反例；⑤计时边界与分母。将证据及缺口写入既有审查记录；缺项沿用 UNVERIFIED 规则处理。
 
 ## Pre-review 确定性预检门
 
