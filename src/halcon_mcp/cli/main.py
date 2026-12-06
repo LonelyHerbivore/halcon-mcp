@@ -108,7 +108,11 @@ def build_parser() -> argparse.ArgumentParser:
     lifecycle_parser.add_argument("--asset-report", action="store_true", help="保存资源同步或可读性校验回执")
     lifecycle_parser.add_argument("--asset-report-path", type=Path, help="指定 assets-verify 回执 JSON 路径")
 
-    style_parser = sub.add_parser("style", help="扫描 HDevelop 风格并管理全局风格库")
+    style_parser = sub.add_parser(
+        "style", help="扫描 HDevelop 风格并管理全局风格库",
+        description="通过 PATH 中的 halcon-mcp 调用；输出统一为 UTF-8。",
+        epilog="退出码：0 通过，1 规则 hard FAIL，2 覆盖 UNVERIFIED，3 编码或调用错误。",
+    )
     style_sub = style_parser.add_subparsers(dest="style_action", required=True)
 
     style_scan = style_sub.add_parser("scan", help="只读统计 .hdev/.hdpl/.hdvp 风格")
@@ -2372,12 +2376,12 @@ def cmd_style(args: argparse.Namespace) -> int:
             print(json.dumps({"ok": False, **exc.details}, ensure_ascii=False, indent=2, sort_keys=True))
         _err(f"style {args.style_action} 失败 [{exc.details['reason']}]: "
              f"{exc}；{exc.details['repair']}")
-        return 1
+        return 3
     except (OSError, ValueError, json.JSONDecodeError, UnicodeError) as exc:
         if getattr(args, "json", False):
             print(json.dumps({"ok": False, "message": str(exc)}, ensure_ascii=False, indent=2))
         _err(f"style {args.style_action} 失败: {exc}")
-        return 1
+        return 3
 
 
 def cmd_guidance(args: argparse.Namespace) -> int:
@@ -2568,21 +2572,30 @@ def cmd_serve(args: argparse.Namespace) -> int:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = build_parser()
     cli_args = list(argv) if argv is not None else sys.argv[1:]
+    command_args = cli_args[:]
+    while command_args and command_args[0].startswith("--home"):
+        option = command_args.pop(0)
+        if option == "--home" and command_args:
+            command_args.pop(0)
+        elif option == "--home" or "=" not in option:
+            break
+    is_style = bool(command_args and command_args[0] == "style")
+    if is_style:
+        try:
+            for stream in (sys.stdout, sys.stderr):
+                reconfigure = getattr(stream, "reconfigure", None)
+                if reconfigure is not None:
+                    reconfigure(encoding="utf-8")
+        except (OSError, ValueError) as exc:
+            _err(f"style UTF-8 configuration failed: {ascii(str(exc))}")
+            return 3
+    parser = build_parser()
     try:
         args = parser.parse_args(cli_args)
     except SystemExit as exc:
-        if exc.code == 2:
-            command_args = cli_args[:]
-            while command_args and command_args[0].startswith("--home"):
-                option = command_args.pop(0)
-                if option == "--home" and command_args:
-                    command_args.pop(0)
-                elif option == "--home" or "=" not in option:
-                    break
-            if command_args and command_args[0] == "style":
-                return 1
+        if exc.code == 2 and is_style:
+            return 3
         raise
     handlers = {
         "init": cmd_init,

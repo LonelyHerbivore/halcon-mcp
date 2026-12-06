@@ -155,8 +155,8 @@ def test_style_scan_parse_and_protection_skips(tmp_path: Path, capsys: pytest.Ca
 def test_style_scan_arguments_and_table(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     file = tmp_path / "main.hdev"
     file.write_bytes(source("Main"))
-    assert call(["style", "scan", str(file), "--max-files", "0"], capsys)[0] == 1
-    assert call(["style", "scan", str(file), "--format", "invalid"], capsys)[0] == 1
+    assert call(["style", "scan", str(file), "--max-files", "0"], capsys)[0] == 3
+    assert call(["style", "scan", str(file), "--format", "invalid"], capsys)[0] == 3
     code, output, _ = call(["style", "scan", str(file), "--format", "table", "--no-compact"], capsys)
     assert code == 0
     assert "interface_counts" in output
@@ -221,12 +221,12 @@ def test_style_use_copy_backup_and_slug_validation(tmp_path: Path, capsys: pytes
     assert not error
     installed = destination_root / "halcon-mcp"
     assert (installed / "standards" / "algorithm.md").is_file()
-    assert call(["style", "use", "default", "--dest", str(destination_root)], capsys)[0] == 1
+    assert call(["style", "use", "default", "--dest", str(destination_root)], capsys)[0] == 3
     (installed / "keep.txt").write_text("backup", encoding="utf-8")
     assert call(["style", "use", "default", "--dest", str(destination_root), "--force"], capsys)[0] == 0
     assert (destination_root / "halcon-mcp.bak" / "keep.txt").read_text(encoding="utf-8") == "backup"
-    assert call(["style", "use", "../default", "--dest", str(tmp_path)], capsys)[0] == 1
-    assert call(["style", "use", "C:\\absolute", "--dest", str(tmp_path)], capsys)[0] == 1
+    assert call(["style", "use", "../default", "--dest", str(tmp_path)], capsys)[0] == 3
+    assert call(["style", "use", "C:\\absolute", "--dest", str(tmp_path)], capsys)[0] == 3
 
 
 def test_style_use_bad_hash_leaves_destination_unchanged(tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
@@ -242,7 +242,7 @@ def test_style_use_bad_hash_leaves_destination_unchanged(tmp_path: Path, capsys:
     marker = destination / "keep.txt"
     marker.write_text("unchanged", encoding="utf-8")
     code, _, error = call(["style", "use", "default", "--dest", str(destination.parent), "--force"], capsys)
-    assert code == 1 and "SHA-256" in error
+    assert code == 3 and "SHA-256" in error
     assert marker.read_text(encoding="utf-8") == "unchanged"
     assert not destination.with_name("halcon-mcp.bak").exists()
 
@@ -260,7 +260,7 @@ def test_style_use_rejects_unsafe_metadata_paths(
     monkeypatch.setenv("HALCON_MCP_STYLE_HOME", str(style_home))
     destination = tmp_path / "destination"
     code, _, error = call(["style", "use", "default", "--dest", str(destination)], capsys)
-    assert code == 1 and "路径" in error
+    assert code == 3 and "路径" in error
     assert not (destination / "halcon-mcp").exists()
 
 
@@ -269,7 +269,7 @@ def test_style_use_requires_files_manifest(tmp_path: Path, capsys: pytest.Captur
     (profile / "metadata.json").write_text('{"schema_version": 1}', encoding="utf-8")
     monkeypatch.setenv("HALCON_MCP_STYLE_HOME", str(profile.parent))
     code, _, error = call(["style", "use", "default", "--dest", str(tmp_path)], capsys)
-    assert code == 1 and "files" in error
+    assert code == 3 and "files" in error
 
 
 @pytest.mark.parametrize(("body", "expected"), [
@@ -371,7 +371,7 @@ def test_scan_forbidden_operators_and_cli_exit_codes(tmp_path: Path, capsys: pyt
     assert report["checks"][0]["rule_id"] == "R-OP"
     file.write_bytes(source_lines("* dev_display (Image)", "Text := 'dev_display (Image)'"))
     assert call(args, capsys)[0] == 0
-    assert call([*args, "--forbid-operator", "../unsafe"], capsys)[0] == 1
+    assert call([*args, "--forbid-operator", "../unsafe"], capsys)[0] == 3
     file.write_bytes(source_lines("try", "catch (Error)", "Status := 0", "endtry"))
     (tmp_path / "bad.hdev").write_text("<hdevelop>", encoding="utf-8")
     code, output, _ = call(["style", "scan", str(tmp_path)], capsys)
@@ -438,7 +438,7 @@ def test_profile_inheritance_composition_hashes_and_policy(
     assert code == 1
     assert json.loads(output)["policy_source"]["path"] == str(installed / "metadata.json")
     (installed / "inherited/parent/examples.md").write_text("tampered", encoding="utf-8")
-    assert call(["style", "scan", str(project)], capsys)[0] == 1
+    assert call(["style", "scan", str(project)], capsys)[0] == 3
 
 
 @pytest.mark.parametrize("inherits", [["missing"], ["../bad"], "engineering", ["child"]])
@@ -454,7 +454,7 @@ def test_profile_inheritance_errors_preserve_destination(
     destination.mkdir(parents=True)
     marker = destination / "keep.txt"
     marker.write_text("keep", encoding="utf-8")
-    assert call(["style", "use", "child", "--dest", str(destination.parent), "--force"], capsys)[0] == 1
+    assert call(["style", "use", "child", "--dest", str(destination.parent), "--force"], capsys)[0] == 3
     assert marker.read_text(encoding="utf-8") == "keep"
     assert not destination.with_name("halcon-mcp.bak").exists()
 
@@ -560,7 +560,7 @@ def test_profile_requires_all_copied_files_to_be_hashed(
     (profile / "untracked.md").write_text("额外规则", encoding="utf-8")
     monkeypatch.setenv("HALCON_MCP_STYLE_HOME", str(library))
     code, _, error = call(["style", "use", "default", "--dest", str(tmp_path / "project")], capsys)
-    assert code == 1 and "未覆盖完整" in error
+    assert code == 3 and "未覆盖完整" in error
     assert not (tmp_path / "project/halcon-mcp").exists()
 
 

@@ -265,6 +265,53 @@ def _resource_checks(lines: list[tuple[int, str]], file: str,
     return checks
 
 
+def _tuple_find_checks(lines: list[tuple[int, str]], file: str,
+                       procedure: str) -> list[dict[str, Any]]:
+    # ponytail: 仅检查同一词法段的直接计数/索引；哨兵检查、改写或未知调用后交给 reviewer。
+    checks = []
+    for index, (_, text) in enumerate(lines):
+        operator, args = _call(text)
+        if operator != "tuple_find" or len(args) != 3 or not re.fullmatch(r"[A-Z_]\w*", args[2]):
+            continue
+        if any(re.fullmatch(r"\[\s*\]", value) for value in args[:2]):
+            continue
+        name = args[2]
+        variable = re.compile(rf"\b{re.escape(name)}\b")
+        for line, following in lines[index + 1:]:
+            if re.match(r"(?:else|elseif|endif|endfor|endwhile|catch|endtry)\b", following):
+                break
+            if not variable.search(following):
+                continue
+            # 允许直接哨兵比较及 min(Indices) >= 0；复杂守卫由人工核对控制流。
+            compact = re.sub(r"\s+", "", following)
+            operand = rf"(?:{re.escape(name)}(?:\[0\])?|min\({re.escape(name)}\))"
+            if re.search(rf"{operand}(?:==|=|!=|#)-1|-1(?:==|=|!=|#){operand}", compact):
+                break
+            if re.search(rf"{operand}(?:>=0|>-1)|(?:0<=|-1<){operand}", compact):
+                break
+            assignment = re.fullmatch(r"([A-Z_]\w*)\s*:=\s*(.+)", following)
+            next_op, next_args = _call(following)
+            counted = bool(
+                assignment and re.search(r"count|number|num|matches", assignment[1], re.I)
+                and re.fullmatch(rf"\|\s*{re.escape(name)}\s*\|", assignment[2])
+            ) or (next_op == "tuple_length" and len(next_args) == 2 and next_args[0] == name
+                  and bool(re.search(r"count|number|num|matches", next_args[1], re.I)))
+            indexed = bool(re.search(rf"\bsubset\s*\([^,]+,\s*{re.escape(name)}\s*\)", following)
+                           or re.search(rf"\[\s*{re.escape(name)}\s*\]", following))
+            indexed |= next_op == "tuple_select" and len(next_args) == 3 and next_args[1] == name
+            if counted or indexed:
+                checks.append(_check(
+                    "R09-TUPLE-FIND", file, procedure, line, hard=True,
+                    message=f"tuple_find 的 {name} 未判定未命中 -1 就用于"
+                    + ("匹配计数；先判哨兵或对布尔 flags 求 sum" if counted else "索引；先判哨兵再选择元素"),
+                ))
+                break
+            if (assignment and assignment[1] == name
+                    or next_op and next_op not in {"if", "while", "for"}):
+                break
+    return checks
+
+
 def _procedure_checks(item: SourceProcedure, file: str,
                       forbidden: set[str]) -> list[dict[str, Any]]:
     # ponytail: 只识别单行和同过程词法模式；跨过程别名、分支资源寿命交给 reviewer。
@@ -316,6 +363,7 @@ def _procedure_checks(item: SourceProcedure, file: str,
     checks.extend(_assertion_checks(lines, file, item.name, acceptance))
     checks.extend(_branch_assertion_checks(lines, file, item.name, acceptance))
     checks.extend(_resource_checks(lines, file, item.name))
+    checks.extend(_tuple_find_checks(lines, file, item.name))
     return checks
 
 

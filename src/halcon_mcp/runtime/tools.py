@@ -466,7 +466,8 @@ def _load_validator(ctx: RuntimeToolContext) -> Any:
                 "status": "FAIL",
                 "validation_level": "hdevengine_load",
                 "executed": False,
-                "error": {"code": exc.kind, "kind": exc.kind, "message": str(exc)},
+                "error": {"code": exc.kind, "kind": exc.kind, "message": str(exc),
+                          "details": dict(exc.details)},
             }
         return {
             # HALCON 能构造 HDevProgram 只说明格式/语法可解析，不等于算法执行成功。

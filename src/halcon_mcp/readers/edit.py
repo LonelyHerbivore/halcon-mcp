@@ -242,6 +242,9 @@ def _run_validator(validator: Any, candidate: Path) -> tuple[dict[str, Any], str
                          "message": f"校验器返回了 {type(outcome).__name__}，期望 mapping"}},
             "非执行加载校验返回了无效结果，原文件保持不变",
         )
+    failure = outcome.get("failure") or outcome.get("error") or {}
+    if failure.get("kind") in {"dependency_unresolved", "dependency_ambiguous"}:
+        return dict(outcome), failure.get("message")
     return dict(outcome), None
 
 
