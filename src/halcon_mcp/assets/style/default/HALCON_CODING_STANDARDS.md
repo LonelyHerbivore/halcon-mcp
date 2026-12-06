@@ -1,8 +1,10 @@
 # HALCON Coding Standards
 
-> profile: default | version: 3 | 来源：Owner 批准的验收闭环规范 | HALCON 24.11
+> profile: default | version: 4 | 来源：Owner 批准的验收闭环规范 | HALCON 24.11
 >
 > `scope` 与 `severity` 正交；本文件未标为 hard 的建议均为 advisory。所有项目同时继承包内 engineering 基线 E01–E03；`style use` 生成继承索引及完整哈希清单。hard 原子项逐条记录 PASS / FAIL / UNVERIFIED；证据不足记 UNVERIFIED，不适用项记 PASS 并附适用性理由。
+>
+> 首轮基准用于列出补证项；终审交付仍须满足全部 hard 条款及 R12 完整覆盖、SHA 与审查证据，门槛不降。
 
 编码前按任务选读[代码骨架与首轮证据自检](templates_and_checklist.md)，首轮审查前核对其中 5 条清单。
 
@@ -71,7 +73,7 @@
 - 满足条件：采用语义等价的原生批量能力；保留循环时，逐项比较候选算子的对象顺序、空输入、聚合、状态依赖和输出对应关系，给出可核对的等价性理由或阻碍等价的反例，并附最小差分实验。
 - 反例：逐元素累加一个原生 Tuple 运算可等价完成的结果；仅增加“不可向量化”或“依赖对象顺序”注释后保留循环，缺少候选算子与可复核依据。
 - 所需证据：循环位置、官方候选算子签名/语义来源、保留理由、对相同输入的两种实现输出与顺序/空输入对比；存在状态依赖时给出具体依赖链及失败替代输入。
-- PASS·FAIL·UNVERIFIED：等价批量实现已采用，或循环保留理由经证据核对成立为 PASS；已有等价批量能力仍保留循环或以注释替代证明为 FAIL；候选语义或差分实验缺失为 UNVERIFIED。
+- PASS·FAIL·UNVERIFIED：等价批量实现已采用，或循环保留理由经证据核对成立为 PASS；已有等价批量能力仍保留循环或以注释替代证明为 FAIL；候选语义或差分实验缺失为 UNVERIFIED。首轮基准中 R06 可留 1 项 UNVERIFIED，或补一次 CSV 循环差分；终审仍按本条现有证据门槛判定。
 
 图像输出语义 **A-IMAGE**：`scope: universal` / `severity: advisory`。`compose3(X,X,X,Y)` 后原地 `paint_region(...,Y,Y,...)` 提示复核同源通道写入；按明确输出契约验证颜色、通道与对象语义。仅在实测结果违反已确认输出契约时，将对应契约项判 FAIL。
 
