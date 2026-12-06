@@ -115,12 +115,12 @@
 为了让 AI 写出的 HALCON 代码不只是一次性跑通的脚本，而是可长期维护、可复算审计的工程交付物，项目内置了一套编码规范框架（`halcon-mcp style` + 两个内置 Skill）：
 
 - **可组合规范与不可绕过的工程底线**：
-  - 内置 `engineering` 工程基线（`E01` 正常/异常路径资源创建与释放配对、`E02` 具备判别力且有正反例验证的验收断言、`E03` 含 SHA-256 快照与指标分母的可复算证据）以及 `default` v2 编码规范（命名、格式、优先原生批量能力、易失败过程输出初值前置、禁用算子清单等）。
+  - 内置 `engineering` 工程基线（`E01` 正常/异常路径资源创建与释放配对、`E02` 具备判别力且有正反例验证的验收断言、`E03` 含 SHA-256 快照与指标分母的可复算证据）以及 `default` v3 编码规范（附 `templates_and_checklist.md` 四个骨架与五条首轮证据自检），其规则涵盖（命名、格式、优先原生批量能力、易失败过程输出初值前置、禁用算子清单等）。
   - 运行 `halcon-mcp style use <profile> --dest <项目根>` 会把内置 `engineering` 基线、选中 profile 及递归 `inherits` 组合落盘到项目的 `halcon-mcp/` 目录，生成 schema 2 的 `metadata.json`，在 `composition` 中留存来源快照并校验全部复制文件的 SHA-256。
 - **确定性静态扫描（`halcon-mcp style scan`）**：
   - Schema 2 结构化输出区分 `enforced_files[]`（受约束文件）、`skipped_exempt[]`（豁免探针）、未读 `skipped[]` 与带规则来源、坐标、置信度和 `hard` / `advisory` 级别的 `checks[]`。
   - 支持通过 profile 的 `forbidden_operators` 或可重复参数 `--forbid-operator` 拦截禁用算子（例如在纯传统视觉项目中一票否决 `dl_*` / Deep OCR），并确定性检查恒真验收断言（`E02`）、输出晚初始化（`R07.2`），同时给出资源配对（`E01`）与同源通道覆写（`A-IMAGE`）的 advisory 告警。
-  - 清晰的自动化门禁退出码：`0` 确定性检查通过，`1` hard FAIL 或命令错误，`2` 覆盖不完整（`UNVERIFIED`）。
+  - 清晰的自动化门禁退出码：`0` 确定性检查通过，`1` hard FAIL，`2` 覆盖不完整（`UNVERIFIED`），`3` 编码或调用错误。
 - **两个内置 Agent Skills（由安装器自动同步至 Codex、Claude Code、DSH、Antigravity）**：
   - **`halcon-style-develop`**：创建或修改将保留/交付的 `.hdev`/`.hdvp`/`.hdpl` 前自动触发（明确标注的探针/实验可豁免，转正交付时重检）。强制执行 Pre-review 确定性预检门（`validate_hdevelop(validation_level="body")` + `style scan` + 真实 `run_hdevelop`）、分预算独立只读子代理审查（累计轮次与历史记录写入 `evidence/review_session.json`），以及 `style / execution / accuracy / evidence` 四状态门禁合成。
   - **`halcon-style-author`** *（仅手动触发）*：仅在用户显式要求时启动，用于从既有 HALCON 工程提炼团队代码风格（逐条经用户确认后写入 `~/.halcon-mcp/style/` 或 `HALCON_MCP_STYLE_HOME`），或列出、切换并应用全局风格库中的 Profile。
@@ -340,7 +340,9 @@ agy mcp add --env "HALCON_MCP_RUNTIME_PYTHON=D:\Tools\HALCON-MCP\runtime\.venv\S
 
 ## 常用 CLI 速查
 
-除了作为 MCP 给 AI 调用，大部分能力也可以直接在终端当工具用：
+除了作为 MCP 给 AI 调用，大部分能力也可以直接在终端当工具用。将安装目录加入当前终端的 `PATH` 后直接运行 `halcon-mcp style ...`；也可用可执行文件完整路径调用。`style` 的 stdout/stderr 统一为 UTF-8（含重定向输出），无需先切换控制台代码页。
+
+新增 hard 规则 `R09-TUPLE-FIND` 检查 `tuple_find` 未判 `-1` 就直接计数或索引；JSON 沿用 `checks[].rule_id/source/file/procedure/body_line/location/confidence/severity/verdict/message`，文件级 `enforced_files[].checks` 同步返回。`get_operator(..., parameter="orientation", detail="compact")` 可定向获取结果段及单位提示；正式参数名同样支持。
 
 ```bash
 # 索引维护

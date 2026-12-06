@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -89,8 +90,9 @@ USAGE_GUIDE: dict[str, dict[str, str]] = {
             + "1. 列出**这次真正要用的**算子（通常 5–10 个），用 "
             "get_operator(batch=[...], detail=\"compact\") 一次核对签名与来源。\n"
             "   逐名称单查会把每次 3–7 KB 的 description/params 全部塞进上下文；"
-            "compact 只返回 name/kind/status/signature/one_liner/version/source。\n"
-            "   批量上限 10 个名称；需要参数细节时再对那一个算子单独查 detail=\"full\"。\n"
+            "compact 返回签名、来源及适用的单位/坐标 attention。\n"
+            "   批量上限 10 个名称；需要参数细节时可用 parameter=\"orientation\" 等正式参数名或结果名"
+            "定向读取，先定位参数段再应用正文预算；其余细节使用 detail=\"full\"。\n"
             "2. 名称查不到时看返回的 kind：kind=\"procedure\" 说明它是官方 procedure"
             "库成员（如 disp_message、dev_update_off），按 call_form 调用并 import 对应"
             " .hdvp/.hdpl；kind=\"unknown\" 才按 next_steps 换关键词或用 "
@@ -394,8 +396,48 @@ _UNKNOWN_NEXT_STEPS = (
 )
 
 
+def _operator_attention(operator: dict[str, Any]) -> list[str]:
+    name = str(operator.get("name") or "")
+    attention = []
+    if name == "get_data_code_2d_results":
+        attention.append("ResultNames='orientation' 的单位为度（degrees），范围 [-180, 180]，逆时针为正。")
+    if name == "hom_vector_to_proj_hom_mat2d":
+        attention.append("图像点按 x=Row、y=Col 传入；用于图像/区域/XLD 的矩阵以像素左上角为原点，"
+                         "从像素中心坐标估计矩阵前，源点和目标点均加 0.5 px。")
+    elif name.startswith("projective_trans_") and not name.endswith("_3d"):
+        attention.append("二维图像坐标按 x=Row、y=Col；像素中心与像素左上角相差 0.5 px。"
+                         "projective_trans_point_2d 使用像素中心坐标；projective_trans_image/region/contour_xld "
+                         "使用像素边缘约定；projective_trans_pixel 在内部对输入加 0.5、输出减 0.5。")
+    if re.search(r"calib|camera|data_code|bar_code|hom_mat|affine_trans|projective_trans", name):
+        extras = operator.get("extras") or {}
+        if isinstance(extras, str):
+            extras = json.loads(extras)
+        if isinstance(extras, dict) and extras.get("attention"):
+            attention.append(str(extras["attention"]))
+    return attention
+
+
+def _parameter_filter(operator: dict[str, Any], parameter: str) -> dict[str, Any]:
+    """先定位正式参数或结果名段落，再应用既有正文预算。"""
+    params = [item for item in operator.get("params", [])
+              if item["name"].casefold() == parameter.casefold()]
+    description = str(operator.get("description") or "")
+    headings = list(re.finditer(r"(?m)^'[^'\n]+'(?:,\s*'[^'\n]+')*:\s*$", description))
+    sections = []
+    for index, heading in enumerate(headings):
+        if parameter.casefold() in [name.casefold() for name in re.findall(r"'([^']+)'", heading[0])]:
+            end = headings[index + 1].start() if index + 1 < len(headings) else len(description)
+            sections.append(description[heading.start():end].strip())
+    return {
+        "parameter": parameter, "parameter_status": "ok" if params or sections else "unavailable",
+        "params": params,
+        "description": "\n\n".join(dict.fromkeys(sections)) if sections
+        else "\n".join(str(item.get("description") or "") for item in params),
+    }
+
+
 def _compact_operator(name: str, operator: dict[str, Any]) -> dict[str, Any]:
-    """精简记录：只保留「写代码要用的那一行」和可核验来源。"""
+    """精简签名与来源；保留单位/坐标提示及显式请求的参数段。"""
     return {
         "name": str(operator.get("name") or name),
         "kind": "operator",
@@ -404,6 +446,7 @@ def _compact_operator(name: str, operator: dict[str, Any]) -> dict[str, Any]:
         "one_liner": operator.get("one_liner") or "",
         "version": operator.get("version"),
         "source": operator.get("help_path"),
+        **({"attention": attention} if (attention := _operator_attention(operator)) else {}),
     }
 
 
@@ -508,16 +551,21 @@ def _unavailable_entry(ctx: ToolContext, name: str, *, normalized: str) -> dict[
 
 
 def _single_operator_payload(
-    ctx: ToolContext, normalized: str, operator: dict[str, Any], detail: str
+    ctx: ToolContext, normalized: str, operator: dict[str, Any], detail: str,
+    parameter: str | None = None,
 ) -> dict[str, Any]:
     payload = _base(ctx.kb)
     if detail == "compact":
         payload.update(_compact_operator(normalized, operator))
         payload["detail"] = "compact"
-        return payload
-    payload.update({"status": "ok", **operator})
+    else:
+        payload.update({"status": "ok", **operator})
+        if attention := _operator_attention(operator):
+            payload["attention"] = attention
+    if parameter is not None:
+        payload.update(_parameter_filter(operator, parameter), description_truncated=False, truncated=False)
     description = str(payload.get("description") or "")
-    if len(description) > MAX_OPERATOR_DESCRIPTION_CHARS:
+    if parameter is None and len(description) > MAX_OPERATOR_DESCRIPTION_CHARS:
         payload["description"] = description[:MAX_OPERATOR_DESCRIPTION_CHARS]
         payload["description_truncated"] = True
         payload["description_total_chars"] = len(description)
@@ -529,7 +577,7 @@ def _single_operator_payload(
 
 
 def _batch_operator_payload(
-    ctx: ToolContext, names: list[str], detail: str
+    ctx: ToolContext, names: list[str], detail: str, parameter: str | None = None,
 ) -> dict[str, Any]:
     """批量查询：保持请求顺序与重复项，逐条给出可核验来源或未收录诊断。
 
@@ -559,24 +607,10 @@ def _batch_operator_payload(
             continue
         if operator is None:
             results.append(_unavailable_entry(ctx, text, normalized=text.lower()))
-        elif detail == "compact":
+        elif detail == "compact" and parameter is None:
             results.append(_compact_operator(text, operator))
         else:
-            record = _base(ctx.kb)
-            record.update({"status": "ok", **operator})
-            description = str(record.get("description") or "")
-            if len(description) > MAX_OPERATOR_DESCRIPTION_CHARS:
-                # 与单名路径保持同一组披露字段：调用方不该因为换了入口就
-                # 少拿到「已截断」的信号。
-                record["description"] = description[:MAX_OPERATOR_DESCRIPTION_CHARS]
-                record["description_truncated"] = True
-                record["description_total_chars"] = len(description)
-                record["truncated"] = True
-                record["note"] = (
-                    "description 已按输出上限截断；完整官方正文请打开 "
-                    "help_path 指向的本地帮助页。"
-                )
-            results.append(record)
+            results.append(_single_operator_payload(ctx, text, operator, detail, parameter))
 
     payload = _base(ctx.kb)
     payload.update(
@@ -603,18 +637,24 @@ def get_operator(
     *,
     batch: list[str] | str | None = None,
     detail: str = "full",
+    parameter: str | None = None,
 ) -> dict[str, Any]:
-    """按精确名取算子签名；M13 增加可选批量与精简模式，单名旧行为不变。
+    """按精确名取算子签名，支持批量、精简模式和参数定向查询。
 
     - ``name``：单个算子名（既有契约，输出字段一个不改）；
     - ``batch``：最多 :data:`MAX_BATCH_NAMES` 个名称，按请求顺序返回；
-    - ``detail="compact"``：只返回 name/kind/status/signature/one_liner/version/source。
+    - ``detail="compact"``：签名、来源及适用的单位/坐标 attention。
+    - ``parameter``：正式参数名或结果名（如 orientation），先定位段落再裁剪正文。
 
     未收录名称一律不给算子签名：确认是官方 procedure 时说明它是 procedure，
     否则给出检索指引。
     """
     if detail not in _OPERATOR_DETAILS:
         return _error("invalid_argument", "detail 必须是 full 或 compact")
+    if parameter is not None:
+        if not isinstance(parameter, str) or not parameter.strip() or len(parameter) > MAX_QUERY_CHARS:
+            return _error("invalid_argument", "parameter 须为非空参数名或结果名，最多 200 字符")
+        parameter = parameter.strip()
     if batch is not None:
         names = [batch] if isinstance(batch, str) else list(batch)
         if not names:
@@ -626,7 +666,7 @@ def get_operator(
             )
         if ctx.kb is None:
             return _unavailable(ctx)
-        return _batch_operator_payload(ctx, names, detail)
+        return _batch_operator_payload(ctx, names, detail, parameter)
 
     normalized = (name or "").strip()
     if not normalized:
@@ -641,7 +681,7 @@ def get_operator(
         payload = _base(ctx.kb)
         payload.update(_unavailable_entry(ctx, normalized, normalized=normalized.lower()))
         return payload
-    return _single_operator_payload(ctx, normalized, operator, detail)
+    return _single_operator_payload(ctx, normalized, operator, detail, parameter)
 
 
 def search_examples(

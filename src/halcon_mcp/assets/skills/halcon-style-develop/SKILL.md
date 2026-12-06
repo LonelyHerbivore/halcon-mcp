@@ -21,12 +21,16 @@ description: 创建或修改将保留/交付的 HALCON HDevelop .hdev、.hdpl、
 - 以下任一情况触发重新检查：探针转正式、代码被复制进交付目录、文件被最终入口调用、用户要求定稿。
 - 豁免范围与理由写入交付报告。
 
+## 首轮证据自检
+
+首轮审查前读取项目规范索引中的 `templates_and_checklist.md`，按末尾 5 条清单核对：①标准与代码 SHA；②body 三层 coverage；③style scan 的 enforced/skipped；④run exit/script_sha/outputs 与每个断言的正反例；⑤计时边界与分母。将证据及缺口写入既有审查记录；缺项沿用 UNVERIFIED 规则处理。
+
 ## Pre-review 确定性预检门
 
 每次代码或标准变化后，先完成下列三项，全部满足才启动 reviewer 并消耗 LLM 轮次；预检失败保留日志并修复，本身占用 0 轮。
 
 1. 对最终保存 SHA 调用 `validate_hdevelop(validation_level="body", expected_sha256=...)`；核对指定 Procedure 与可达依赖 coverage。结构检查或库 import 检查的 UNVERIFIED 按原样记录。
-2. `halcon-mcp style scan "<项目根>" --format json`，保存完整 JSON、命令与退出码。核对 `enforced_files[]` 覆盖最终清单、`skipped_exempt[]` 豁免理由和 `skipped[]` 缺口；适用 hard 检查全部通过且受约束范围完整。退出码 1 为确定性 FAIL，2 为覆盖 UNVERIFIED；扫描 PASS 继续人工核对全部 hard 卡。资源配对及 A-IMAGE 告警逐条复核，图像语义以输出契约为准。
+2. `halcon-mcp style scan "<项目根>" --format json`，保存完整 JSON、命令与退出码。核对 `enforced_files[]` 覆盖最终清单、`skipped_exempt[]` 豁免理由和 `skipped[]` 缺口；适用 hard 检查全部通过且受约束范围完整。退出码 1 为确定性 FAIL，2 为覆盖 UNVERIFIED，3 为编码或调用错误；扫描 PASS 继续人工核对全部 hard 卡。资源配对及 A-IMAGE 告警逐条复核，图像语义以输出契约为准。
 3. 显式 `run_hdevelop` 执行准确版本，库使用精确 import 的 `.hdev` driver。对产物进行非退化抽检：存在性、数量/维度、空对象、全零/全常量图、几何范围、通道/颜色等按输出契约选择；每个验收断言验证至少一个相关失败场景被拒绝，保存正反例实际结果。记录与先前基线的关键输出对比。
 
 预检完整通过只证明进入审查的资格；execution_status、accuracy_status 与规则结论分别记录。

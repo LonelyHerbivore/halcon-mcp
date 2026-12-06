@@ -115,12 +115,12 @@ To keep read-only lookup lightweight and execution strictly opt-in, HALCON MCP s
 Beyond running HALCON code, HALCON MCP includes a deterministic coding-style and delivery-gate framework (`halcon-mcp style` + two bundled Agent Skills) so production `.hdev/.hdvp/.hdpl` deliverables stay maintainable, auditable, and reproducible:
 
 - **Composable Standards with a Built-in Engineering Baseline**:
-  - Ships with the built-in `engineering` baseline (`E01` resource create/release pairing across normal and error paths, `E02` discriminative acceptance assertions with positive/negative counterexamples, `E03` reproducible evidence with SHA-256 snapshots and metric denominators) plus the `default` v2 standard (naming, formatting, native batch operators over unnecessary loops, output pre-initialization, forbidden operators).
+  - Ships with the built-in `engineering` baseline (`E01` resource create/release pairing across normal and error paths, `E02` discriminative acceptance assertions with positive/negative counterexamples, `E03` reproducible evidence with SHA-256 snapshots and metric denominators) plus the `default` v3 standard with four coding skeletons and a five-item first-review evidence checklist in `templates_and_checklist.md` (naming, formatting, native batch operators over unnecessary loops, output pre-initialization, forbidden operators).
   - `halcon-mcp style use <profile> --dest <project-root>` composes the `engineering` baseline with the selected profile and recursive `inherits`, writes `halcon-mcp/HALCON_CODING_STANDARDS.md` and `metadata.json` (schema 2), records source snapshots in `composition`, and verifies every copied file hash.
 - **Deterministic Static Scanner (`halcon-mcp style scan`)**:
   - Schema 2 output cleanly separates `enforced_files[]`, `skipped_exempt[]`, unread `skipped[]`, and located `checks[]` (with rule source, coordinates, confidence, and `hard` / `advisory` severity).
   - Enforces custom `forbidden_operators` (via profile or repeatable `--forbid-operator`, e.g., banning `dl_*` / Deep OCR in traditional-vision deliverables) and flags tautological acceptance assertions (`E02`), late output initialization (`R07.2`), advisory resource pairing (`E01`), and same-source RGB writes (`A-IMAGE`).
-  - Clear exit codes for automation: `0` deterministic checks pass, `1` hard failure or command error, `2` incomplete coverage (`UNVERIFIED`).
+  - Clear exit codes for automation: `0` deterministic checks pass, `1` hard failure, `2` incomplete coverage (`UNVERIFIED`), `3` encoding or invocation error.
 - **Two Bundled Agent Skills (auto-synced to Codex, Claude Code, DSH, and Antigravity)**:
   - **`halcon-style-develop`**: triggered automatically when creating or modifying deliverable `.hdev/.hdvp/.hdpl` files (experimental/probe code stays exempt until promoted). Enforces a deterministic pre-review gate (`validate_hdevelop(validation_level="body")` + `style scan` + real `run_hdevelop`), an independent read-only reviewer loop with cumulative budgets tracked in `evidence/review_session.json`, and a 4-status synthesized gate verdict (`style`, `execution`, `accuracy`, `evidence`).
   - **`halcon-style-author`** *(manual-only)*: invoked explicitly by the user to extract a team's coding standard from reference HDevelop code into the global library (`~/.halcon-mcp/style/` or `HALCON_MCP_STYLE_HOME`) with rule-by-rule confirmation, or to list and apply profiles to a project.
@@ -331,6 +331,10 @@ under D:\work\pack-ocr, and verify everything on real HALCON before delivery.
 ---
 
 ## Handy CLI Commands
+
+Add the installation directory to the terminal's `PATH`, then invoke `halcon-mcp style ...` directly, or use the executable's full path. Style stdout/stderr use UTF-8, including redirected output.
+
+The hard rule `R09-TUPLE-FIND` detects direct counting/indexing of unchecked `tuple_find` results. It uses the existing `checks[].rule_id/source/file/procedure/body_line/location/confidence/severity/verdict/message` fields and per-file `enforced_files[].checks`. `get_operator(..., parameter="orientation", detail="compact")` retrieves the selected result section with unit attention; formal parameter names are supported too.
 
 ```bash
 # Index maintenance

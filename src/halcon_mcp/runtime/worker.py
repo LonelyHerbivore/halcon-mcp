@@ -862,9 +862,13 @@ def _validate(job: dict[str, Any], script: Path, script_text: str) -> dict[str, 
                 if unresolved:
                     payload["candidate_sources"] = [source for item in unresolved for source in item["candidate_sources"]]
                     payload["coverage"]["dependencies"] = {"status": "FAIL", "reason": "实际来源尚未唯一证实"}
-                    raise ContractError("HALCON 已解析调用，但原生 API 的名称列表尚未唯一证明文件绑定",
-                                        kind="dependency_ambiguous" if any(item["candidate_sources"] for item in unresolved)
-                                        else "dependency_unresolved")
+                    names = list(dict.fromkeys(item["procedure"] for item in unresolved))
+                    raise ContractError(
+                        "HALCON 已解析调用，但过程来源尚未唯一绑定: " + ", ".join(names),
+                        kind="dependency_ambiguous" if any(item["candidate_sources"] for item in unresolved)
+                        else "dependency_unresolved",
+                        details={"unresolved_procedures": names, "dependency_bindings": unresolved},
+                    )
                 payload["coverage"]["dependencies"] = {
                     "status": "UNVERIFIED" if any(edge.get("status") == "UNVERIFIED"
                                                   for edge in validation["imports"]) else "PASS",

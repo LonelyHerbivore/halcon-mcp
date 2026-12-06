@@ -1,15 +1,16 @@
 {
   "schema_version": 2,
   "name": "default",
-  "version": "2",
+  "version": "3",
   "inherits": ["engineering"],
   "forbidden_operators": [],
-  "updated_at": "2026-11-30T00:00:00+08:00",
+  "updated_at": "2026-12-06T00:00:00+08:00",
   "halcon_version": "24.11",
   "source_summary": "builtin default; owner-approved atomic acceptance cards and inherited engineering baseline",
   "skill_version": "2",
-  "origin_sha256": "01617d737e1538c5cfc20c3cde6b7abfe3cc233480e0627d038c85415a4acc4d",
+  "origin_sha256": "743a1dd26051259a859c13b6b134d246f6d4ba2c9545810f33441dea5ac69f70",
   "files": {
-    "HALCON_CODING_STANDARDS.md": "01617d737e1538c5cfc20c3cde6b7abfe3cc233480e0627d038c85415a4acc4d"
+    "HALCON_CODING_STANDARDS.md": "743a1dd26051259a859c13b6b134d246f6d4ba2c9545810f33441dea5ac69f70",
+    "templates_and_checklist.md": "b4a8f75075e35b00a3667cd0cac8f8aa21960f9ddb2f7242bc052abe2acafd08"
   }
 }
