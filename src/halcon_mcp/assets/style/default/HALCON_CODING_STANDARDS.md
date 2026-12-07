@@ -1,6 +1,6 @@
 # HALCON Coding Standards
 
-> profile: default | version: 4 | 来源：Owner 批准的验收闭环规范 | HALCON 24.11
+> profile: default | version: 5 | 来源：Owner 批准的验收闭环规范 | HALCON 24.11
 >
 > `scope` 与 `severity` 正交；本文件未标为 hard 的建议均为 advisory。所有项目同时继承包内 engineering 基线 E01–E03；`style use` 生成继承索引及完整哈希清单。hard 原子项逐条记录 PASS / FAIL / UNVERIFIED；证据不足记 UNVERIFIED，不适用项记 PASS 并附适用性理由。
 >

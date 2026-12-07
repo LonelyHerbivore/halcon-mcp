@@ -61,7 +61,7 @@ def test_default_profile_sections_metadata_and_packaging() -> None:
     }
     assert metadata["schema_version"] == 2
     assert metadata["inherits"] == ["engineering"]
-    assert metadata["version"] == "4"
+    assert metadata["version"] == "5"
     assert metadata["name"] == "default"
     assert metadata["files"]["HALCON_CODING_STANDARDS.md"] == _sha(files["HALCON_CODING_STANDARDS.md"])
     assert metadata["origin_sha256"] == metadata["files"]["HALCON_CODING_STANDARDS.md"]

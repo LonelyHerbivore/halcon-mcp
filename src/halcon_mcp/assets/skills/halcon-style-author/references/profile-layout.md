@@ -28,7 +28,7 @@
 
 ## 模板与清单
 
-新 profile 必须包含 `templates_and_checklist.md`，并在主文档中索引。无专用模板时，从已安装 default 复制当前版本的同名文件；`metadata.json` 的 `template_source` 记录实际来源及版本或模板文件哈希。从 default 复制时，填写 `default@<实际 version>`（当前为 `default@4`）或 `default@<default 的 files 中该模板的 SHA-256>`。
+新 profile 必须包含 `templates_and_checklist.md`，并在主文档中索引。无专用模板时，从已安装 default 复制当前版本的同名文件；`metadata.json` 的 `template_source` 记录实际来源及版本或模板文件哈希。从 default 复制时，填写 `default@<实际 version>`（当前为 `default@5`）或 `default@<default 的 files 中该模板的 SHA-256>`。
 
 ## metadata.json
 
@@ -42,7 +42,7 @@
   "updated_at": "<带时区的 ISO-8601 时间>",
   "halcon_version": "24.11",
   "source_summary": "<脱敏来源摘要和覆盖范围>",
-  "template_source": "default@4",
+  "template_source": "default@5",
   "skill_version": "2",
   "origin_sha256": "<全局主文档原始字节的 SHA-256>",
   "files": {
