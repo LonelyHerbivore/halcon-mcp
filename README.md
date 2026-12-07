@@ -22,7 +22,7 @@
 </p>
 
 <p>
-  <img src="https://img.shields.io/badge/version-0.3.3-blue?style=flat-square" alt="Version 0.3.3" />
+  <img src="https://img.shields.io/badge/version-0.3.4-blue?style=flat-square" alt="Version 0.3.4" />
   <img src="https://img.shields.io/badge/protocol-MCP-1f6feb?style=flat-square" alt="MCP" />
   <img src="https://img.shields.io/badge/HALCON-24.11-2ea043?style=flat-square" alt="HALCON 24.11" />
   <img src="https://img.shields.io/badge/platform-Windows%20x64-0969da?style=flat-square" alt="Windows x64" />
@@ -115,7 +115,7 @@ To keep read-only lookup lightweight and execution strictly opt-in, HALCON MCP s
 Beyond running HALCON code, HALCON MCP includes a deterministic coding-style and delivery-gate framework (`halcon-mcp style` + two bundled Agent Skills) so production `.hdev/.hdvp/.hdpl` deliverables stay maintainable, auditable, and reproducible:
 
 - **Composable Standards with a Built-in Engineering Baseline**:
-  - Ships with the built-in `engineering` baseline (`E01` resource create/release pairing across normal and error paths, `E02` discriminative acceptance assertions with positive/negative counterexamples, `E03` reproducible evidence with SHA-256 snapshots and metric denominators) plus the `default` v3 standard with four coding skeletons and a five-item first-review evidence checklist in `templates_and_checklist.md` (naming, formatting, native batch operators over unnecessary loops, output pre-initialization, forbidden operators).
+  - Ships with the built-in `engineering` baseline (`E01` resource create/release pairing across normal and error paths, `E02` discriminative acceptance assertions with positive/negative counterexamples, `E03` reproducible evidence with SHA-256 snapshots and metric denominators) plus the `default` v5 standard with four coding skeletons and a five-item first-review evidence checklist in `templates_and_checklist.md` (naming, formatting, native batch operators over unnecessary loops, output pre-initialization, forbidden operators).
   - `halcon-mcp style use <profile> --dest <project-root>` composes the `engineering` baseline with the selected profile and recursive `inherits`, writes `halcon-mcp/HALCON_CODING_STANDARDS.md` and `metadata.json` (schema 2), records source snapshots in `composition`, and verifies every copied file hash.
 - **Deterministic Static Scanner (`halcon-mcp style scan`)**:
   - Schema 2 output cleanly separates `enforced_files[]`, `skipped_exempt[]`, unread `skipped[]`, and located `checks[]` (with rule source, coordinates, confidence, and `hard` / `advisory` severity).
@@ -188,7 +188,7 @@ Static discoveries retain `source="static"`, and iconic inputs actually passed t
 
 ### Option 1: Windows Installer (Recommended, no Python required)
 
-1. Run `HALCON-MCP-0.3.3-Setup.exe` as Administrator, pick a **single installation root** (all binaries, configs, indexes, logs, and the isolated runtime stay inside this folder), and point it to your local **HALCON 24.11 installation directory**.
+1. Run `HALCON-MCP-0.3.4-Setup.exe` as Administrator, pick a **single installation root** (all binaries, configs, indexes, logs, and the isolated runtime stay inside this folder), and point it to your local **HALCON 24.11 installation directory**.
    - If an earlier HALCON MCP installation is detected, the wizard lets you choose **"Uninstall existing version first, then install"** (stops running `halcon-mcp.exe` process trees and silently removes the previous version) or uncheck it for an in-place upgrade.
 2. The installer handles three steps automatically:
    - **Builds the knowledge index** from your local HALCON 24.11 docs and examples (usually 20–40 seconds).
@@ -382,7 +382,7 @@ bash packaging/build_installer.sh --frozen-only # PyInstaller freeze only
 python -m halcon_mcp.packaging licenses
 python -m halcon_mcp.packaging manifest \
     --frozen build/pyinstaller/dist/halcon-mcp \
-    --installer dist/HALCON-MCP-0.3.3-Setup.exe \
+    --installer dist/HALCON-MCP-0.3.4-Setup.exe \
     --out dist/release-manifest.json
 ```
 
@@ -393,7 +393,7 @@ The build script only writes under `build/` and `dist/`; it never runs the insta
 <a id="limitations"></a>
 ## Honest Limitations & Current Boundaries
 
-This is an early `0.3.3` release. A few things to know upfront before you rely on it:
+This is an early `0.3.4` release. A few things to know upfront before you rely on it:
 
 - **Platform & version**: Windows x64 + **HALCON 24.11.x (HDevelop)** only. C# / C++ / Python operator signatures and other HALCON versions are not covered.
 - **Bring your own HALCON**: neither this repository nor the installer ships MVTec documentation, examples, binaries, or licenses. `mvtec-halcon` is installed on your machine during bootstrap from PyPI or a local wheel.
