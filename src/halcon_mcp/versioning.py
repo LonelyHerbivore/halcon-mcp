@@ -218,14 +218,18 @@ def read_bootstrap_result(
         identity = RuntimeIdentity.validate(install, binding, native, distribution)
     except (OSError, RuntimeError, ValueError):
         return None
+    legacy_root_missing = False
     if current_install_root is not None:
-        recorded_root = raw.get("halcon_root")
         try:
-            if (not isinstance(recorded_root, str)
-                    or Path(recorded_root).resolve() != current_install_root.resolve()):
-                return None
+            if "halcon_root" in raw:
+                recorded_root = raw["halcon_root"]
+                if (not isinstance(recorded_root, str)
+                        or Path(recorded_root).resolve() != current_install_root.resolve()):
+                    return None
+            else:
+                legacy_root_missing = True
             current_install_version = str(read_install_version(current_install_root))
-        except (OSError, RuntimeError, ValueError):
+        except (OSError, RuntimeError, ValueError, TypeError):
             return None
     if current_install_version is not None:
         current = parse_version(current_install_version)
@@ -233,7 +237,13 @@ def read_bootstrap_result(
         if (current is None or installed is None
                 or compare_versions(current, installed, include_build=True) != 0):
             return None
-    return {**raw, **identity.as_dict()}
+    result = {**raw, **identity.as_dict()}
+    if legacy_root_missing:
+        result["version_warnings"] = [
+            *identity.warnings,
+            "旧 Runtime bootstrap 回执缺少 halcon_root，已按当前安装根版本校验。",
+        ]
+    return result
 
 
 @dataclass(frozen=True)

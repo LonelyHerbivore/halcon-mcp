@@ -638,11 +638,12 @@ def _roundtrip_preserved(
 
 def _validate(candidate: Path, procedures: list[str], folder: Path,
               deadline: float, signal: Any, home: Path | None,
-              halcon_bin: Path | None = None) -> list[dict[str, Any]]:
+              halcon_bin: Path | None = None,
+              runtime_python: Path | None = None) -> list[dict[str, Any]]:
     from halcon_mcp.runtime.contract import ValidateRequest
     from halcon_mcp.runtime.controller import RuntimeController, RuntimeWorkerConfig
 
-    config = RuntimeWorkerConfig(home=home, halcon_bin=halcon_bin,
+    config = RuntimeWorkerConfig(python=runtime_python, home=home, halcon_bin=halcon_bin,
                                  runs_dir=folder / "validation/runs",
                                  work_dir=folder / "validation/work")
     controller = RuntimeController(config)
@@ -785,6 +786,7 @@ def _reprotect(binary: Path, target: Path, original: SourceDocument, baseline: S
                scope: list[str], password: str, folder: Path, code: str | None,
                check: str, deadline: float, signal: Any, home: Path | None,
                roots: tuple[Path, ...], candidate_paths: list[tuple[Path, str]], *,
+               runtime_python: Path | None, halcon_version: str,
                added_procedures: list[str] | None = None,
                renamed_procedures: dict[str, str] | None = None,
                interface_procedures: list[str] | None = None) -> dict[str, Any]:
@@ -806,7 +808,8 @@ def _reprotect(binary: Path, target: Path, original: SourceDocument, baseline: S
     layout = _source_layout(target, selected.raw, roots, deadline, signal)
     snapshot = layout.copy(folder / "edited")
     validation = _validate(
-        snapshot, validate_procedures, folder, deadline, signal, home, binary
+        snapshot, validate_procedures, folder, deadline, signal, home, binary,
+        runtime_python=runtime_python,
     )
     restored = layout.copy(folder / "protected", include_target=False)
     conversion = _convert(binary, snapshot, restored, folder, "protect", password, deadline, signal)
@@ -820,7 +823,6 @@ def _reprotect(binary: Path, target: Path, original: SourceDocument, baseline: S
         selected, reopened, is_library=is_library,
         docu_params_normalized=set(iface) | set(added),
     )
-    halcon_version = selected.root.get("halcon_version", "")
     execution = _execute(
         binary, restored, folder, code, check, deadline, signal,
         protected=True, halcon_version=halcon_version,
@@ -1046,7 +1048,9 @@ def convert_hdevelop_source(
             result = _reprotect(binary, target, document, unlocked, candidate, candidate_sha256,
                                 body_procedures, protection_scope, password, folder, verification_code,
                                 verification_check, deadline, cancel_event, home, allowed_roots,
-                                candidate_paths, added_procedures=added,
+                                candidate_paths, runtime_python=runtime_python,
+                                halcon_version=identity.native_version,
+                                added_procedures=added,
                                 renamed_procedures=renamed, interface_procedures=iface)
         else:
             record_source_artifacts(folder, [folder / "plain" / path.relative_to(layout.root)

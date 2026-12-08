@@ -13,6 +13,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import urllib.request
 import zipfile
 from dataclasses import dataclass
@@ -233,6 +234,7 @@ def prepare_runtime(
     *,
     base_python: Path | None = None,
     base_python_explicit: bool = True,
+    base_python_candidates: tuple[Path, ...] = (),
     offline_wheels: Path | None = None,
     allow_download: bool = True,
 ) -> BootstrapResult:
@@ -248,35 +250,43 @@ def prepare_runtime(
     root.mkdir(parents=True, exist_ok=True)
     env = _runtime_env(home, halcon_root)
     base_probe_error: str | None = None
-    if base_python is not None:
-        base_python = base_python.resolve()
-        if not base_python.is_file():
+    python_candidates = [base_python] if base_python is not None else []
+    python_candidates.extend(base_python_candidates)
+    unique_candidates: list[Path] = []
+    seen_candidates: set[str] = set()
+    for candidate in python_candidates:
+        resolved = candidate.expanduser().resolve()
+        key = os.path.normcase(str(resolved))
+        if key not in seen_candidates:
+            seen_candidates.add(key)
+            unique_candidates.append(resolved)
+
+    base_python = None
+    for candidate in unique_candidates:
+        if not candidate.is_file():
             if base_python_explicit:
-                raise RuntimeBootstrapError(f"显式 Python 解释器不存在: {base_python}")
-            base_python = None
-        else:
-            identity, base_probe_error = _probe_identity(base_python, install_version, env)
-            if identity is not None:
-                return BootstrapResult(
-                    base_python, binding_spec, "preinstalled", reused=True, identity=identity,
-                )
-            if not _valid_base(base_python, env):
-                if base_python_explicit:
-                    raise RuntimeBootstrapError(
-                        f"显式 Python 解释器不可用或版本不支持: {base_python}；"
-                        f"{base_probe_error or '需要 CPython 3.11/3.12 x64'}"
-                    )
-                base_python = None
+                raise RuntimeBootstrapError(f"显式 Python 解释器不存在: {candidate}")
+            continue
+        identity, base_probe_error = _probe_identity(candidate, install_version, env)
+        if identity is not None:
+            return BootstrapResult(
+                candidate, binding_spec, "preinstalled", reused=True, identity=identity,
+            )
+        if _valid_base(candidate, env):
+            if base_python is None:
+                base_python = candidate
+            if base_python_explicit:
+                break
+        elif base_python_explicit:
+            raise RuntimeBootstrapError(
+                f"显式 Python 解释器不可用或版本不支持: {candidate}；"
+                f"{base_probe_error or '需要 CPython 3.11/3.12 x64'}"
+            )
     venv_root = root / ".venv"
     venv_python = venv_root / "Scripts" / "python.exe"
     identity, probe_error = _probe_identity(venv_python, install_version, env)
     if identity is not None:
         return BootstrapResult(venv_python, binding_spec, "existing", reused=True, identity=identity)
-    if venv_root.exists():
-        try:
-            shutil.rmtree(venv_root)
-        except OSError as exc:
-            raise RuntimeBootstrapError(f"无法重建身份过期的 Runtime venv {venv_root}: {exc}") from exc
 
     candidates: list[Path] = []
     if base_python is not None:
@@ -297,49 +307,71 @@ def prepare_runtime(
         base = _download_portable_python(root, env)
         source = "portable-download"
 
-    if not venv_python.exists():
-        _run([str(base), "-m", "venv", str(root / ".venv")], env, timeout=120)
-    if not _valid_base(venv_python, env):
-        raise RuntimeBootstrapError(f"创建 Runtime venv 失败: {venv_python}")
-
     if offline_wheels is not None:
         if not offline_wheels.is_dir():
             raise RuntimeBootstrapError(f"离线 wheel 目录不存在: {offline_wheels}")
         pip_source = ["--no-index", "--find-links", str(offline_wheels.resolve())]
     else:
         pip_source = []
-    identity, probe_error = _probe_identity(venv_python, install_version, env)
-    if identity is None:
+
+    stale_root: Path | None = None
+    if venv_root.exists():
+        stale_root = root / f".venv.stale-{time.time_ns()}"
         try:
-            _run(
-                [
-                    str(venv_python),
-                    "-m",
-                    "pip",
-                    "install",
-                    "--no-input",
-                    "--no-cache-dir",
-                    "--only-binary=:all:",
-                    "--retries",
-                    "1",
-                    "--timeout",
-                    "15",
-                    *pip_source,
-                    f"mvtec-halcon=={binding_spec}",
-                ],
-                env,
-                timeout=240,
-            )
-        except RuntimeBootstrapError as exc:
+            venv_root.rename(stale_root)
+        except OSError as exc:
             raise RuntimeBootstrapError(
-                f"无法安装官方绑定 mvtec-halcon=={binding_spec}（{probe_error or '当前绑定不可用'}）。"
-                "请安装匹配 wheel，或设置 HALCON_MCP_RUNTIME_PYTHON 指向已预装官方绑定的解释器。"
-                f"安装详情: {exc}"
+                f"无法安全备份过期 Runtime venv {venv_root}: {exc}"
             ) from exc
+    try:
+        if not venv_python.exists():
+            _run([str(base), "-m", "venv", str(venv_root)], env, timeout=120)
+        if not _valid_base(venv_python, env):
+            raise RuntimeBootstrapError(f"创建 Runtime venv 失败: {venv_python}")
+
         identity, probe_error = _probe_identity(venv_python, install_version, env)
-    if identity is None:
-        raise RuntimeBootstrapError(
-            f"官方 Python 绑定导入或 smoke test 失败: {probe_error or '无探测详情'}；"
-            "请检查 HALCON DLL、许可，或设置 HALCON_MCP_RUNTIME_PYTHON 指向已预装绑定的解释器。"
-        )
+        if identity is None:
+            try:
+                _run(
+                    [
+                        str(venv_python), "-m", "pip", "install", "--no-input", "--no-cache-dir",
+                        "--only-binary=:all:", "--retries", "1", "--timeout", "15",
+                        *pip_source, f"mvtec-halcon=={binding_spec}",
+                    ],
+                    env,
+                    timeout=240,
+                )
+            except RuntimeBootstrapError as exc:
+                raise RuntimeBootstrapError(
+                    f"无法安装官方绑定 mvtec-halcon=={binding_spec}（{probe_error or '当前绑定不可用'}）。"
+                    "请安装匹配 wheel，或设置 HALCON_MCP_RUNTIME_PYTHON 指向已预装官方绑定的解释器。"
+                    f"安装详情: {exc}"
+                ) from exc
+            identity, probe_error = _probe_identity(venv_python, install_version, env)
+        if identity is None:
+            raise RuntimeBootstrapError(
+                f"官方 Python 绑定导入或 smoke test 失败: {probe_error or '无探测详情'}；"
+                "请检查 HALCON DLL、许可，或设置 HALCON_MCP_RUNTIME_PYTHON 指向已预装绑定的解释器。"
+            )
+    except Exception as exc:
+        if stale_root is not None and stale_root.exists():
+            try:
+                if venv_root.exists():
+                    shutil.rmtree(venv_root)
+                stale_root.rename(venv_root)
+            except OSError as restore_error:
+                raise RuntimeBootstrapError(
+                    f"Runtime venv 重建失败（{exc}）；旧环境保留在 {stale_root}，恢复失败：{restore_error}"
+                ) from exc
+            raise RuntimeBootstrapError(
+                f"Runtime venv 重建失败，已恢复旧环境 {venv_root}: {exc}"
+            ) from exc
+        if isinstance(exc, RuntimeBootstrapError):
+            raise
+        raise RuntimeBootstrapError(f"Runtime venv provisioning failed: {exc}") from exc
+    if stale_root is not None:
+        try:
+            shutil.rmtree(stale_root)
+        except OSError as exc:
+            print(f"[halcon-mcp] Runtime bootstrap 留有旧 venv 备份 {stale_root}: {exc}", file=sys.stderr)
     return BootstrapResult(venv_python, binding_spec, source, reused=False, identity=identity)

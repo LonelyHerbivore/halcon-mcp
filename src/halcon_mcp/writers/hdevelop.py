@@ -39,6 +39,7 @@ from typing import Any
 from halcon_mcp.versioning import (
     HalconVersion,
     VersionPolicyError,
+    halcon_bin_from_path,
     parse_version,
     read_bootstrap_result,
     read_install_version,
@@ -88,6 +89,9 @@ def resolve_halcon_version(halcon_version: str | None = None, *, home: Path | No
     if config.halcon_root is not None:
         roots.append(config.halcon_root)
     explicit_roots = set(roots)
+    path_bin = halcon_bin_from_path()
+    if path_bin is not None:
+        roots.append(path_bin.parent.parent)
     from halcon_mcp.discovery import registry_candidates
 
     roots.extend(registry_candidates())

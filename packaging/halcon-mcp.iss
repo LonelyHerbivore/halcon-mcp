@@ -501,78 +501,100 @@ begin
   if TryRegistryKey(HKEY_LOCAL_MACHINE,
        'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall', Found) then
   begin
-    BestFound := Found;
-    LoadStringsFromFile(AddBackslash(Found) + 'version.txt', Lines);
-    BestVersion := Lines[0];
+    if LoadStringsFromFile(AddBackslash(Found) + 'version.txt', Lines) then
+      if GetArrayLength(Lines) > 0 then
+      begin
+        BestFound := Found;
+        BestVersion := Trim(Lines[0]);
+      end;
   end;
   Found := '';
   if TryRegistryKey(HKEY_LOCAL_MACHINE,
        'SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall', Found) then
   begin
-    LoadStringsFromFile(AddBackslash(Found) + 'version.txt', Lines);
-    CandidateVersion := Lines[0];
-    if (BestFound = '') or (CompareHalconVersions(CandidateVersion, BestVersion) > 0) then
-    begin
-      BestFound := Found;
-      BestVersion := CandidateVersion;
-    end;
+    if LoadStringsFromFile(AddBackslash(Found) + 'version.txt', Lines) then
+      if GetArrayLength(Lines) > 0 then
+      begin
+        CandidateVersion := Trim(Lines[0]);
+        if (BestFound = '') or (CompareHalconVersions(CandidateVersion, BestVersion) > 0) then
+        begin
+          BestFound := Found;
+          BestVersion := CandidateVersion;
+        end;
+      end;
   end;
   Found := '';
   if TryRegistryKey(HKEY_CURRENT_USER,
        'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall', Found) then
   begin
-    LoadStringsFromFile(AddBackslash(Found) + 'version.txt', Lines);
-    CandidateVersion := Lines[0];
-    if (BestFound = '') or (CompareHalconVersions(CandidateVersion, BestVersion) > 0) then
-      BestFound := Found;
+    if LoadStringsFromFile(AddBackslash(Found) + 'version.txt', Lines) then
+      if GetArrayLength(Lines) > 0 then
+      begin
+        CandidateVersion := Trim(Lines[0]);
+        if (BestFound = '') or (CompareHalconVersions(CandidateVersion, BestVersion) > 0) then
+          BestFound := Found;
+      end;
   end;
   Result := BestFound;
 end;
 
-function DetectRuntimePython: String;
+function AddPythonCandidate(const Args, Candidate: String): String;
+var
+  Option: String;
+begin
+  Result := Args;
+  if not FileExists(Candidate) then
+    Exit;
+  Option := ' --python-candidate "' + Candidate + '"';
+  if Pos(Option, Args) = 0 then
+    Result := Args + Option;
+end;
+
+function RuntimePythonCandidateArgs: String;
 var
   EnvValue, Candidate, Base: String;
   Version: Integer;
 begin
   Result := '';
   EnvValue := Trim(GetEnv('HALCON_MCP_RUNTIME_PYTHON'));
-  if FileExists(EnvValue) then
-  begin
-    Result := EnvValue;
-    Exit;
-  end;
+  Result := AddPythonCandidate(Result, EnvValue);
   Candidate := AddBackslash(ExpandConstant('{src}')) +
     '.venv-runtime\Scripts\python.exe';
-  if FileExists(Candidate) then
-  begin
-    Result := Candidate;
-    Exit;
-  end;
-  { 常见的 per-user Python 安装位置。优先扫描较新版本，避免让用户手填路径。 }
+  Result := AddPythonCandidate(Result, Candidate);
   Base := Trim(GetEnv('LOCALAPPDATA'));
   if Base <> '' then
-    for Version := 313 downto 38 do
+  begin
+    for Version := 312 downto 311 do
     begin
       Candidate := AddBackslash(Base) + 'Programs\Python\Python' +
         IntToStr(Version) + '\python.exe';
-      if FileExists(Candidate) then
-      begin
-        Result := Candidate;
-        Exit;
-      end;
+      Result := AddPythonCandidate(Result, Candidate);
     end;
+    for Version := 313 downto 38 do
+      if (Version <> 312) and (Version <> 311) then
+      begin
+        Candidate := AddBackslash(Base) + 'Programs\Python\Python' +
+          IntToStr(Version) + '\python.exe';
+        Result := AddPythonCandidate(Result, Candidate);
+      end;
+  end;
   Base := Trim(GetEnv('ProgramFiles'));
   if Base <> '' then
-    for Version := 313 downto 38 do
+  begin
+    for Version := 312 downto 311 do
     begin
       Candidate := AddBackslash(Base) + 'Python' + IntToStr(Version) +
         '\python.exe';
-      if FileExists(Candidate) then
-      begin
-        Result := Candidate;
-        Exit;
-      end;
+      Result := AddPythonCandidate(Result, Candidate);
     end;
+    for Version := 313 downto 38 do
+      if (Version <> 312) and (Version <> 311) then
+      begin
+        Candidate := AddBackslash(Base) + 'Python' + IntToStr(Version) +
+          '\python.exe';
+        Result := AddPythonCandidate(Result, Candidate);
+      end;
+  end;
 end;
 
 { ---------- 向导页：HALCON 安装根 ---------- }
@@ -613,7 +635,7 @@ begin
   HalconPage.Add('HALCON 安装根：');
   if DetectedHalconRoot <> '' then
     HalconPage.Values[0] := DetectedHalconRoot;
-  DetectedRuntimePython := DetectRuntimePython;
+  DetectedRuntimePython := '';
   AgentAfterPage := HalconPage.ID;
   AgentPage := CreateInputOptionPage(AgentAfterPage,
     '全局 MCP 注册',
@@ -890,12 +912,26 @@ end;
 
 function ReadBootstrapPython(var Python: String): Boolean;
 var
-  ReceiptPath, OutputPath, Script, Params: String;
+  ReceiptPath, RuntimePythonPath, OutputPath, Script, Params: String;
   Lines: TArrayOfString;
   ResultCode: Integer;
   Started: Boolean;
 begin
   Result := False;
+  Python := '';
+  RuntimePythonPath := ExpandConstant('{app}\runtime\runtime-python.txt');
+  if LoadStringsFromFile(RuntimePythonPath, Lines) then
+    if GetArrayLength(Lines) > 0 then
+    begin
+      Python := Trim(Lines[0]);
+      if (Python <> '') and (Python[1] = #$FEFF) then
+        Delete(Python, 1, 1);
+      if (Python <> '') and FileExists(Python) then
+      begin
+        Result := True;
+        Exit;
+      end;
+    end;
   Python := '';
   ReceiptPath := ExpandConstant('{app}\runtime\bootstrap-result.json');
   OutputPath := ExpandConstant('{tmp}\halcon-runtime-python.txt');
@@ -933,7 +969,7 @@ end;
 function BootstrapRuntime: Boolean;
 var
   ResultCode: Integer;
-  CommandLine, Value, Candidate: String;
+  CommandLine, Value: String;
 begin
   Result := False;
   RuntimeBootstrapNote := '';
@@ -948,10 +984,8 @@ begin
     RuntimeBootstrapNote := '缺少 HALCON 安装根';
     Exit;
   end;
-  Candidate := DetectedRuntimePython;
-  CommandLine := 'runtime bootstrap --halcon-root "' + Value + '"';
-  if (Candidate <> '') and FileExists(Candidate) then
-    CommandLine := CommandLine + ' --python-candidate "' + Candidate + '"';
+  CommandLine := 'runtime bootstrap --halcon-root "' + Value + '"'
+    + RuntimePythonCandidateArgs;
   ResultCode := -1;
   try
     Result := Exec(ExePath, CommandLine, ExpandConstant('{app}'),

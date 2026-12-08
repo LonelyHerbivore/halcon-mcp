@@ -343,8 +343,12 @@ def dll_env(
     raw_bin = _clean_path_value(env.get("HALCON_MCP_HALCON_BIN", ""))
     if explicit_bin is not None and not _valid_halcon_bin(explicit_bin.expanduser()):
         raise RuntimeUnavailable(f"显式 HALCON bin 目录无效或缺少 halcon.dll: {explicit_bin}")
-    if raw_bin and not _valid_halcon_bin(Path(raw_bin)):
-        raise RuntimeUnavailable(f"HALCON_MCP_HALCON_BIN 无效或缺少 halcon.dll: {raw_bin}")
+    elif raw_bin and not _valid_halcon_bin(Path(raw_bin)):
+        print(
+            f"[halcon-runtime] Ignoring invalid HALCON_MCP_HALCON_BIN: {raw_bin}",
+            file=sys.stderr,
+        )
+        env.pop("HALCON_MCP_HALCON_BIN", None)
     all_candidates = _halcon_bin_candidates(env, explicit_bin)
     candidates = [path for path in all_candidates if _valid_halcon_bin(path)]
     selected = candidates[0] if candidates else None

@@ -229,7 +229,7 @@ def build_parser() -> argparse.ArgumentParser:
     runtime_bootstrap.add_argument("--halcon-root", type=Path, required=True)
     python_group = runtime_bootstrap.add_mutually_exclusive_group()
     python_group.add_argument("--python", type=Path, default=None)
-    python_group.add_argument("--python-candidate", type=Path, default=None)
+    python_group.add_argument("--python-candidate", action="append", type=Path, default=[])
     runtime_bootstrap.add_argument("--wheel-dir", type=Path, default=None)
     runtime_bootstrap.add_argument("--no-download", action="store_true")
     runtime_bootstrap.add_argument("--json", action="store_true")
@@ -1467,6 +1467,7 @@ def _cmd_runtime_bootstrap(args: argparse.Namespace) -> int:
     from halcon_mcp.runtime.bootstrap import RuntimeBootstrapError, prepare_runtime
     from halcon_mcp.runtime.contract import RunRequest, ValidateRequest
     from halcon_mcp.runtime.controller import RuntimeController, RuntimeWorkerConfig
+    from halcon_mcp.versioning import read_install_version
 
     config = _resolve_config(args)
     home = config.home.resolve()
@@ -1479,16 +1480,15 @@ def _cmd_runtime_bootstrap(args: argparse.Namespace) -> int:
         prepared = prepare_runtime(
             home,
             args.halcon_root,
-            base_python=args.python or getattr(args, "python_candidate", None),
+            base_python=args.python,
             base_python_explicit=args.python is not None,
+            base_python_candidates=tuple(getattr(args, "python_candidate", ()) or ()),
             offline_wheels=args.wheel_dir,
             allow_download=not args.no_download,
         )
         os.environ["HALCON_MCP_HALCON_BIN"] = str(args.halcon_root.resolve() / "bin" / "x64-win64")
         smoke.parent.mkdir(parents=True, exist_ok=True)
-        installed_version = (
-            (args.halcon_root / "version.txt").read_text(encoding="utf-8-sig").strip()
-        )
+        installed_version = str(read_install_version(args.halcon_root))
         smoke.write_text(
             '<?xml version="1.0" encoding="utf-8"?>\n'
             f'<hdevelop file_version="1.2" halcon_version="{installed_version}">'
@@ -1519,6 +1519,9 @@ def _cmd_runtime_bootstrap(args: argparse.Namespace) -> int:
             **prepared.as_dict(), "halcon_root": str(args.halcon_root.resolve()),
             "hdevelop_validated": True, "hdevelop_executed": True,
         }
+        (home / "runtime" / "runtime-python.txt").write_text(
+            str(prepared.python), encoding="utf-8",
+        )
     except (RuntimeBootstrapError, OSError, ValueError, RuntimeError) as exc:
         result = {"ok": False, "error": str(exc)}
     finally:
