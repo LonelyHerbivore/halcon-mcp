@@ -33,6 +33,7 @@ from halcon_mcp.readers import guides as guide_reader
 from halcon_mcp.readers.hdevelop import HDevelopParseError, read_hdevelop
 from halcon_mcp.runtime.contract import LIGHTWEIGHT_CAPTURE_TIME_DESCRIPTION
 from halcon_mcp.security.paths import UnsafePathError, validate_child_path
+from halcon_mcp.versioning import knowledge_compatibility
 
 MAX_QUERY_CHARS = 200
 # M13：一次批量算子查询最多 10 个名称。上限来自复盘基线（一轮 32 次单查），
@@ -61,7 +62,7 @@ USAGE_GUIDE: dict[str, dict[str, str]] = {
     "overview": {
         "title": "HALCON Knowledge MCP 使用总览",
         "body": (
-            "本服务提供 HALCON 24.11（HDevelop）的**本机官方资料**检索：算子签名、"
+            "本服务提供本机 HALCON（HDevelop）的**官方资料**检索：算子签名、"
             "官方示例、官方指南。它不执行 HALCON 代码，也不做图像推理。\n\n"
             "可用工具：\n"
             "- search_knowledge：跨算子/示例/指南统一检索；\n"
@@ -78,7 +79,7 @@ USAGE_GUIDE: dict[str, dict[str, str]] = {
             "真正要用的算子；需要参数细节时只对那一个算子查 detail=\"full\"。"
             "编写多个对象的操作时优先考虑控制元组与原生批量算子；有顺序依赖、条件分支或"
             "语义不等价时用 for。\n"
-            "需要交付**可运行**的 .hdev 时，先看 topic=generating：HALCON 24.11 的 "
+            "需要交付**可运行**的 .hdev 时，先看 topic=generating：本机 HALCON 的 "
             ".hdev 是 XML，不能把纯文本代码改名成 .hdev。\n"
             "本服务不执行代码；真实执行、统计与预览属于独立的 Runtime MCP（可选）。"
         ),
@@ -132,10 +133,11 @@ USAGE_GUIDE: dict[str, dict[str, str]] = {
     "version_policy": {
         "title": "版本与来源策略",
         "body": (
-            "索引只来自本机安装的 HALCON 24.11.x 官方资源。若本机版本不是 24.11，"
-            "服务会拒绝建索引，也不会拿其他版本的签名顶替。\n"
-            "结果里的 version 来自该算子帮助页的标题（如 24.11.1.0）；"
-            "缺失时退回安装版本并标注。在线 MVTec 链接仅作补充，离线时本地查询保持可用。"
+            "索引来自本机安装的 HALCON 官方资源，接受可解析且不低于 20.11 的版本。\n"
+            "知识索引与 Runtime 版本不一致时默认告警并标记 knowledge_compatibility=UNVERIFIED，"
+            "只读查询继续可用；HALCON_MCP_STRICT_KNOWLEDGE_VERSION=1 可启用严格模式。\n"
+            "结果里的 version 来自帮助页标题；缺失时退回安装版本并标注。"
+            "在线 MVTec 链接仅作补充，离线时本地查询保持可用。"
         ),
     },
     "examples": {
@@ -147,7 +149,7 @@ USAGE_GUIDE: dict[str, dict[str, str]] = {
             "每次最多返回 500 行，超出的部分用 next_start_line 继续读取。\n\n"
             "**展开的代码行 ≠ 磁盘上的原始 XML 文件。** read_example 返回的是从 "
             "<l> / <c> 节点里取出的纯文本行，可以直接阅读和引用，但不能把这段纯文本"
-            "改名保存成 .hdev —— HALCON 24.11 的 .hdev 是 XML 文档，纯文本会被拒绝"
+            "改名保存成 .hdev —— 本机 HALCON 的 .hdev 是 XML 文档，纯文本会被拒绝"
             "加载（'The file is not a valid XML file'）。要生成可加载脚本，请用 "
             '独立 Runtime MCP 的 edit_hdevelop_code(mode="create") 提交纯代码；'
             'halcon_usage_guide(topic="generating") 提供流程，`halcon-mcp hdev new` 为备选。'
@@ -200,10 +202,10 @@ USAGE_GUIDE: dict[str, dict[str, str]] = {
             "release_runtime_objects 释放引用，再关闭 stdio 连接回收 Worker。知识 MCP 本身保持只读。\n\n"
             "**备选：** 创建 MCP 未提供时，用 `halcon-mcp hdev new` 生成骨架；"
             "下方保留 CLI 验证命令和文件格式参考，供故障诊断按需查阅。\n\n"
-            "格式参考：HALCON 24.11 的 .hdev / .hdvp 是 **UTF-8 XML**，由生成器序列化。"
-            "以下为生成文件示例（本机 24.11.1.0 用 `hrun -b -P` 实测可加载，退出码 0）：\n\n"
+            "格式参考：本机 HALCON 的 .hdev / .hdvp 是 **UTF-8 XML**，由生成器序列化。"
+            "以下为生成文件示例（XML 根版本字段以本机安装版本填写）：\n\n"
             "<?xml version='1.0' encoding='utf-8'?>\n"
-            '<hdevelop file_version="1.2" halcon_version="24.11.1.0">\n'
+            '<hdevelop file_version="1.2" halcon_version="20.11.0.0">\n'
             '  <procedure name="main">\n'
             "    <interface />\n"
             "    <body>\n"
@@ -218,7 +220,7 @@ USAGE_GUIDE: dict[str, dict[str, str]] = {
             "</hdevelop>\n\n"
             "不要把纯文本 HDevelop 语句直接改名成 .hdev：HALCON 会报 "
             "'The file is not a valid XML file'。\n\n"
-            "规则（逐条来自 HALCON 24.11 实测，违反即加载失败）：\n"
+            "规则依据本机 HALCON 实测；违反时加载失败：\n"
             "- 语句进 <l>，注释进 <c>；**非空注释的文本必须以 * 开头**，否则报 "
             "invalid program line；空/纯空白 <c> 实测可加载，无需补 *；\n"
             "- 一个 <l> 只放一条语句：单条语句折行 HALCON 可以加载，但两条语句塞进"
@@ -271,16 +273,23 @@ def _error(code: str, message: str) -> dict[str, Any]:
     return {"ok": False, "error": {"code": code, "message": message}}
 
 
-def _base(kb: KnowledgeBase | None) -> dict[str, Any]:
+def _base(kb: KnowledgeBase | None, runtime_version: str | None = None) -> dict[str, Any]:
     if kb is None:
         return {"ok": True, "halcon_version": "", "index_built_at": "", "origin": "local"}
     try:
-        return {
+        payload = {
             "ok": True,
             "halcon_version": kb.halcon_version,
             "index_built_at": kb.built_at,
             "origin": "local",
         }
+        if runtime_version:
+            compatibility = knowledge_compatibility(kb.halcon_version, runtime_version)
+            payload["runtime_version"] = runtime_version
+            payload["knowledge_compatibility"] = compatibility.compatibility
+            if compatibility.warnings:
+                payload["knowledge_warnings"] = list(compatibility.warnings)
+        return payload
     except KnowledgeError as exc:
         # 元数据读不出来时（库在运行中被替换/损坏）不能让异常穿透成堆栈：
         # 返回空版本并披露原因，工具层仍给出结构化结果。
@@ -319,6 +328,8 @@ class ToolContext:
     config: AppConfig
     kb: KnowledgeBase | None
     unavailable_reason: str | None = None
+    runtime_version: str | None = None
+    strict_knowledge_version: bool = False
 
     def resources_roots(self) -> list[Path]:
         """允许读取的官方资源根：HALCON 安装根 + 示例根（通常是两个目录）。"""
@@ -327,6 +338,18 @@ class ToolContext:
             if candidate is not None:
                 roots.append(candidate)
         return roots
+
+
+def _knowledge_version_error(ctx: ToolContext) -> dict[str, Any] | None:
+    if not ctx.strict_knowledge_version or ctx.kb is None or not ctx.runtime_version:
+        return None
+    compatibility = knowledge_compatibility(ctx.kb.halcon_version, ctx.runtime_version)
+    if compatibility.compatibility == "VERIFIED":
+        return None
+    return _error(
+        "knowledge_version_mismatch",
+        "知识索引版本与 Runtime 不一致；严格版本模式已启用。",
+    )
 
 
 def _unavailable(ctx: ToolContext) -> dict[str, Any]:
@@ -350,6 +373,9 @@ def search_knowledge(
         return _error("invalid_argument", "kind 必须是 all/operator/example/guide")
     if ctx.kb is None:
         return _unavailable(ctx)
+    version_error = _knowledge_version_error(ctx)
+    if version_error is not None:
+        return version_error
     limited = _clamp_limit(limit)
     start = _clamp_offset(offset)
     try:
@@ -367,7 +393,7 @@ def search_knowledge(
         }
         for hit in hits
     ]
-    payload = _base(ctx.kb)
+    payload = _base(ctx.kb, ctx.runtime_version)
     payload.update(
         {
             "query": text,
@@ -392,7 +418,7 @@ _OPERATOR_DETAILS = ("full", "compact")
 _UNKNOWN_NEXT_STEPS = (
     "用 search_knowledge(kind=\"operator\", query=...) 核对官方名称拼写。",
     "官方 procedure 库成员（如 disp_message、dev_update_off）不是算子，没有 Operator Reference 签名。",
-    "确认本机 HALCON 24.11 安装包含 doc/html/reference/operators。",
+    "确认本机 HALCON 安装包含 doc/html/reference/operators。",
 )
 
 
@@ -513,7 +539,7 @@ def _unavailable_entry(ctx: ToolContext, name: str, *, normalized: str) -> dict[
                 "summary": found[0].get("summary") or "",
             },
             "message": (
-                "该名称是 HALCON 24.11 官方 procedure 库成员，不是算子；"
+                "该名称是 本机 HALCON 官方 procedure 库成员，不是算子；"
                 "没有 Operator Reference 签名。call_form 取自库文件 <interface>，"
                 "不是算子签名，参数不会被猜测。"
             ),
@@ -543,7 +569,7 @@ def _unavailable_entry(ctx: ToolContext, name: str, *, normalized: str) -> dict[
         "kind": "unknown",
         "status": "unavailable",
         "message": (
-            "本机索引中没有该算子。注意：只支持 HALCON 24.11 的 HDevelop 签名；"
+            "本机索引中没有该算子。注意：只支持 本机 HALCON 的 HDevelop 签名；"
             "参数不会被猜测。"
         ),
         "next_steps": list(_UNKNOWN_NEXT_STEPS),
@@ -554,7 +580,7 @@ def _single_operator_payload(
     ctx: ToolContext, normalized: str, operator: dict[str, Any], detail: str,
     parameter: str | None = None,
 ) -> dict[str, Any]:
-    payload = _base(ctx.kb)
+    payload = _base(ctx.kb, ctx.runtime_version)
     if detail == "compact":
         payload.update(_compact_operator(normalized, operator))
         payload["detail"] = "compact"
@@ -612,7 +638,7 @@ def _batch_operator_payload(
         else:
             results.append(_single_operator_payload(ctx, text, operator, detail, parameter))
 
-    payload = _base(ctx.kb)
+    payload = _base(ctx.kb, ctx.runtime_version)
     payload.update(
         {
             "status": "ok" if not invalid else "partial",
@@ -666,6 +692,9 @@ def get_operator(
             )
         if ctx.kb is None:
             return _unavailable(ctx)
+        version_error = _knowledge_version_error(ctx)
+        if version_error is not None:
+            return version_error
         return _batch_operator_payload(ctx, names, detail, parameter)
 
     normalized = (name or "").strip()
@@ -673,12 +702,15 @@ def get_operator(
         return _error("invalid_argument", "name 不能为空")
     if ctx.kb is None:
         return _unavailable(ctx)
+    version_error = _knowledge_version_error(ctx)
+    if version_error is not None:
+        return version_error
     try:
         operator = ctx.kb.get_operator(normalized)
     except KnowledgeError as exc:
         return _error("query_failed", str(exc))
     if operator is None:
-        payload = _base(ctx.kb)
+        payload = _base(ctx.kb, ctx.runtime_version)
         payload.update(_unavailable_entry(ctx, normalized, normalized=normalized.lower()))
         return payload
     return _single_operator_payload(ctx, normalized, operator, detail, parameter)
@@ -697,6 +729,9 @@ def search_examples(
         return _error("invalid_argument", "query 与 operator 至少提供一个")
     if ctx.kb is None:
         return _unavailable(ctx)
+    version_error = _knowledge_version_error(ctx)
+    if version_error is not None:
+        return version_error
     limited = _clamp_limit(limit)
     start = _clamp_offset(offset)
     try:
@@ -708,7 +743,7 @@ def search_examples(
     except KnowledgeError as exc:
         return _error("query_failed", str(exc))
 
-    payload = _base(ctx.kb)
+    payload = _base(ctx.kb, ctx.runtime_version)
     payload.update(
         {
             "results": results,
@@ -751,6 +786,9 @@ def read_example(
         return _error("invalid_argument", "example_id 不能为空")
     if ctx.kb is None:
         return _unavailable(ctx)
+    version_error = _knowledge_version_error(ctx)
+    if version_error is not None:
+        return version_error
     try:
         row = ctx.kb.example(eid)
     except KnowledgeError as exc:
@@ -779,7 +817,7 @@ def read_example(
     selected = [line for line in parsed.lines if start <= line.number <= end]
     remaining = max(0, total - end)
 
-    payload = _base(ctx.kb)
+    payload = _base(ctx.kb, ctx.runtime_version)
     payload.update(
         {
             "example_id": eid,
@@ -833,6 +871,9 @@ def get_guide_links(
         return _error("invalid_argument", "topic 不能为空")
     if ctx.kb is None:
         return _unavailable(ctx)
+    version_error = _knowledge_version_error(ctx)
+    if version_error is not None:
+        return version_error
     limited = _clamp_limit(limit)
     start = _clamp_offset(offset)
     try:
@@ -863,7 +904,7 @@ def get_guide_links(
         for row in rows
     ]
     seen = start + len(results)
-    payload = _base(ctx.kb)
+    payload = _base(ctx.kb, ctx.runtime_version)
     payload.update(
         {
             "topic": text,
@@ -892,6 +933,9 @@ def read_guide_section(
         return _error("invalid_argument", "guide_id 不能为空")
     if ctx.kb is None:
         return _unavailable(ctx)
+    version_error = _knowledge_version_error(ctx)
+    if version_error is not None:
+        return version_error
     try:
         row = ctx.kb.guide(gid)
     except KnowledgeError as exc:
@@ -915,7 +959,7 @@ def read_guide_section(
 
     path_text = row.get("abs_path")
     if not path_text:
-        payload = _base(ctx.kb)
+        payload = _base(ctx.kb, ctx.runtime_version)
         payload.update(
             {
                 "status": "unavailable",
@@ -947,7 +991,7 @@ def read_guide_section(
     except guide_reader.GuideReadError as exc:
         return _error("read_failed", str(exc))
 
-    payload = _base(ctx.kb)
+    payload = _base(ctx.kb, ctx.runtime_version)
     payload.update(
         {
             "status": "ok",
@@ -977,7 +1021,10 @@ def halcon_usage_guide(ctx: ToolContext, topic: str = "overview") -> dict[str, A
     entry = USAGE_GUIDE.get(key)
     if entry is None:
         return _error("invalid_argument", f"topic 必须是 {', '.join(USAGE_GUIDE)}")
-    payload = _base(ctx.kb)
+    version_error = _knowledge_version_error(ctx)
+    if version_error is not None:
+        return version_error
+    payload = _base(ctx.kb, ctx.runtime_version)
     payload.update(
         {
             "topic": key,

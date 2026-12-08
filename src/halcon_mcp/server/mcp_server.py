@@ -7,6 +7,8 @@ stdout 只允许 MCP 协议消息：任何诊断都必须走 stderr（AGENTS.md�
 
 from __future__ import annotations
 
+import json
+import os
 import sys
 
 from mcp.server.mcpserver import MCPServer
@@ -21,11 +23,13 @@ from halcon_mcp.server import tools
 SERVER_NAME = "halcon-knowledge"
 
 INSTRUCTIONS = (
-    "本服务提供 HALCON 24.11（HDevelop）的本机官方知识，只读、离线优先。\n"
+    "本服务提供本机 HALCON（HDevelop）官方知识，只读、离线优先；资源版本来自本机安装。\n"
     + tools.SOLUTION_DISCOVERY_GUIDANCE
     + "编写 HALCON 代码前：用 get_operator 核对目标算子的当前签名；"
     "涉及多个算子时用 search_examples 找官方示例并用 read_example 读取。\n"
-    "所有结果都带 halcon_version 与来源路径，引用时请一并给出；"
+    "所有结果都带 halcon_version 与来源路径，引用时请一并给出；已完成 Runtime bootstrap 时，"
+    "本地知识版本与 Runtime 不一致会附 knowledge_compatibility=UNVERIFIED 告警，不影响默认只读查询。"
+    "设置 HALCON_MCP_STRICT_KNOWLEDGE_VERSION=1 可启用严格版本模式。\n"
     "查询失败会返回 status=unavailable 的结构化说明，不要据此臆测签名。\n"
     "本服务不执行 .hdev、不调试代码、不做图像推理。"
 )
@@ -40,6 +44,14 @@ def build_context(config: AppConfig | None = None) -> tools.ToolContext:
     cfg = config or load_config()
     kb: KnowledgeBase | None = None
     reason: str | None = None
+    runtime_version: str | None = None
+    try:
+        receipt = json.loads((cfg.home / "runtime" / "bootstrap-result.json").read_text(encoding="utf-8"))
+        if receipt.get("ok"):
+            value = receipt.get("native_version")
+            runtime_version = value if isinstance(value, str) and value else None
+    except (OSError, ValueError):
+        pass
     db_path = cfg.db_path
     try:
         # 入口可能是 legacy 的 knowledge.db，也可能由 current.json 指针指向
@@ -48,7 +60,7 @@ def build_context(config: AppConfig | None = None) -> tools.ToolContext:
     except KnowledgeError as exc:
         reason = (
             f"{exc}。请以管理员身份运行 `halcon-mcp index update` "
-            "生成索引（需要本机 HALCON 24.11 官方资料）。"
+            "生成索引（需要本机 HALCON 20.11 或更高版本的官方资料）。"
         )
     else:
         db_path = resolved
@@ -63,7 +75,13 @@ def build_context(config: AppConfig | None = None) -> tools.ToolContext:
             reason = str(exc)
         else:
             kb = candidate
-    return tools.ToolContext(config=cfg, kb=kb, unavailable_reason=reason)
+    strict = os.environ.get("HALCON_MCP_STRICT_KNOWLEDGE_VERSION", "").strip().lower() in {
+        "1", "true", "yes",
+    }
+    return tools.ToolContext(
+        config=cfg, kb=kb, unavailable_reason=reason,
+        runtime_version=runtime_version, strict_knowledge_version=strict,
+    )
 
 
 def create_server(ctx: tools.ToolContext | None = None) -> MCPServer:
@@ -76,7 +94,7 @@ def create_server(ctx: tools.ToolContext | None = None) -> MCPServer:
 
     @server.tool(
         description=(
-            "统一检索 HALCON 24.11 官方知识（算子/示例/指南）。"
+            "统一检索 本机 HALCON 官方知识（算子/示例/指南）。"
             '复杂视觉任务选择算法前，用 kind="guide" 发现官方方案；'
             "kind=all 保持算子/示例/指南顺序。简单阈值、形态学或已指定算子可直查算子与示例；"
             "精确签名请再用 get_operator 核对。"
@@ -91,7 +109,7 @@ def create_server(ctx: tools.ToolContext | None = None) -> MCPServer:
 
     @server.tool(
         description=(
-            "按精确算子名返回 HALCON 24.11 的 HDevelop 签名、输入输出参数、"
+            "按精确算子名返回 本机 HALCON 的 HDevelop 签名、输入输出参数、"
             "默认值、关联算子和帮助文档来源。名称不存在时返回 status=unavailable，"
             "绝不猜测参数。需要核对多个算子时用 batch 一次查询（最多 10 个），"
             "detail=\"compact\" 保留签名、来源及适用的单位/坐标 attention。"

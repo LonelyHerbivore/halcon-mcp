@@ -47,6 +47,8 @@ def edit_candidate(source: Path, target: Path) -> None:
 
 
 def main() -> int:
+    from halcon_mcp.versioning import read_install_version
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--halcon-root', type=Path, required=True)
     parser.add_argument('--workdir', type=Path, required=True)
@@ -55,9 +57,7 @@ def main() -> int:
     project = Path(__file__).resolve().parent.parent
     if work.drive.upper() != 'D:' or not work.is_relative_to(project / 'tmp'):
         parser.error('workdir 须为本工作树 tmp 内全新 D 盘目录')
-    version = (args.halcon_root / 'version.txt').read_text(encoding='utf-8').strip()
-    if not version.startswith('24.11.'):
-        parser.error('需要 HALCON 24.11.x')
+    version = str(read_install_version(args.halcon_root))
     work.mkdir(parents=True, exist_ok=False)
     tool = args.halcon_root / 'bin/x64-win64'
     passwords = [secrets.token_hex(16) for _ in range(3)]

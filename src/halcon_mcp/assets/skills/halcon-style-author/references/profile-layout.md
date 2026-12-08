@@ -40,7 +40,7 @@
   "inherits": ["engineering"],
   "forbidden_operators": [],
   "updated_at": "<带时区的 ISO-8601 时间>",
-  "halcon_version": "24.11",
+  "halcon_version": "auto",
   "source_summary": "<脱敏来源摘要和覆盖范围>",
   "template_source": "default@5",
   "skill_version": "2",

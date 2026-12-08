@@ -4,7 +4,7 @@
 绑定的 Runtime 解释器里被导入；纯逻辑（请求校验、预算裁剪、引用解析）在
 :mod:`halcon_mcp.runtime.contract`，可以在没有绑定的开发环境里被 pytest 覆盖。
 
-设计约束（全部有本机 24.11.1.0 实测依据，见 ``M10-development.md``）：
+设计约束（全部有实测基线 24.11.1.0 依据，见 ``M10-development.md``）：
 
 1. **原始对象是权威**：Worker 保存 HObject/HTuple 的**引用**，不复制像素；
    返回给 Agent 的只有摘要与所请求的分页。

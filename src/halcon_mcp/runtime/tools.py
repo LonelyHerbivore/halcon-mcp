@@ -348,6 +348,7 @@ def edit_hdevelop_code(
     parameters: list[dict[str, Any]] | None = None,
     detail: str = DEFAULT_RESPONSE_DETAIL,
     procedures: list[dict[str, Any]] | None = None,
+    halcon_version: str | None = None,
 ) -> dict[str, Any]:
     """显式创建或按原始源码快照精准编辑；保留旧参数位置。
 
@@ -384,7 +385,7 @@ def edit_hdevelop_code(
         result = create_hdevelop_source(
             path, code, procedure=procedure, parameters=parameters, procedures=procedures,
             dry_run=dry_run, allowed_roots=ctx.allowed_roots, validator=validator,
-            home=ctx.home, detail=detail,
+            home=ctx.home, halcon_version=halcon_version, detail=detail,
         )
         return compact_edit_result(result) if detail == RESPONSE_DETAIL_COMPACT else result
     if code is not None or procedure is not None or parameters is not None or procedures is not None:
@@ -446,12 +447,17 @@ def _load_validator(ctx: RuntimeToolContext) -> Any:
             # #59 仅校验导入声明；指定库内 Procedure 的加载入口由后续票提供。
             import tempfile
 
+            from halcon_mcp.readers.source import parse_source
             from halcon_mcp.writers.hdevelop import render_program
 
+            library_version = parse_source(candidate.read_bytes()).root.get("halcon_version")
             with tempfile.TemporaryDirectory(prefix=".library-import-", dir=candidate.parent) as folder:
                 driver = Path(folder) / "library_import.hdev"
                 literal = candidate.as_posix().replace("\\", "\\\\").replace("'", "\\'")
-                driver.write_text(render_program(statements=(f"import '{literal}'",)), encoding="utf-8")
+                driver.write_text(
+                    render_program(statements=(f"import '{literal}'",), halcon_version=library_version),
+                    encoding="utf-8",
+                )
                 result = validate(driver)
             result.update(scope="library_import_statement_only", body_verified=False,
                           validation_level="hdevengine_import_statement_load",

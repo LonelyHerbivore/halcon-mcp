@@ -27,7 +27,7 @@ RUNTIME_SOURCE_DIR = os.path.join(SRC, "halcon_mcp", "runtime")
 WORKER_IMPORT_SOURCES = [
     *[
         (os.path.join(SRC, "halcon_mcp", filename), "worker_source/halcon_mcp")
-        for filename in ("__init__.py", "config.py")
+        for filename in ("__init__.py", "config.py", "versioning.py")
     ],
     *[
         (os.path.join(SRC, "halcon_mcp", "security", filename), "worker_source/halcon_mcp/security")

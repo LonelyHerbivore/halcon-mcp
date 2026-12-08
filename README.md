@@ -6,7 +6,9 @@
 
 <h1>HALCON MCP</h1>
 
-<p><strong>A local toolbox for AI agents working with MVTec HALCON 24.11 (HDevelop).</strong></p>
+<p><strong>A local toolbox for AI agents working with MVTec HALCON (HDevelop).</strong></p>
+
+<p>Supports HALCON releases with official Python bindings, 20.11 and newer; tested baseline: 24.11.1.0.</p>
 
 <p>Look up official operators, examples, and guides offline — then edit <code>.hdev/.hdvp/.hdpl</code> files, run real HDevEngine code, inspect overlays, sweep parameters, and enforce HDevelop coding standards on your own machine.</p>
 
@@ -22,9 +24,9 @@
 </p>
 
 <p>
-  <img src="https://img.shields.io/badge/version-0.3.4-blue?style=flat-square" alt="Version 0.3.4" />
+  <img src="https://img.shields.io/badge/version-0.4.0-blue?style=flat-square" alt="Version 0.4.0" />
   <img src="https://img.shields.io/badge/protocol-MCP-1f6feb?style=flat-square" alt="MCP" />
-  <img src="https://img.shields.io/badge/HALCON-24.11-2ea043?style=flat-square" alt="HALCON 24.11" />
+  <img src="https://img.shields.io/badge/HALCON-20.11%2B-2ea043?style=flat-square" alt="HALCON 20.11 and newer" />
   <img src="https://img.shields.io/badge/platform-Windows%20x64-0969da?style=flat-square" alt="Windows x64" />
   <img src="https://img.shields.io/badge/python-3.11%2B-3776ab?style=flat-square" alt="Python 3.11+" />
   <img src="https://img.shields.io/badge/license-Apache--2.0-lightgrey?style=flat-square" alt="Apache-2.0" />
@@ -45,14 +47,14 @@ If you have ever tried asking an AI coding agent to write HALCON algorithms, you
 - **Painful multi-procedure & encrypted workflows**: tracing cross-file errors across `.hdpl` libraries or safely editing password-protected procedures is tedious by hand.
 - **Fragile one-off scripts**: AI-written `.hdev` files often skip resource cleanup, use slow per-object loops where native batch operators exist, or slip in tautological self-checks as "passing tests."
 
-This project started as a simple offline HALCON 24.11 reference manual for AI agents. As we kept hitting real inspection, debugging, and delivery pain points on the shop floor, it grew into a split local MCP suite covering **read-only official knowledge**, **real HDevelop execution & visual debugging**, and a **coding style & review-gate framework**—all running locally on Windows without uploading your production images or bundling MVTec commercial assets.
+This project started as a simple offline HALCON reference manual for AI agents. As we kept hitting real inspection, debugging, and delivery pain points on the shop floor, it grew into a split local MCP suite covering **read-only official knowledge**, **real HDevelop execution & visual debugging**, and a **coding style & review-gate framework**—all running locally on Windows without uploading your production images or bundling MVTec commercial assets.
 
 ---
 
 <a id="showcase"></a>
 ## Showcase
 
-Real HDevelop algorithms written, validated, and inspected end-to-end through HALCON MCP on **HALCON 24.11**:
+Real HDevelop algorithms written, validated, and inspected end-to-end through HALCON MCP on the tested baseline **HALCON 24.11.1.0**:
 
 > All showcased examples were completed in Claude Code using the **deepseek-v4.1-flash-1017** model with **high** reasoning effort.
 
@@ -92,15 +94,15 @@ Recovers the original rectangular boundary when dark shapes intrude from the lef
 To keep read-only lookup lightweight and execution strictly opt-in, HALCON MCP splits into two separate local stdio MCP servers:
 
 1. **`halcon` — Read-Only Knowledge Server (7 tools)**
-   - Indexes the official HALCON 24.11 operators, HDevelop examples, and Solution/User Guides already installed on your machine.
+   - Indexes the installed local HALCON official operators, HDevelop examples, and Solution/User Guides (20.11+).
    - Backed by local **SQLite FTS5**—no embeddings, no vector DB, never imports `halcon`, never executes code.
    - Supports batch operator checks (up to 10 names per call, with a `detail="compact"` mode to save tokens), distinguishes official library procedures (like `disp_message`) from built-in operators, and returns `unavailable` rather than guessing.
 
 2. **`halcon-runtime` — Execution & Debugging Server (15 tools, optional)**
-   - Requires local HALCON 24.11 and the matching `mvtec-halcon` Python binding. Only runs code when you explicitly enable it.
+   - Supports HALCON 20.11+ releases with official Python bindings; verifies the loaded binding, native Runtime, and installation versions before execution.
    - Covers the full loop from **code editing → layered validation → execution → object/gray inspection → visual viewport → parameter sweeps**:
      - **Read & edit HDevelop like normal code**: parses `.hdev/.hdvp/.hdpl` into clean HDevelop code, procedure lists, visibility, docs, and ordered interfaces, with adaptive paging and compact text output. Supports creating `.hdev`, `.hdvp`, and multi-procedure native `.hdpl` libraries from scratch (`mode="create"`), plus SHA-256-guarded `dry_run` + diff edits (`mode="edit"`), `kind="auto"` node-type preservation, and actionable mismatch diagnostics (`actual_text`, surrounding `context`, and `closest_match`)—no hand-editing XML.
-     - **Authorized editing of password-protected sources**: when encountering protected `.hdev`, `.hdvp`, or single-password full-library `.hdpl` files under `allowed_roots`, prompts for the per-operation password and uses official `hdevelop.exe` to unlock an isolated plaintext copy in an authorized directory, verify changes (including explicitly authorized procedure additions, renames, and interface updates on single-password `.hdpl` libraries, with HALCON 24.11 metadata compatibility and official probe-backed error attribution), re-protect, clean plaintext, and commit atomically via Windows file transactions. Passwords are never stored.
+     - **Authorized editing of password-protected sources**: when encountering protected `.hdev`, `.hdvp`, or single-password full-library `.hdpl` files under `allowed_roots`, prompts for the per-operation password and uses official `hdevelop.exe` to unlock an isolated plaintext copy in an authorized directory, verify changes (including explicitly authorized procedure additions, renames, and interface updates on single-password `.hdpl` libraries, with version-aware metadata compatibility and official probe-backed error attribution), re-protect, clean plaintext, and commit atomically via Windows file transactions. Passwords are never stored.
      - **Layered validation & cross-file error mapping**: supports `structure` (no HALCON needed), `load` (import declarations), and `body` (non-executing HDevEngine parse of target procedure + reachable dependencies), mapping errors back to exact file, procedure, and line numbers.
      - **Isolated execution with token-friendly receipts**: runs inside a dedicated Worker subprocess. Original scripts and images remain untouched (inline `:=` constant overrides only touch an isolated copy, verified by SHA-256). Timeouts or cancellations kill the entire Worker process tree and auto-restart cleanly on the next call. Five high-frequency tools (`read_hdevelop_code`, `edit_hdevelop_code`, `validate_hdevelop`, `run_hdevelop`, `capture_view`) default to `detail="compact"` (with `detail="full"` opt-in and complete `run.json` on disk) to keep agent context lean. `run_hdevelop` also emits explicit `display_not_rendered` warnings when headless `dev_*` draw calls do not paint to a buffer, and defaults to `capture_policy="lightweight"` so control variables can be queried later via `get_run_variables` without re-running HALCON.
      - **Object & gray/color inspection**: inspects captured `HTuple`, `Image`, `Region`, and `XLD` objects, plus `Region × Image` statistics (`mean`, `stddev`, `variance`, `min`, `max`, `range`, `percentiles`, `histogram`, `entropy`). Multi-channel images require an explicit channel or `'all'`—never silently mixed into grayscale.
@@ -188,10 +190,10 @@ Static discoveries retain `source="static"`, and iconic inputs actually passed t
 
 ### Option 1: Windows Installer (Recommended, no Python required)
 
-1. Run `HALCON-MCP-0.3.4-Setup.exe` as Administrator, pick a **single installation root** (all binaries, configs, indexes, logs, and the isolated runtime stay inside this folder), and point it to your local **HALCON 24.11 installation directory**.
+1. Run `HALCON-MCP-0.4.0-Setup.exe` as Administrator, pick a **single installation root** (all binaries, configs, indexes, logs, and the isolated runtime stay inside this folder), and point it to your local **HALCON 20.11+ installation directory**.
    - If an earlier HALCON MCP installation is detected, the wizard lets you choose **"Uninstall existing version first, then install"** (stops running `halcon-mcp.exe` process trees and silently removes the previous version) or uncheck it for an in-place upgrade.
 2. The installer handles three steps automatically:
-   - **Builds the knowledge index** from your local HALCON 24.11 docs and examples (usually 20–40 seconds).
+   - **Builds the knowledge index** from your local HALCON docs and examples (usually 20–40 seconds).
    - **Bootstraps an isolated Runtime environment**: reuses a local 64-bit Python 3.11/3.12 if found (or downloads official CPython 3.12.10 into `<install-root>\runtime\python`), creates `<install-root>\runtime\.venv`, installs the exact matching `mvtec-halcon` binding from PyPI, and runs a real verification script. **Your system Python is never modified.**
    - **Optionally registers Agent clients & syncs Skills**: check **Codex**, **Claude Code**, **DeepSeek Harness (DSH)**, or **Antigravity** in the wizard to register MCP servers, write the marker-delimited guidance block (`<!-- halcon-mcp:begin -->` … `<!-- halcon-mcp:end -->`) without touching your other notes, install the `default` style profile into `~/.halcon-mcp/style/`, and sync/update both bundled Skills (`halcon-style-develop` and `halcon-style-author`; unmanaged existing skill folders are backed up to `~/.halcon-mcp/.bak-*` before replacement).
 3. If Runtime bootstrap fails (e.g., offline machine), the `halcon` knowledge server still works normally. Details are written to `<install-root>\runtime\bootstrap-result.json`, and you can retry anytime:
@@ -213,7 +215,7 @@ Requires Python 3.11+ (`uv` recommended):
 ```bash
 uv sync --locked
 
-# 1) Discover local HALCON 24.11 and write config (--home defaults to project root)
+# 1) Discover local HALCON 20.11+ and write config (--home defaults to project root)
 python -m halcon_mcp.cli.main --home <root> init
 
 # 2) Build or incrementally update the local FTS5 index
@@ -226,15 +228,14 @@ python -m halcon_mcp.cli.main --home <root> doctor
 python -m halcon_mcp.cli.main --home <root> serve
 ```
 
-To enable the optional **Runtime MCP**, keep `mvtec-halcon` in a separate virtual environment:
+To enable the optional **Runtime MCP**, let bootstrap create a separate Runtime venv and select the matching official binding wheel:
 
 ```bash
-python -m venv .venv-runtime
-.venv-runtime/Scripts/python.exe -m pip install --no-input "mvtec-halcon==24111.0.0"
+python -m halcon_mcp.cli.main --home <install-root> runtime bootstrap \
+    --halcon-root "<HALCON install dir>" --python "<python.exe>" --json
 
-python -m halcon_mcp.cli.main runtime serve \
-    --allow-root "<your-script-dir>" \
-    --runtime-python "<project-dir>/.venv-runtime/Scripts/python.exe"
+python -m halcon_mcp.cli.main --home <install-root> runtime serve \
+    --allow-root "<your-script-dir>"
 ```
 
 ---
@@ -297,12 +298,12 @@ Any client that supports local stdio MCP servers works with the same executable 
 <a id="usage-example"></a>
 ## Usage Example: End-to-End Dot-Matrix OCR in Claude Code
 
-Once `halcon`, `halcon-runtime`, and the bundled Skills are connected, you do not have to call MCP tools manually—just describe the vision task and constraints. Below is a real workflow distilled from an end-to-end Claude Code session (**deepseek-v4.1-flash-1017**, **high** reasoning effort) building a pure traditional HALCON 24.11 dot-matrix character recognition pipeline:
+Once `halcon`, `halcon-runtime`, and the bundled Skills are connected, you do not have to call MCP tools manually—just describe the vision task and constraints. Below is a real workflow distilled from an end-to-end Claude Code session (**deepseek-v4.1-flash-1017**, **high** reasoning effort) building a pure traditional HALCON dot-matrix character recognition pipeline (tested baseline 24.11.1.0):
 
 ### 1. Prompt the Agent
 
 ```text
-Write a pure traditional HALCON 24.11 HDevelop OCR pipeline (no Deep OCR or dl_* operators)
+Write a pure traditional HALCON HDevelop OCR pipeline (tested baseline 24.11.1.0) (no Deep OCR or dl_* operators)
 to batch-recognize the two-line dot-matrix batch code and expiry date on packaging images
 in D:\work\pack-ocr\input (mixed JPG/TIFF).
 Save all scripts, trained traditional OCR classifier, CSV outputs, and character overlays
@@ -313,7 +314,7 @@ under D:\work\pack-ocr, and verify everything on real HALCON before delivery.
 
 | Stage | Tools & Commands Called Automatically | What Happened in Real Execution |
 | --- | --- | --- |
-| **1. Lookup official patterns & signatures** | `search_examples("dot print OCR")` · `read_example("dotprt" / "simple_training" / "gen_training_file" / "select_characters")` · `get_operator(batch=["dots_image", "segment_characters", "create_ocr_class_mlp", "trainf_ocr_class_mlp", "do_ocr_multi_class_mlp", "write_ocr_trainf", ...])` | Grounded the approach in HALCON 24.11 official dot-matrix examples and verified every operator signature in batches instead of guessing parameters. |
+| **1. Lookup official patterns & signatures** | `search_examples("dot print OCR")` · `read_example("dotprt" / "simple_training" / "gen_training_file" / "select_characters")` · `get_operator(batch=["dots_image", "segment_characters", "create_ocr_class_mlp", "trainf_ocr_class_mlp", "do_ocr_multi_class_mlp", "write_ocr_trainf", ...])` | Grounded the approach in official dot-matrix examples from the tested 24.11.1.0 baseline and verified every operator signature in batches instead of guessing parameters. |
 | **2. Probe segmentation on real images** | `edit_hdevelop_code(mode="create", path="probe/seg_probe.hdev", ...)` · `run_hdevelop(..., outputs=["CountB", "ClassB", "ConfB", ...], observe={"image": "Gray", "regions": "Chars", "metrics": ["count", "bbox"], "preview": true})` | Ran quick isolated probes (`seg_probe`, `line_probe`, `date_probe`, `clf_probe`) to tune `mean_image` + `dyn_threshold` + `closing_rectangle1` line localization and `segment_characters('local_auto_shape', ...)` character splitting with live bbox counts and overlay previews. |
 | **3. Load style standard & author deliverable `.hdev`** | `halcon-style-develop` Skill · `halcon-mcp style use default --dest .` · `edit_hdevelop_code(mode="create", dry_run=true → false)` | Applied the project coding standard and generated two clean native HDevelop scripts: `train_digit_ocr.hdev` (trains a 11-class `B`+`0–9` MLP `model/pack_digit.omc` from 684 augmented character samples, training error `0.0413`) and the main batch OCR script combining the trained MLP with built-in `DotPrint` classifiers. |
 | **4. Validate, scan & batch-run** | `validate_hdevelop(validation_level="body", expected_sha256=...)` · `halcon-mcp style scan . --format json` · `run_hdevelop` | Parsed both final `.hdev` files cleanly with HDevEngine, passed deterministic `style scan` (exit `0`, zero forbidden operators), and executed the full 36-image batch at **10.6 ms/image** on average (e.g., `sample_01.jpg` → batch `B2803050309`, expiry `2029.03.05`, min confidence `0.9949`). |
@@ -382,7 +383,7 @@ bash packaging/build_installer.sh --frozen-only # PyInstaller freeze only
 python -m halcon_mcp.packaging licenses
 python -m halcon_mcp.packaging manifest \
     --frozen build/pyinstaller/dist/halcon-mcp \
-    --installer dist/HALCON-MCP-0.3.4-Setup.exe \
+    --installer dist/HALCON-MCP-0.4.0-Setup.exe \
     --out dist/release-manifest.json
 ```
 
@@ -393,9 +394,9 @@ The build script only writes under `build/` and `dist/`; it never runs the insta
 <a id="limitations"></a>
 ## Honest Limitations & Current Boundaries
 
-This is an early `0.3.4` release. A few things to know upfront before you rely on it:
+Version `0.4.0` supports HALCON releases with official Python bindings (20.11 and newer); tested baseline: 24.11.1.0. A few things to know upfront before you rely on it:
 
-- **Platform & version**: Windows x64 + **HALCON 24.11.x (HDevelop)** only. C# / C++ / Python operator signatures and other HALCON versions are not covered.
+- **Platform & version**: Windows x64 + HDevelop; Runtime supports releases with official Python bindings, from HALCON 20.11 onward. The tested baseline is 24.11.1.0; other releases follow the runtime identity checks and local documentation compatibility warnings.
 - **Bring your own HALCON**: neither this repository nor the installer ships MVTec documentation, examples, binaries, or licenses. `mvtec-halcon` is installed on your machine during bootstrap from PyPI or a local wheel.
 - **Installer & host coverage gaps**:
   - `Setup.exe` is currently **unsigned** (SmartScreen / antivirus may warn).

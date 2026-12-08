@@ -7,7 +7,7 @@
    直接沿用旧行（增量）。
 3. 只保存元数据与来源指针，不复制官方原文/示例正文。
 
-阶段耗时（本机 24.11.1.0，2712 个算子页）约 15–30 秒，属于可接受的一次性成本。
+阶段耗时（实测基线 24.11.1.0，2712 个算子页）约 15–30 秒，属于可接受的一次性成本。
 """
 
 from __future__ import annotations
@@ -446,7 +446,7 @@ def _index_procedures(
     与算子索引完全分开：这些名字**不是**算子，任何签名都只来自库文件的
     ``<interface>``，用于把 ``get_operator`` 的 unavailable 说清楚。
 
-    主键是 ``(name, rel_path)``：24.11 实测 444 个 occurrence 只有 432 个不同名字，
+    主键是 ``(name, rel_path)``：实测基线 24.11.1.0 中有 444 个 occurrence 只有 432 个不同名字，
     同名定义分散在不同库文件里且参数表可能不同。按 name 唯一会静默丢定义，
     查询就会给出误导性的唯一 call_form，因此每个 occurrence 都保留一行。
     """
@@ -640,7 +640,7 @@ def build_index(
                 detail = "目录存在但没有任何可解析的 HDevelop 算子页"
             raise BuildError(
                 f"索引中没有任何算子（{detail}）。请确认 --halcon-root 指向完整的 "
-                "HALCON 24.11 安装；需要示例/指南以外的能力时先补齐官方文档。"
+                "HALCON 完整安装；需要示例/指南以外的能力时先补齐官方文档。"
             )
         conn.commit()
         check = conn.execute("PRAGMA integrity_check").fetchone()

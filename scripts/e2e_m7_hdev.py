@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""M7 / T7-2：用本机真实 HALCON 24.11 验证生成器产出的 .hdev 能被严格加载。
+"""M7 / T7-2：用本机真实 HALCON 验证生成器产出的 .hdev 能被严格加载（实测基线：24.11.1.0）。
 
 与 ``e2e_real_halcon.py`` 互补：那边验证知识 MCP 的七工具与索引，这里只验证
 「生成出来的 .hdev XML 是真的能被 HALCON 接受」。
@@ -11,7 +11,7 @@
 4. 把同样内容写成**纯文本**再改名成 .hdev → 必须以非 0 退出并指向格式问题；
 5. 重复生成两次，字节完全一致。
 
-未安装 HALCON 24.11（找不到 hrun.exe）时打印 SKIP 并返回 0，绝不伪造 PASS。
+未发现可用 HALCON 安装（找不到 hrun.exe）时打印 SKIP 并返回 0，绝不伪造 PASS。
 
 用法：
     python scripts/e2e_m7_hdev.py [--halcon-root PATH] [--keep]
@@ -32,6 +32,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
 from halcon_mcp.discovery import discover  # noqa: E402
+from halcon_mcp.versioning import read_install_version  # noqa: E402
 from halcon_mcp.writers.hdevelop import (  # noqa: E402
     BodyItem,
     Parameter,
@@ -80,21 +81,23 @@ def _combined(proc: subprocess.CompletedProcess[str]) -> str:
     return (proc.stdout or "") + (proc.stderr or "")
 
 
-def check_minimal(hrun: Path, work: Path) -> tuple[bool, str]:
+def check_minimal(hrun: Path, work: Path, halcon_version: str) -> tuple[bool, str]:
     """T7-2 主门禁：生成的最小脚本必须被严格加载并返回 0。"""
     target = work / "minimal.hdev"
-    write_source(target, minimal_program(halcon_version="24.11.1.0"))
+    write_source(target, minimal_program(halcon_version=halcon_version))
     proc = run_hrun(hrun, ["-b", "-P", str(target)])
     detail = f"exit={proc.returncode} file={target.name}"
     return _report("生成最小脚本 + hrun -b -P", proc.returncode == 0, detail), detail
 
 
-def check_escaped_and_dump(hrun: Path, work: Path) -> tuple[bool, str]:
+def check_escaped_and_dump(
+    hrun: Path, work: Path, halcon_version: str
+) -> tuple[bool, str]:
     """中文注释 / 尖括号 / & 转义后仍可加载，并能用 --dump 取回变量。"""
     target = work / "escaped.hdev"
     text = (
         "<?xml version='1.0' encoding='utf-8'?>\n"
-        '<hdevelop file_version="1.2" halcon_version="24.11.1.0">\n'
+        f'<hdevelop file_version="1.2" halcon_version="{halcon_version}">\n'
         '  <procedure name="main">\n'
         "    <interface />\n"
         "    <body>\n"
@@ -116,7 +119,9 @@ def check_escaped_and_dump(hrun: Path, work: Path) -> tuple[bool, str]:
     ), f"exit={proc.returncode}"
 
 
-def check_procedure_library(hrun: Path, work: Path) -> tuple[bool, str]:
+def check_procedure_library(
+    hrun: Path, work: Path, halcon_version: str
+) -> tuple[bool, str]:
     """生成的 .hdvp 由 main import 调用：证明 procedure 骨架结构正确。"""
     lib_dir = work / "lib"
     lib_dir.mkdir(parents=True, exist_ok=True)
@@ -140,7 +145,7 @@ def check_procedure_library(hrun: Path, work: Path) -> tuple[bool, str]:
     write_source(
         driver,
         "<?xml version='1.0' encoding='utf-8'?>\n"
-        '<hdevelop file_version="1.2" halcon_version="24.11.1.0">\n'
+        f'<hdevelop file_version="1.2" halcon_version="{halcon_version}">\n'
         '  <procedure name="main">\n'
         "    <interface />\n"
         "    <body>\n"
@@ -181,13 +186,15 @@ def check_plain_text_fails(hrun: Path, work: Path) -> tuple[bool, str]:
     ), f"exit={proc.returncode}"
 
 
-def check_empty_comment(hrun: Path, work: Path) -> tuple[bool, str]:
+def check_empty_comment(
+    hrun: Path, work: Path, halcon_version: str
+) -> tuple[bool, str]:
     """D1：空 / 纯空白 / 自闭合 `<c>` 经真实 HALCON 可加载，静态检查不得判错。"""
     target = work / "empty_comment.hdev"
     write_source(
         target,
         "<?xml version='1.0' encoding='utf-8'?>\n"
-        '<hdevelop file_version="1.2" halcon_version="24.11.1.0">\n'
+        f'<hdevelop file_version="1.2" halcon_version="{halcon_version}">\n'
         '  <procedure name="main">\n'
         "    <interface />\n"
         "    <body>\n"
@@ -268,11 +275,12 @@ def main(argv: list[str] | None = None) -> int:
     hrun = find_hrun(root)
     if hrun is None:
         print(
-            "SKIP: 未找到 HALCON 24.11 的 hrun.exe，T7-2 真实加载未验证"
+            "SKIP: 未找到可用 HALCON 安装的 hrun.exe，T7-2 真实加载未验证"
             "（这不是 PASS，产物中必须标注 UNVERIFIED）"
         )
         return 0
-    print(f"[info] hrun: {hrun}")
+    halcon_version = str(read_install_version(hrun.parent.parent.parent))
+    print(f"[info] HALCON {halcon_version}; hrun: {hrun}")
 
     work = Path(
         tempfile.mkdtemp(prefix="halcon-m7-", dir=PROJECT_ROOT / "tmp")
@@ -280,11 +288,11 @@ def main(argv: list[str] | None = None) -> int:
     try:
         outcomes: list[bool] = []
         for step in (
-            check_minimal(hrun, work),
-            check_escaped_and_dump(hrun, work),
-            check_procedure_library(hrun, work),
+            check_minimal(hrun, work, halcon_version),
+            check_escaped_and_dump(hrun, work, halcon_version),
+            check_procedure_library(hrun, work, halcon_version),
             check_plain_text_fails(hrun, work),
-            check_empty_comment(hrun, work),
+            check_empty_comment(hrun, work, halcon_version),
             check_library_requires_driver(hrun, work),
             check_deterministic(work),
         ):

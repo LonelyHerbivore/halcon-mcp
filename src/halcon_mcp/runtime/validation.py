@@ -380,7 +380,9 @@ def prepare_validation(script: Path, folder: Path, procedure: str | None,
         driver = folder / "__validate_target__.hdev"
         statement = f'import "{candidate.as_posix()}"'
         if level == "load":
-            text = render_program(statements=(statement,))
+            text = render_program(
+                statements=(statement,), halcon_version=document.root.get("halcon_version")
+            )
         else:
             # 接口输入在局部过程内原生已声明；无需执行占位赋值或初始化用户算法输入。
             wrapper_name = "__runtime_validation_entry"
@@ -389,7 +391,9 @@ def prepare_validation(script: Path, folder: Path, procedure: str | None,
             parameters = [{key: item[key] for key in ("name", "base_type", "direction", "dimension")}
                           for item in target.parameters]
             wrapper = procedure_from_code(wrapper_name, statement + "\n" + procedure_call(target), parameters)
-            text = render_program(extra_procedures=(wrapper,))
+            text = render_program(
+                extra_procedures=(wrapper,), halcon_version=document.root.get("halcon_version")
+            )
             result["driver_procedure"] = wrapper_name
         driver.write_text(text, encoding="utf-8")
         result["engine_file"] = str(driver)

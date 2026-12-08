@@ -11,7 +11,7 @@
    一一匹配（IoU + 中心距离），并把「合并 / 拆分 / 位移 / 假阳性 / 漏检」
    分别归因，而不是把 ``count == expected`` 当通过。
 2. **几何必须可离线复算**。Region 用**游程编码（RLE）**保存：``(row, col_begin,
-   col_end)``。本机实测（HALCON 24.11.1.0，16 枚硬币）用纯 Python 从 RLE 复算
+   col_end)``。本机实测基线 24.11.1.0（16 枚硬币）用纯 Python 从 RLE 复算
    ``area`` / 质心与 HALCON ``area_center`` **逐位相同**，两区域的 IoU 与
    ``intersection``+``union2`` 完全相同。因此跨进程、跨会话的比较不需要重新
    拉起 HALCON，也不需要把像素推给 Agent。

@@ -16,7 +16,7 @@ def isolate_project_root(tmp_path: Path) -> None:
 
 
 def source(*names: str, library: bool = False, locked: bool = False) -> bytes:
-    root = ET.Element("hdevelop", {"file_version": "1.2", "halcon_version": "24.11.1.0"})
+    root = ET.Element("hdevelop", {"file_version": "1.2", "halcon_version": "25.05.2.0"})
     if library:
         ET.SubElement(root, "library")
     for name in names:

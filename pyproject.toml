@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "halcon-mcp"
-version = "0.3.4"
-description = "Local, read-only MCP server for MVTec HALCON 24.11 official HDevelop knowledge"
+version = "0.4.0"
+description = "Local MCP servers for HALCON official HDevelop knowledge and Runtime"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"

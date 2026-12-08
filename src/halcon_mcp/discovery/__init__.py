@@ -2,7 +2,7 @@
 
 约束（docs/knowledge-sources.md）：
 - 只读扫描，不修改 HALCON 安装内容，不写系统环境变量；
-- 只接受 24.11.x，绝不把 17.x / 其他版本当成 24.11 使用；
+- 仅接受可解析且不低于 20.11 的 HALCON 安装版本；
 - 不做全盘递归扫描，只按登记的候选根逐层验证；
 - 缺失示例或指南不阻断算子查询，只让对应能力降级。
 """
@@ -10,12 +10,10 @@
 from __future__ import annotations
 
 import os
-import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-SUPPORTED_MAJOR_MINOR = (24, 11)
-_VERSION_RE = re.compile(r"^\s*(\d+)\.(\d+)(?:\.(\d+))?(?:\.(\d+))?\s*$")
+from halcon_mcp.versioning import HalconVersion, parse_version, version_at_least_minimum
 
 # 环境变量只作为候选，必须经 _probe_root 验证后才可用。
 ROOT_ENV_VARS = ("HALCONROOT",)
@@ -26,41 +24,11 @@ class DiscoveryError(Exception):
     """发现过程中的可报告错误。"""
 
 
-@dataclass(frozen=True)
-class HalconVersion:
-    raw: str
-    major: int
-    minor: int
-    patch: int
-    build: int | None = None
-
-    @property
-    def is_supported(self) -> bool:
-        return (self.major, self.minor) == SUPPORTED_MAJOR_MINOR
-
-    def __str__(self) -> str:
-        return self.raw
-
-
-def parse_version(text: str) -> HalconVersion | None:
-    match = _VERSION_RE.match(text)
-    if not match:
-        return None
-    major, minor, patch, build = match.groups()
-    return HalconVersion(
-        raw=text.strip(),
-        major=int(major),
-        minor=int(minor),
-        patch=int(patch or 0),
-        build=int(build) if build else None,
-    )
-
-
 def read_version_file(root: Path) -> HalconVersion | None:
     """读取 HALCON 根目录的 version.txt；不存在或格式不符返回 None。"""
     version_file = root / "version.txt"
     try:
-        text = version_file.read_text(encoding="utf-8", errors="replace")
+        text = version_file.read_text(encoding="utf-8-sig", errors="replace")
     except OSError:
         return None
     return parse_version(text.splitlines()[0] if text.splitlines() else "")
@@ -111,7 +79,7 @@ class DiscoveryResult:
 
 
 def probe_root(root: Path) -> tuple[ResourceLayout | None, list[str]]:
-    """验证一个候选根是否为可用的 HALCON 24.11 安装。
+    """验证候选根的版本和官方资源目录。
 
     返回 (layout, problems)。layout 为 None 表示不可用，problems 是可读原因。
     """
@@ -122,8 +90,8 @@ def probe_root(root: Path) -> tuple[ResourceLayout | None, list[str]]:
     version = read_version_file(root)
     if version is None:
         return None, [f"{root}: 缺少可解析的 version.txt，无法证明 HALCON 版本"]
-    if not version.is_supported:
-        return None, [f"{root}: HALCON 版本 {version} 不是支持的 24.11.x"]
+    if not version_at_least_minimum(version):
+        return None, [f"{root}: HALCON {version} 低于最低版本 20.11；该版本没有官方 Python 绑定"]
 
     operators = root / "doc" / "html" / "reference" / "operators"
     operators_dir = operators if _is_dir(operators) else None
@@ -281,8 +249,8 @@ def discover(
     顺序：显式配置 → 环境变量候选 → 调用方给出的额外候选。
 
     **显式根是硬边界**：调用方（CLI 参数或 config.toml）明确指定了安装根时，
-    它不可用就直接失败，绝不静默改用环境变量里的另一个安装——否则用户指向
-    17.x 却拿到 24.11 的索引，还会以为「17.x 也能用」。
+    它不可用就直接失败，绝不静默改用环境变量里的另一个安装——否则索引可能
+    来自与用户指定安装不同的 HALCON 版本。
     """
     searched: list[str] = []
     errors: list[str] = []

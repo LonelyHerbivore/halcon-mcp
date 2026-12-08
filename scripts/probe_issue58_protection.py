@@ -14,6 +14,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT / 'src'))
 
+from halcon_mcp.versioning import read_install_version  # noqa: E402
 from halcon_mcp.writers.hdevelop import (  # noqa: E402
     BodyItem,
     Parameter,
@@ -341,9 +342,7 @@ def main() -> int:
     if work.drive.upper() != 'D:' or not work.is_relative_to(project / 'tmp'):
         parser.error('workdir 须为本工作树 tmp 内全新 D 盘目录')
     work.mkdir(parents=True, exist_ok=False)
-    version = (args.halcon_root / 'version.txt').read_text(encoding='utf-8').strip()
-    if not version.startswith('24.11.'):
-        parser.error('需要 HALCON 24.11.x')
+    version = str(read_install_version(args.halcon_root))
     converter = args.halcon_root / 'bin/x64-win64/hdevelop.exe'
     hrun = args.halcon_root / 'bin/x64-win64/hrun.exe'
     manifest = {'started_at': datetime.now(UTC).isoformat(),

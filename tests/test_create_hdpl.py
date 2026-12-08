@@ -19,6 +19,14 @@ from halcon_mcp.runtime.tools import (
 from halcon_mcp.writers.create import create_hdevelop_source
 
 
+@pytest.fixture(autouse=True)
+def _fake_halcon_install(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path / "halcon"
+    root.mkdir()
+    (root / "version.txt").write_text("25.05.2.0\n", encoding="utf-8")
+    monkeypatch.setenv("HALCONROOT", str(root))
+
+
 def _definition(name: str, code: str = "Result := 1", **fields: Any) -> dict[str, Any]:
     return {"name": name, "code": code, **fields}
 

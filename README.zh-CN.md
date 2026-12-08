@@ -6,7 +6,9 @@
 
 <h1>HALCON MCP</h1>
 
-<p><strong>给 AI 用的 MVTec HALCON 24.11（HDevelop）本地工具箱。</strong></p>
+<p><strong>给 AI 用的 MVTec HALCON（HDevelop）本地工具箱。</strong></p>
+
+<p>支持具备官方 Python 绑定的 HALCON 版本（20.11 及以上）；实测基线：24.11.1.0。</p>
 
 <p>离线查官方算子、范例和技术指南——还能直接在你本机精准读写 <code>.hdev/.hdvp/.hdpl</code>、真跑 HDevEngine、看叠加结果图、做参数实验，并用编码规范扫描与独立审查门禁把代码做到可交付。</p>
 
@@ -22,9 +24,9 @@
 </p>
 
 <p>
-  <img src="https://img.shields.io/badge/version-0.3.4-blue?style=flat-square" alt="版本 0.3.4" />
+  <img src="https://img.shields.io/badge/version-0.4.0-blue?style=flat-square" alt="版本 0.4.0" />
   <img src="https://img.shields.io/badge/protocol-MCP-1f6feb?style=flat-square" alt="MCP" />
-  <img src="https://img.shields.io/badge/HALCON-24.11-2ea043?style=flat-square" alt="HALCON 24.11" />
+  <img src="https://img.shields.io/badge/HALCON-20.11%2B-2ea043?style=flat-square" alt="HALCON 20.11 及以上" />
   <img src="https://img.shields.io/badge/platform-Windows%20x64-0969da?style=flat-square" alt="Windows x64" />
   <img src="https://img.shields.io/badge/python-3.11%2B-3776ab?style=flat-square" alt="Python 3.11+" />
   <img src="https://img.shields.io/badge/license-Apache--2.0-lightgrey?style=flat-square" alt="Apache-2.0" />
@@ -45,14 +47,14 @@
 - **改库和改加密脚本麻烦**：多 Procedure 工程报错很难直接定位到跨文件行号；带密码保护的脚本/库更是无从下手。
 - **交付代码像一次性草稿**：句柄不配对释放、放着原生批量算子不用硬写低效循环，甚至拿 `NgCount >= 0` 这类恒真断言充当「已通过」。
 
-这个项目最初只是想给 AI 挂一本「本机 HALCON 24.11 离线手册」，让它写代码前先核对签名。后来顺着实际写算法、调参数、改现场工程和验收交付的痛点一路补齐，就变成了现在这套 **知识查询 + 真实运行与调试 + 编码规范与审查闭环** 的本地 MCP 工具箱——所有索引、执行、看图与审查都在你本机跑，不上传产线图像，也不捆绑 MVTec 商业资料。
+这个项目最初只是想给 AI 挂一本「本机 HALCON 离线手册」，让它写代码前先核对签名。后来顺着实际写算法、调参数、改现场工程和验收交付的痛点一路补齐，就变成了现在这套 **知识查询 + 真实运行与调试 + 编码规范与审查闭环** 的本地 MCP 工具箱——所有索引、执行、看图与审查都在你本机跑，不上传产线图像，也不捆绑 MVTec 商业资料。
 
 ---
 
 <a id="showcase"></a>
 ## 实战案例
 
-下面四组都是通过 HALCON MCP 在本机 **HALCON 24.11** 上真实编写、校验、运行并直接出图验证的案例：
+下面四组都是通过 HALCON MCP 在本机的实测基线 **HALCON 24.11.1.0** 上真实编写、校验、运行并直接出图验证的案例：
 
 > 本节所有案例均在 Claude Code 中使用 **deepseek-v4.1-flash-1017** 模型，以 **high（高）推理强度** 完成。
 
@@ -92,15 +94,15 @@
 为了既安全又轻便，程序拆成两个独立的本地 stdio MCP 服务：
 
 1. **`halcon`（知识服务，7 个只读工具）**
-   - 专门查你本机安装的 HALCON 24.11 官方算子、HDevelop 范例和 Solution Guide / User Guide。
+   - 专门查你本机安装的 HALCON（20.11 及以上）官方算子、HDevelop 范例和 Solution Guide / User Guide。
    - **纯本地 SQLite FTS5 检索**，不装 Embedding / 向量库，不导入 `halcon` 运行时，永远不执行任何脚本。
    - 查算子支持一次批量查最多 10 个（含 `detail="compact"` 精简模式省 Token）；能分清官方 `procedures/`（如 `disp_message`）和原生算子；查不到就明确返回 `unavailable`，绝不瞎编。
 
 2. **`halcon-runtime`（执行与调试服务，15 个工具，可选）**
-   - 需要本机安装 HALCON 24.11 及对应的 `mvtec-halcon` Python 绑定，只有显式启用才会跑代码。
+   - 支持 HALCON 20.11 及以上的官方 Python 绑定；执行前核验绑定、native Runtime 与安装版本。只有显式启用才会跑代码。
    - 覆盖从**读/写源码 → 分层校验 → 真实执行 → 查对象与灰度统计 → 看叠加图 → 参数网格实验**的完整闭环：
      - **像读普通代码一样读写 HDevelop 文件**：把 `.hdev`/`.hdvp`/`.hdpl` 里的 XML 解析成纯 HDevelop 代码和接口列表，支持紧凑文本输出与自适应分页；支持从零创建 `.hdev`、`.hdvp` 及多 Procedure 原生 `.hdpl` 库（`mode="create"`），也支持先 `dry_run` 看 diff 再按文件 SHA-256 精准修改（`mode="edit"`），编辑时支持 `kind="auto"` 保持原语句/注释节点类型，失配时直接返回 `actual_text`、前后上下文与 `closest_match` 定位诊断，不用手搓 XML。
-     - **授权编辑受保护源码**：遇到 `allowed_roots` 内带密码的 `.hdev`/`.hdvp`/全库同密码 `.hdpl`，在用户当次给密码授权后，调用官方 `hdevelop.exe` 在授权目录解出临时明文副本修改并实测（全库同密码 `.hdpl` 支持显式授权 Procedure 新增、改名与接口调整，兼容 HALCON 24.11 受保护元数据并在解码失败时经官方探针保守归因），通过后再复保并以 Windows 文件事务原子替换原件；产品不存密码，放弃时一键清理明文。
+     - **授权编辑受保护源码**：遇到 `allowed_roots` 内带密码的 `.hdev`/`.hdvp`/全库同密码 `.hdpl`，在用户当次给密码授权后，调用官方 `hdevelop.exe` 在授权目录解出临时明文副本修改并实测（全库同密码 `.hdpl` 支持显式授权 Procedure 新增、改名与接口调整，兼容版本适配后的受保护元数据并在解码失败时经官方探针保守归因），通过后再复保并以 Windows 文件事务原子替换原件；产品不存密码，放弃时一键清理明文。
      - **分层校验与跨文件报错定位**：支持 `structure`（纯结构）、`load`（导入声明）、`body`（零执行真实 HDevEngine 解析目标过程与可达依赖）；报错精确反查到具体文件、Procedure 和行号。
      - **真实执行、安全隔离与省 Token 回执**：独立 Worker 子进程运行，原脚本和原图只读保护（修改 `:=` 常量只动隔离副本，跑完复核 SHA-256）；超时或取消直接结束整棵 Worker 进程树，下次自动拉起新进程。五个高频工具（`read_hdevelop_code`、`edit_hdevelop_code`、`validate_hdevelop`、`run_hdevelop`、`capture_view`）默认返回 `detail="compact"` 精简去重回执（可随时切 `detail="full"`，磁盘 `run.json` 始终保留完整记录）。`run_hdevelop` 还会对无头环境未实际绘制的 `dev_*` 调用显式发出 `display_not_rendered` 告警，并默认开启 `capture_policy="lightweight"` 持久化轻量控制变量，事后可直接用 `get_run_variables` 翻查而无需重跑。
      - **对象检查与灰度/多通道统计**：可直接查看运行后捕获的 `HTuple` / `Image` / `Region` / `XLD` 属性，以及 `Region × Image` 的均值、标准差、极值、直方图、分位数和熵；多通道图必须显式指定通道或 `'all'`，不偷偷把 RGB 混成灰度。
@@ -188,10 +190,10 @@
 
 ### 方式一：Windows 安装包（推荐，无需预装 Python）
 
-1. 以管理员权限运行 `HALCON-MCP-0.3.4-Setup.exe`，选择**安装根目录**（所有程序、配置、索引、日志和专用运行时都会收在这一个目录里，不往系统别处乱放文件），并指定本机 **HALCON 24.11 安装目录**。
+1. 以管理员权限运行 `HALCON-MCP-0.4.0-Setup.exe`，选择**安装根目录**（所有程序、配置、索引、日志和专用运行时都会收在这一个目录里，不往系统别处乱放文件），并指定本机 **HALCON 20.11 或更高版本安装目录**。
    - 若检测到本机已安装旧版 HALCON MCP，向导会提示并允许勾选**「先卸载现有版本，再安装新版本」**（自动结束占用中的 `halcon-mcp.exe` 及其子进程并静默卸载旧版）；取消勾选则沿用原目录覆盖升级。
 2. 安装器会自动完成三件事：
-   - **初始化知识索引**：扫描本机 HALCON 24.11 官方文档和范例并建立本地 FTS5 索引（通常需要 20–40 秒）。
+   - **初始化知识索引**：扫描本机 HALCON 官方文档和范例并建立本地 FTS5 索引（通常需要 20–40 秒）。
    - **准备独立 Runtime 环境**：优先复用本机 64 位 Python 3.11/3.12（找不到时自动下载官方 CPython 3.12.10 到 `<安装目录>\runtime\python`），在 `<安装目录>\runtime\.venv` 中安装与本机 HALCON 精确匹配的 `mvtec-halcon` 并真跑一次验证脚本。**不会往你的系统 Python 里装任何依赖。**
    - **可选注册 Agent 客户端并同步 Skills**：在向导里勾选 **Codex**、**Claude Code**、**DeepSeek Harness（DSH）** 或 **Antigravity**，安装器会自动注册 MCP、写入带标记的全局使用指导区块（`<!-- halcon-mcp:begin -->` 至 `<!-- halcon-mcp:end -->`，不动你的其他文字），并在 `~/.halcon-mcp/style/` 同步默认编码规范，同时向所选客户端同步/更新两个内置 Skill（`halcon-style-develop` 与 `halcon-style-author`；若存在非本安装器管理的同名目录，先自动备份至 `~/.halcon-mcp/.bak-*` 再更新）。
 3. 如果 Runtime 引导失败（例如离线环境），知识服务 `halcon` 依然可以正常使用，具体原因会写在 `<安装目录>\runtime\bootstrap-result.json` 和 `agent-registration.txt`。事后可手动重试：
@@ -214,7 +216,7 @@
 # 安装依赖
 uv sync --locked
 
-# 1) 发现本机 HALCON 24.11 并写入配置（--home 默认取当前项目目录）
+# 1) 发现本机 HALCON 20.11+ 并写入配置（--home 默认取当前项目目录）
 python -m halcon_mcp.cli.main --home <安装根> init
 
 # 2) 建立或增量更新本地知识索引
@@ -230,14 +232,12 @@ python -m halcon_mcp.cli.main --home <安装根> serve
 如果要开启可选的 **Runtime MCP**，建议单独建一个干净的 venv 装官方绑定，避免和主环境耦合：
 
 ```bash
-# 准备独立 Runtime 环境（版本号按本机 HALCON 24.11 实际小版本调整）
-python -m venv .venv-runtime
-.venv-runtime/Scripts/python.exe -m pip install --no-input "mvtec-halcon==24111.0.0"
+# 自动准备独立 Runtime venv，并依据 HALCON 版本安装官方 mvtec-halcon wheel
+python -m halcon_mcp.cli.main --home <安装根> runtime bootstrap \
+    --halcon-root "<HALCON 安装目录>" --python "<python.exe>" --json
 
 # 启动 Runtime MCP（--allow-root 可重复，限定允许操作的脚本目录）
-python -m halcon_mcp.cli.main runtime serve \
-    --allow-root "<你的脚本目录>" \
-    --runtime-python "<项目目录>/.venv-runtime/Scripts/python.exe"
+python -m halcon_mcp.cli.main runtime serve --allow-root "<你的脚本目录>"
 ```
 
 ---
@@ -303,12 +303,12 @@ agy mcp add --env "HALCON_MCP_RUNTIME_PYTHON=D:\Tools\HALCON-MCP\runtime\.venv\S
 <a id="usage-example"></a>
 ## 使用示例：在 Claude Code 中端到端完成点阵字符 OCR
 
-接好 `halcon`、`halcon-runtime` 与内置 Skills 之后，日常开发不需要自己手动逐个调 MCP 工具，直接用自然语言提出视觉任务与约束即可。下面是一次真实 Claude Code 会话（**deepseek-v4.1-flash-1017**，**high（高）推理强度**）从零开发纯传统 HALCON 24.11 点阵喷码字符识别流程的完整过程提炼：
+接好 `halcon`、`halcon-runtime` 与内置 Skills 之后，日常开发不需要自己手动逐个调 MCP 工具，直接用自然语言提出视觉任务与约束即可。下面是一次真实 Claude Code 会话（**deepseek-v4.1-flash-1017**，**high（高）推理强度**）从零开发纯传统 HALCON 点阵喷码字符识别流程（实测基线 24.11.1.0）的完整过程提炼：
 
 ### 1. 给 AI 下达任务
 
 ```text
-请使用纯传统 HALCON 24.11 算子（禁止 Deep OCR 及任何 dl_* 算子），
+请使用纯传统 HALCON 算子（实测基线 24.11.1.0）（禁止 Deep OCR 及任何 dl_* 算子），
 为 D:\work\pack-ocr\input 下的包装喷码图像（混有 JPG/TIFF）编写一套双行点阵字符 OCR 识别程序，
 批量识读批次码与保质期日期。
 所有脚本、自训练传统 OCR 分类器、识别结果 CSV 及逐字符叠加图保存到 D:\work\pack-ocr，
@@ -319,7 +319,7 @@ agy mcp add --env "HALCON_MCP_RUNTIME_PYTHON=D:\Tools\HALCON-MCP\runtime\.venv\S
 
 | 阶段 | 自动调用的工具与命令 | 真实执行过程与产出 |
 | --- | --- | --- |
-| **1. 查官方范例与批量核对算子** | `search_examples("dot print OCR")` · `read_example("dotprt" / "simple_training" / "gen_training_file" / "select_characters")` · `get_operator(batch=["dots_image", "segment_characters", "create_ocr_class_mlp", "trainf_ocr_class_mlp", "do_ocr_multi_class_mlp", "write_ocr_trainf", ...])` | 先按 HALCON 24.11 官方点阵 OCR 范例定下技术路线，再按批一次性核对全部候选算子的真实签名，避免瞎编参数。 |
+| **1. 查官方范例与批量核对算子** | `search_examples("dot print OCR")` · `read_example("dotprt" / "simple_training" / "gen_training_file" / "select_characters")` · `get_operator(batch=["dots_image", "segment_characters", "create_ocr_class_mlp", "trainf_ocr_class_mlp", "do_ocr_multi_class_mlp", "write_ocr_trainf", ...])` | 先按实测基线 24.11.1.0 的官方点阵 OCR 范例定下技术路线，再按批一次性核对全部候选算子的真实签名，避免瞎编参数。 |
 | **2. 写小探针实跑与带图观测** | `edit_hdevelop_code(mode="create", path="probe/seg_probe.hdev", ...)` · `run_hdevelop(..., outputs=["CountB", "ClassB", "ConfB", ...], observe={"image": "Gray", "regions": "Chars", "metrics": ["count", "bbox"], "preview": true})` | 连续跑 `seg_probe`、`line_probe`、`date_probe`、`clf_probe` 等轻量探针，一边看字符框计数与叠加预览图，一边调通 `mean_image` + `dyn_threshold` + `closing_rectangle1` 行定位与 `segment_characters('local_auto_shape', ...)` 字符分割。 |
 | **3. 加载编码规范 Skill 编写正式 `.hdev`** | 自动触发 `halcon-style-develop` · `halcon-mcp style use default --dest .` · `edit_hdevelop_code(mode="create", dry_run=true → false)` | 落地项目默认编码规范，并按 `dry_run` 预览 → 提交的方式写出两份原生 `.hdev`：`train_digit_ocr.hdev`（采集并增强 684 个字符样本，训练出 11 类 `B`+`0–9` 传统 MLP 模型 `model/pack_digit.omc`，训练误差 `0.0413`）与批量 OCR 主程序（自训练 MLP 结合内置 `DotPrint` 分类器联合识读）。 |
 | **4. 校验、静态扫描与批量实跑** | `validate_hdevelop(validation_level="body", expected_sha256=...)` · `halcon-mcp style scan . --format json` · `run_hdevelop` | 对最终保存 SHA 完成 HDevEngine 正文解析校验与 `style scan` 确定性检查（退出码 `0`，零禁用算子），随后实跑全部 36 张跨格式包装图，单图平均耗时 **10.6 ms**（例如 `sample_01.jpg` 识读为批次 `B2803050309`、保质期 `2029.03.05`，置信度 `0.9949`）。 |
@@ -394,7 +394,7 @@ bash packaging/build_installer.sh --frozen-only
 python -m halcon_mcp.packaging licenses
 python -m halcon_mcp.packaging manifest \
     --frozen build/pyinstaller/dist/halcon-mcp \
-    --installer dist/HALCON-MCP-0.3.4-Setup.exe \
+    --installer dist/HALCON-MCP-0.4.0-Setup.exe \
     --out dist/release-manifest.json
 ```
 
@@ -405,9 +405,9 @@ python -m halcon_mcp.packaging manifest \
 <a id="limitations"></a>
 ## 先把丑话说在前头（当前限制与未验证项）
 
-这个项目目前还在早期版本（`0.3.4`），有些边界和还没测透的地方直接写明白，省得你踩坑：
+这个项目目前还在早期版本（`0.4.0`），有些边界和还没测透的地方直接写明白，省得你踩坑：
 
-- **平台与版本**：只支持 **Windows x64 + HALCON 24.11.x + HDevelop**。暂不提供 C# / C++ / Python 版算子签名，也没有在 24.11 以外的 HALCON 版本上做过兼容验证。
+- **平台与版本**：Windows x64 + HDevelop；Runtime 支持具备官方 Python 绑定的 HALCON 版本（20.11 及以上），实测基线为 24.11.1.0。Runtime 会执行身份一致性校验；本机文档与 Runtime 版本不一致时默认告警，并将知识兼容性标记为 `UNVERIFIED`。
 - **不自带 HALCON**：本仓库和安装包都不包含 MVTec 官方文档、范例、HALCON 本体或授权许可；Runtime 依赖的 `mvtec-halcon` 绑定也是安装时在目标机按授权自行从 PyPI 或本地 wheel 安装。
 - **安装包与环境覆盖仍有限**：
   - 安装包目前**没有数字签名**，Windows SmartScreen 或杀软可能会拦截提醒。

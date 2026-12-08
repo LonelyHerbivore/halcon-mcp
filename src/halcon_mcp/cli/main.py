@@ -55,7 +55,7 @@ def _golden_purpose_choices() -> tuple[str, tuple[str, ...]]:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="halcon-mcp",
-        description="HALCON 24.11 official knowledge MCP server (stdio).",
+        description="HALCON official knowledge MCP server (stdio), with local 20.11+ resources.",
     )
     parser.add_argument("--version", action="version", version=f"halcon-mcp {__version__}")
     parser.add_argument(
@@ -151,7 +151,7 @@ def build_parser() -> argparse.ArgumentParser:
     index_parser.add_argument("--json", action="store_true", help="以 JSON 输出结果")
 
     hdev_parser = sub.add_parser(
-        "hdev", help="生成/校验 HALCON 24.11 原生 .hdev / .hdvp XML（不执行）"
+        "hdev", help="生成/校验 HALCON 原生 .hdev / .hdvp XML（不执行）"
     )
     hdev_sub = hdev_parser.add_subparsers(dest="hdev_action", required=True)
 
@@ -162,7 +162,7 @@ def build_parser() -> argparse.ArgumentParser:
     new_parser.add_argument(
         "--halcon-version",
         default=None,
-        help="写入的 halcon_version（默认取本机安装版本，未安装时用 24.11.1.0）",
+        help="写入的 halcon_version（默认从 Runtime、HALCON 配置或知识索引动态读取）",
     )
     new_parser.add_argument(
         "--procedure", action="append", default=None, help="额外写入一个 procedure 骨架"
@@ -709,7 +709,7 @@ def cmd_init(args: argparse.Namespace) -> int:
     if not result.ok or result.layout is None:
         for problem in result.errors:
             _err(problem)
-        _err("未找到可用的 HALCON 24.11 安装；请用 --halcon-root 指定。")
+        _err("未找到可用的 HALCON 20.11 或更高版本安装；请用 --halcon-root 指定。")
         return 2
     layout = result.layout
     if args.halcon_root is None and config.halcon_root is not None:
@@ -939,7 +939,7 @@ def cmd_index(args: argparse.Namespace) -> int:
     if not result.ok or result.layout is None:
         for problem in result.errors:
             _err(problem)
-        _err("无法建索引：未找到可用的 HALCON 24.11 安装")
+        _err("无法建索引：未找到可用的 HALCON 20.11 或更高版本安装")
         return 2
     try:
         stats = build_index(
@@ -1151,23 +1151,6 @@ def _verify_index(config: AppConfig, *, json_output: bool) -> int:
     return 0 if ok else 1
 
 
-def _installed_halcon_version(config: AppConfig) -> str | None:
-    """读配置指向的 HALCON 安装的实际版本；读不到返回 None（不猜）。"""
-    from halcon_mcp.discovery import read_version_file
-
-    roots = [config.halcon_root]
-    env_root = os.environ.get("HALCONROOT")
-    if env_root and env_root.strip():
-        roots.append(Path(env_root.strip()))
-    for root in roots:
-        if root is None:
-            continue
-        version = read_version_file(root)
-        if version is not None and version.is_supported:
-            return str(version)
-    return None
-
-
 def _procedure_skeleton(name: str) -> ProcedureSpec:
     from halcon_mcp.writers.hdevelop import BodyItem
 
@@ -1254,6 +1237,7 @@ def cmd_hdev(args: argparse.Namespace) -> int:
         minimal_program,
         render_procedure,
         render_verification_driver,
+        resolve_halcon_version,
         write_source,
     )
     from halcon_mcp.writers.validate import validate_file, validate_text
@@ -1291,17 +1275,18 @@ def cmd_hdev(args: argparse.Namespace) -> int:
                 else:
                     _info(
                         "结构检查通过。注意：这不等于 HALCON 能执行——"
-                        "请在装有 HALCON 24.11 的机器上运行 "
+                        "请在装有匹配 HALCON Runtime 的机器上运行 "
                         f"`{hint}` 并核对退出码为 0。"
                     )
         return 0 if result.ok else 1
 
     output: Path = args.output
     config = _resolve_config(args)
-    version = args.halcon_version or _installed_halcon_version(config) or "24.11.1.0"
+    version = ""
     is_library = output.suffix.lower() == ".hdvp"
     driver_path = output.with_name(f"{output.stem}_verify.hdev")
     try:
+        version = resolve_halcon_version(args.halcon_version, home=config.home)
         if is_library:
             names = list(args.procedure or [])
             if len(names) != 1:
@@ -1471,6 +1456,7 @@ def _cmd_runtime_bootstrap(args: argparse.Namespace) -> int:
             RuntimeWorkerConfig(
                 python=prepared.python,
                 home=home,
+                halcon_bin=args.halcon_root.resolve() / "bin" / "x64-win64",
                 runs_dir=home / "runtime" / "tmp" / "smoke-runs",
             )
         )

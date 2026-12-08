@@ -159,7 +159,7 @@ def new_experiment_id() -> str:
     return f"exp_{uuid.uuid4().hex[:12]}"
 
 INSTRUCTIONS = (
-    "本服务在本机真实执行 HALCON 24.11 HDevelop 脚本（HDevEngine），并返回控制变量、"
+    "本服务在本机真实执行当前 HALCON HDevelop 脚本（HDevEngine），执行前校验安装、Python binding 与 native 版本，并返回控制变量、"
     "错误位置与耗时。它是**可选**的执行服务，与只读知识 MCP 分开启动。\n"
     "**读取源码**：已保存 .hdev/.hdvp/.hdpl 优先用 read_hdevelop_code 获取纯代码、Procedure 清单"
     "和接口；按各 Procedure 内 1 起 body_line 定位。默认返回紧凑行文本（code 字段，每行 "
@@ -326,7 +326,7 @@ def build_context(
         try:
             from halcon_mcp.runtime.controller import find_worker_python
 
-            find_worker_python(cfg.python)
+            find_worker_python(cfg.python, home=cfg.home, halcon_bin=cfg.halcon_bin)
         except Exception as exc:  # RuntimeUnavailable 及任何探测失败都降级
             reason = f"{exc}"
         else:
@@ -420,7 +420,8 @@ def create_server(
             'parameters（完整接口）、visibility=public|private、documentation；delete_procedure 删除指定过程。'
             'documentation 使用 fields:[{field,language,text}] 及 parameters:[{name,fields}]，只替换明确指定区段。'
             'parameters 每项含 name、base_type=ctrl|iconic、direction=in|out、dimension=0。'
-            'create 请省略 expected_sha256/edits；edit 请省略 code/procedure/parameters。'
+            'create 请省略 expected_sha256/edits；edit 请省略 code/procedure/parameters；halcon_version 可指定源码 XML 版本，'
+            '默认从 Runtime bootstrap 回执、HALCON 配置或知识索引动态读取，且必须与 Runtime 版本一致。'
             "edit 必须提供 read_hdevelop_code 返回的 expected_sha256；多编辑位置均针对同一原始快照。"
             "先 dry_run=true 检查 create 的 preview/预测 SHA 或 edit 的 HDevelop 风格 diff，"
             "再 dry_run=false 提交；create 独占写入，edit 原子替换。"
@@ -450,16 +451,17 @@ def create_server(
         parameters: list[dict[str, Any]] | None = None,
         detail: str = DEFAULT_RESPONSE_DETAIL,
         procedures: list[dict[str, Any]] | None = None,
+        halcon_version: str | None = None,
     ) -> str:
         return runtime_tools.dumps_tool(runtime_tools.edit_hdevelop_code(
             context, path, expected_sha256, edits, dry_run=dry_run,
             mode=mode, code=code, procedure=procedure, parameters=parameters,
-            detail=detail, procedures=procedures,
+            detail=detail, procedures=procedures, halcon_version=halcon_version,
         ))
 
     @tool_with_watch(
         description=(
-            "使用本次用户授权密码调用官方 HALCON 24.11 hdevelop.exe 转换受保护源码。"
+            "使用本次用户授权密码调用与 Runtime 版本匹配的官方 hdevelop.exe 转换受保护源码。"
             "action=unprotect 在授权 work_dir 建独立明文 candidate_path，原件保持；"
             "仅支持 #58 实测的整 .hdev、单 .hdvp、全保护同密码 .hdpl，部分/混合/多密码拒绝。"
             "携带原件 expected_sha256 与明确 protection_scope（全部原受保护 Procedure 名），"

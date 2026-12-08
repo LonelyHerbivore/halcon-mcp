@@ -2,7 +2,7 @@
 
 Setup.exe 安装完成后调用本模块的一条命令完成：
 
-1. 发现 HALCON 24.11（显式路径 → 配置 → 环境变量 → 注册表安装信息）；
+1. 发现可解析且不低于 20.11 的 HALCON（显式路径 → 配置 → 环境变量 → 注册表安装信息）；
 2. 写成 ``config/config.toml``（升级安装时沿用已有配置，除非显式 ``--force``）；
 3. 构建并发布知识索引（M4 的版本化发布，重复执行幂等）；
 4. 自检 ``PRAGMA integrity_check``、FTS5 与 meta/计数；
@@ -261,7 +261,7 @@ def run_setup(
     if not discovery.ok or discovery.layout is None:
         errors.extend(discovery.errors)
         errors.append(
-            "未找到可用的 HALCON 24.11。请运行 "
+            "未找到可用的 HALCON 20.11 或更高版本安装。请运行 "
             "`halcon-mcp setup --halcon-root <HALCON 安装根>` 手动指定路径。"
         )
         return SetupResult(

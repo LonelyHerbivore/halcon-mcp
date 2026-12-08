@@ -1,7 +1,7 @@
 """HDevelop 源文件（.hdev / .hdvp）解析。
 
-格式（HALCON 24.11 实测）：UTF-8 的 XML，
-``<hdevelop halcon_version="24.11.1.0"><procedure name="main"><body>``；
+格式（实测基线 24.11.1.0）：UTF-8 的 XML，
+``<hdevelop halcon_version="20.11.0.0"><procedure name="main"><body>``；
 body 的直接子元素就是程序行：``<l>`` 是语句行，``<c>`` 是注释行（文本自带 ``*``）。
 
 行号语义：本模块把**所有 procedure 的 body 子元素按文档顺序展平**后从 1 开始编号。

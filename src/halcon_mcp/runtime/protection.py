@@ -28,6 +28,12 @@ from halcon_mcp.readers.source import SourceDocument, SourceError, parse_source
 from halcon_mcp.runtime.contract import ContractError
 from halcon_mcp.runtime.convert_process import OfficialProcessError, run_official
 from halcon_mcp.runtime.protected_commit import check_interrupt, publish
+from halcon_mcp.versioning import (
+    VersionPolicyError,
+    parse_version,
+    read_install_version,
+    version_at_least_minimum,
+)
 from halcon_mcp.security.paths import UnsafePathError, validate_child_path
 
 
@@ -75,20 +81,33 @@ def _layout(document: SourceDocument, scope: list[str], suffix: str) -> None:
         raise ProtectionError("unsupported_protection_layout", "仅支持 #58 核验的整文件统一单密码保护范围")
 
 
-def _tools(home: Path | None) -> Path:
+def _tools(home: Path | None, halcon_version: str) -> Path:
+    candidates: list[Path] = []
+    binary = os.environ.get("HALCON_MCP_HALCON_BIN", "").strip()
+    if binary:
+        candidates.append(Path(binary))
+    root = os.environ.get("HALCONROOT", "").strip()
+    if root:
+        candidates.append(Path(root) / "bin" / "x64-win64")
     configured = load_config(home).halcon_root
-    binary = os.environ.get("HALCON_MCP_HALCON_BIN")
-    root = os.environ.get("HALCONROOT")
-    folder = (Path(binary) if binary else
-              Path(root) / "bin/x64-win64" if root else
-              configured / "bin/x64-win64" if configured else None)
-    if folder is None:
-        raise ProtectionError("capability_unavailable", "请配置 HALCON 24.11 官方命令行工具")
-    version = (folder.parent.parent / "version.txt").read_text(encoding="utf-8-sig").strip()
-    if (not version.startswith("24.11.")
-            or not all((folder / name).is_file() for name in ("hdevelop.exe", "hrun.exe"))):
-        raise ProtectionError("capability_unavailable", "需要 HALCON 24.11 官方 hdevelop.exe 与 hrun.exe")
-    return folder
+    if configured is not None:
+        candidates.append(configured / "bin" / "x64-win64")
+    from halcon_mcp.discovery import registry_candidates
+
+    candidates.extend(path / "bin" / "x64-win64" for path in registry_candidates())
+    expected = parse_version(halcon_version)
+    for folder in candidates:
+        try:
+            version = read_install_version(folder.parent.parent)
+        except VersionPolicyError:
+            continue
+        if (expected is not None and version.release == expected.release
+                and all((folder / name).is_file() for name in ("hdevelop.exe", "hrun.exe"))):
+            return folder
+    raise ProtectionError(
+        "capability_unavailable",
+        f"找不到与 Runtime HALCON {halcon_version} 一致且含 hdevelop.exe/hrun.exe 的官方安装。",
+    )
 
 
 def _environment(folder: Path) -> dict[str, str]:
@@ -120,14 +139,14 @@ def _synthetic_probe_source(
     suffix: str, path: Path, *, halcon_version: str | None = None,
 ) -> None:
     from halcon_mcp.writers.hdevelop import (
-        DEFAULT_HALCON_VERSION,
         BodyItem,
         ProcedureSpec,
         render,
         render_program,
+        resolve_halcon_version,
     )
 
-    version = halcon_version or DEFAULT_HALCON_VERSION
+    version = resolve_halcon_version(halcon_version)
     path.parent.mkdir(parents=True, exist_ok=True)
     if suffix == ".hdev":
         text = render_program(statements=("Probe := 1",), halcon_version=version)
@@ -154,11 +173,15 @@ _WRAPPED_XB_WARNINGS = frozenset({
     "库标记包含未解释的内容",
 })
 _XML_WS = " \t\r\n"
-_HALCON_2411_VERSION_RE = re.compile(r"^24\.11\.\d+(?:\.\d+)*$")
 _XB_B64_PADDED_RE = re.compile(r"^[A-Za-z0-9+/]+={1,2}$")
 _XB_B64_UNPADDED_RE = re.compile(r"^[A-Za-z0-9+/]+$")
 _XB_WS_RE = re.compile(r"[ \t\r\n]+")
 _MAX_PROBE_XB_BYTES = 64 * 1024
+
+
+def _valid_halcon_version(raw: str) -> bool:
+    version = parse_version(raw)
+    return version is not None and version_at_least_minimum(version)
 
 
 class _ProbeXmlRejected(Exception):
@@ -166,7 +189,7 @@ class _ProbeXmlRejected(Exception):
 
 
 def _is_valid_xb_payload(raw_text: str) -> bool:
-    """校验 <xb> 为 HALCON 24.11 认可的规范 Base64（允许无填充），且解码后非空、长度合理。"""
+    """校验 <xb> 为实测基线 24.11.1.0 接受的规范 Base64（允许无填充），且解码后非空、长度合理。"""
     compact = _XB_WS_RE.sub("", raw_text)
     if not compact:
         return False
@@ -211,7 +234,7 @@ def _canonical_probe_xml(raw: bytes, *, locked: bool) -> tuple[Any, ...] | None:
             name != "hdevelop"
             or len(pairs) != 2
             or [k for k, _ in pairs] != ["file_version", "halcon_version"]
-            or _HALCON_2411_VERSION_RE.fullmatch(pairs[1][1]) is None
+            or not _valid_halcon_version(pairs[1][1])
         ):
             raise _ProbeXmlRejected
         stack.append((name, pairs, [], []))
@@ -380,7 +403,7 @@ def _diagnose_unprotect_failure(
             return ProtectionError("capability_unavailable", "官方工具不支持解锁该类型受保护源码")
         if not _probe_matches(_read(probe_unlocked), plain_doc, suffix, locked=False):
             return ProtectionError("conversion_failed", "官方解锁探针产物结构不符，无法核实失败原因")
-        # HALCON 24.11 对密码错误、多密码布局与合法 Base64 密文损坏均返回同一退出码且无输出；
+        # 实测基线 24.11.1.0 对密码错误、多密码布局与合法 Base64 密文损坏均返回同一退出码且无输出；
         # 缺乏针对原件的可核实官方证据时保守返回 conversion_failed，避免误报。
         return ProtectionError(
             "conversion_failed",
@@ -563,7 +586,7 @@ def _roundtrip_preserved(
     selected: SourceDocument, reopened: SourceDocument, *,
     is_library: bool, docu_params_normalized: set[str],
 ) -> None:
-    """核对原密码重开结果与编辑候选一致；兼容 HALCON 24.11 对 .hdpl 排序及变更接口的参数文档同步。"""
+    """核对原密码重开结果与编辑候选一致；兼容实测基线 24.11.1.0 的 .hdpl 排序及变更接口参数文档同步行为。"""
     if reopened.semantic_warnings or any(item.locked for item in reopened.procedures):
         raise ProtectionError("reprotect_failed", "原密码重开后存在未解锁或不可靠语义")
     if (selected.root.attrib != reopened.root.attrib
@@ -612,11 +635,13 @@ def _roundtrip_preserved(
 
 
 def _validate(candidate: Path, procedures: list[str], folder: Path,
-              deadline: float, signal: Any, home: Path | None) -> list[dict[str, Any]]:
+              deadline: float, signal: Any, home: Path | None,
+              halcon_bin: Path | None = None) -> list[dict[str, Any]]:
     from halcon_mcp.runtime.contract import ValidateRequest
     from halcon_mcp.runtime.controller import RuntimeController, RuntimeWorkerConfig
 
-    config = RuntimeWorkerConfig(home=home, runs_dir=folder / "validation/runs",
+    config = RuntimeWorkerConfig(home=home, halcon_bin=halcon_bin,
+                                 runs_dir=folder / "validation/runs",
                                  work_dir=folder / "validation/work")
     controller = RuntimeController(config)
     receipts = []
@@ -656,7 +681,8 @@ def _validate(candidate: Path, procedures: list[str], folder: Path,
 
 
 def _execute(binary: Path, candidate: Path, folder: Path, code: str | None,
-             check: str, deadline: float, signal: Any, *, protected: bool) -> dict[str, Any]:
+             check: str, deadline: float, signal: Any, *, protected: bool,
+             halcon_version: str) -> dict[str, Any]:
     from halcon_mcp.writers.hdevelop import procedure_from_code, render
 
     if candidate.suffix.lower() == ".hdev":
@@ -665,7 +691,7 @@ def _execute(binary: Path, candidate: Path, folder: Path, code: str | None,
         driver = folder / "verify.hdev"
         literal = candidate.as_posix().replace("'", "\\'")
         driver.write_text(render((procedure_from_code(
-            "main", f"import '{literal}'\n{code}"),)), encoding="utf-8")
+            "main", f"import '{literal}'\n{code}"),), halcon_version=halcon_version), encoding="utf-8")
     args = [str(binary / "hrun.exe"), "-b", "-P"]
     if not (candidate.suffix.lower() == ".hdev" and protected):
         args.append(f"--check={check}")
@@ -777,7 +803,9 @@ def _reprotect(binary: Path, target: Path, original: SourceDocument, baseline: S
     baseline_layout.check_candidate_dependencies(candidate)
     layout = _source_layout(target, selected.raw, roots, deadline, signal)
     snapshot = layout.copy(folder / "edited")
-    validation = _validate(snapshot, validate_procedures, folder, deadline, signal, home)
+    validation = _validate(
+        snapshot, validate_procedures, folder, deadline, signal, home, binary
+    )
     restored = layout.copy(folder / "protected", include_target=False)
     conversion = _convert(binary, snapshot, restored, folder, "protect", password, deadline, signal)
     protected = _read(restored)
@@ -790,9 +818,15 @@ def _reprotect(binary: Path, target: Path, original: SourceDocument, baseline: S
         selected, reopened, is_library=is_library,
         docu_params_normalized=set(iface) | set(added),
     )
-    execution = _execute(binary, restored, folder, code, check, deadline, signal, protected=True)
-    reopened_execution = _execute(binary, reopened_path, folder, code, check, deadline, signal,
-                                  protected=False)
+    halcon_version = selected.root.get("halcon_version", "")
+    execution = _execute(
+        binary, restored, folder, code, check, deadline, signal,
+        protected=True, halcon_version=halcon_version,
+    )
+    reopened_execution = _execute(
+        binary, reopened_path, folder, code, check, deadline, signal,
+        protected=False, halcon_version=halcon_version,
+    )
     if (time.monotonic() >= deadline or (signal is not None and signal.is_set())):
         raise ProtectionError("cancelled" if signal is not None and signal.is_set() else "timeout",
                               "提交前已取消或超过截止")
@@ -966,7 +1000,7 @@ def convert_hdevelop_source(
             raise ProtectionError("invalid_argument", "密码参数格式无效")
         if (type(timeout_seconds) not in (int, float) or not 0 < timeout_seconds <= 600):
             raise ProtectionError("invalid_argument", "转换超时须在 0 至 600 秒内")
-        binary = _tools(home)
+        binary = _tools(home, document.root.get("halcon_version", ""))
         if target.is_relative_to(binary.parent.parent) or work.is_relative_to(binary.parent.parent):
             raise ProtectionError("path_not_allowed", "请选择用户工程文件与授权工作目录")
         deadline = time.monotonic() + timeout_seconds

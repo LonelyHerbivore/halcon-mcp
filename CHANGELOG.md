@@ -2,6 +2,16 @@
 
 本项目更新记录使用中文。版本遵循语义化版本号；以下测试状态均以仓库内验收报告为依据。
 
+## [0.4.0] — 2026-12-08
+
+### 变更
+- 支持具备官方 Python 绑定的 HALCON 版本（20.11 及以上），无上限；本机实测基线为 24.11.1.0。
+- Runtime 统一核验 `version.txt`、目标解释器的 Python 绑定与 smoke test、native `file_version`；绑定/native 的 `major.minor.patch` 必须一致，build 差异告警放行。`mvtec-halcon` distribution 版本只用于 wheel 选择与诊断。
+- 知识索引绑定本机文档版本；与 Runtime 版本不一致时默认告警并标记 `knowledge_compatibility=UNVERIFIED`，不影响只读查询，可通过 `HALCON_MCP_STRICT_KNOWLEDGE_VERSION=1` 启用严格模式。
+- 移除固定版本白名单和开发机 HALCON DLL 路径；安装器按通用 `version.txt`、`bin` 与 `doc` 检测，最终 native 一致性由 Runtime bootstrap 校验。
+- 移除源码生成器固定版本默认值，生成版本按 HALCON 配置/索引动态解析；离线且无法动态解析时要求显式 `--halcon-version`。
+- default v5 内置风格资源保持原字节及 SHA-256 不变。
+
 ## [0.3.4] — 2026-12-07
 
 ### 变更
@@ -276,7 +286,7 @@ capture 持续失败、只能显式 `enabled=false` 才恢复。验收报告本�
   现改为用 `--image/--image-ref` 在本进程内自建视图。
 
 ### 本机验证
-- HALCON 24.11.1.0（`F:\Halcon24\MVTec\HALCON-24.11-Progress-Steady`）：
+- HALCON 24.11.1.0（实测基线，本机安装）：
   `scripts/e2e_m11_viewport.py` → **PASS 38 / FAIL 0 / SKIP 0 / UNVERIFIED 1**。
 - 全量 `bash scripts/check.sh`：ALL CHECKS PASSED；pytest 582 passed / 5 skipped
   （无绑定）、615 passed（带绑定，真实 HALCON 覆盖 T11-V1..V7）。

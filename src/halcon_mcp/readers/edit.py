@@ -508,7 +508,11 @@ def _procedure_patches(
         raise ValueError("code 须为字符串")
     # 复用现有生成器的接口/纯代码参数验证与序列化。
     spec = procedure_from_code(name, edit.get("code", ""), edit.get("parameters"))
-    rendered = parse_source(render((spec,), preserve_source=True).encode("utf-8"))
+    rendered = parse_source(
+        render(
+            (spec,), halcon_version=document.root.get("halcon_version"), preserve_source=True
+        ).encode("utf-8")
+    )
     generated = rendered.root.find("procedure")
     assert generated is not None
     if generated.get("name") != name:

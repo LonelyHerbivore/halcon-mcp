@@ -67,12 +67,20 @@ from halcon_mcp.runtime.contract import (  # noqa: E402
     parse_operator_name,
     runtime_error_code,
 )
+from halcon_mcp.versioning import (  # noqa: E402
+    RuntimeIdentity,
+    VersionPolicyError,
+    knowledge_compatibility,
+    parse_version,
+    read_install_version,
+)
 
 DONE_MARKER = "WORKER_DONE"
 # 本进程的对象引用表（M10）。epoch 是**进程级**随机值：controller 用它区分
 # 「同一个 Worker」与「重启后的新 Worker」，从而把失效原因说成 worker_restarted。
 WORKER_EPOCH = os.environ.get("HALCON_MCP_WORKER_EPOCH") or uuid.uuid4().hex
 _STORE: Any = None
+_RUNTIME_IDENTITY: RuntimeIdentity | None = None
 
 
 def object_store() -> Any:
@@ -235,6 +243,109 @@ def _dev_impl(recorder: SilentDevOperators) -> Any:
         (HDevOperatorBase,),
         {name: staticmethod(getattr(recorder, name)) for name in DEV_OPERATOR_NAMES},
     )()
+
+
+def _runtime_identity() -> RuntimeIdentity:
+    global _RUNTIME_IDENTITY
+    if _RUNTIME_IDENTITY is not None:
+        return _RUNTIME_IDENTITY
+    try:
+        ha = _halcon()
+        image = ha.gen_image_const("byte", 4, 4)
+        with contextlib.suppress(Exception):
+            ha.clear_obj(image)
+        halcon_bin = os.environ.get("HALCON_MCP_HALCON_BIN")
+        root = Path(halcon_bin).parent.parent if halcon_bin else None
+        if root is None:
+            raw_root = os.environ.get("HALCONROOT")
+            if raw_root:
+                root = Path(raw_root)
+        if root is None:
+            from halcon_mcp.config import load_config
+
+            root = load_config().halcon_root
+        if root is None:
+            raise VersionPolicyError("halcon_root_unavailable", "无法确定 Runtime 使用的 HALCON 安装根目录。")
+        install_version = str(read_install_version(root))
+        binding_version = str(ha.meta.halcon_version)
+        native_version = str(ha.get_system_s("file_version"))
+        try:
+            from importlib.metadata import version
+
+            distribution_version = version("mvtec-halcon")
+        except Exception:
+            distribution_version = None
+        _RUNTIME_IDENTITY = RuntimeIdentity.validate(
+            install_version, binding_version, native_version, distribution_version
+        )
+    except VersionPolicyError:
+        raise
+    except Exception as exc:
+        raise VersionPolicyError(
+            "binding_smoke_failed", f"halcon 导入或 gen_image_const smoke test 失败: {exc}"
+        ) from exc
+    return _RUNTIME_IDENTITY
+
+
+def _runtime_identity_payload() -> dict[str, Any]:
+    identity = _runtime_identity()
+    result: dict[str, Any] = identity.as_dict()
+    knowledge_version = identity.install_version
+    try:
+        from halcon_mcp.config import load_config
+
+        configured_root = load_config().halcon_root
+        if configured_root is not None:
+            knowledge_version = str(read_install_version(configured_root))
+    except Exception:
+        pass
+    try:
+        from halcon_mcp.config import load_config
+        from halcon_mcp.knowledge.publish import resolve_db_path
+        from halcon_mcp.knowledge.query import KnowledgeBase
+
+        knowledge = KnowledgeBase(resolve_db_path(load_config().db_path))
+        try:
+            knowledge.open()
+            knowledge_version = knowledge.halcon_version
+        finally:
+            knowledge.close()
+    except Exception:
+        pass
+    compatibility = knowledge_compatibility(knowledge_version, identity.native_version)
+    result.update(
+        knowledge_version=knowledge_version,
+        knowledge_compatibility=compatibility.compatibility,
+        knowledge_warnings=list(compatibility.warnings),
+    )
+    if (
+        os.environ.get("HALCON_MCP_STRICT_KNOWLEDGE_VERSION", "").strip().lower()
+        in {"1", "true", "yes"}
+        and compatibility.compatibility != "VERIFIED"
+    ):
+        raise ContractError(
+            "知识索引版本与 Runtime 不兼容；严格版本模式已启用。",
+            kind="knowledge_version_mismatch",
+            details={"knowledge_version": knowledge_version, "runtime_version": identity.native_version},
+        )
+    return result
+
+
+def _assert_source_runtime_version(script_text: str, runtime_version: str) -> None:
+    from halcon_mcp.readers.source import SourceError, parse_source
+
+    try:
+        document = parse_source(script_text.encode("utf-8-sig"))
+    except SourceError:
+        return  # Structural validation reports malformed source with its native diagnostics.
+    source_version = parse_version(document.root.get("halcon_version", ""))
+    actual_version = parse_version(runtime_version)
+    if source_version is not None and actual_version is not None and source_version.release != actual_version.release:
+        raise ContractError(
+            f"源码 HALCON 版本 {source_version} 与 Runtime 版本 {actual_version} 不一致。",
+            kind="source_runtime_version_mismatch",
+            details={"source_version": str(source_version), "runtime_version": str(actual_version)},
+        )
 
 
 def _halcon_version() -> str:
@@ -802,8 +913,6 @@ def _validate(job: dict[str, Any], script: Path, script_text: str) -> dict[str, 
                                       "worker_pid": os.getpid(), "worker_epoch": WORKER_EPOCH}
             verify_candidate_snapshot(validation)
             payload["snapshot_verified"] = True
-            if not payload["environment"]["halcon_version"].startswith("24.11."):
-                raise ContractError("本能力要求真实 HALCON 24.11.x", kind="unsupported_halcon_version")
             level = validation["validation_level"]
             payload["kind"] = script.suffix.lower().lstrip(".")
             payload["procedures"] = validation["procedures"]
@@ -1075,6 +1184,9 @@ def execute_job(
         "pid": os.getpid(),
     }
     try:
+        runtime_identity = _runtime_identity_payload()
+        payload.update(runtime_identity)
+        payload["halcon_version"] = str(runtime_identity["native_version"])
         kind = str(job.get("kind") or "run")
         if kind == "experiment":
             # M12：几何抽取与叠加图只在已捕获的对象上工作，不执行 HDevEngine。
@@ -1093,6 +1205,7 @@ def execute_job(
             script = Path(str(job["script"]))
             payload["halcon_version"] = _halcon_version()
             script_text = script.read_text(encoding="utf-8-sig")
+            _assert_source_runtime_version(script_text, str(runtime_identity["native_version"]))
             if kind == "validate":
                 result = _validate(job, script, script_text)
             elif str(job.get("procedure") or "") not in ("", "main") or script.suffix.lower() == ".hdvp":
@@ -1108,6 +1221,9 @@ def execute_job(
         if isinstance(exc, ContractError):
             kind_name = exc.kind
             detail = "请求在契约层被拒绝（未进入 HALCON 渲染）"
+        elif isinstance(exc, VersionPolicyError):
+            kind_name = exc.code
+            detail = "Runtime HALCON 版本身份校验失败"
         else:
             kind_name = KIND_UNKNOWN
             detail = "Worker 内部异常（作业本身尚未进入 HALCON 执行阶段）"

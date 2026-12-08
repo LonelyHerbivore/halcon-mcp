@@ -11,7 +11,7 @@ M13 的复盘问题是「官方算子与 Procedure 混淆」：``disp_message``�
 并给出它来自哪个库文件、参数表与来源路径。签署名一律取自 ``<interface>`` 里的
 ``<par>`` 列表，不推测类型、不补默认值。
 
-版式（HALCON 24.11 实测，``F:\\Halcon24\\...\\procedures\\general\\disp_message.hdvp``）：
+版式（实测基线 24.11.1.0，``<HALCONROOT>/procedures/general/disp_message.hdvp``）：
 ``<procedure name="…"><interface><ic><par name=… base_type=… dimension=…/></ic>``
 ``<oc>…</oc></interface><body>…``。``.hdpl`` 是库文件，一个文件里可以有多个
 ``<procedure>``。
@@ -61,7 +61,7 @@ class ProcedureDoc:
     rel_path: str
     halcon_version: str | None
     # 按官方 <interface> 的文档顺序保留全部四组：对象输入 <io>、对象输出 <oo>、
-    # 控制输入 <ic>、控制输出 <oc>。只读 ic/oc 会丢掉对象参数（24.11 实测
+    # 控制输入 <ic>、控制输出 <oc>。只读 ic/oc 会丢掉对象参数（实测基线 24.11.1.0，
     # 66 个 procedure 有 <io>、47 个有 <oo>），拼出的 call_form 参数个数就是错的。
     params: tuple[ProcedureParam, ...]
     summary: str
@@ -166,7 +166,7 @@ def _official_library(docu: ET.Element | None) -> str | None:
 def _summary(node: ET.Element, max_chars: int = 400) -> str:
     """procedure 说明：**优先**取官方 ``<docu>`` 的 short/abstract。
 
-    24.11 实测 444/444 个 procedure 都有 ``<docu>``，其中 334 个有 abstract、
+    实测基线 24.11.1.0 中的 444/444 个 procedure 都有 ``<docu>``，其中 334 个有 abstract、
     short 更全；而 ``<body>`` 开头的注释只是实现备注（62 个 procedure 的 body
     首节点根本不是注释，取出来的人话会变成 "Make sure, ImageDir ends with ..."
     这类实现细节）。因此 docu 有内容时不再回退到 body 注释。

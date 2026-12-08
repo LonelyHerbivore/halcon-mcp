@@ -69,7 +69,7 @@ CN_TERMS: dict[str, tuple[str, ...]] = {
     "点云": ("point_cloud", "xyz"),
     "立体视觉": ("stereo", "binocular_disparity"),
     "手眼标定": ("hand_eye", "calibrate_hand_eye"),
-    # HALCON 24.11 index_manuals_en.xml 中的官方主题：rectification、
+    # 实测基线 24.11.1.0 的 index_manuals_en.xml 中的官方主题：rectification、
     # 2D projective transformation、circle、mosaicking、surface inspection。
     "图像拉直": ("rectification", "rectify"),
     "透视矫正": ("projective transformation", "rectification"),
@@ -382,7 +382,7 @@ class KnowledgeBase:
     def procedures(self, name: str) -> list[dict[str, object]]:
         """按精确名查官方 procedure 库成员，返回**全部** occurrence。
 
-        同一个名字可能出现在多个库文件里（24.11 实测 12 个名字有 2 处定义，其中
+        同一个名字可能出现在多个库文件里（实测基线 24.11.1.0 中有 12 个名字有 2 处定义，其中
         6 处参数表不同）。调用方必须看到全部候选再判断用哪一个，不能拿第一条
         当唯一答案。排序固定为 ``rel_path``，保证结果可复现。
         """

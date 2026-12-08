@@ -18,6 +18,7 @@ from halcon_mcp.writers.hdevelop import (
     ProcedureSpec,
     procedure_from_code,
     render,
+    resolve_halcon_version,
 )
 
 
@@ -207,6 +208,7 @@ def create_hdevelop_source(
     allowed_roots: tuple[Path, ...] = (),
     validator: Any = None,
     home: Path | None = None,
+    halcon_version: str | None = None,
     detail: str = "compact",
 ) -> dict[str, Any]:
     """先校验候选，再以硬链接原子发布；已有目标始终保留。"""
@@ -226,7 +228,10 @@ def create_hdevelop_source(
         specs, definitions, is_library = _specifications(
             target, code, procedure, parameters, procedures,
         )
-        candidate = render(specs, preserve_source=True, library=is_library).encode("utf-8")
+        version = resolve_halcon_version(halcon_version, home=home)
+        candidate = render(
+            specs, halcon_version=version, preserve_source=True, library=is_library
+        ).encode("utf-8")
         if is_library:
             candidate = _library_metadata(candidate, definitions)
         if len(candidate) > MAX_SOURCE_BYTES:
@@ -239,7 +244,8 @@ def create_hdevelop_source(
     except _InvalidArgument as exc:
         return _error("invalid_argument", str(exc))
     except HDevelopWriteError as exc:
-        return _error("invalid_source", str(exc), location=exc.location)
+        code = "halcon_version_unavailable" if "版本" in str(exc) or "配置" in str(exc) else "invalid_source"
+        return _error(code, str(exc), location=exc.location)
     except SourceError as exc:
         return _error("structural_validation_failed", str(exc))
     except (UnicodeError, ValueError) as exc:

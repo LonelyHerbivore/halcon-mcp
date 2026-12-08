@@ -14,7 +14,7 @@
 
 #define MyAppName "HALCON Knowledge MCP"
 #ifndef MyAppVersion
-  #define MyAppVersion "0.3.4"
+  #define MyAppVersion "0.4.0"
 #endif
 #define MyAppExeName "halcon-mcp.exe"
 #define MyAppPublisher "HALCON MCP Project"
@@ -98,7 +98,6 @@ Type: dirifempty; Name: "{app}"
 
 [Code]
 const
-  HalconVersionPrefix = '24.11';
   MaxRegistryCandidates = 16;
   McpUninstallKey = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\'
     + '{7C1B4F52-9E3B-4A6E-9F1D-2B6C8A5D4E30}_is1';
@@ -324,7 +323,52 @@ end;
 
 { ---------- HALCON 发现（只读：环境变量 + 卸载注册表项） ---------- }
 
-function LooksLikeHalcon2411(const Root: String): Boolean;
+function VersionAtLeast2011(const Value: String): Boolean;
+var
+  Remaining, Part: String;
+  DotPosition, ComponentCount, I, Major, Minor, Component: Integer;
+begin
+  Result := False;
+  Remaining := Trim(Value);
+  ComponentCount := 0;
+  Major := -1;
+  Minor := -1;
+  while Remaining <> '' do
+  begin
+    Inc(ComponentCount);
+    if ComponentCount > 4 then
+      Exit;
+    DotPosition := Pos('.', Remaining);
+    if (DotPosition > 0) and (DotPosition = Length(Remaining)) then
+      Exit;
+    if DotPosition > 0 then
+    begin
+      Part := Copy(Remaining, 1, DotPosition - 1);
+      Delete(Remaining, 1, DotPosition);
+    end
+    else
+    begin
+      Part := Remaining;
+      Remaining := '';
+    end;
+    if Part = '' then
+      Exit;
+    for I := 1 to Length(Part) do
+      if (Part[I] < '0') or (Part[I] > '9') then
+        Exit;
+    Component := StrToIntDef(Part, -1);
+    if Component < 0 then
+      Exit;
+    if ComponentCount = 1 then
+      Major := Component
+    else if ComponentCount = 2 then
+      Minor := Component;
+  end;
+  Result := (ComponentCount >= 2) and
+    ((Major > 20) or ((Major = 20) and (Minor >= 11)));
+end;
+
+function LooksLikeHalcon(const Root: String): Boolean;
 var
   VersionFile: String;
   Lines: TArrayOfString;
@@ -333,13 +377,12 @@ begin
   if (Root = '') or (not DirExists(Root)) then
     Exit;
   VersionFile := AddBackslash(Root) + 'version.txt';
-  if not FileExists(VersionFile) then
+  if not FileExists(VersionFile) or not LoadStringsFromFile(VersionFile, Lines) then
     Exit;
-  if not LoadStringsFromFile(VersionFile, Lines) then
+  if (GetArrayLength(Lines) = 0) or (not VersionAtLeast2011(Lines[0])) then
     Exit;
-  if GetArrayLength(Lines) = 0 then
-    Exit;
-  Result := Pos(HalconVersionPrefix, Trim(Lines[0])) = 1;
+  Result := DirExists(AddBackslash(Root) + 'bin') and
+    DirExists(AddBackslash(Root) + 'doc');
 end;
 
 function TryRegistryKey(RootKey: Integer; const SubKey: String; var Found: String): Boolean;
@@ -361,7 +404,7 @@ begin
     if not RegQueryStringValue(RootKey, FullKey, 'InstallLocation', Location) then
       Continue;
     Location := RemoveQuotes(Trim(Location));
-    if LooksLikeHalcon2411(Location) then
+    if LooksLikeHalcon(Location) then
     begin
       Found := Location;
       Result := True;
@@ -377,7 +420,7 @@ begin
   Result := '';
   { 1) HALCONROOT 环境变量（只作为候选，必须经 version.txt 验证）。 }
   EnvValue := Trim(GetEnv('HALCONROOT'));
-  if LooksLikeHalcon2411(EnvValue) then
+  if LooksLikeHalcon(EnvValue) then
   begin
     Result := EnvValue;
     Exit;
@@ -469,8 +512,8 @@ begin
   InitializePreviousInstallPage;
   DetectedHalconRoot := DetectHalconRoot;
   HalconPage := CreateInputDirPage(wpSelectDir,
-    'HALCON 24.11 安装位置',
-    '请确认 HALCON 24.11 的安装根目录（含 version.txt 与 doc 目录）。',
+    'HALCON 安装位置',
+    '请确认 HALCON 的安装根目录（version.txt 版本不低于 20.11，且含 bin/doc 目录）。',
     '安装程序用它构建本地知识索引。留空则在安装完成后提示手动指定；' +
     'HALCON 安装内容只会被只读访问，不会被修改。',
     False, '');
@@ -627,10 +670,10 @@ begin
   if CurPageID = HalconPage.ID then
   begin
     Value := Trim(HalconPage.Values[0]);
-    if (Value = '') or (not LooksLikeHalcon2411(Value)) then
+    if (Value = '') or (not LooksLikeHalcon(Value)) then
     begin
-      MsgBox('必须指定 HALCON ' + HalconVersionPrefix + '.x 安装根（含 version.txt 与 doc 目录）。'
-        + #13#10 + '该目录缺失、为空或版本不符。',
+      MsgBox('必须指定 HALCON 20.11 或更高版本的安装根（含可解析 version.txt 与 bin/doc 目录）。'
+        + #13#10 + '该目录缺失、为空或版本低于官方 Python 绑定支持范围。',
         mbError, MB_OK);
       Result := False;
     end;
@@ -1379,7 +1422,7 @@ begin
     begin
       if Trim(HalconPage.Values[0]) = '' then
         Summary := '安装完成，但尚未构建知识索引。' + #13#10#13#10 +
-          '请补充 HALCON 24.11 安装路径后运行：' + #13#10 +
+          '请补充 HALCON 20.11 或更高版本的安装路径后运行：' + #13#10 +
           ExePath + ' setup --halcon-root <路径>' + #13#10#13#10
       else
         Summary := '安装完成。' + #13#10#13#10;

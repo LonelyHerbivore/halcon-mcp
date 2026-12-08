@@ -1,4 +1,4 @@
-"""生成 HALCON 24.11 原生 HDevelop 源文件（.hdev / .hdvp）。
+"""生成原生 HDevelop 源文件（.hdev / .hdvp）。
 
 与 ``readers`` 对称：读取侧只解析、不复制官方文件；写入侧只根据调用方给出的
 结构生成最小骨架，绝不把纯文本改名为 ``.hdev``，也不执行 HALCON。

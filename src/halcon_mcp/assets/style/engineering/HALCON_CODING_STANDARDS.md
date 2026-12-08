@@ -1,6 +1,6 @@
 # 通用工程底线
 
-> profile: engineering | version: 1 | builtin | HALCON 24.11
+> profile: engineering | version: 1 | builtin | HALCON version resolved per project
 
 本层与用户风格 profile 解耦，所有项目由 `style use` 默认继承。用户 profile 可增加约束；本层全部适用 hard 原子项共同参与门禁。`scope: universal` 与 `severity: hard` 为两个独立字段。未适用项记 PASS 并说明适用性；缺证项记 UNVERIFIED。
 

@@ -1,8 +1,8 @@
 #!/usr/bin/env python
-"""真实本机 HALCON 24.11 资源的端到端核对（开发机用，不随发布分发）。
+"""真实本机 HALCON 资源的端到端核对（实测基线：24.11.1.0；开发机用，不随发布分发）。
 
 与 tests/ 下的合成测试互补：这里读取**本机真实安装**，验证
-1. 资源发现能识别 24.11.x 并定位 operators / examples / guides；
+1. 资源发现能定位受支持版本的 operators / examples / guides；
 2. 增量建索引的规模与耗时；
 3. threshold 等真实算子的签名、示例检索、示例按行读取、指南页码读取；
 4. stdio MCP 协议的 7 工具往返与 stdout 纯净。
@@ -10,7 +10,7 @@
 用法：
     python scripts/e2e_real_halcon.py [--halcon-root PATH] [--home DIR]
 
-未安装 HALCON 24.11 时以退出码 0 打印 SKIP（不制造假绿：输出里明确写 SKIP）。
+未发现可用 HALCON 安装时以退出码 0 打印 SKIP（不制造假绿：输出里明确写 SKIP）。
 """
 
 from __future__ import annotations
@@ -41,7 +41,7 @@ def _report(step: str, ok: bool, detail: str = "") -> bool:
 def probe_resources(halcon_root: Path | None) -> tuple[bool, str]:
     result = discover(explicit_root=halcon_root)
     if not result.ok or result.layout is None:
-        return False, "; ".join(result.errors) or "未发现 HALCON 24.11"
+        return False, "; ".join(result.errors) or "未发现 HALCON 安装"
     layout = result.layout
     detail = (
         f"version={layout.version} operators={layout.operators_dir} "
@@ -99,7 +99,7 @@ def probe_queries(home: Path) -> tuple[bool, str]:
         checks.append(f"threshold.signature={op['signature'] if op else None}")
         if not op or "threshold(" not in str(op.get("signature")):
             return False, "threshold 签名缺失: " + "; ".join(checks)
-        # 签名里的参数名必须都能在参数表里找到（24.11 的 `state is modified`
+        # 签名里的参数名必须都能在参数表里找到（实测基线中的 `state is modified`
         # 写法曾导致整条参数被丢弃，响应自相矛盾）。
         mismatched = _signature_params_missing(kb)
         checks.append(f"signature_params_missing={len(mismatched)}")
@@ -236,7 +236,7 @@ def main(argv: list[str] | None = None) -> int:
     ok, detail = probe_resources(args.halcon_root)
     _report("资源发现", ok, detail)
     if not ok:
-        print("SKIP: 本机没有可用的 HALCON 24.11 安装，跳过端到端核对")
+        print("SKIP: 本机没有可用的 HALCON 安装，跳过端到端核对")
         return 0
 
     result = discover(explicit_root=args.halcon_root)

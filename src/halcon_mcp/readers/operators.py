@@ -1,6 +1,6 @@
 """HALCON Operator Reference HTML → 结构化算子定义（仅 HDevelop 签名）。
 
-页面结构（24.11.1.0 实测）：
+页面结构（实测基线 24.11.1.0）：
 - ``<h1 id="sec_name">`` 后是算子名；``<h2>Name</h2>`` 段是 "name — 一句话描述"；
 - ``<h2 id="sec_synopsis">`` 下的 ``<div data-if="hdevelop">`` 给出 HDevelop 调用形式；
 - ``<h2 id="sec_description">`` 是详细描述；
@@ -103,7 +103,7 @@ def _linked_operators(nodes: list[Node]) -> tuple[str, ...]:
 def _param_kind(head_text: str) -> tuple[str, int] | None:
     """从 parhead 里取参数种类与括号组结束位置。
 
-    24.11 存在带修饰的写法：``(input_control, state is modified)``，
+    实测基线 24.11.1.0 存在带修饰的写法：``(input_control, state is modified)``，
     因此不能按 ``"(input_control)"`` 全等匹配，只取括号组里的第一个词元。
     返回 ``(kind, 右括号下标)``；没有可识别的种类时返回 ``None``。
     """

@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -18,6 +17,13 @@ import urllib.request
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
+
+from halcon_mcp.versioning import (
+    RuntimeIdentity,
+    VersionPolicyError,
+    read_install_version,
+    wheel_version_spec,
+)
 
 PORTABLE_PYTHON_VERSION = "3.12.10"
 PORTABLE_PYTHON_URL = (
@@ -38,27 +44,27 @@ class BootstrapResult:
     binding: str
     source: str
     reused: bool
+    identity: RuntimeIdentity | None = None
 
     def as_dict(self) -> dict[str, object]:
-        return {
+        result: dict[str, object] = {
             "ok": True,
             "python": str(self.python),
             "binding": self.binding,
             "source": self.source,
             "reused": self.reused,
         }
+        if self.identity is not None:
+            result.update(self.identity.as_dict())
+        return result
 
 
 def required_binding(halcon_root: Path) -> str:
-    version_file = halcon_root / "version.txt"
     try:
-        version = version_file.read_text(encoding="utf-8-sig").strip()
-    except OSError as exc:
-        raise RuntimeBootstrapError(f"HALCON version.txt 无法读取: {version_file}") from exc
-    match = re.fullmatch(r"24\.11\.(\d+)\.\d+", version)
-    if match is None:
-        raise RuntimeBootstrapError(f"仅支持 HALCON 24.11.x，实际版本: {version!r}")
-    return f"2411{int(match.group(1))}.0.0"
+        version = read_install_version(halcon_root)
+        return wheel_version_spec(str(version))
+    except VersionPolicyError as exc:
+        raise RuntimeBootstrapError(str(exc)) from exc
 
 
 def _runtime_env(home: Path, halcon_root: Path) -> dict[str, str]:
@@ -120,29 +126,43 @@ def _valid_base(python: Path, env: dict[str, str]) -> bool:
     return output in {"3.11-64", "3.12-64"}
 
 
-def _binding_ok(python: Path, version: str, env: dict[str, str]) -> bool:
+def _probe_identity(
+    python: Path, install_version: str, env: dict[str, str]
+) -> tuple[RuntimeIdentity | None, str | None]:
     if not python.is_file():
-        return False
+        return None, f"解释器不存在: {python}"
     script = (
         "import importlib.metadata,json,halcon;"
         "img=halcon.gen_image_const('byte',4,4);"
-        "print(json.dumps({'binding':importlib.metadata.version('mvtec-halcon'),"
-        "'halcon':str(halcon.meta.halcon_version)}))"
+        "native=halcon.get_system_s('file_version');"
+        "dist=None;"
+        "exec('try:\\n dist=importlib.metadata.version(\\\"mvtec-halcon\\\")\\nexcept Exception: pass');"
+        "print(json.dumps({'binding':str(halcon.meta.halcon_version),"
+        "'native':str(native),'distribution':dist}))"
     )
     try:
-        raw = _run([str(python), "-c", script], env, timeout=45)
-        result = json.loads(raw.splitlines()[-1])
-    except (RuntimeBootstrapError, ValueError, IndexError, KeyError):
-        return False
-    # HALCON's Python API may return 24.11.1 or 24.11.1.0 for the same release.
-    # Compare complete numeric version components, avoiding false matches such as 24.11.10.
-    revision = int(version.split(".", 1)[0][4:])
-    native_match = re.fullmatch(r"24\.11\.(\d+)(?:\.\d+)?", str(result.get("halcon", "")))
-    return (
-        result.get("binding") == version
-        and native_match is not None
-        and int(native_match.group(1)) == revision
-    )
+        result = subprocess.run(
+            [str(python), "-c", script], env=env, capture_output=True, text=True,
+            encoding="utf-8", errors="replace", timeout=45, check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return None, f"Runtime 身份探测无法启动: {exc}"
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout).strip()[-1200:]
+        return None, f"import halcon 或 smoke test 失败: {detail}"
+    try:
+        values = json.loads(result.stdout.splitlines()[-1])
+        identity = RuntimeIdentity.validate(
+            install_version,
+            str(values["binding"]),
+            str(values["native"]),
+            values.get("distribution"),
+        )
+    except (ValueError, IndexError, KeyError, TypeError) as exc:
+        if isinstance(exc, VersionPolicyError):
+            raise RuntimeBootstrapError(str(exc)) from exc
+        return None, f"Runtime 身份回执无效: {exc}"
+    return identity, None
 
 
 def _download_portable_python(root: Path, env: dict[str, str]) -> Path:
@@ -218,13 +238,31 @@ def prepare_runtime(
     """Idempotently provision a private venv within the installation root."""
     home = home.resolve()
     halcon_root = halcon_root.resolve()
-    version = required_binding(halcon_root)
+    try:
+        install_version = str(read_install_version(halcon_root))
+        binding_spec = wheel_version_spec(install_version)
+    except VersionPolicyError as exc:
+        raise RuntimeBootstrapError(str(exc)) from exc
     root = home / "runtime"
     root.mkdir(parents=True, exist_ok=True)
     env = _runtime_env(home, halcon_root)
+    if base_python is not None:
+        base_python = base_python.resolve()
+        if not _valid_base(base_python, env):
+            raise RuntimeBootstrapError(f"显式 Python 解释器不可用或版本不支持: {base_python}")
+        try:
+            identity, _probe_error = _probe_identity(base_python, install_version, env)
+        except VersionPolicyError as exc:
+            raise RuntimeBootstrapError(str(exc)) from exc
+        if identity is not None:
+            return BootstrapResult(
+                base_python, wheel_version_spec(install_version), "preinstalled", reused=True,
+                identity=identity,
+            )
     venv_python = root / ".venv" / "Scripts" / "python.exe"
-    if _binding_ok(venv_python, version, env):
-        return BootstrapResult(venv_python, version, "existing", reused=True)
+    identity, probe_error = _probe_identity(venv_python, install_version, env)
+    if identity is not None:
+        return BootstrapResult(venv_python, binding_spec, "existing", reused=True, identity=identity)
 
     candidates: list[Path] = []
     if base_python is not None:
@@ -256,28 +294,38 @@ def prepare_runtime(
         pip_source = ["--no-index", "--find-links", str(offline_wheels.resolve())]
     else:
         pip_source = []
-    if not _binding_ok(venv_python, version, env):
-        _run(
-            [
-                str(venv_python),
-                "-m",
-                "pip",
-                "install",
-                "--no-input",
-                "--no-cache-dir",
-                "--only-binary=:all:",
-                "--retries",
-                "1",
-                "--timeout",
-                "15",
-                *pip_source,
-                f"mvtec-halcon=={version}",
-            ],
-            env,
-            timeout=240,
-        )
-    if not _binding_ok(venv_python, version, env):
+    identity, probe_error = _probe_identity(venv_python, install_version, env)
+    if identity is None:
+        try:
+            _run(
+                [
+                    str(venv_python),
+                    "-m",
+                    "pip",
+                    "install",
+                    "--no-input",
+                    "--no-cache-dir",
+                    "--only-binary=:all:",
+                    "--retries",
+                    "1",
+                    "--timeout",
+                    "15",
+                    *pip_source,
+                    f"mvtec-halcon=={binding_spec}",
+                ],
+                env,
+                timeout=240,
+            )
+        except RuntimeBootstrapError as exc:
+            raise RuntimeBootstrapError(
+                f"无法安装官方绑定 mvtec-halcon=={binding_spec}（{probe_error or '当前绑定不可用'}）。"
+                "请安装匹配 wheel，或设置 HALCON_MCP_RUNTIME_PYTHON 指向已预装官方绑定的解释器。"
+                f"安装详情: {exc}"
+            ) from exc
+        identity, probe_error = _probe_identity(venv_python, install_version, env)
+    if identity is None:
         raise RuntimeBootstrapError(
-            f"绑定自检失败: 预期 mvtec-halcon=={version}，请核对 HALCON DLL 和许可"
+            f"官方 Python 绑定导入或 smoke test 失败: {probe_error or '无探测详情'}；"
+            "请检查 HALCON DLL、许可，或设置 HALCON_MCP_RUNTIME_PYTHON 指向已预装绑定的解释器。"
         )
-    return BootstrapResult(venv_python, version, source, reused=False)
+    return BootstrapResult(venv_python, binding_spec, source, reused=False, identity=identity)

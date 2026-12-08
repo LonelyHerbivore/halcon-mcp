@@ -115,7 +115,7 @@ def validate_text(
             diagnostics=(
                 Diagnostic(
                     "not_xml",
-                    f"{source}: 不是 XML。HALCON 24.11 的 .hdev 是 XML 文档，"
+                    f"{source}: 不是 XML。HALCON .hdev 是 XML 文档，"
                     "把纯文本改名成 .hdev 会报 'The file is not a valid XML file'。"
                     "请用生成器生成骨架。",
                     physical_line=1,
@@ -238,7 +238,7 @@ def validate_text(
             physical_line = document.element_lines.get(id(child))
             content = child.text or ""
             if child.tag == "c":
-                # 实测（HALCON 24.11.1.0，hrun -b -P）：空 / 纯空白 / 自闭合的
+                # 实测基线 24.11.1.0（hrun -b -P）：空 / 纯空白 / 自闭合的
                 # <c> 都能加载（exit 0），HDevelop 自己保存的官方示例里也存在
                 # 这类节点；只有**非空且不以 `*` 开头**的注释才会报
                 # invalid program line。因此空注释放行，不能判错。
@@ -334,7 +334,7 @@ def validate_file(path: Path, *, require_main: bool = False) -> ValidationResult
             diagnostics=(
                 Diagnostic(
                     "not_utf8",
-                    f"{path}: 不是 UTF-8 编码（{exc}）；HALCON 24.11 的 .hdev 使用 UTF-8",
+                    f"{path}: 不是 UTF-8 编码（{exc}）；HALCON .hdev 使用 UTF-8",
                     physical_line=None,
                 ),
             ),

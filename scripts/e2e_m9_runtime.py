@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""M9 / T9-1..T9-4：用本机真实 HALCON 24.11 端到端验证 Runtime 执行服务。
+"""M9 / T9-1..T9-4：用本机真实 HALCON 端到端验证 Runtime 执行服务（实测基线：24.11.1.0）。
 
 必须在装了官方绑定的 Runtime 环境里跑::
 
@@ -35,8 +35,10 @@ from halcon_mcp.runtime import contract  # noqa: E402
 from halcon_mcp.runtime.controller import (  # noqa: E402
     RuntimeController,
     RuntimeWorkerConfig,
+    dll_env,
     find_worker_python,
 )
+from halcon_mcp.versioning import read_install_version  # noqa: E402
 from halcon_mcp.writers.hdevelop import (  # noqa: E402
     BodyItem,
     Parameter,
@@ -184,6 +186,9 @@ def _coin_procedure() -> ProcedureSpec:
 def check_environment() -> bool:
     try:
         python = find_worker_python(None)
+        halcon_bin = Path(dll_env().get("HALCON_MCP_HALCON_BIN", ""))
+        if not halcon_bin.is_dir():
+            raise FileNotFoundError("未找到 HALCON Runtime bin 目录")
     except Exception as exc:
         skip("T9-0 Runtime 解释器", str(exc))
         return False
@@ -565,8 +570,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     assets = _write_assets(args.workdir)
+    halcon_bin = Path(dll_env().get("HALCON_MCP_HALCON_BIN", ""))
+    halcon_version = str(read_install_version(halcon_bin.parent.parent))
     config = RuntimeWorkerConfig(
-        home=args.workdir / "home", work_dir=args.workdir / "work"
+        home=args.workdir / "home", work_dir=args.workdir / "work",
+        halcon_bin=halcon_bin,
     )
     ctl = RuntimeController(config)
     try:
@@ -581,7 +589,7 @@ def main(argv: list[str] | None = None) -> int:
     payload = {
         "workdir": str(args.workdir),
         "worker_python": str(find_worker_python(None)),
-        "halcon_version": "24.11.1.0",
+        "halcon_version": halcon_version,
         "results": _results,
         "pass_count": sum(1 for item in _results if item["status"] == "PASS"),
         "fail_count": sum(1 for item in _results if item["status"] == "FAIL"),

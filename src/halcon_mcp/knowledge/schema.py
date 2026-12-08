@@ -119,7 +119,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS operator_fts USING fts5(
 );
 -- M13：官方 HDevelop procedure 库（<root>/procedures）。
 -- 与 operators 严格分开：procedure 没有 Operator Reference 页面，不能当算子签名返回。
--- 主键含 rel_path：同一个名字可以出现在多个库文件里（24.11 实测 444 个 occurrence
+-- 主键含 rel_path：同一个名字可以出现在多个库文件里（实测基线 24.11.1.0 中有 444 个 occurrence
 -- 只有 432 个名字，其中 6 个同名定义的参数表不同）。用 name 做唯一键会把它们
 -- 静默压成一条，查询时给出误导性的唯一 call_form。
 -- library 是安装布局里的目录名（general/dl/templates）；official_library 是官方

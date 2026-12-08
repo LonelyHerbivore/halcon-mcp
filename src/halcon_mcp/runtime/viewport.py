@@ -3,7 +3,7 @@
 本模块是 **Worker 侧**实现（真正调用 HALCON），只在装了 ``halcon`` 绑定的
 Runtime 解释器里被导入；纯几何与契约在 :mod:`halcon_mcp.runtime.viewport_contract`。
 
-渲染原则（每条都有本机 24.11.1.0 实测依据，见 ``M11-development.md``）：
+渲染原则（每条都有本机实测基线 24.11.1.0 依据，见 ``M11-development.md``）：
 
 1. **原图与源对象只读**：``crop_rectangle1`` / ``zoom_image_size`` / ``paint_gray``
    都返回新图像；图层永远画在副本上。capture 前后核对源文件 SHA-256 与图层所用

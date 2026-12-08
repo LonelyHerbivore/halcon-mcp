@@ -73,11 +73,9 @@ from halcon_mcp.runtime.contract import (
     rewrite_constants,
     snapshot_hashes,
 )
+from halcon_mcp.versioning import RuntimeIdentity, VersionPolicyError, read_install_version
 from halcon_mcp.writers.hdevelop import HDevelopWriteError
 
-DEFAULT_HALCON_BIN = Path(
-    r"F:\Halcon24\MVTec\HALCON-24.11-Progress-Steady\bin\x64-win64"
-)
 WORKER_MODULE = "halcon_mcp.runtime.worker"
 # 第一次运行要加载 HALCON（1–3 s），之后每个作业 ~10 ms；这个上限只防呆。
 WORKER_BOOT_TIMEOUT_SECONDS = 120.0
@@ -92,7 +90,9 @@ class WorkerStartError(RuntimeError):
     """Worker 进程拉不起来；``detail`` 供上层转成结构化错误。"""
 
 
-def find_worker_python(explicit: Path | None = None) -> Path:
+def find_worker_python(
+    explicit: Path | None = None, *, home: Path | None = None, halcon_bin: Path | None = None
+) -> Path:
     """确定执行 Worker 的解释器：必须装了 ``halcon`` 绑定的那个。
 
     优先级：显式参数 → 环境变量 ``HALCON_MCP_RUNTIME_PYTHON`` →
@@ -109,16 +109,17 @@ def find_worker_python(explicit: Path | None = None) -> Path:
             continue
         if not candidate.is_file():
             raise RuntimeUnavailable(f"{source} 指向的解释器不存在: {candidate}")
-        if not _has_binding(candidate):
+        if not _has_binding(candidate, home=home, halcon_bin=halcon_bin):
+            error = _binding_error(candidate, home=home, halcon_bin=halcon_bin)
             raise RuntimeUnavailable(
-                f"{source} 指向的解释器没有可用的 halcon 绑定: {candidate}"
-                "（需要 `pip install mvtec-halcon`，且 PATH 中能找到 HALCON DLL）"
+                f"{source} 指向的解释器 Runtime 身份校验失败: {candidate}；"
+                f"{error or '请安装官方 mvtec-halcon 绑定并配置 HALCON DLL。'}"
             )
         return candidate
     project_root = Path(__file__).resolve().parents[3]
     for suffix in ("Scripts/python.exe", "bin/python"):
         candidate = project_root / ".venv-runtime" / suffix
-        if candidate.is_file() and _has_binding(candidate):
+        if candidate.is_file() and _has_binding(candidate, home=home, halcon_bin=halcon_bin):
             return candidate
     # 安装版优先使用安装根中的私有 Runtime，避免依赖开发机工作树。
     from halcon_mcp.config import default_home
@@ -175,77 +176,131 @@ def _external_python_dll_path() -> Iterator[None]:
             kernel32.SetDllDirectoryW(previous)
 
 
-def _has_binding(python: Path) -> bool:
-    """真实探测：在候选解释器里 import halcon（1 s 级子进程，可缓存）。"""
-    cached = _BINDING_CACHE.get(str(python))
-    if cached is not None:
-        return cached
+def _binding_identity(
+    python: Path, env: dict[str, str] | None = None, *, halcon_bin: Path | None = None
+) -> RuntimeIdentity | None:
+    """Import the target binding, run its smoke test and cache both version identities."""
+    probe_env = dll_env(explicit_bin=halcon_bin) if env is None else env
+    halcon_bin = next((path for path in _halcon_bin_candidates(probe_env) if path.is_dir()), None)
+    if halcon_bin is None:
+        return None
+    try:
+        install_version = str(read_install_version(halcon_bin.parent.parent))
+        key = (os.path.normcase(str(python.resolve())), os.path.normcase(str(halcon_bin.resolve())), install_version)
+    except (OSError, VersionPolicyError):
+        return None
+    if key in _BINDING_CACHE:
+        return _BINDING_CACHE[key]
+    script = (
+        "import importlib.metadata,json,halcon;"
+        "img=halcon.gen_image_const('byte',4,4);"
+        "native=halcon.get_system_s('file_version');"
+        "dist=None;"
+        "exec('try:\\n dist=importlib.metadata.version(\\\"mvtec-halcon\\\")\\nexcept Exception: pass');"
+        "print(json.dumps({'binding':str(halcon.meta.halcon_version),"
+        "'native':str(native),'distribution':dist}))"
+    )
     try:
         with _external_python_dll_path():
             proc = subprocess.run(
-                [str(python), "-c", "import halcon; print(halcon.meta.halcon_version)"],
-                capture_output=True,
-                timeout=60,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                check=False,
-                env=dll_env(),
+                [str(python), "-c", script], capture_output=True, timeout=60, text=True,
+                encoding="utf-8", errors="replace", check=False, env=probe_env,
             )
-    except (OSError, subprocess.SubprocessError) as exc:
-        print(f"[halcon-runtime] Binding probe could not start: {exc}", file=sys.stderr)
-        _BINDING_CACHE[str(python)] = False
-        return False
-    ok = proc.returncode == 0
-    if not ok:
-        print(
-            f"[halcon-runtime] HALCON binding probe failed: exe={python} "
-            f"exit={proc.returncode} stderr={proc.stderr[-800:]!r}",
-            file=sys.stderr,
+        if proc.returncode != 0:
+            raise RuntimeError(f"exit={proc.returncode} stderr={proc.stderr[-800:]!r}")
+        values = json.loads(proc.stdout.splitlines()[-1])
+        identity = RuntimeIdentity.validate(
+            install_version, str(values["binding"]), str(values["native"]), values.get("distribution")
         )
-    _BINDING_CACHE[str(python)] = ok
-    return ok
+    except (OSError, subprocess.SubprocessError, RuntimeError, ValueError, IndexError, KeyError, TypeError) as exc:
+        print(f"[halcon-runtime] Runtime identity probe failed: exe={python} error={exc}", file=sys.stderr)
+        identity = None
+        _BINDING_ERRORS[key] = str(exc)
+    else:
+        _BINDING_ERRORS.pop(key, None)
+    _BINDING_CACHE[key] = identity
+    return identity
 
 
-_BINDING_CACHE: dict[str, bool] = {}
+def _has_binding(
+    python: Path, *, home: Path | None = None, halcon_bin: Path | None = None
+) -> bool:
+    env = dict(os.environ)
+    if home is not None:
+        env["HALCON_MCP_HOME"] = str(home)
+    return _binding_identity(python, dll_env(env, explicit_bin=halcon_bin)) is not None
 
 
-def dll_env(base: dict[str, str] | None = None) -> dict[str, str]:
-    """HALCON DLL 只从 PATH 解析（M8 实测：不认 HALCONROOT）。
+_BINDING_CACHE: dict[tuple[str, str, str], RuntimeIdentity | None] = {}
+_BINDING_ERRORS: dict[tuple[str, str, str], str] = {}
 
-    这里只**扩充子进程的 PATH**，不修改系统环境变量、不写注册表。
-    """
-    env = dict(os.environ if base is None else base)
-    halcon_bin = os.environ.get("HALCON_MCP_HALCON_BIN")
-    candidates = [Path(halcon_bin)] if halcon_bin else []
-    root = os.environ.get("HALCONROOT")
-    if root and root.strip():
-        candidates.append(Path(root.strip()) / "bin" / "x64-win64")
-    # 安装包按 config.toml 的 HALCON 根目录解析 DLL。
+
+def _binding_error(
+    python: Path, *, home: Path | None = None, halcon_bin: Path | None = None
+) -> str | None:
+    env = dict(os.environ)
+    if home is not None:
+        env["HALCON_MCP_HOME"] = str(home)
+    if halcon_bin is not None:
+        env["HALCON_MCP_HALCON_BIN"] = str(halcon_bin)
+    selected = next(
+        (path for path in _halcon_bin_candidates(dll_env(env, explicit_bin=halcon_bin)) if path.is_dir()),
+        None,
+    )
+    if selected is None:
+        return "未找到 HALCON DLL 目录；请设置 HALCON_MCP_HALCON_BIN 或 HALCONROOT。"
+    try:
+        install_version = str(read_install_version(selected.parent.parent))
+        key = (os.path.normcase(str(python.resolve())), os.path.normcase(str(selected.resolve())), install_version)
+    except (OSError, VersionPolicyError) as exc:
+        return str(exc)
+    return _BINDING_ERRORS.get(key)
+
+
+def _halcon_bin_candidates(env: Mapping[str, str], explicit_bin: Path | None = None) -> list[Path]:
+    candidates: list[Path] = []
+    if explicit_bin is not None:
+        candidates.append(explicit_bin)
+    raw_bin = env.get("HALCON_MCP_HALCON_BIN", "").strip()
+    if raw_bin:
+        candidates.append(Path(raw_bin))
+    raw_root = env.get("HALCONROOT", "").strip()
+    if raw_root:
+        candidates.append(Path(raw_root) / "bin" / "x64-win64")
     from halcon_mcp.config import load_config
 
-    configured = load_config().halcon_root
+    home = Path(env["HALCON_MCP_HOME"]) if env.get("HALCON_MCP_HOME") else None
+    configured = load_config(home).halcon_root
     if configured is not None:
         candidates.append(configured / "bin" / "x64-win64")
-    candidates.append(DEFAULT_HALCON_BIN)
-    parts = env.get("PATH", "").split(os.pathsep)
-    existing = {part.strip().lower() for part in parts if part.strip()}
+    from halcon_mcp.discovery import registry_candidates
+
+    candidates.extend(root / "bin" / "x64-win64" for root in registry_candidates())
+    unique: list[Path] = []
+    seen: set[str] = set()
     for candidate in candidates:
-        if not candidate.is_dir():
-            continue
-        if str(candidate).lower() in existing:
-            continue
-        parts.insert(0, str(candidate))
-        existing.add(str(candidate).lower())
-    env["PATH"] = os.pathsep.join(part for part in parts if part)
-    # Worker 的 stdout 是二进制协议行；固定编码避免中文控制台抛 UnicodeEncodeError。
+        key = os.path.normcase(os.path.abspath(candidate))
+        if key not in seen:
+            seen.add(key)
+            unique.append(candidate)
+    return unique
+
+
+def dll_env(
+    base: dict[str, str] | None = None, *, explicit_bin: Path | None = None
+) -> dict[str, str]:
+    """Build a child PATH in explicit, environment, config and discovery priority order."""
+    env = dict(os.environ if base is None else base)
+    candidates = [path for path in _halcon_bin_candidates(env, explicit_bin) if path.is_dir()]
+    candidate_keys = {os.path.normcase(os.path.abspath(path)) for path in candidates}
+    parts = [part for part in env.get("PATH", "").split(os.pathsep) if part]
+    parts = [part for part in parts if os.path.normcase(os.path.abspath(part)) not in candidate_keys]
+    env["PATH"] = os.pathsep.join([*(str(path) for path in candidates), *parts])
+    if candidates:
+        env["HALCON_MCP_HALCON_BIN"] = str(candidates[0])
     env["PYTHONIOENCODING"] = "utf-8"
     env.setdefault("PYTHONUNBUFFERED", "1")
-    # Runtime 解释器不一定装了本项目（`.venv-runtime` 只有第三方绑定），
-    # 必须显式把本项目包所在目录加进子进程的 PYTHONPATH。
     if getattr(sys, "frozen", False):
-        # The PyInstaller _internal directory also has _ctypes.pyd, python313.dll,
-        # etc. Never add it to a differently-versioned external Python sys.path.
         frozen_root = getattr(sys, "_MEIPASS", None)
         if frozen_root is None:
             raise RuntimeUnavailable("冻结进程缺少 PyInstaller _MEIPASS")
@@ -353,6 +408,7 @@ class RuntimeWorkerConfig:
     python: Path | None = None
     runs_dir: Path | None = None
     home: Path | None = None
+    halcon_bin: Path | None = None
     work_dir: Path | None = None
     default_timeout_seconds: float = 60.0
     # 授权工作目录：脚本必须位于其中之一。空表示不限制（仅供本机 CLI 使用）；
@@ -430,7 +486,9 @@ class RuntimeController:
             self._restarts += 1
             self._worker = None
         try:
-            python = find_worker_python(self.config.python)
+            python = find_worker_python(
+                self.config.python, home=self.config.home, halcon_bin=self.config.halcon_bin
+            )
             work_dir = self.config.resolved_work_dir()
             work_dir.mkdir(parents=True, exist_ok=True)
             stderr_path = work_dir / f"worker-{uuid.uuid4().hex[:8]}.stderr.log"
@@ -442,7 +500,10 @@ class RuntimeController:
             else:
                 kwargs["start_new_session"] = True
             epoch = uuid.uuid4().hex
-            env = dll_env()
+            base_env = dict(os.environ)
+            if self.config.home is not None:
+                base_env["HALCON_MCP_HOME"] = str(self.config.home)
+            env = dll_env(base_env, explicit_bin=self.config.halcon_bin)
             env["HALCON_MCP_WORKER_EPOCH"] = epoch
         except (RuntimeUnavailable, OSError):
             raise
@@ -719,7 +780,12 @@ class RuntimeController:
         for key in ("target", "dependencies", "coverage", "validation_level", "body_verified", "executed", "imports"):
             result[key] = payload.get(key, prepared[key])
         result["dependency_inventory_scope"] = prepared.get("dependency_inventory_scope", "unavailable")
-        for key in ("environment", "stale_sources", "dependency_bindings", "snapshot_verified", "candidate_sources"):
+        for key in (
+            "environment", "stale_sources", "dependency_bindings", "snapshot_verified", "candidate_sources",
+            "install_version", "binding_version", "native_version", "distribution_version",
+            "compatibility", "version_warnings", "knowledge_version", "knowledge_compatibility",
+            "knowledge_warnings",
+        ):
             if key in payload:
                 result[key] = payload[key]
         for key in (
@@ -887,6 +953,15 @@ class RuntimeController:
             "applied_parameters",
             "applied_iconic_inputs",
             "variable_errors",
+            "install_version",
+            "binding_version",
+            "native_version",
+            "distribution_version",
+            "compatibility",
+            "version_warnings",
+            "knowledge_version",
+            "knowledge_compatibility",
+            "knowledge_warnings",
         ):
             if key in payload:
                 result[key] = payload[key]
@@ -2206,7 +2281,6 @@ def _resample(
 
 
 __all__ = [
-    "DEFAULT_HALCON_BIN",
     "RuntimeController",
     "RuntimeUnavailable",
     "RuntimeWorkerConfig",

@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""M13 端到端验证：知识查询的往返与上下文开销（本机真实 HALCON 24.11 资源）。
+"""M13 端到端验证：知识查询的往返与上下文开销（实测基线：HALCON 24.11.1.0）。
 
 设计要点（T13-1..T13-5）
 ------------------------
@@ -17,7 +17,7 @@
 
     python scripts/e2e_m13_knowledge_efficiency.py --home tmp/m13-e2e
 
-缺 HALCON 24.11 时以退出码 0 打印 SKIP（不制造假绿）；断言失败退出码 1。
+未发现可用 HALCON 安装时以退出码 0 打印 SKIP（不制造假绿）；断言失败退出码 1。
 """
 
 from __future__ import annotations
@@ -46,10 +46,8 @@ from halcon_mcp.knowledge.build import build_index  # noqa: E402
 from halcon_mcp.knowledge.query import KnowledgeBase  # noqa: E402
 from halcon_mcp.server import tools  # noqa: E402
 
-DEFAULT_HALCON_ROOT = Path(r"F:\Halcon24\MVTec\HALCON-24.11-Progress-Steady")
-
 # 2026-10-24 复盘：第一轮会话的 32 次 get_operator 调用（按调用顺序）。
-# 其中 4 个名称在 24.11 的 Operator Reference 里不存在（见 BASELINE_MISSING）。
+# 其中 4 个名称在实测基线的 Operator Reference 里不存在（见 BASELINE_MISSING）。
 HISTORY_NAMES = [
     "estimate_background_illumination",
     "illuminate",
@@ -499,7 +497,7 @@ def _official_param_names(source: Path, name: str) -> list[str]:
 def _procedure_collisions(kb: KnowledgeBase, halcon_root: Path) -> dict[str, Any]:
     """E13-5：解析官方 procedures 的每个 occurrence，与索引逐条对照。
 
-    真实 24.11 有同名 procedure 分散在不同库文件里（参数表可能不同）。索引必须
+    实测基线中有同名 procedure 分散在不同库文件里（参数表可能不同）。索引必须
     保留全部 occurrence，查询必须把重名说成 ambiguous 并列出全部候选；只留一条
     就会给出误导性的唯一 call_form。
     """
@@ -585,11 +583,11 @@ def _call_form_params(call_form: str) -> list[str]:
     ]
 
 
-def run(halcon_root: Path, home: Path) -> int:
+def run(halcon_root: Path | None, home: Path) -> int:
     home.mkdir(parents=True, exist_ok=True)
     discovery = discover(explicit_root=halcon_root)
     if not discovery.ok or discovery.layout is None:
-        record("E13-0 资源发现", "SKIP", "本机未找到 HALCON 24.11", errors=discovery.errors)
+        record("E13-0 资源发现", "SKIP", "本机未找到可用 HALCON 安装", errors=discovery.errors)
         return 0
     layout = discovery.layout
     record(
@@ -783,7 +781,7 @@ def _index_fingerprint(home: Path) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--halcon-root", type=Path, default=DEFAULT_HALCON_ROOT)
+    parser.add_argument("--halcon-root", type=Path, default=None, help="HALCON 安装根目录；省略时自动发现")
     parser.add_argument("--home", type=Path, default=PROJECT_ROOT / "tmp" / "m13-e2e")
     parser.add_argument("--json", type=Path, default=None, help="证据 JSON 输出路径")
     args = parser.parse_args(argv)
@@ -791,7 +789,7 @@ def main(argv: list[str] | None = None) -> int:
     exit_code = run(args.halcon_root, args.home)
     evidence = {
         "milestone": "M13",
-        "halcon_root": str(args.halcon_root),
+        "halcon_root": str(args.halcon_root) if args.halcon_root else None,
         "home": str(args.home),
         "index_pointer_sha256": _index_fingerprint(args.home),
         "results": _results,
