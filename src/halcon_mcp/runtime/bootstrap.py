@@ -228,6 +228,14 @@ def _download_portable_python(root: Path, env: dict[str, str]) -> Path:
             shutil.rmtree(stage)
 
 
+def _cleanup_stale_venvs(root: Path) -> None:
+    for stale in root.glob(".venv.stale-*"):
+        try:
+            shutil.rmtree(stale)
+        except OSError as exc:
+            print(f"[halcon-mcp] Runtime bootstrap 留有旧 venv 备份 {stale}: {exc}", file=sys.stderr)
+
+
 def prepare_runtime(
     home: Path,
     halcon_root: Path,
@@ -248,30 +256,53 @@ def prepare_runtime(
         raise RuntimeBootstrapError(str(exc)) from exc
     root = home / "runtime"
     root.mkdir(parents=True, exist_ok=True)
-    venv_root = root / ".venv"
-    stale_roots = list(root.glob(".venv.stale-*"))
-    if venv_root.exists():
-        for stale in stale_roots:
-            try:
-                shutil.rmtree(stale)
-            except OSError as exc:
-                print(f"[halcon-mcp] Runtime bootstrap 留有旧 venv 备份 {stale}: {exc}", file=sys.stderr)
-    elif stale_roots:
-        recovered = max(stale_roots, key=lambda path: path.name)
-        try:
-            recovered.rename(venv_root)
-        except OSError as exc:
-            raise RuntimeBootstrapError(
-                f"无法恢复遗留 Runtime venv {recovered}: {exc}"
-            ) from exc
-        print(f"[halcon-mcp] Runtime bootstrap 已恢复遗留 venv {venv_root}", file=sys.stderr)
-        for stale in stale_roots:
-            if stale != recovered:
-                try:
-                    shutil.rmtree(stale)
-                except OSError as exc:
-                    print(f"[halcon-mcp] Runtime bootstrap 留有旧 venv 备份 {stale}: {exc}", file=sys.stderr)
     env = _runtime_env(home, halcon_root)
+    venv_root = root / ".venv"
+    venv_python = venv_root / "Scripts" / "python.exe"
+    identity, probe_error = _probe_identity(venv_python, install_version, env)
+    if identity is not None:
+        _cleanup_stale_venvs(root)
+        return BootstrapResult(venv_python, binding_spec, "existing", reused=True, identity=identity)
+
+    stale_roots: list[tuple[int, Path]] = []
+    for stale in root.glob(".venv.stale-*"):
+        try:
+            stale_roots.append((stale.stat().st_mtime_ns, stale))
+        except OSError as exc:
+            print(f"[halcon-mcp] Runtime bootstrap 无法检查旧 venv 备份 {stale}: {exc}", file=sys.stderr)
+    for _, backup_root in sorted(stale_roots, key=lambda item: item[0], reverse=True):
+        stale_python = backup_root / "Scripts" / "python.exe"
+        stale_identity, _ = _probe_identity(stale_python, install_version, env)
+        if stale_identity is None:
+            continue
+        invalid_root: Path | None = None
+        if venv_root.exists():
+            invalid_root = root / f".venv.stale-{time.time_ns()}"
+            try:
+                venv_root.rename(invalid_root)
+            except OSError as exc:
+                raise RuntimeBootstrapError(
+                    f"无法备份无效 Runtime venv {venv_root}: {exc}"
+                ) from exc
+        try:
+            backup_root.rename(venv_root)
+        except BaseException as exc:
+            if invalid_root is not None and invalid_root.exists() and not venv_root.exists():
+                try:
+                    invalid_root.rename(venv_root)
+                except OSError as restore_error:
+                    raise RuntimeBootstrapError(
+                        f"恢复已验证 venv 失败（{exc}）；原无效环境保留在 {invalid_root}，"
+                        f"恢复失败：{restore_error}"
+                    ) from exc
+            if isinstance(exc, OSError):
+                raise RuntimeBootstrapError(
+                    f"无法恢复已验证的 Runtime venv {backup_root}: {exc}"
+                ) from exc
+            raise
+        print(f"[halcon-mcp] Runtime bootstrap 已恢复已验证的 venv {venv_root}", file=sys.stderr)
+        _cleanup_stale_venvs(root)
+        return BootstrapResult(venv_python, binding_spec, "existing", reused=True, identity=stale_identity)
     base_probe_error: str | None = None
     python_candidates = [base_python] if base_python is not None else []
     python_candidates.extend(base_python_candidates)
@@ -305,11 +336,6 @@ def prepare_runtime(
                 f"显式 Python 解释器不可用或版本不支持: {candidate}；"
                 f"{base_probe_error or '需要 CPython 3.11/3.12 x64'}"
             )
-    venv_python = venv_root / "Scripts" / "python.exe"
-    identity, probe_error = _probe_identity(venv_python, install_version, env)
-    if identity is not None:
-        return BootstrapResult(venv_python, binding_spec, "existing", reused=True, identity=identity)
-
     candidates: list[Path] = []
     if base_python is not None:
         candidates.append(base_python.resolve())
@@ -405,9 +431,5 @@ def prepare_runtime(
         if isinstance(exc, Exception):
             raise RuntimeBootstrapError(f"Runtime venv provisioning failed: {exc}") from exc
         raise
-    if stale_root is not None:
-        try:
-            shutil.rmtree(stale_root)
-        except OSError as exc:
-            print(f"[halcon-mcp] Runtime bootstrap 留有旧 venv 备份 {stale_root}: {exc}", file=sys.stderr)
+    _cleanup_stale_venvs(root)
     return BootstrapResult(venv_python, binding_spec, source, reused=False, identity=identity)

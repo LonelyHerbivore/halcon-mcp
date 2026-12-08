@@ -23,6 +23,9 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from halcon_mcp.config import load_config
+from halcon_mcp.versioning import read_bootstrap_result
+
 OWNERS_FILE = Path("config") / "installer-agent-owners.json"
 NAMES = ("halcon", "halcon-runtime", "halcon-e", "halcon-runtime-e")
 TABLE = re.compile(r"(?m)^[ \t]*\[([^\]\r\n]+)\][ \t]*(?:\#[^\r\n]*)?(?:\r?\n|$)")
@@ -1016,9 +1019,12 @@ def active_processes(home: Path) -> list[dict[str, Any]]:
         return []
     script = (
         "[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new();"
-        "Get-CimInstance Win32_Process |"
-        "Where-Object { $_.Name -in @('halcon-mcp.exe','python.exe') } |"
-        "Select-Object ProcessId,ExecutablePath | ConvertTo-Json -Compress"
+        "$processes=Get-CimInstance Win32_Process;$parents=@{};"
+        "foreach($p in $processes){$parents[[string]$p.ProcessId]=$p};"
+        "$processes | Where-Object { $_.Name -in @('halcon-mcp.exe','python.exe','python3.exe','pythonw.exe') } |"
+        "Select-Object ProcessId,ParentProcessId,ExecutablePath,CommandLine,"
+        "@{Name='ParentExecutablePath';Expression={$parents[[string]$_.ParentProcessId].ExecutablePath}} |"
+        "ConvertTo-Json -Compress"
     )
     system_dir = Path(os.environ.get("SYSTEMROOT") or os.environ.get("WINDIR") or r"C:\Windows")
     trusted_ps = system_dir / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
@@ -1043,30 +1049,48 @@ def active_processes(home: Path) -> list[dict[str, Any]]:
     if isinstance(data, dict):
         data = [data]
     app = _norm(home / "halcon-mcp.exe")
-    worker = _norm(home / "runtime" / ".venv" / "Scripts" / "python.exe")
-    portable = _norm(home / "runtime" / "python" / "python.exe")
-    python_paths = {app, worker, portable}
-    try:
-        runtime_python = (home / "runtime" / "runtime-python.txt").read_text(
-            encoding="utf-8-sig",
-        ).strip()
-        if runtime_python:
-            python_paths.add(_norm(runtime_python))
-    except (OSError, UnicodeError):
-        pass
-    try:
-        receipt = json.loads(
-            (home / "runtime" / "bootstrap-result.json").read_text(encoding="utf-8-sig")
-        )
-    except (OSError, UnicodeError, ValueError):
+    private_python_paths = {
+        app,
+        _norm(home / "runtime" / ".venv" / "Scripts" / "python.exe"),
+        _norm(home / "runtime" / "python" / "python.exe"),
+    }
+    preinstalled_python_paths: set[str] = set()
+    halcon_root = load_config(home).halcon_root
+    receipt = read_bootstrap_result(
+        home / "runtime" / "bootstrap-result.json",
+        current_install_root=halcon_root,
+    ) if halcon_root is not None else None
+    receipt_root = receipt.get("halcon_root") if receipt is not None else None
+    if not isinstance(receipt_root, str) or not receipt_root.strip():
         receipt = None
-    if isinstance(receipt, dict) and isinstance(receipt.get("python"), str):
-        python_paths.add(_norm(receipt["python"]))
+    receipt_python_value = receipt.get("python") if receipt is not None else None
+    if isinstance(receipt_python_value, str):
+        receipt_python = _norm(receipt_python_value)
+        if receipt_python:
+            preinstalled_python_paths.add(receipt_python)
+            try:
+                runtime_python = (home / "runtime" / "runtime-python.txt").read_text(
+                    encoding="utf-8-sig",
+                ).strip()
+            except (OSError, UnicodeError):
+                runtime_python = ""
+            if runtime_python and _norm(runtime_python) == receipt_python:
+                preinstalled_python_paths.add(_norm(runtime_python))
     found = []
     for item in data:
         pid = int(item.get("ProcessId") or 0)
         path = item.get("ExecutablePath")
-        if pid != os.getpid() and pid > 0 and _norm(path or "") in python_paths:
+        executable = _norm(path or "")
+        is_private = executable in private_python_paths
+        command_line = item.get("CommandLine")
+        parent_executable = _norm(item.get("ParentExecutablePath") or "")
+        is_preinstalled_worker = (
+            executable in preinstalled_python_paths
+            and isinstance(command_line, str)
+            and "halcon_mcp.runtime.worker" in command_line
+            and parent_executable == app
+        )
+        if pid != os.getpid() and pid > 0 and (is_private or is_preinstalled_worker):
             found.append({"pid": pid, "exe": str(path)})
     return found
 
