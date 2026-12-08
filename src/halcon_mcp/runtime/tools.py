@@ -425,6 +425,7 @@ def convert_hdevelop_source(
                 path, "discard", expected_sha256, work_dir, protection_scope,
                 candidate_path=candidate_path, allowed_roots=ctx.allowed_roots)
         return result
+    controller_config = getattr(ctx.controller, "config", None)
     with ctx.lock:
         return convert(path, action, expected_sha256, work_dir, protection_scope, password,
                        candidate_path=candidate_path, candidate_sha256=candidate_sha256,
@@ -432,7 +433,9 @@ def convert_hdevelop_source(
                        verification_check=verification_check, timeout_seconds=timeout_seconds,
                        added_procedures=added_procedures, renamed_procedures=renamed_procedures,
                        interface_procedures=interface_procedures,
-                       allowed_roots=ctx.allowed_roots, cancel_event=cancel_event, home=ctx.home)
+                       allowed_roots=ctx.allowed_roots, cancel_event=cancel_event, home=ctx.home,
+                       runtime_python=getattr(controller_config, "python", None),
+                       halcon_bin=getattr(controller_config, "halcon_bin", None))
 
 
 def _load_validator(ctx: RuntimeToolContext) -> Any:

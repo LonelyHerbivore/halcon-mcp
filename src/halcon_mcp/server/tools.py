@@ -275,13 +275,18 @@ def _error(code: str, message: str) -> dict[str, Any]:
 
 def _base(kb: KnowledgeBase | None, runtime_version: str | None = None) -> dict[str, Any]:
     if kb is None:
-        return {"ok": True, "halcon_version": "", "index_built_at": "", "origin": "local"}
+        return {
+            "ok": True, "halcon_version": "", "index_built_at": "", "origin": "local",
+            "knowledge_available": False, "knowledge_compatibility": "UNVERIFIED",
+        }
     try:
         payload = {
             "ok": True,
             "halcon_version": kb.halcon_version,
             "index_built_at": kb.built_at,
             "origin": "local",
+            "knowledge_available": True,
+            "knowledge_compatibility": "UNVERIFIED",
         }
         if runtime_version:
             compatibility = knowledge_compatibility(kb.halcon_version, runtime_version)
@@ -298,6 +303,8 @@ def _base(kb: KnowledgeBase | None, runtime_version: str | None = None) -> dict[
             "halcon_version": "",
             "index_built_at": "",
             "origin": "local",
+            "knowledge_available": False,
+            "knowledge_compatibility": "UNVERIFIED",
             "metadata_unavailable": str(exc),
         }
 
@@ -341,8 +348,13 @@ class ToolContext:
 
 
 def _knowledge_version_error(ctx: ToolContext) -> dict[str, Any] | None:
-    if not ctx.strict_knowledge_version or ctx.kb is None or not ctx.runtime_version:
+    if not ctx.strict_knowledge_version:
         return None
+    if ctx.kb is None or not ctx.runtime_version:
+        return _error(
+            "knowledge_version_mismatch",
+            "知识索引或经核验的 Runtime 回执不可用；严格版本模式已启用。",
+        )
     compatibility = knowledge_compatibility(ctx.kb.halcon_version, ctx.runtime_version)
     if compatibility.compatibility == "VERIFIED":
         return None

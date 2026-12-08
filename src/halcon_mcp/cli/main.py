@@ -227,7 +227,9 @@ def build_parser() -> argparse.ArgumentParser:
         "bootstrap", help="在安装根准备 Python、HALCON 绑定并实际执行 HDevelop"
     )
     runtime_bootstrap.add_argument("--halcon-root", type=Path, required=True)
-    runtime_bootstrap.add_argument("--python", type=Path, default=None)
+    python_group = runtime_bootstrap.add_mutually_exclusive_group()
+    python_group.add_argument("--python", type=Path, default=None)
+    python_group.add_argument("--python-candidate", type=Path, default=None)
     runtime_bootstrap.add_argument("--wheel-dir", type=Path, default=None)
     runtime_bootstrap.add_argument("--no-download", action="store_true")
     runtime_bootstrap.add_argument("--json", action="store_true")
@@ -761,6 +763,41 @@ def cmd_init(args: argparse.Namespace) -> int:
     return 0
 
 
+def _doctor_runtime_identity(
+    config: AppConfig, layout: Any, knowledge_version: str | None,
+) -> dict[str, object]:
+    from halcon_mcp.versioning import knowledge_compatibility, read_bootstrap_result
+
+    install_version = str(layout.version) if layout is not None else None
+    receipt = None
+    if layout is not None:
+        receipt = read_bootstrap_result(
+            config.home / "runtime" / "bootstrap-result.json",
+            current_install_version=install_version,
+            current_install_root=layout.root,
+        )
+    identity = {
+        "install_version": install_version,
+        "binding_version": receipt.get("binding_version") if receipt else None,
+        "native_version": receipt.get("native_version") if receipt else None,
+        "compatibility": receipt.get("compatibility", "UNVERIFIED") if receipt else "UNVERIFIED",
+    }
+    runtime_version = identity["native_version"]
+    compatibility = (
+        knowledge_compatibility(knowledge_version, runtime_version)
+        if isinstance(knowledge_version, str) and isinstance(runtime_version, str)
+        else None
+    )
+    return {
+        "identity": identity,
+        "knowledge_version": knowledge_version,
+        "knowledge_compatibility": compatibility.compatibility if compatibility else "UNVERIFIED",
+        "knowledge_warnings": list(compatibility.warnings) if compatibility else [
+            "索引版本或当前 Runtime 身份回执不可用。"
+        ],
+    }
+
+
 def _doctor_report(config: AppConfig) -> dict[str, object]:
     report: dict[str, object] = {
         "home": str(config.home),
@@ -771,6 +808,7 @@ def _doctor_report(config: AppConfig) -> dict[str, object]:
         "db_path": str(config.db_path),
         "db_exists": config.db_path.is_file(),
     }
+    knowledge_version: str | None = None
     # 用 discover 而不是裸 probe_root：示例目录要靠候选位置+特征确认，
     # probe_root 只验证安装根本身，会把已安装的 examples 误报成缺失。
     layout = None
@@ -809,11 +847,13 @@ def _doctor_report(config: AppConfig) -> dict[str, object]:
         else:
             try:
                 meta = dict(conn.execute("SELECT key, value FROM meta").fetchall())
+                knowledge_version = meta.get("halcon_version")
                 # 旧 schema 在版本层面报原因，避免在缺表时抛出无上下文的 sqlite 错误。
                 schema_issue = schema_problem(conn)
                 if schema_issue is not None:
                     report["index"] = {"meta": meta, "schema_error": schema_issue}
                     report["index_matches_install"] = False
+                    report["runtime"] = _doctor_runtime_identity(config, layout, knowledge_version)
                     return report
                 counts = {
                     "operators": conn.execute("SELECT count(*) FROM operators").fetchone()[0],
@@ -834,6 +874,7 @@ def _doctor_report(config: AppConfig) -> dict[str, object]:
                 conn.close()
     else:
         report["index_matches_install"] = False
+    report["runtime"] = _doctor_runtime_identity(config, layout, knowledge_version)
     return report
 
 
@@ -1292,7 +1333,9 @@ def cmd_hdev(args: argparse.Namespace) -> int:
             if len(names) != 1:
                 _err("生成 .hdvp 时必须用 --procedure 指定且仅指定一个 procedure 名")
                 return 2
-            text = render_procedure(_procedure_skeleton(names[0]), halcon_version=version)
+            text = render_procedure(
+                _procedure_skeleton(names[0]), halcon_version=version, home=config.home,
+            )
             if names[0] != output.stem:
                 # 实测：外部调用名是库文件主文件名（stem），不是文件内的
                 # <procedure name>。二者不一致时按内部名调用会 unresolved，
@@ -1304,13 +1347,15 @@ def cmd_hdev(args: argparse.Namespace) -> int:
                 )
         else:
             extra = tuple(_procedure_skeleton(name) for name in (args.procedure or []))
-            text = minimal_program(halcon_version=version, extra_procedures=extra)
+            text = minimal_program(
+                halcon_version=version, extra_procedures=extra, home=config.home,
+            )
         # 先渲染（含重名检查）再写盘：渲染失败不会留下半成品文件。
         write_source(output, text, overwrite=args.overwrite)
         if is_library and args.verify_driver:
             write_source(
                 driver_path,
-                render_verification_driver(output.name, halcon_version=version),
+                render_verification_driver(output.name, halcon_version=version, home=config.home),
                 overwrite=args.overwrite,
             )
     except HDevelopWriteError as exc:
@@ -1434,7 +1479,8 @@ def _cmd_runtime_bootstrap(args: argparse.Namespace) -> int:
         prepared = prepare_runtime(
             home,
             args.halcon_root,
-            base_python=args.python,
+            base_python=args.python or getattr(args, "python_candidate", None),
+            base_python_explicit=args.python is not None,
             offline_wheels=args.wheel_dir,
             allow_download=not args.no_download,
         )
@@ -1469,7 +1515,10 @@ def _cmd_runtime_bootstrap(args: argparse.Namespace) -> int:
         count = execution.get("variables", {}).get("Count", {}).get("items")
         if count != [1]:
             raise RuntimeBootstrapError(f"HDevelop 执行结果异常: Count={count}")
-        result = {**prepared.as_dict(), "hdevelop_validated": True, "hdevelop_executed": True}
+        result = {
+            **prepared.as_dict(), "halcon_root": str(args.halcon_root.resolve()),
+            "hdevelop_validated": True, "hdevelop_executed": True,
+        }
     except (RuntimeBootstrapError, OSError, ValueError, RuntimeError) as exc:
         result = {"ok": False, "error": str(exc)}
     finally:

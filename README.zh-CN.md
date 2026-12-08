@@ -194,7 +194,7 @@
    - 若检测到本机已安装旧版 HALCON MCP，向导会提示并允许勾选**「先卸载现有版本，再安装新版本」**（自动结束占用中的 `halcon-mcp.exe` 及其子进程并静默卸载旧版）；取消勾选则沿用原目录覆盖升级。
 2. 安装器会自动完成三件事：
    - **初始化知识索引**：扫描本机 HALCON 官方文档和范例并建立本地 FTS5 索引（通常需要 20–40 秒）。
-   - **准备独立 Runtime 环境**：优先复用本机 64 位 Python 3.11/3.12（找不到时自动下载官方 CPython 3.12.10 到 `<安装目录>\runtime\python`），在 `<安装目录>\runtime\.venv` 中安装与本机 HALCON 精确匹配的 `mvtec-halcon` 并真跑一次验证脚本。**不会往你的系统 Python 里装任何依赖。**
+   - **准备独立 Runtime 环境**：仅复用通过 HALCON binding、native Runtime 与 smoke 自检的预装解释器；需要新建私有 venv 时使用 64 位 CPython 3.11/3.12（或自动下载官方 CPython 3.12.10 到 `<安装目录>\runtime\python`），安装与本机 HALCON 精确匹配的 `mvtec-halcon` 并真跑一次验证脚本。**不会往你的系统 Python 里装任何依赖。**
    - **可选注册 Agent 客户端并同步 Skills**：在向导里勾选 **Codex**、**Claude Code**、**DeepSeek Harness（DSH）** 或 **Antigravity**，安装器会自动注册 MCP、写入带标记的全局使用指导区块（`<!-- halcon-mcp:begin -->` 至 `<!-- halcon-mcp:end -->`，不动你的其他文字），并在 `~/.halcon-mcp/style/` 同步默认编码规范，同时向所选客户端同步/更新两个内置 Skill（`halcon-style-develop` 与 `halcon-style-author`；若存在非本安装器管理的同名目录，先自动备份至 `~/.halcon-mcp/.bak-*` 再更新）。
 3. 如果 Runtime 引导失败（例如离线环境），知识服务 `halcon` 依然可以正常使用，具体原因会写在 `<安装目录>\runtime\bootstrap-result.json` 和 `agent-registration.txt`。事后可手动重试：
 

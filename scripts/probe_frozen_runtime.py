@@ -13,6 +13,7 @@ import asyncio
 import hashlib
 import json
 import os
+import sqlite3
 import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -83,6 +84,19 @@ def _write_script(path: Path, *, size: int = 5, syntax_error: bool = False) -> N
     path.write_text(source, encoding="utf-8")
 
 
+def _write_mismatched_knowledge_index(path: Path) -> None:
+    from halcon_mcp.knowledge.schema import create_schema
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(path)
+    try:
+        create_schema(conn)
+        conn.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('halcon_version', '24.12.0')")
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def _failure_receipt(result: dict[str, object], script: Path) -> dict[str, object]:
     """公开 MCP 错误必须与落盘的原始 Worker 错误及脚本指纹一致。"""
     assert result.get("ok") is False and result.get("status") == "failed", result
@@ -132,6 +146,10 @@ async def probe(exe: Path, runtime_python: Path, workspace: Path) -> dict[str, o
     problems = audit_staging(exe.parent, runtime_python=runtime_python)
     assert not problems, problems
     workspace.mkdir(parents=True, exist_ok=True)
+    home = workspace / "home"
+    bootstrap_receipt = home / "runtime" / "bootstrap-result.json"
+    assert not bootstrap_receipt.exists(), f"probe 必须在无 bootstrap receipt 时执行: {bootstrap_receipt}"
+    _write_mismatched_knowledge_index(home / "data" / "knowledge.db")
     script = workspace / "release-runtime-smoke.hdev"
     negative = workspace / "release-runtime-failure.hdev"
     procedure = workspace / "release_filter_failure.hdvp"
@@ -150,7 +168,7 @@ async def probe(exe: Path, runtime_python: Path, workspace: Path) -> dict[str, o
     env["PYTHONIOENCODING"] = "utf-8"
     params = StdioServerParameters(
         command=str(exe),
-        args=["--home", str(workspace / "home"), "runtime", "serve", "--allow-root", str(workspace)],
+        args=["--home", str(home), "runtime", "serve", "--allow-root", str(workspace)],
         env=env,
         cwd=str(workspace),
     )
@@ -187,6 +205,9 @@ async def probe(exe: Path, runtime_python: Path, workspace: Path) -> dict[str, o
         )
         result = _payload(call)
         assert result.get("ok") is True, f"run_hdevelop: {result}"
+        assert result.get("knowledge_available") is True, result
+        assert result.get("knowledge_version") == "24.12.0", result
+        assert result.get("knowledge_compatibility") == "UNVERIFIED", result
         assert result.get("observation", {}).get("status") == "ok", result.get("observation")
         assert result["variables"]["Count"]["items"] == [1], result.get("variables")
         assert result["observation"]["results"]["regions"]["count"] == 1
@@ -221,6 +242,7 @@ async def probe(exe: Path, runtime_python: Path, workspace: Path) -> dict[str, o
             "validate_hdevelop", {"path": str(procedure)},
         ))
         assert procedure_validate.get("ok") is True, procedure_validate
+        assert not bootstrap_receipt.exists(), "Worker .hdvp validation unexpectedly required bootstrap receipt"
         procedure_failed = _payload(await session.call_tool("run_hdevelop", {"path": str(procedure)}))
         procedure_receipt = _operator_failure(procedure_failed, procedure)
         syntax_failed = _payload(await session.call_tool("validate_hdevelop", {"path": str(syntax)}))
@@ -250,6 +272,10 @@ async def probe(exe: Path, runtime_python: Path, workspace: Path) -> dict[str, o
             "image_content": True,
             "preview_path": display["path"],
             "halcon_version": result["halcon_version"],
+            "knowledge_available": result["knowledge_available"],
+            "knowledge_version": result["knowledge_version"],
+            "knowledge_compatibility": result["knowledge_compatibility"],
+            "bootstrap_receipt_absent": not bootstrap_receipt.exists(),
             "exe_sha256": hashlib.sha256(exe.read_bytes()).hexdigest(),
             "worker_source_root": str(exe.parent / "_internal/worker_source"),
             "worker_import_audit": True,

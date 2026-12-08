@@ -49,6 +49,15 @@ REQUIRED_ENTRIES = (EXECUTABLE_NAME, "_internal")
 # 这些项目自身的 .py 必须在 _internal 内可读，且不包括官方 halcon 绑定。
 REQUIRED_WORKER_SOURCES = (
     "_internal/worker_source/halcon_mcp/__init__.py",
+    "_internal/worker_source/halcon_mcp/config.py",
+    "_internal/worker_source/halcon_mcp/versioning.py",
+    "_internal/worker_source/halcon_mcp/discovery/__init__.py",
+    "_internal/worker_source/halcon_mcp/knowledge/__init__.py",
+    "_internal/worker_source/halcon_mcp/knowledge/schema.py",
+    "_internal/worker_source/halcon_mcp/knowledge/query.py",
+    "_internal/worker_source/halcon_mcp/knowledge/publish.py",
+    "_internal/worker_source/halcon_mcp/writers/__init__.py",
+    "_internal/worker_source/halcon_mcp/writers/hdevelop.py",
     "_internal/worker_source/halcon_mcp/readers/__init__.py",
     "_internal/worker_source/halcon_mcp/readers/source.py",
     "_internal/worker_source/halcon_mcp/runtime/__init__.py",

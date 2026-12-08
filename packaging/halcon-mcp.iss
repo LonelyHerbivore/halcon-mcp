@@ -330,6 +330,9 @@ var
 begin
   Result := False;
   Remaining := Trim(Value);
+  if (Length(Remaining) > 0) and (Remaining[1] = #$FEFF) then
+    Delete(Remaining, 1, 1);
+  Remaining := Trim(Remaining);
   ComponentCount := 0;
   Major := -1;
   Minor := -1;
@@ -381,17 +384,72 @@ begin
     Exit;
   if (GetArrayLength(Lines) = 0) or (not VersionAtLeast2011(Lines[0])) then
     Exit;
-  Result := DirExists(AddBackslash(Root) + 'bin') and
+  Result := DirExists(AddBackslash(Root) + 'bin\x64-win64') and
     DirExists(AddBackslash(Root) + 'doc');
+end;
+
+function VersionComponent(const Value: String; ComponentIndex: Integer): Integer;
+var
+  Remaining, Part: String;
+  DotPosition, I: Integer;
+begin
+  Result := 0;
+  Remaining := Trim(Value);
+  if (Length(Remaining) > 0) and (Remaining[1] = #$FEFF) then
+    Delete(Remaining, 1, 1);
+  for I := 1 to ComponentIndex do
+  begin
+    DotPosition := Pos('.', Remaining);
+    if (DotPosition = 0) and (I < ComponentIndex) then
+    begin
+      Result := 0;
+      Exit;
+    end;
+    if DotPosition > 0 then
+    begin
+      Part := Copy(Remaining, 1, DotPosition - 1);
+      Delete(Remaining, 1, DotPosition);
+    end
+    else
+    begin
+      Part := Remaining;
+      Remaining := '';
+    end;
+  end;
+  Result := StrToIntDef(Part, 0);
+end;
+
+function CompareHalconVersions(const Left, Right: String): Integer;
+var
+  I, LeftPart, RightPart: Integer;
+begin
+  for I := 1 to 4 do
+  begin
+    LeftPart := VersionComponent(Left, I);
+    RightPart := VersionComponent(Right, I);
+    if LeftPart > RightPart then
+    begin
+      Result := 1;
+      Exit;
+    end;
+    if LeftPart < RightPart then
+    begin
+      Result := -1;
+      Exit;
+    end;
+  end;
+  Result := 0;
 end;
 
 function TryRegistryKey(RootKey: Integer; const SubKey: String; var Found: String): Boolean;
 var
-  Names: TArrayOfString;
+  Names, Lines: TArrayOfString;
   I: Integer;
-  DisplayName, Location, FullKey: String;
+  DisplayName, Location, FullKey, CandidateVersion, BestVersion: String;
 begin
   Result := False;
+  BestVersion := '';
+  Found := '';
   if not RegGetSubkeyNames(RootKey, SubKey, Names) then
     Exit;
   for I := 0 to GetArrayLength(Names) - 1 do
@@ -399,23 +457,34 @@ begin
     FullKey := SubKey + '\' + Names[I];
     if not RegQueryStringValue(RootKey, FullKey, 'DisplayName', DisplayName) then
       Continue;
-    if Pos('HALCON', Uppercase(DisplayName)) = 0 then
+    if (Pos('HALCON', Uppercase(DisplayName)) = 0)
+      or (Pos('HALCON KNOWLEDGE MCP', Uppercase(DisplayName)) > 0) then
       Continue;
     if not RegQueryStringValue(RootKey, FullKey, 'InstallLocation', Location) then
       Continue;
     Location := RemoveQuotes(Trim(Location));
-    if LooksLikeHalcon(Location) then
+    if not LooksLikeHalcon(Location) then
+      Continue;
+    if not LoadStringsFromFile(AddBackslash(Location) + 'version.txt', Lines) then
+      Continue;
+    if GetArrayLength(Lines) = 0 then
+      Continue;
+    CandidateVersion := Trim(Lines[0]);
+    if (Length(CandidateVersion) > 0) and (CandidateVersion[1] = #$FEFF) then
+      Delete(CandidateVersion, 1, 1);
+    if (BestVersion = '') or (CompareHalconVersions(CandidateVersion, BestVersion) > 0) then
     begin
+      BestVersion := CandidateVersion;
       Found := Location;
-      Result := True;
-      Exit;
     end;
   end;
+  Result := Found <> '';
 end;
 
 function DetectHalconRoot: String;
 var
-  EnvValue, Found: String;
+  EnvValue, Found, BestFound, BestVersion, CandidateVersion: String;
+  Lines: TArrayOfString;
 begin
   Result := '';
   { 1) HALCONROOT 环境变量（只作为候选，必须经 version.txt 验证）。 }
@@ -425,15 +494,39 @@ begin
     Result := EnvValue;
     Exit;
   end;
-  { 2) MVTec Software Manager 写入的卸载注册表项。 }
+  { 2) 从全部卸载注册表视图中选最高 HALCON 版本。 }
+  BestFound := '';
+  BestVersion := '';
   Found := '';
   if TryRegistryKey(HKEY_LOCAL_MACHINE,
-       'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall', Found)
-     or TryRegistryKey(HKEY_LOCAL_MACHINE,
-       'SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall', Found)
-     or TryRegistryKey(HKEY_CURRENT_USER,
        'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall', Found) then
-    Result := Found;
+  begin
+    BestFound := Found;
+    LoadStringsFromFile(AddBackslash(Found) + 'version.txt', Lines);
+    BestVersion := Lines[0];
+  end;
+  Found := '';
+  if TryRegistryKey(HKEY_LOCAL_MACHINE,
+       'SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall', Found) then
+  begin
+    LoadStringsFromFile(AddBackslash(Found) + 'version.txt', Lines);
+    CandidateVersion := Lines[0];
+    if (BestFound = '') or (CompareHalconVersions(CandidateVersion, BestVersion) > 0) then
+    begin
+      BestFound := Found;
+      BestVersion := CandidateVersion;
+    end;
+  end;
+  Found := '';
+  if TryRegistryKey(HKEY_CURRENT_USER,
+       'SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall', Found) then
+  begin
+    LoadStringsFromFile(AddBackslash(Found) + 'version.txt', Lines);
+    CandidateVersion := Lines[0];
+    if (BestFound = '') or (CompareHalconVersions(CandidateVersion, BestVersion) > 0) then
+      BestFound := Found;
+  end;
+  Result := BestFound;
 end;
 
 function DetectRuntimePython: String;
@@ -795,6 +888,46 @@ begin
     Result := ' ' + Prefix + ' "HALCON_MCP_RUNTIME_PYTHON=' + Value + '"';
 end;
 
+function ReadBootstrapPython(var Python: String): Boolean;
+var
+  ReceiptPath, OutputPath, Script, Params: String;
+  Lines: TArrayOfString;
+  ResultCode: Integer;
+  Started: Boolean;
+begin
+  Result := False;
+  Python := '';
+  ReceiptPath := ExpandConstant('{app}\runtime\bootstrap-result.json');
+  OutputPath := ExpandConstant('{tmp}\halcon-runtime-python.txt');
+  DeleteFile(OutputPath);
+  StringChangeEx(ReceiptPath, '''', '''''', True);
+  StringChangeEx(OutputPath, '''', '''''', True);
+  Script := '$ErrorActionPreference=''Stop'';'
+    + '$j=Get-Content -LiteralPath ''' + ReceiptPath
+    + ''' -Raw -Encoding UTF8|ConvertFrom-Json;'
+    + 'if($null -eq $j -or $j -is [string] -or $j -is [System.Array] -or '
+    + '$j.ok -ne $true -or $j.python -isnot [string]){exit 2};'
+    + '[System.IO.File]::WriteAllText(''' + OutputPath
+    + ''',[string]$j.python,[System.Text.UTF8Encoding]::new($true))';
+  Params := '-NoProfile -NonInteractive -Command "' + Script + '"';
+  ResultCode := -1;
+  try
+    Started := Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+      Params, '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  except
+    Started := False;
+  end;
+  if Started and (ResultCode = 0) and LoadStringsFromFile(OutputPath, Lines)
+    and (GetArrayLength(Lines) > 0) then
+  begin
+    Python := Trim(Lines[0]);
+    if (Python <> '') and (Python[1] = #$FEFF) then
+      Delete(Python, 1, 1);
+    Result := (Python <> '') and FileExists(Python);
+  end;
+  DeleteFile(OutputPath);
+end;
+
 
 { Runtime is registered only after a real HDevelop bootstrap and execution gate. }
 function BootstrapRuntime: Boolean;
@@ -818,7 +951,7 @@ begin
   Candidate := DetectedRuntimePython;
   CommandLine := 'runtime bootstrap --halcon-root "' + Value + '"';
   if (Candidate <> '') and FileExists(Candidate) then
-    CommandLine := CommandLine + ' --python "' + Candidate + '"';
+    CommandLine := CommandLine + ' --python-candidate "' + Candidate + '"';
   ResultCode := -1;
   try
     Result := Exec(ExePath, CommandLine, ExpandConstant('{app}'),
@@ -828,8 +961,7 @@ begin
   end;
   if Result and (ResultCode = 0) then
   begin
-    DetectedRuntimePython := ExpandConstant('{app}\runtime\.venv\Scripts\python.exe');
-    Result := FileExists(DetectedRuntimePython);
+    Result := ReadBootstrapPython(DetectedRuntimePython);
   end
   else
     Result := False;

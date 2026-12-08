@@ -230,7 +230,7 @@ def create_hdevelop_source(
         )
         version = resolve_halcon_version(halcon_version, home=home)
         candidate = render(
-            specs, halcon_version=version, preserve_source=True, library=is_library
+            specs, halcon_version=version, preserve_source=True, library=is_library, home=home
         ).encode("utf-8")
         if is_library:
             candidate = _library_metadata(candidate, definitions)

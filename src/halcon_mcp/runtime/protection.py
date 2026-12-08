@@ -16,7 +16,6 @@ from pathlib import Path
 from typing import Any, NoReturn
 from xml.parsers import expat
 
-from halcon_mcp.config import load_config
 from halcon_mcp.readers.cleanup import (
     candidate_cleanup_paths,
     cleanup_source_paths,
@@ -28,13 +27,14 @@ from halcon_mcp.readers.source import SourceDocument, SourceError, parse_source
 from halcon_mcp.runtime.contract import ContractError
 from halcon_mcp.runtime.convert_process import OfficialProcessError, run_official
 from halcon_mcp.runtime.protected_commit import check_interrupt, publish
+from halcon_mcp.security.paths import UnsafePathError, validate_child_path
 from halcon_mcp.versioning import (
+    RuntimeIdentity,
     VersionPolicyError,
     parse_version,
     read_install_version,
     version_at_least_minimum,
 )
-from halcon_mcp.security.paths import UnsafePathError, validate_child_path
 
 
 class ProtectionError(ValueError):
@@ -81,36 +81,35 @@ def _layout(document: SourceDocument, scope: list[str], suffix: str) -> None:
         raise ProtectionError("unsupported_protection_layout", "仅支持 #58 核验的整文件统一单密码保护范围")
 
 
-def _tools(home: Path | None, halcon_version: str) -> Path:
-    candidates: list[Path] = []
-    binary = os.environ.get("HALCON_MCP_HALCON_BIN", "").strip()
-    if binary:
-        candidates.append(Path(binary))
-    root = os.environ.get("HALCONROOT", "").strip()
-    if root:
-        candidates.append(Path(root) / "bin" / "x64-win64")
-    configured = load_config(home).halcon_root
-    if configured is not None:
-        candidates.append(configured / "bin" / "x64-win64")
-    from halcon_mcp.discovery import registry_candidates
+def _tools(halcon_bin: Path, identity: RuntimeIdentity) -> tuple[Path, dict[str, Any]]:
+    try:
+        install_version = read_install_version(halcon_bin.parent.parent)
+    except VersionPolicyError as exc:
+        raise ProtectionError("capability_unavailable", str(exc)) from exc
+    native_version = parse_version(identity.native_version)
+    if native_version is None or install_version.release != native_version.release:
+        raise ProtectionError(
+            "install_native_version_mismatch",
+            "活动 Runtime 的安装根 version.txt 与 native HALCON 版本不一致。",
+        )
+    missing = [name for name in ("hdevelop.exe", "hrun.exe") if not (halcon_bin / name).is_file()]
+    if missing:
+        raise ProtectionError(
+            "capability_unavailable",
+            f"活动 Runtime 安装缺少官方工具: {', '.join(missing)} ({halcon_bin})",
+        )
+    return halcon_bin, {
+        "source": "active_runtime_identity",
+        "install_root": str(halcon_bin.parent.parent),
+        "tool_bin": str(halcon_bin),
+        "tool_version": str(install_version),
+        "native_version": identity.native_version,
+        "binding_version": identity.binding_version,
+        "runtime_identity": identity.as_dict(),
+    }
 
-    candidates.extend(path / "bin" / "x64-win64" for path in registry_candidates())
-    expected = parse_version(halcon_version)
-    for folder in candidates:
-        try:
-            version = read_install_version(folder.parent.parent)
-        except VersionPolicyError:
-            continue
-        if (expected is not None and version.release == expected.release
-                and all((folder / name).is_file() for name in ("hdevelop.exe", "hrun.exe"))):
-            return folder
-    raise ProtectionError(
-        "capability_unavailable",
-        f"找不到与 Runtime HALCON {halcon_version} 一致且含 hdevelop.exe/hrun.exe 的官方安装。",
-    )
 
-
-def _environment(folder: Path) -> dict[str, str]:
+def _environment(folder: Path, halcon_bin: Path | None = None) -> dict[str, str]:
     env = dict(os.environ)
     for key, name in {"TEMP": "temp", "TMP": "temp", "TMPDIR": "temp", "HOME": "home",
                       "USERPROFILE": "home", "APPDATA": "roaming", "LOCALAPPDATA": "local"}.items():
@@ -118,6 +117,9 @@ def _environment(folder: Path) -> dict[str, str]:
         target.mkdir(parents=True, exist_ok=True)
         env[key] = str(target)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
+    if halcon_bin is not None:
+        env["HALCON_MCP_HALCON_BIN"] = str(halcon_bin)
+        env["PATH"] = str(halcon_bin) + os.pathsep + env.get("PATH", "")
     return env
 
 
@@ -131,7 +133,7 @@ def _run_hdevelop_convert(
     if action is not None and password is not None:
         args.append(f"-{action}:{password}")
     args.extend(["-convert", str(source), str(output), "-no_msg_box"])
-    return run_official(args, cwd=source.parent, env=_environment(folder),
+    return run_official(args, cwd=source.parent, env=_environment(folder, binary),
                         deadline=deadline, cancel_event=signal)
 
 
@@ -696,7 +698,7 @@ def _execute(binary: Path, candidate: Path, folder: Path, code: str | None,
     if not (candidate.suffix.lower() == ".hdev" and protected):
         args.append(f"--check={check}")
     args.append(str(driver))
-    result = run_official(args, cwd=folder, env=_environment(folder), deadline=deadline,
+    result = run_official(args, cwd=folder, env=_environment(folder, binary), deadline=deadline,
                           cancel_event=signal)
     if result["returncode"] != 0:
         raise ProtectionError("validation_failed", "独立 HALCON 实际调用或调用方断言失败")
@@ -882,7 +884,8 @@ def convert_hdevelop_source(
     renamed_procedures: dict[str, str] | None = None,
     interface_procedures: list[str] | None = None,
     allowed_roots: tuple[Path, ...] = (), cancel_event: Any = None,
-    home: Path | None = None,
+    home: Path | None = None, runtime_python: Path | None = None,
+    halcon_bin: Path | None = None,
 ) -> dict[str, Any]:
     """使用本次密码创建明文副本，或核验候选并恢复保护后原子提交。"""
     if not password and action not in ("reprotect", "discard"):
@@ -892,6 +895,7 @@ def convert_hdevelop_source(
     candidate: Path | None = None
     candidate_paths: list[tuple[Path, str]] = []
     result: dict[str, Any] = {}
+    tool_receipt: dict[str, Any] | None = None
     keep_plain = False
     try:
         if (action not in ("unprotect", "reprotect", "discard")
@@ -1000,7 +1004,15 @@ def convert_hdevelop_source(
             raise ProtectionError("invalid_argument", "密码参数格式无效")
         if (type(timeout_seconds) not in (int, float) or not 0 < timeout_seconds <= 600):
             raise ProtectionError("invalid_argument", "转换超时须在 0 至 600 秒内")
-        binary = _tools(home, document.root.get("halcon_version", ""))
+        from halcon_mcp.runtime.controller import RuntimeUnavailable, active_runtime_identity
+
+        try:
+            identity, active_bin = active_runtime_identity(
+                python=runtime_python, home=home, halcon_bin=halcon_bin,
+            )
+        except RuntimeUnavailable as exc:
+            raise ProtectionError("capability_unavailable", str(exc)) from exc
+        binary, tool_receipt = _tools(active_bin, identity)
         if target.is_relative_to(binary.parent.parent) or work.is_relative_to(binary.parent.parent):
             raise ProtectionError("path_not_allowed", "请选择用户工程文件与授权工作目录")
         deadline = time.monotonic() + timeout_seconds
@@ -1079,4 +1091,6 @@ def convert_hdevelop_source(
                 result.pop("candidate_path", None)
             result.update(ok=False, error={"code": "cleanup_failed", "kind": "cleanup_failed",
                                           "message": "临时明文清理未完成，详见 cleanup"})
+    if tool_receipt is not None:
+        result["tool"] = tool_receipt
     return result

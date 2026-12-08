@@ -160,7 +160,7 @@ def _probe_identity(
         )
     except (ValueError, IndexError, KeyError, TypeError) as exc:
         if isinstance(exc, VersionPolicyError):
-            raise RuntimeBootstrapError(str(exc)) from exc
+            return None, str(exc)
         return None, f"Runtime 身份回执无效: {exc}"
     return identity, None
 
@@ -232,6 +232,7 @@ def prepare_runtime(
     halcon_root: Path,
     *,
     base_python: Path | None = None,
+    base_python_explicit: bool = True,
     offline_wheels: Path | None = None,
     allow_download: bool = True,
 ) -> BootstrapResult:
@@ -246,23 +247,36 @@ def prepare_runtime(
     root = home / "runtime"
     root.mkdir(parents=True, exist_ok=True)
     env = _runtime_env(home, halcon_root)
+    base_probe_error: str | None = None
     if base_python is not None:
         base_python = base_python.resolve()
-        if not _valid_base(base_python, env):
-            raise RuntimeBootstrapError(f"显式 Python 解释器不可用或版本不支持: {base_python}")
-        try:
-            identity, _probe_error = _probe_identity(base_python, install_version, env)
-        except VersionPolicyError as exc:
-            raise RuntimeBootstrapError(str(exc)) from exc
-        if identity is not None:
-            return BootstrapResult(
-                base_python, wheel_version_spec(install_version), "preinstalled", reused=True,
-                identity=identity,
-            )
-    venv_python = root / ".venv" / "Scripts" / "python.exe"
+        if not base_python.is_file():
+            if base_python_explicit:
+                raise RuntimeBootstrapError(f"显式 Python 解释器不存在: {base_python}")
+            base_python = None
+        else:
+            identity, base_probe_error = _probe_identity(base_python, install_version, env)
+            if identity is not None:
+                return BootstrapResult(
+                    base_python, binding_spec, "preinstalled", reused=True, identity=identity,
+                )
+            if not _valid_base(base_python, env):
+                if base_python_explicit:
+                    raise RuntimeBootstrapError(
+                        f"显式 Python 解释器不可用或版本不支持: {base_python}；"
+                        f"{base_probe_error or '需要 CPython 3.11/3.12 x64'}"
+                    )
+                base_python = None
+    venv_root = root / ".venv"
+    venv_python = venv_root / "Scripts" / "python.exe"
     identity, probe_error = _probe_identity(venv_python, install_version, env)
     if identity is not None:
         return BootstrapResult(venv_python, binding_spec, "existing", reused=True, identity=identity)
+    if venv_root.exists():
+        try:
+            shutil.rmtree(venv_root)
+        except OSError as exc:
+            raise RuntimeBootstrapError(f"无法重建身份过期的 Runtime venv {venv_root}: {exc}") from exc
 
     candidates: list[Path] = []
     if base_python is not None:

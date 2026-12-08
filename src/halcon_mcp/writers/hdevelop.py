@@ -30,7 +30,6 @@ HALCON 的 ``.hdev`` / ``.hdvp`` / ``.hdpl`` 是 UTF-8 XML（本机官方示例�
 
 from __future__ import annotations
 
-import json
 import os
 import re
 from dataclasses import dataclass, field
@@ -39,7 +38,9 @@ from typing import Any
 
 from halcon_mcp.versioning import (
     HalconVersion,
+    VersionPolicyError,
     parse_version,
+    read_bootstrap_result,
     read_install_version,
     version_at_least_minimum,
 )
@@ -67,37 +68,21 @@ class HDevelopWriteError(ValueError):
 
 
 def resolve_halcon_version(halcon_version: str | None = None, *, home: Path | None = None) -> str:
-    """Resolve a source header from a selected install or local knowledge index."""
+    """Resolve an explicit version first, otherwise use current install/Runtime metadata."""
     explicit = parse_version(halcon_version) if halcon_version is not None else None
     if halcon_version is not None and (explicit is None or not version_at_least_minimum(explicit)):
         raise HDevelopWriteError(f"halcon_version 须为 20.11 或更高版本: {halcon_version!r}")
+    if explicit is not None:
+        return str(explicit)
 
     from halcon_mcp.config import load_config
 
     config = load_config(home)
-    runtime_version: HalconVersion | None = None
-    try:
-        receipt = json.loads(
-            (config.home / "runtime" / "bootstrap-result.json").read_text(encoding="utf-8")
-        )
-        if isinstance(receipt, dict) and receipt.get("ok") and isinstance(receipt.get("native_version"), str):
-            runtime_version = parse_version(receipt["native_version"])
-            if runtime_version is None or not version_at_least_minimum(runtime_version):
-                runtime_version = None
-    except (OSError, ValueError):
-        pass
-    if runtime_version is not None:
-        if explicit is not None and explicit.release != runtime_version.release:
-            raise HDevelopWriteError(
-                f"源码版本 {explicit} 与 Runtime 版本 {runtime_version} 不一致。"
-            )
-        return str(explicit or runtime_version)
-
-    selected_bin = os.environ.get("HALCON_MCP_HALCON_BIN", "").strip()
     roots: list[Path] = []
+    selected_bin = os.environ.get("HALCON_MCP_HALCON_BIN", "").strip().strip('"').strip()
     if selected_bin:
         roots.append(Path(selected_bin).parent.parent)
-    env_root = os.environ.get("HALCONROOT", "").strip()
+    env_root = os.environ.get("HALCONROOT", "").strip().strip('"').strip()
     if env_root:
         roots.append(Path(env_root))
     if config.halcon_root is not None:
@@ -106,23 +91,24 @@ def resolve_halcon_version(halcon_version: str | None = None, *, home: Path | No
     from halcon_mcp.discovery import registry_candidates
 
     roots.extend(registry_candidates())
-    root_versions: list[HalconVersion] = []
+    current_install: HalconVersion | None = None
+    current_root: Path | None = None
     for root in dict.fromkeys(roots):
         try:
-            root_versions.append(read_install_version(root))
-        except ValueError as exc:
+            current_install = read_install_version(root)
+            current_root = root
+            break
+        except VersionPolicyError as exc:
             if root in explicit_roots:
                 raise HDevelopWriteError(str(exc)) from exc
-    if explicit is not None:
-        if any(version.release == explicit.release for version in root_versions):
-            return str(explicit)
-        if root_versions:
-            raise HDevelopWriteError(
-                f"源码版本 {explicit} 与本机 HALCON Runtime 安装版本不一致。"
-            )
-        return str(explicit)
-    if root_versions:
-        return str(root_versions[0])
+    if current_install is not None:
+        receipt = read_bootstrap_result(
+            config.home / "runtime" / "bootstrap-result.json",
+            current_install_version=str(current_install), current_install_root=current_root,
+        )
+        if receipt is not None and isinstance(receipt.get("native_version"), str):
+            return str(receipt["native_version"])
+        return str(current_install)
 
     try:
         from halcon_mcp.knowledge.publish import resolve_db_path
@@ -140,7 +126,7 @@ def resolve_halcon_version(halcon_version: str | None = None, *, home: Path | No
     except Exception:
         pass
     raise HDevelopWriteError(
-        "无法从 Runtime、HALCON 配置或本机知识索引确定版本；离线生成时请显式提供 --halcon-version。"
+        "无法从当前 HALCON 安装或本机知识索引确定版本；离线生成时请显式提供 --halcon-version。"
     )
 
 
@@ -384,11 +370,12 @@ def render(
     file_version: str = DEFAULT_FILE_VERSION,
     preserve_source: bool = False,
     library: bool = False,
+    home: Path | None = None,
 ) -> str:
     """渲染完整 HDevelop 文本；library=True 时生成原生 .hdpl 标记。"""
     if not procedures:
         raise HDevelopWriteError("至少需要一个 procedure")
-    halcon_version = resolve_halcon_version(halcon_version)
+    halcon_version = resolve_halcon_version(halcon_version, home=home)
     # 重名 procedure 必须在渲染阶段（也就是写盘之前）拒绝：否则会先落一个
     # 结构错误的文件、再靠校验器报错，留下需要人工清理的垃圾。
     seen: set[str] = set()
@@ -423,6 +410,7 @@ def render_program(
     extra_procedures: tuple[ProcedureSpec, ...] = (),
     halcon_version: str | None = None,
     file_version: str = DEFAULT_FILE_VERSION,
+    home: Path | None = None,
 ) -> str:
     """生成一个可直接由 ``hrun`` 执行的脚本（含 ``main``）。"""
     body = tuple(BodyItem("comment", text) for text in comments) + tuple(
@@ -433,6 +421,7 @@ def render_program(
         (main, *extra_procedures),
         halcon_version=halcon_version,
         file_version=file_version,
+        home=home,
     )
 
 
@@ -441,19 +430,21 @@ def render_procedure(
     *,
     halcon_version: str | None = None,
     file_version: str = DEFAULT_FILE_VERSION,
+    home: Path | None = None,
 ) -> str:
     """生成 ``.hdvp``：单个 procedure，不含 ``main``，供 ``import`` 或 ``-p`` 引用。"""
     if spec.name == "main":
         raise HDevelopWriteError(
             "独立的 .hdvp 不应命名为 main；主程序请用 render_program() 写入 .hdev"
         )
-    return render((spec,), halcon_version=halcon_version, file_version=file_version)
+    return render((spec,), halcon_version=halcon_version, file_version=file_version, home=home)
 
 
 def render_verification_driver(
     library_filename: str,
     *,
     halcon_version: str | None = None,
+    home: Path | None = None,
 ) -> str:
     """生成验证 ``.hdvp`` 用的 driver ``.hdev``：``import`` + 真实调用。
 
@@ -484,6 +475,7 @@ def render_verification_driver(
             "本文件由 `halcon-mcp hdev new` 生成，仅用于验证，可随时删除。",
         ),
         halcon_version=halcon_version,
+        home=home,
     )
 
 
@@ -491,6 +483,7 @@ def minimal_program(
     *,
     halcon_version: str | None = None,
     extra_procedures: tuple[ProcedureSpec, ...] = (),
+    home: Path | None = None,
 ) -> str:
     """最小可加载脚本：只做 ``dev_update_off`` / ``dev_update_on`` 与一句注释。
 
@@ -503,6 +496,7 @@ def minimal_program(
         comments=("HALCON 最小脚本骨架：先确认它可加载，再逐步扩展算法。",),
         extra_procedures=extra_procedures,
         halcon_version=halcon_version,
+        home=home,
     )
 
 

@@ -13,9 +13,10 @@ import re
 import sqlite3
 import threading
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
-from halcon_mcp.knowledge.schema import KnowledgeError, connect_readonly
+from halcon_mcp.knowledge.schema import KnowledgeError, connect_readonly, validate_schema
 
 MAX_LIMIT = 30
 DEFAULT_LIMIT = 10
@@ -23,6 +24,28 @@ DEFAULT_LIMIT = 10
 _OP_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
 _ASCII_TOKEN = re.compile(r"[a-z0-9_]+", re.IGNORECASE | re.ASCII)
 MAX_QUERY_TERMS = 32
+
+
+def read_knowledge_version(db_path: Path) -> str:
+    """按实际 DB 路径与修改时间缓存已验证的索引版本。"""
+    from halcon_mcp.knowledge.publish import resolve_db_path
+
+    resolved = resolve_db_path(db_path).resolve()
+    stat = resolved.stat()
+    return _cached_knowledge_version(str(resolved), stat.st_mtime_ns, stat.st_size)
+
+
+@lru_cache(maxsize=32)
+def _cached_knowledge_version(path: str, mtime_ns: int, size: int) -> str:
+    knowledge = KnowledgeBase(Path(path))
+    try:
+        validate_schema(knowledge.open())
+        version = knowledge.halcon_version
+        if not version:
+            raise KnowledgeError("知识索引缺少 halcon_version 元数据。")
+        return version
+    finally:
+        knowledge.close()
 
 # 中文技术词 → 官方英文术语。人工维护的小表（docs/acceptance.md 验收项 6）：
 # FTS5 的 unicode61 不会做中文分词，也不做语义映射，必须有这一层。

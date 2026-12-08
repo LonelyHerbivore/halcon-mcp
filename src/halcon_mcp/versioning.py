@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import os
 import re
 from dataclasses import dataclass
 from functools import lru_cache
@@ -89,6 +91,21 @@ def read_install_version(root: Path) -> HalconVersion:
     return version
 
 
+def halcon_bin_from_path(path_value: str | None = None) -> Path | None:
+    """Find a HALCON bin directory supplied only through PATH."""
+    for raw in (path_value if path_value is not None else os.environ.get("PATH", "")).split(os.pathsep):
+        value = raw.strip().strip('"').strip()
+        if not value:
+            continue
+        candidate = Path(value)
+        try:
+            if (candidate / "halcon.dll").is_file():
+                return candidate
+        except OSError:
+            continue
+    return None
+
+
 @lru_cache(maxsize=128)
 def wheel_version_spec(version_text: str) -> str:
     """Map HALCON release identity to the official mvtec-halcon wheel version prefix."""
@@ -104,7 +121,7 @@ class RuntimeIdentity:
     binding_version: str
     native_version: str
     distribution_version: str | None
-    compatibility: str = "VERIFIED"
+    compatibility: str = "UNVERIFIED"
     warnings: tuple[str, ...] = ()
 
     @classmethod
@@ -119,24 +136,28 @@ class RuntimeIdentity:
         binding = parse_version(binding_version)
         native = parse_version(native_version)
         if install is None:
-            raise VersionPolicyError("invalid_version_file", f"HALCON 安装版本无法解析: {install_version!r}")
-        if not version_at_least_minimum(install):
-            raise VersionPolicyError(
-                "python_binding_unsupported",
-                f"HALCON {install} 低于最低版本 20.11；该版本没有官方 Python 绑定。",
-            )
+            raise VersionPolicyError("invalid_version_file", f"HALCON 安装根 version.txt 版本无法解析: {install_version!r}")
         if binding is None:
             raise VersionPolicyError("invalid_binding_version", f"halcon.meta.halcon_version 无法解析: {binding_version!r}")
         if native is None:
             raise VersionPolicyError("invalid_native_version", f"halcon.get_system_s('file_version') 无法解析: {native_version!r}")
+        for label, version in (("安装根 version.txt", install), ("Python binding", binding), ("native HALCON", native)):
+            if not version_at_least_minimum(version):
+                raise VersionPolicyError(
+                    "python_binding_unsupported",
+                    f"{label}版本 {version} 低于最低版本 20.11；该版本没有官方 Python 绑定。",
+                )
         if binding.release != native.release:
             raise VersionPolicyError(
                 "binding_native_version_mismatch",
                 f"Python binding 版本 {binding} 与 native HALCON 版本 {native} 的 major.minor.patch 不一致。",
             )
-        warnings: list[str] = []
         if install.release != native.release:
-            warnings.append(f"HALCON 文档安装版本 {install} 与 Runtime 版本 {native} 不一致。")
+            raise VersionPolicyError(
+                "install_native_version_mismatch",
+                f"HALCON 安装根 version.txt 版本 {install} 与 Runtime native 版本 {native} 的 major.minor.patch 不一致。",
+            )
+        warnings: list[str] = []
         for label, left, right in (("binding/native", binding, native), ("install/native", install, native)):
             if left.build is not None and right.build is not None and left.build != right.build:
                 warnings.append(f"{label} build 版本不同: {left} / {right}；已按 major.minor.patch 放行。")
@@ -165,6 +186,56 @@ class RuntimeIdentity:
         }
 
 
+def read_bootstrap_result(
+    path: Path, *, current_install_version: str | None = None,
+    current_install_root: Path | None = None,
+) -> dict[str, object] | None:
+    """Read a successful, internally consistent bootstrap receipt, ignoring stale data."""
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, UnicodeError, ValueError):
+        return None
+    if not isinstance(raw, dict) or raw.get("ok") is not True:
+        return None
+    python = raw.get("python")
+    install = raw.get("install_version")
+    binding = raw.get("binding_version")
+    native = raw.get("native_version")
+    distribution = raw.get("distribution_version")
+    if not isinstance(python, str) or not python:
+        return None
+    if not isinstance(install, str) or not install:
+        return None
+    if not isinstance(binding, str) or not binding:
+        return None
+    if not isinstance(native, str) or not native:
+        return None
+    if distribution is not None and not isinstance(distribution, str):
+        return None
+    try:
+        if not Path(python).is_file():
+            return None
+        identity = RuntimeIdentity.validate(install, binding, native, distribution)
+    except (OSError, RuntimeError, ValueError):
+        return None
+    if current_install_root is not None:
+        recorded_root = raw.get("halcon_root")
+        try:
+            if (not isinstance(recorded_root, str)
+                    or Path(recorded_root).resolve() != current_install_root.resolve()):
+                return None
+            current_install_version = str(read_install_version(current_install_root))
+        except (OSError, RuntimeError, ValueError):
+            return None
+    if current_install_version is not None:
+        current = parse_version(current_install_version)
+        installed = parse_version(identity.install_version)
+        if (current is None or installed is None
+                or compare_versions(current, installed, include_build=True) != 0):
+            return None
+    return {**raw, **identity.as_dict()}
+
+
 @dataclass(frozen=True)
 class KnowledgeIdentity:
     knowledge_version: str
@@ -181,7 +252,7 @@ def knowledge_compatibility(knowledge_version: str, runtime_version: str) -> Kno
     if knowledge.release != runtime.release:
         return KnowledgeIdentity(
             knowledge_version, runtime_version, "UNVERIFIED",
-            (f"知识文档版本 {knowledge} 与 Runtime 版本 {runtime} 不一致。",),
+            (f"知识索引版本 {knowledge} 与 Runtime 版本 {runtime} 不一致。",),
         )
     warnings: tuple[str, ...] = ()
     if knowledge.build is not None and runtime.build is not None and knowledge.build != runtime.build:

@@ -29,6 +29,11 @@ WORKER_IMPORT_SOURCES = [
         (os.path.join(SRC, "halcon_mcp", filename), "worker_source/halcon_mcp")
         for filename in ("__init__.py", "config.py", "versioning.py")
     ],
+    (os.path.join(SRC, "halcon_mcp", "discovery", "__init__.py"), "worker_source/halcon_mcp/discovery"),
+    *[
+        (os.path.join(SRC, "halcon_mcp", "knowledge", filename), "worker_source/halcon_mcp/knowledge")
+        for filename in ("__init__.py", "schema.py", "query.py", "publish.py")
+    ],
     *[
         (os.path.join(SRC, "halcon_mcp", "security", filename), "worker_source/halcon_mcp/security")
         for filename in ("__init__.py", "paths.py")

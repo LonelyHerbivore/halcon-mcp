@@ -7,9 +7,9 @@ stdout 只允许 MCP 协议消息：任何诊断都必须走 stderr（AGENTS.md�
 
 from __future__ import annotations
 
-import json
 import os
 import sys
+from pathlib import Path
 
 from mcp.server.mcpserver import MCPServer
 
@@ -19,6 +19,12 @@ from halcon_mcp.knowledge.publish import resolve_db_path
 from halcon_mcp.knowledge.query import KnowledgeBase
 from halcon_mcp.knowledge.schema import KnowledgeError, validate_schema
 from halcon_mcp.server import tools
+from halcon_mcp.versioning import (
+    VersionPolicyError,
+    halcon_bin_from_path,
+    read_bootstrap_result,
+    read_install_version,
+)
 
 SERVER_NAME = "halcon-knowledge"
 
@@ -45,13 +51,41 @@ def build_context(config: AppConfig | None = None) -> tools.ToolContext:
     kb: KnowledgeBase | None = None
     reason: str | None = None
     runtime_version: str | None = None
+    current_root = None
+    current_version = None
     try:
-        receipt = json.loads((cfg.home / "runtime" / "bootstrap-result.json").read_text(encoding="utf-8"))
-        if receipt.get("ok"):
-            value = receipt.get("native_version")
-            runtime_version = value if isinstance(value, str) and value else None
-    except (OSError, ValueError):
+        from halcon_mcp.discovery import registry_candidates
+
+        roots = []
+        raw_bin = os.environ.get("HALCON_MCP_HALCON_BIN", "").strip().strip('"').strip()
+        if raw_bin:
+            roots.append(Path(raw_bin).parent.parent)
+        raw_root = os.environ.get("HALCONROOT", "").strip().strip('"').strip()
+        if raw_root:
+            roots.append(Path(raw_root))
+        if cfg.halcon_root is not None:
+            roots.append(cfg.halcon_root)
+        path_bin = halcon_bin_from_path()
+        if path_bin is not None:
+            roots.append(path_bin.parent.parent)
+        roots.extend(registry_candidates())
+        for root in roots:
+            try:
+                current_version = str(read_install_version(root))
+            except (OSError, VersionPolicyError):
+                continue
+            current_root = root
+            break
+    except Exception:
         pass
+    receipt = read_bootstrap_result(
+        cfg.home / "runtime" / "bootstrap-result.json",
+        current_install_version=current_version,
+        current_install_root=current_root,
+    ) if current_root is not None else None
+    if receipt is not None:
+        value = receipt.get("native_version")
+        runtime_version = value if isinstance(value, str) and value else None
     db_path = cfg.db_path
     try:
         # 入口可能是 legacy 的 knowledge.db，也可能由 current.json 指针指向
