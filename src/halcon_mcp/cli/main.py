@@ -1472,6 +1472,7 @@ def _cmd_runtime_bootstrap(args: argparse.Namespace) -> int:
     config = _resolve_config(args)
     home = config.home.resolve()
     report_path = home / "runtime" / "bootstrap-result.json"
+    runtime_python_path = home / "runtime" / "runtime-python.txt"
     result: dict[str, object] = {"ok": False}
     controller: RuntimeController | None = None
     old_bin = os.environ.get("HALCON_MCP_HALCON_BIN")
@@ -1519,11 +1520,10 @@ def _cmd_runtime_bootstrap(args: argparse.Namespace) -> int:
             **prepared.as_dict(), "halcon_root": str(args.halcon_root.resolve()),
             "hdevelop_validated": True, "hdevelop_executed": True,
         }
-        (home / "runtime" / "runtime-python.txt").write_text(
-            str(prepared.python), encoding="utf-8",
-        )
+        runtime_python_path.write_text(str(prepared.python), encoding="utf-8-sig")
     except (RuntimeBootstrapError, OSError, ValueError, RuntimeError) as exc:
         result = {"ok": False, "error": str(exc)}
+        runtime_python_path.unlink(missing_ok=True)
     finally:
         if controller is not None:
             controller.close()

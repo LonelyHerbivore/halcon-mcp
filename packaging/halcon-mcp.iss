@@ -912,10 +912,8 @@ end;
 
 function ReadBootstrapPython(var Python: String): Boolean;
 var
-  ReceiptPath, RuntimePythonPath, OutputPath, Script, Params: String;
+  RuntimePythonPath: String;
   Lines: TArrayOfString;
-  ResultCode: Integer;
-  Started: Boolean;
 begin
   Result := False;
   Python := '';
@@ -933,35 +931,6 @@ begin
       end;
     end;
   Python := '';
-  ReceiptPath := ExpandConstant('{app}\runtime\bootstrap-result.json');
-  OutputPath := ExpandConstant('{tmp}\halcon-runtime-python.txt');
-  DeleteFile(OutputPath);
-  StringChangeEx(ReceiptPath, '''', '''''', True);
-  StringChangeEx(OutputPath, '''', '''''', True);
-  Script := '$ErrorActionPreference=''Stop'';'
-    + '$j=Get-Content -LiteralPath ''' + ReceiptPath
-    + ''' -Raw -Encoding UTF8|ConvertFrom-Json;'
-    + 'if($null -eq $j -or $j -is [string] -or $j -is [System.Array] -or '
-    + '$j.ok -ne $true -or $j.python -isnot [string]){exit 2};'
-    + '[System.IO.File]::WriteAllText(''' + OutputPath
-    + ''',[string]$j.python,[System.Text.UTF8Encoding]::new($true))';
-  Params := '-NoProfile -NonInteractive -Command "' + Script + '"';
-  ResultCode := -1;
-  try
-    Started := Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
-      Params, '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-  except
-    Started := False;
-  end;
-  if Started and (ResultCode = 0) and LoadStringsFromFile(OutputPath, Lines)
-    and (GetArrayLength(Lines) > 0) then
-  begin
-    Python := Trim(Lines[0]);
-    if (Python <> '') and (Python[1] = #$FEFF) then
-      Delete(Python, 1, 1);
-    Result := (Python <> '') and FileExists(Python);
-  end;
-  DeleteFile(OutputPath);
 end;
 
 
@@ -984,7 +953,8 @@ begin
     RuntimeBootstrapNote := '缺少 HALCON 安装根';
     Exit;
   end;
-  CommandLine := 'runtime bootstrap --halcon-root "' + Value + '"'
+  CommandLine := '--home "' + ExpandConstant('{app}')
+    + '" runtime bootstrap --halcon-root "' + Value + '"'
     + RuntimePythonCandidateArgs;
   ResultCode := -1;
   try

@@ -248,6 +248,29 @@ def prepare_runtime(
         raise RuntimeBootstrapError(str(exc)) from exc
     root = home / "runtime"
     root.mkdir(parents=True, exist_ok=True)
+    venv_root = root / ".venv"
+    stale_roots = list(root.glob(".venv.stale-*"))
+    if venv_root.exists():
+        for stale in stale_roots:
+            try:
+                shutil.rmtree(stale)
+            except OSError as exc:
+                print(f"[halcon-mcp] Runtime bootstrap 留有旧 venv 备份 {stale}: {exc}", file=sys.stderr)
+    elif stale_roots:
+        recovered = max(stale_roots, key=lambda path: path.name)
+        try:
+            recovered.rename(venv_root)
+        except OSError as exc:
+            raise RuntimeBootstrapError(
+                f"无法恢复遗留 Runtime venv {recovered}: {exc}"
+            ) from exc
+        print(f"[halcon-mcp] Runtime bootstrap 已恢复遗留 venv {venv_root}", file=sys.stderr)
+        for stale in stale_roots:
+            if stale != recovered:
+                try:
+                    shutil.rmtree(stale)
+                except OSError as exc:
+                    print(f"[halcon-mcp] Runtime bootstrap 留有旧 venv 备份 {stale}: {exc}", file=sys.stderr)
     env = _runtime_env(home, halcon_root)
     base_probe_error: str | None = None
     python_candidates = [base_python] if base_python is not None else []
@@ -282,7 +305,6 @@ def prepare_runtime(
                 f"显式 Python 解释器不可用或版本不支持: {candidate}；"
                 f"{base_probe_error or '需要 CPython 3.11/3.12 x64'}"
             )
-    venv_root = root / ".venv"
     venv_python = venv_root / "Scripts" / "python.exe"
     identity, probe_error = _probe_identity(venv_python, install_version, env)
     if identity is not None:
@@ -319,10 +341,20 @@ def prepare_runtime(
         stale_root = root / f".venv.stale-{time.time_ns()}"
         try:
             venv_root.rename(stale_root)
-        except OSError as exc:
-            raise RuntimeBootstrapError(
-                f"无法安全备份过期 Runtime venv {venv_root}: {exc}"
-            ) from exc
+        except BaseException as exc:
+            if stale_root.exists() and not venv_root.exists():
+                try:
+                    stale_root.rename(venv_root)
+                except OSError as restore_error:
+                    raise RuntimeBootstrapError(
+                        f"备份 Runtime venv 时中断（{exc}）；旧环境保留在 {stale_root}，"
+                        f"恢复失败：{restore_error}"
+                    ) from exc
+            if isinstance(exc, OSError):
+                raise RuntimeBootstrapError(
+                    f"无法安全备份过期 Runtime venv {venv_root}: {exc}"
+                ) from exc
+            raise
     try:
         if not venv_python.exists():
             _run([str(base), "-m", "venv", str(venv_root)], env, timeout=120)
@@ -353,7 +385,7 @@ def prepare_runtime(
                 f"官方 Python 绑定导入或 smoke test 失败: {probe_error or '无探测详情'}；"
                 "请检查 HALCON DLL、许可，或设置 HALCON_MCP_RUNTIME_PYTHON 指向已预装绑定的解释器。"
             )
-    except Exception as exc:
+    except BaseException as exc:
         if stale_root is not None and stale_root.exists():
             try:
                 if venv_root.exists():
@@ -363,12 +395,16 @@ def prepare_runtime(
                 raise RuntimeBootstrapError(
                     f"Runtime venv 重建失败（{exc}）；旧环境保留在 {stale_root}，恢复失败：{restore_error}"
                 ) from exc
-            raise RuntimeBootstrapError(
-                f"Runtime venv 重建失败，已恢复旧环境 {venv_root}: {exc}"
-            ) from exc
+            if isinstance(exc, Exception):
+                raise RuntimeBootstrapError(
+                    f"Runtime venv 重建失败，已恢复旧环境 {venv_root}: {exc}"
+                ) from exc
+            raise
         if isinstance(exc, RuntimeBootstrapError):
             raise
-        raise RuntimeBootstrapError(f"Runtime venv provisioning failed: {exc}") from exc
+        if isinstance(exc, Exception):
+            raise RuntimeBootstrapError(f"Runtime venv provisioning failed: {exc}") from exc
+        raise
     if stale_root is not None:
         try:
             shutil.rmtree(stale_root)

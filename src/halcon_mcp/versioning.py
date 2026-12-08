@@ -223,7 +223,7 @@ def read_bootstrap_result(
         try:
             if "halcon_root" in raw:
                 recorded_root = raw["halcon_root"]
-                if (not isinstance(recorded_root, str)
+                if (not isinstance(recorded_root, str) or not recorded_root.strip()
                         or Path(recorded_root).resolve() != current_install_root.resolve()):
                     return None
             else:

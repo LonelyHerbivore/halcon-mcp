@@ -1045,11 +1045,28 @@ def active_processes(home: Path) -> list[dict[str, Any]]:
     app = _norm(home / "halcon-mcp.exe")
     worker = _norm(home / "runtime" / ".venv" / "Scripts" / "python.exe")
     portable = _norm(home / "runtime" / "python" / "python.exe")
+    python_paths = {app, worker, portable}
+    try:
+        runtime_python = (home / "runtime" / "runtime-python.txt").read_text(
+            encoding="utf-8-sig",
+        ).strip()
+        if runtime_python:
+            python_paths.add(_norm(runtime_python))
+    except (OSError, UnicodeError):
+        pass
+    try:
+        receipt = json.loads(
+            (home / "runtime" / "bootstrap-result.json").read_text(encoding="utf-8-sig")
+        )
+    except (OSError, UnicodeError, ValueError):
+        receipt = None
+    if isinstance(receipt, dict) and isinstance(receipt.get("python"), str):
+        python_paths.add(_norm(receipt["python"]))
     found = []
     for item in data:
         pid = int(item.get("ProcessId") or 0)
         path = item.get("ExecutablePath")
-        if pid != os.getpid() and pid > 0 and _norm(path or "") in {app, worker, portable}:
+        if pid != os.getpid() and pid > 0 and _norm(path or "") in python_paths:
             found.append({"pid": pid, "exe": str(path)})
     return found
 
