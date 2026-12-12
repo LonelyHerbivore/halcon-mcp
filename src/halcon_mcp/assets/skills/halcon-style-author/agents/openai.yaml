@@ -1,0 +1,5 @@
+interface:
+  display_name: "HALCON Style Authoring"
+  short_description: "Manual-only HALCON coding standard extraction and profile selection."
+policy:
+  allow_implicit_invocation: false

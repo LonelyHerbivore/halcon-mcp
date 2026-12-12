@@ -24,7 +24,7 @@
 </p>
 
 <p>
-  <img src="https://img.shields.io/badge/version-0.4.0-blue?style=flat-square" alt="版本 0.4.0" />
+  <img src="https://img.shields.io/badge/version-0.5.0-blue?style=flat-square" alt="版本 0.5.0" />
   <img src="https://img.shields.io/badge/protocol-MCP-1f6feb?style=flat-square" alt="MCP" />
   <img src="https://img.shields.io/badge/HALCON-20.11%2B-2ea043?style=flat-square" alt="HALCON 20.11 及以上" />
   <img src="https://img.shields.io/badge/platform-Windows%20x64-0969da?style=flat-square" alt="Windows x64" />
@@ -124,8 +124,9 @@
   - 支持通过 profile 的 `forbidden_operators` 或可重复参数 `--forbid-operator` 拦截禁用算子（例如在纯传统视觉项目中一票否决 `dl_*` / Deep OCR），并确定性检查恒真验收断言（`E02`）、输出晚初始化（`R07.2`），同时给出资源配对（`E01`）与同源通道覆写（`A-IMAGE`）的 advisory 告警。
   - 清晰的自动化门禁退出码：`0` 确定性检查通过，`1` hard FAIL，`2` 覆盖不完整（`UNVERIFIED`），`3` 编码或调用错误。
 - **两个内置 Agent Skills（由安装器自动同步至 Codex、Claude Code、DSH、Antigravity）**：
-  - **`halcon-style-develop`**：创建或修改将保留/交付的 `.hdev`/`.hdvp`/`.hdpl` 前自动触发（明确标注的探针/实验可豁免，转正交付时重检）。强制执行 Pre-review 确定性预检门（`validate_hdevelop(validation_level="body")` + `style scan` + 真实 `run_hdevelop`）、分预算独立只读子代理审查（累计轮次与历史记录写入 `evidence/review_session.json`），以及 `style / execution / accuracy / evidence` 四状态门禁合成。
+  - **`halcon-style-develop`** *（仅手动触发）*：仅在用户显式调用或明确要求运行时启动，包括将探针/实验代码晋级为交付 `.hdev`/`.hdvp`/`.hdpl` 的情况。执行完整 Pre-review 确定性预检门（`validate_hdevelop(validation_level="body")` + `style scan` + 真实 `run_hdevelop`）、分预算独立只读子代理审查（累计轮次与历史记录写入 `evidence/review_session.json`），以及 `style / execution / accuracy / evidence` 四状态门禁合成。
   - **`halcon-style-author`** *（仅手动触发）*：仅在用户显式要求时启动，用于从既有 HALCON 工程提炼团队代码风格（逐条经用户确认后写入 `~/.halcon-mcp/style/` 或 `HALCON_MCP_STYLE_HOME`），或列出、切换并应用全局风格库中的 Profile。
+  - 两个 Skill 均需用户显式调用或明确要求运行；DSH 通过描述、正文守卫与 guidance 尽力遵循此策略（best-effort）。
 
 ---
 
@@ -190,7 +191,7 @@
 
 ### 方式一：Windows 安装包（推荐，无需预装 Python）
 
-1. 以管理员权限运行 `HALCON-MCP-0.4.0-Setup.exe`，选择**安装根目录**（所有程序、配置、索引、日志和专用运行时都会收在这一个目录里，不往系统别处乱放文件），并指定本机 **HALCON 20.11 或更高版本安装目录**。
+1. 以管理员权限运行 `HALCON-MCP-0.5.0-Setup.exe`，选择**安装根目录**（所有程序、配置、索引、日志和专用运行时都会收在这一个目录里，不往系统别处乱放文件），并指定本机 **HALCON 20.11 或更高版本安装目录**。
    - 若检测到本机已安装旧版 HALCON MCP，向导会提示并允许勾选**「先卸载现有版本，再安装新版本」**（自动结束占用中的 `halcon-mcp.exe` 及其子进程并静默卸载旧版）；取消勾选则沿用原目录覆盖升级。
 2. 安装器会自动完成三件事：
    - **初始化知识索引**：扫描本机 HALCON 官方文档和范例并建立本地 FTS5 索引（通常需要 20–40 秒）。
@@ -305,6 +306,8 @@ agy mcp add --env "HALCON_MCP_RUNTIME_PYTHON=D:\Tools\HALCON-MCP\runtime\.venv\S
 
 接好 `halcon`、`halcon-runtime` 与内置 Skills 之后，日常开发不需要自己手动逐个调 MCP 工具，直接用自然语言提出视觉任务与约束即可。下面是一次真实 Claude Code 会话（**deepseek-v4.1-flash-1017**，**high（高）推理强度**）从零开发纯传统 HALCON 点阵喷码字符识别流程（实测基线 24.11.1.0）的完整过程提炼：
 
+从 0.5.0 起，下方第 3–5 步的风格工作流需用户显式调用或明确要求运行 `halcon-style-develop`；示例提示词已包含该请求。
+
 ### 1. 给 AI 下达任务
 
 ```text
@@ -313,15 +316,16 @@ agy mcp add --env "HALCON_MCP_RUNTIME_PYTHON=D:\Tools\HALCON-MCP\runtime\.venv\S
 批量识读批次码与保质期日期。
 所有脚本、自训练传统 OCR 分类器、识别结果 CSV 及逐字符叠加图保存到 D:\work\pack-ocr，
 交付前需在本机真实 HALCON 上跑通验证。
+请显式运行 halcon-style-develop，完成完整预检与独立风格验收流程。
 ```
 
 ### 2. HALCON MCP 实际自动跑通的 5 步闭环
 
-| 阶段 | 自动调用的工具与命令 | 真实执行过程与产出 |
+| 阶段 | 工具与命令（风格流程需用户显式请求） | 真实执行过程与产出 |
 | --- | --- | --- |
 | **1. 查官方范例与批量核对算子** | `search_examples("dot print OCR")` · `read_example("dotprt" / "simple_training" / "gen_training_file" / "select_characters")` · `get_operator(batch=["dots_image", "segment_characters", "create_ocr_class_mlp", "trainf_ocr_class_mlp", "do_ocr_multi_class_mlp", "write_ocr_trainf", ...])` | 先按实测基线 24.11.1.0 的官方点阵 OCR 范例定下技术路线，再按批一次性核对全部候选算子的真实签名，避免瞎编参数。 |
 | **2. 写小探针实跑与带图观测** | `edit_hdevelop_code(mode="create", path="probe/seg_probe.hdev", ...)` · `run_hdevelop(..., outputs=["CountB", "ClassB", "ConfB", ...], observe={"image": "Gray", "regions": "Chars", "metrics": ["count", "bbox"], "preview": true})` | 连续跑 `seg_probe`、`line_probe`、`date_probe`、`clf_probe` 等轻量探针，一边看字符框计数与叠加预览图，一边调通 `mean_image` + `dyn_threshold` + `closing_rectangle1` 行定位与 `segment_characters('local_auto_shape', ...)` 字符分割。 |
-| **3. 加载编码规范 Skill 编写正式 `.hdev`** | 自动触发 `halcon-style-develop` · `halcon-mcp style use default --dest .` · `edit_hdevelop_code(mode="create", dry_run=true → false)` | 落地项目默认编码规范，并按 `dry_run` 预览 → 提交的方式写出两份原生 `.hdev`：`train_digit_ocr.hdev`（采集并增强 684 个字符样本，训练出 11 类 `B`+`0–9` 传统 MLP 模型 `model/pack_digit.omc`，训练误差 `0.0413`）与批量 OCR 主程序（自训练 MLP 结合内置 `DotPrint` 分类器联合识读）。 |
+| **3. 加载编码规范 Skill 编写正式 `.hdev`** | 用户显式请求 `halcon-style-develop` · `halcon-mcp style use default --dest .` · `edit_hdevelop_code(mode="create", dry_run=true → false)` | 落地项目默认编码规范，并按 `dry_run` 预览 → 提交的方式写出两份原生 `.hdev`：`train_digit_ocr.hdev`（采集并增强 684 个字符样本，训练出 11 类 `B`+`0–9` 传统 MLP 模型 `model/pack_digit.omc`，训练误差 `0.0413`）与批量 OCR 主程序（自训练 MLP 结合内置 `DotPrint` 分类器联合识读）。 |
 | **4. 校验、静态扫描与批量实跑** | `validate_hdevelop(validation_level="body", expected_sha256=...)` · `halcon-mcp style scan . --format json` · `run_hdevelop` | 对最终保存 SHA 完成 HDevEngine 正文解析校验与 `style scan` 确定性检查（退出码 `0`，零禁用算子），随后实跑全部 36 张跨格式包装图，单图平均耗时 **10.6 ms**（例如 `sample_01.jpg` 识读为批次 `B2803050309`、保质期 `2029.03.05`，置信度 `0.9949`）。 |
 | **5. 独立只读审查与交付** | 独立只读审查子代理 + `evidence/review_session.json` | 对照项目规范逐项核对最终代码 SHA-256、原生批量算子写法、句柄释放配对（`clear_ocr_class_mlp` / `close_file`）与运行回执，全部通过后输出逐图/逐字符 CSV 与叠加结果图（效果见上方[实战案例 1](#showcase)）。 |
 
@@ -394,7 +398,7 @@ bash packaging/build_installer.sh --frozen-only
 python -m halcon_mcp.packaging licenses
 python -m halcon_mcp.packaging manifest \
     --frozen build/pyinstaller/dist/halcon-mcp \
-    --installer dist/HALCON-MCP-0.4.0-Setup.exe \
+    --installer dist/HALCON-MCP-0.5.0-Setup.exe \
     --out dist/release-manifest.json
 ```
 
@@ -405,7 +409,7 @@ python -m halcon_mcp.packaging manifest \
 <a id="limitations"></a>
 ## 先把丑话说在前头（当前限制与未验证项）
 
-这个项目目前还在早期版本（`0.4.0`），有些边界和还没测透的地方直接写明白，省得你踩坑：
+这个项目目前还在早期版本（`0.5.0`），有些边界和还没测透的地方直接写明白，省得你踩坑：
 
 - **平台与版本**：Windows x64 + HDevelop；Runtime 支持具备官方 Python 绑定的 HALCON 版本（20.11 及以上），实测基线为 24.11.1.0。Runtime 会执行身份一致性校验；本机文档与 Runtime 版本不一致时默认告警，并将知识兼容性标记为 `UNVERIFIED`。
 - **不自带 HALCON**：本仓库和安装包都不包含 MVTec 官方文档、范例、HALCON 本体或授权许可；Runtime 依赖的 `mvtec-halcon` 绑定也是安装时在目标机按授权自行从 PyPI 或本地 wheel 安装。

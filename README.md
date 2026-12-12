@@ -24,7 +24,7 @@
 </p>
 
 <p>
-  <img src="https://img.shields.io/badge/version-0.4.0-blue?style=flat-square" alt="Version 0.4.0" />
+  <img src="https://img.shields.io/badge/version-0.5.0-blue?style=flat-square" alt="Version 0.5.0" />
   <img src="https://img.shields.io/badge/protocol-MCP-1f6feb?style=flat-square" alt="MCP" />
   <img src="https://img.shields.io/badge/HALCON-20.11%2B-2ea043?style=flat-square" alt="HALCON 20.11 and newer" />
   <img src="https://img.shields.io/badge/platform-Windows%20x64-0969da?style=flat-square" alt="Windows x64" />
@@ -124,8 +124,9 @@ Beyond running HALCON code, HALCON MCP includes a deterministic coding-style and
   - Enforces custom `forbidden_operators` (via profile or repeatable `--forbid-operator`, e.g., banning `dl_*` / Deep OCR in traditional-vision deliverables) and flags tautological acceptance assertions (`E02`), late output initialization (`R07.2`), advisory resource pairing (`E01`), and same-source RGB writes (`A-IMAGE`).
   - Clear exit codes for automation: `0` deterministic checks pass, `1` hard failure, `2` incomplete coverage (`UNVERIFIED`), `3` encoding or invocation error.
 - **Two Bundled Agent Skills (auto-synced to Codex, Claude Code, DSH, and Antigravity)**:
-  - **`halcon-style-develop`**: triggered automatically when creating or modifying deliverable `.hdev/.hdvp/.hdpl` files (experimental/probe code stays exempt until promoted). Enforces a deterministic pre-review gate (`validate_hdevelop(validation_level="body")` + `style scan` + real `run_hdevelop`), an independent read-only reviewer loop with cumulative budgets tracked in `evidence/review_session.json`, and a 4-status synthesized gate verdict (`style`, `execution`, `accuracy`, `evidence`).
+  - **`halcon-style-develop`** *(manual-only)*: runs only when explicitly invoked or requested by the user, including when promoting experimental/probe code to deliverable `.hdev/.hdvp/.hdpl` files. Runs the full deterministic pre-review gate (`validate_hdevelop(validation_level="body")` + `style scan` + real `run_hdevelop`), an independent read-only reviewer loop with cumulative budgets tracked in `evidence/review_session.json`, and a 4-status synthesized gate verdict (`style`, `execution`, `accuracy`, `evidence`).
   - **`halcon-style-author`** *(manual-only)*: invoked explicitly by the user to extract a team's coding standard from reference HDevelop code into the global library (`~/.halcon-mcp/style/` or `HALCON_MCP_STYLE_HOME`) with rule-by-rule confirmation, or to list and apply profiles to a project.
+  - Both skills require explicit user invocation or request; DSH applies this policy on a best-effort basis through descriptions, body guards, and guidance.
 
 ---
 
@@ -190,7 +191,7 @@ Static discoveries retain `source="static"`, and iconic inputs actually passed t
 
 ### Option 1: Windows Installer (Recommended, no Python required)
 
-1. Run `HALCON-MCP-0.4.0-Setup.exe` as Administrator, pick a **single installation root** (all binaries, configs, indexes, logs, and the isolated runtime stay inside this folder), and point it to your local **HALCON 20.11+ installation directory**.
+1. Run `HALCON-MCP-0.5.0-Setup.exe` as Administrator, pick a **single installation root** (all binaries, configs, indexes, logs, and the isolated runtime stay inside this folder), and point it to your local **HALCON 20.11+ installation directory**.
    - If an earlier HALCON MCP installation is detected, the wizard lets you choose **"Uninstall existing version first, then install"** (stops running `halcon-mcp.exe` process trees and silently removes the previous version) or uncheck it for an in-place upgrade.
 2. The installer handles three steps automatically:
    - **Builds the knowledge index** from your local HALCON docs and examples (usually 20–40 seconds).
@@ -300,6 +301,8 @@ Any client that supports local stdio MCP servers works with the same executable 
 
 Once `halcon`, `halcon-runtime`, and the bundled Skills are connected, you do not have to call MCP tools manually—just describe the vision task and constraints. Below is a real workflow distilled from an end-to-end Claude Code session (**deepseek-v4.1-flash-1017**, **high** reasoning effort) building a pure traditional HALCON dot-matrix character recognition pipeline (tested baseline 24.11.1.0):
 
+From 0.5.0, the style workflow in stages 3–5 requires the user to explicitly invoke or request `halcon-style-develop`; the prompt below includes that request.
+
 ### 1. Prompt the Agent
 
 ```text
@@ -308,15 +311,16 @@ to batch-recognize the two-line dot-matrix batch code and expiry date on packagi
 in D:\work\pack-ocr\input (mixed JPG/TIFF).
 Save all scripts, trained traditional OCR classifier, CSV outputs, and character overlays
 under D:\work\pack-ocr, and verify everything on real HALCON before delivery.
+Explicitly run halcon-style-develop for the full pre-review and independent style acceptance workflow.
 ```
 
 ### 2. How HALCON MCP Drives the Loop
 
-| Stage | Tools & Commands Called Automatically | What Happened in Real Execution |
+| Stage | Tools & Commands (style workflow requires explicit user request) | What Happened in Real Execution |
 | --- | --- | --- |
 | **1. Lookup official patterns & signatures** | `search_examples("dot print OCR")` · `read_example("dotprt" / "simple_training" / "gen_training_file" / "select_characters")` · `get_operator(batch=["dots_image", "segment_characters", "create_ocr_class_mlp", "trainf_ocr_class_mlp", "do_ocr_multi_class_mlp", "write_ocr_trainf", ...])` | Grounded the approach in official dot-matrix examples from the tested 24.11.1.0 baseline and verified every operator signature in batches instead of guessing parameters. |
 | **2. Probe segmentation on real images** | `edit_hdevelop_code(mode="create", path="probe/seg_probe.hdev", ...)` · `run_hdevelop(..., outputs=["CountB", "ClassB", "ConfB", ...], observe={"image": "Gray", "regions": "Chars", "metrics": ["count", "bbox"], "preview": true})` | Ran quick isolated probes (`seg_probe`, `line_probe`, `date_probe`, `clf_probe`) to tune `mean_image` + `dyn_threshold` + `closing_rectangle1` line localization and `segment_characters('local_auto_shape', ...)` character splitting with live bbox counts and overlay previews. |
-| **3. Load style standard & author deliverable `.hdev`** | `halcon-style-develop` Skill · `halcon-mcp style use default --dest .` · `edit_hdevelop_code(mode="create", dry_run=true → false)` | Applied the project coding standard and generated two clean native HDevelop scripts: `train_digit_ocr.hdev` (trains a 11-class `B`+`0–9` MLP `model/pack_digit.omc` from 684 augmented character samples, training error `0.0413`) and the main batch OCR script combining the trained MLP with built-in `DotPrint` classifiers. |
+| **3. Load style standard & author deliverable `.hdev`** | User-requested `halcon-style-develop` Skill · `halcon-mcp style use default --dest .` · `edit_hdevelop_code(mode="create", dry_run=true → false)` | Applied the project coding standard and generated two clean native HDevelop scripts: `train_digit_ocr.hdev` (trains a 11-class `B`+`0–9` MLP `model/pack_digit.omc` from 684 augmented character samples, training error `0.0413`) and the main batch OCR script combining the trained MLP with built-in `DotPrint` classifiers. |
 | **4. Validate, scan & batch-run** | `validate_hdevelop(validation_level="body", expected_sha256=...)` · `halcon-mcp style scan . --format json` · `run_hdevelop` | Parsed both final `.hdev` files cleanly with HDevEngine, passed deterministic `style scan` (exit `0`, zero forbidden operators), and executed the full 36-image batch at **10.6 ms/image** on average (e.g., `sample_01.jpg` → batch `B2803050309`, expiry `2029.03.05`, min confidence `0.9949`). |
 | **5. Independent read-only review & delivery** | Read-only reviewer subagent + `evidence/review_session.json` | Audited final file SHA-256 hashes, native batch-operator usage, resource cleanup (`clear_ocr_class_mlp` / `close_file`), and reproducible evidence before finalizing the character CSVs and overlays (shown in [Showcase #1](#showcase)). |
 
@@ -383,7 +387,7 @@ bash packaging/build_installer.sh --frozen-only # PyInstaller freeze only
 python -m halcon_mcp.packaging licenses
 python -m halcon_mcp.packaging manifest \
     --frozen build/pyinstaller/dist/halcon-mcp \
-    --installer dist/HALCON-MCP-0.4.0-Setup.exe \
+    --installer dist/HALCON-MCP-0.5.0-Setup.exe \
     --out dist/release-manifest.json
 ```
 
@@ -394,7 +398,7 @@ The build script only writes under `build/` and `dist/`; it never runs the insta
 <a id="limitations"></a>
 ## Honest Limitations & Current Boundaries
 
-Version `0.4.0` supports HALCON releases with official Python bindings (20.11 and newer); tested baseline: 24.11.1.0. A few things to know upfront before you rely on it:
+Version `0.5.0` supports HALCON releases with official Python bindings (20.11 and newer); tested baseline: 24.11.1.0. A few things to know upfront before you rely on it:
 
 - **Platform & version**: Windows x64 + HDevelop; Runtime supports releases with official Python bindings, from HALCON 20.11 onward. The tested baseline is 24.11.1.0; other releases follow the runtime identity checks and local documentation compatibility warnings.
 - **Bring your own HALCON**: neither this repository nor the installer ships MVTec documentation, examples, binaries, or licenses. `mvtec-halcon` is installed on your machine during bootstrap from PyPI or a local wheel.

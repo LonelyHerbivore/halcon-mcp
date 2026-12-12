@@ -81,11 +81,10 @@ Algorithm accuracy requires an independent reviewed Golden and spatial matching;
 Before closing a session, discard outstanding plaintext candidates with `convert_hdevelop_source(action="discard")`, release captured references with `release_runtime_objects`, then close the MCP stdio connection so the service recycles its Worker.
 Report actual results, unresolved failures, and relevant artifact paths.
 ## HALCON Coding Style
-- Before creating or modifying any `.hdev`, `.hdpl`, or `.hdvp` file that the project will keep or deliver, you MUST load the `halcon-style-develop` skill, read the project's `halcon-mcp/HALCON_CODING_STANDARDS.md`, and follow its workflow.
-- If the project standard is missing, first run `halcon-mcp style use default --dest <project-root>` to use the installed default profile (do not generate or rewrite rules); if that command fails or the user names a different profile, pause and ask the user.
-- Treat code as final by default; exempt it from style review only when the user explicitly states it is a probe or experiment, or when the file is under the project's agreed probe/experiments path or carries the project probe marker.
-- When a probe becomes production code, load the `halcon-style-develop` skill first, then refactor, validate, and review it against the project standard.
-- If experimental code is kept or included in the deliverable, run the style check and an independent read-only review by a separate subagent before delivery.
+- `halcon-style-develop` and `halcon-style-author` are manual-only skills: use either one only when the user explicitly invokes or requests it. Never auto-load them or start the style workflow on your own.
+- When the user has not invoked `halcon-style-develop`, continue the requested HALCON work under applicable repository instructions. If `<project-root>/halcon-mcp/HALCON_CODING_STANDARDS.md` already exists, you may follow its conventions while editing deliverable `.hdev`/`.hdpl`/`.hdvp` files, without running `halcon-mcp style use`, creating `halcon-mcp/`, or launching an independent review subagent.
+- When the user has not invoked `halcon-style-develop`, do not run its style scan or start an independent reviewer, and report that style acceptance was not performed. If the work is about to be delivered, you may briefly remind the user that they can invoke the skill for the full pre-review and independent review workflow.
+- When the user explicitly invokes `halcon-style-develop` (including when promoting probe or experiment code to production), read `<project-root>/halcon-mcp/HALCON_CODING_STANDARDS.md`; if it is missing, run `halcon-mcp style use default --dest <project-root>` and pause to ask the user if that fails or another profile is named. Follow the skill's full pre-review and independent read-only review workflow before delivery.
 - Extract or switch standards only through `halcon-style-author`, and only when the user explicitly requests it; never generate, replace, or infer standards on your own.
 """
 BEGIN_LINE = re.compile(r"^[ \t]*" + re.escape(BEGIN) + r"[ \t]*\r?$", re.MULTILINE)

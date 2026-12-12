@@ -1,0 +1,5 @@
+interface:
+  display_name: "HALCON Style Development"
+  short_description: "Manual-only HALCON development and style acceptance workflow."
+policy:
+  allow_implicit_invocation: false

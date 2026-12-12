@@ -1,11 +1,14 @@
 ---
 name: halcon-style-develop
-description: 创建或修改将保留/交付的 HALCON HDevelop .hdev、.hdpl、.hdvp 前加载本 Skill：先读项目规范，再按规范编写、验证，并通过独立只读审查；仅明确标注的 probe/experiment 可豁免，晋级交付时必须重新检查。
+description: MANUAL-ONLY：仅用户显式调用或要求运行时，按项目规范开发和验收 HALCON HDevelop .hdev、.hdpl、.hdvp，执行完整 Pre-review 与独立只读审查。
+disable-model-invocation: true
 ---
+
+守卫：先核对本次用户是否显式调用或明确要求运行 halcon-style-develop；无用户显式请求则立即中止，不得自行进入审查门流程，按用户当前需求处理。
 
 # 按项目规范交付 HALCON 代码
 
-探针/实验代码在豁免范围内保持自由；创建或修改将保留/交付的 HALCON 代码前进入本流程，默认按最终代码处理。风格 profile 的提炼或切换由用户显式调用 halcon-style-author。
+只有用户显式调用或明确要求运行本 Skill 时，才执行以下完整 Pre-review 与独立只读审查流程，包括探针/实验代码晋级交付的情况。风格 profile 的提炼或切换由用户显式调用 halcon-style-author。
 
 ## 读取与实现
 
@@ -18,7 +21,7 @@ description: 创建或修改将保留/交付的 HALCON HDevelop .hdev、.hdpl、
 
 - 豁免只认可两种情况：用户明确说明该文件为探针/实验，或文件位于项目约定的 probe/experiments 路径、带项目探针标记。
 - 豁免只免风格规则；代码正确性、异常处理、资源释放照常要求。
-- 以下任一情况触发重新检查：探针转正式、代码被复制进交付目录、文件被最终入口调用、用户要求定稿。
+- 在用户显式调用本 Skill 的工作流内，以下情况需重新检查：探针转正式、代码被复制进交付目录、文件被最终入口调用、用户要求定稿。
 - 豁免范围与理由写入交付报告。
 
 ## 首轮证据自检

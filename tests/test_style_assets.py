@@ -22,25 +22,47 @@ def _skill(path: Path, name: str) -> str:
     return parts[2].lstrip()
 
 
-def test_skill_frontmatter_triggers_and_author_guard() -> None:
-    author = bundled_files("skills/halcon-style-author")["SKILL.md"].decode()
-    author_parts = author.split("---", 2)
-    assert author_parts[1].splitlines()[1].startswith("name: halcon-style-author")
-    assert "description: MANUAL-ONLY" in author_parts[1]
-    assert "disable-model-invocation: true" in author_parts[1]
-    assert _skill(Path(__file__).parents[1] / "src/halcon_mcp/assets/skills/halcon-style-author/SKILL.md",
-                  "halcon-style-author").startswith("守卫：")
-    assert "无用户显式请求则立即中止，不写文件" in author
+@pytest.mark.parametrize("name", ["halcon-style-author", "halcon-style-develop"])
+def test_skill_manual_only_frontmatter_and_guard(name: str) -> None:
+    content = bundled_files(f"skills/{name}")["SKILL.md"].decode()
+    frontmatter = content.split("---", 2)[1]
+    assert frontmatter.splitlines()[1] == f"name: {name}"
+    description = next(line for line in frontmatter.splitlines() if line.startswith("description:"))
+    assert description.startswith("description: MANUAL-ONLY：")
+    assert "disable-model-invocation: true" in frontmatter
+    body = _skill(ROOT / f"src/halcon_mcp/assets/skills/{name}/SKILL.md", name)
+    assert body.splitlines()[0].startswith("守卫：")
+    if name == "halcon-style-author":
+        assert "无用户显式请求则立即中止，不写文件" in body
+        assert "自动开发任务只使用 halcon-style-develop" not in body
+        assert "仅用户显式调用或明确要求运行 halcon-style-develop" in body
+        assert "不自动链式调用 develop" in body
+    else:
+        assert body.splitlines()[0] == (
+            "守卫：先核对本次用户是否显式调用或明确要求运行 halcon-style-develop；"
+            "无用户显式请求则立即中止，不得自行进入审查门流程，按用户当前需求处理。"
+        )
+        assert "只有用户显式调用或明确要求运行本 Skill 时" in body
+        assert "完整 Pre-review 与独立只读审查流程" in body
+        assert "默认按最终代码处理" not in body
+        assert "创建或修改将保留/交付" not in description
+        assert "## 豁免与晋级" in body
+        assert "halcon-mcp style use default --dest <项目根>" in body
+        assert "reviewed_files" in body and "code_sha256" in body
+        assert "最多 3 轮" in body
+        assert "REVIEW_DEGRADED" in body
 
-    develop = bundled_files("skills/halcon-style-develop")["SKILL.md"].decode()
-    develop_parts = develop.split("---", 2)
-    assert "description: 创建或修改将保留/交付" in develop_parts[1]
-    assert "仅明确标注的 probe/experiment 可豁免，晋级交付时必须重新检查。" in develop_parts[1]
-    assert "## 豁免与晋级" in develop_parts[2]
-    assert "halcon-mcp style use default --dest <项目根>" in develop_parts[2]
-    assert "reviewed_files" in develop and "code_sha256" in develop
-    assert "最多 3 轮" in develop
-    assert "REVIEW_DEGRADED" in develop
+
+@pytest.mark.parametrize("name", ["halcon-style-author", "halcon-style-develop"])
+def test_codex_manual_only_sidecar_is_bundled_and_digested(name: str) -> None:
+    files = bundled_files(f"skills/{name}")
+    sidecar = files["agents/openai.yaml"].decode("ascii")
+    assert sidecar.startswith("interface:\n")
+    assert '  display_name: "HALCON Style ' in sidecar
+    assert '  short_description: "Manual-only ' in sidecar
+    assert "\npolicy:\n  allow_implicit_invocation: false\n" in sidecar
+    without_sidecar = {path: data for path, data in files.items() if path != "agents/openai.yaml"}
+    assert lifecycle._asset_digest(files) != lifecycle._asset_digest(without_sidecar)
 
 
 def test_default_profile_sections_metadata_and_packaging() -> None:
@@ -71,6 +93,8 @@ def test_default_profile_sections_metadata_and_packaging() -> None:
     assert 'packages = ["src/halcon_mcp"]' in pyproject
     assert "including its non-Python assets" in pyproject
     assert 'ASSET_DIR = os.path.join(SRC, "halcon_mcp", "assets")' in spec
+    assert "for current, dirs, files in os.walk(ASSET_DIR):" in spec
+    assert "datas=[*WORKER_IMPORT_SOURCES, *ASSET_DATAS," in spec
     assert 'name != "__pycache__"' in spec and '".pyc", ".pyo"' in spec
     assert "metadata.json" not in metadata["files"]
     assert "profile-layout.md" in bundled_files(
@@ -106,8 +130,32 @@ def test_hard_cards_engineering_baseline_and_skill_gate_contract() -> None:
     assert "schema 1 → 2 迁移" in layout
 
 
-def test_guidance_text_is_english() -> None:
+def test_guidance_text_is_english_and_style_workflow_is_manual_only() -> None:
     assert GUIDANCE_TEXT.isascii()
+    assert "MUST load the `halcon-style-develop` skill" not in GUIDANCE_TEXT
+    assert "`halcon-style-develop` and `halcon-style-author` are manual-only skills" in GUIDANCE_TEXT
+    assert "only when the user explicitly invokes or requests it" in GUIDANCE_TEXT
+    assert "Never auto-load them or start the style workflow on your own" in GUIDANCE_TEXT
+    assert "without running `halcon-mcp style use`, creating `halcon-mcp/`" in GUIDANCE_TEXT
+    assert "do not run its style scan or start an independent reviewer" in GUIDANCE_TEXT
+    assert "report that style acceptance was not performed" in GUIDANCE_TEXT
+    assert "When the user explicitly invokes `halcon-style-develop`" in GUIDANCE_TEXT
+    assert "Follow the skill's full pre-review and independent read-only review workflow" in GUIDANCE_TEXT
+
+
+@pytest.mark.parametrize("filename", ["CLAUDE.md", "AGENTS.md"])
+def test_guidance_upgrade_replaces_legacy_automatic_style_workflow(
+    tmp_path: Path, filename: str,
+) -> None:
+    path = tmp_path / filename
+    prefix, suffix = "user-before\n\n", "\nuser-after\n"
+    legacy = "## HALCON Coding Style\nBefore editing, you MUST load the `halcon-style-develop` skill."
+    path.write_text(prefix + BEGIN + "\n" + legacy + "\n" + END + "\n" + suffix, encoding="utf-8")
+    assert update_guidance(path).status == "updated"
+    upgraded = path.read_text(encoding="utf-8")
+    assert upgraded == prefix + BEGIN + "\n" + GUIDANCE_TEXT.rstrip() + "\n" + END + "\n" + suffix
+    assert legacy not in upgraded
+    assert update_guidance(path).status == "unchanged"
 
 
 def test_guidance_create_idempotent_update_remove_preserves_outside(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -120,9 +168,11 @@ def test_guidance_create_idempotent_update_remove_preserves_outside(tmp_path: Pa
     assert first.startswith(prefix) and suffix in first
     assert first.count(BEGIN) == first.count(END) == 1
     assert "## HALCON Coding Style" in first
-    assert "MUST load the `halcon-style-develop` skill" in first
+    assert "MUST load the `halcon-style-develop` skill" not in first
+    assert "manual-only skills" in first
+    assert "report that style acceptance was not performed" in first
     assert "halcon-mcp style use default --dest" in first
-    assert "separate subagent" in first
+    assert "independent reviewer" in first
     assert update_guidance(path).status == "unchanged"
     assert path.read_text(encoding="utf-8") == first
 
@@ -186,12 +236,44 @@ def test_skills_install_upgrade_owner_checksums_and_uninstall(
     default_record = owners["assets"]["default"]
     assert Path(default_record["path"]) == default_path
     assert default_record["sha256"] == lifecycle._asset_digest(lifecycle._directory_files(default_path) or {})
+
+    develop_path = skill_root / "halcon-style-develop"
+    old_develop = {"SKILL.md": (develop_path / "SKILL.md").read_bytes()}
+    (develop_path / "agents/openai.yaml").unlink()
+    (develop_path / "agents").rmdir()
+    owners["assets"]["skills"]["codex"]["halcon-style-develop"]["sha256"] = (
+        lifecycle._asset_digest(old_develop)
+    )
+    owners_path.write_text(json.dumps(owners), encoding="utf-8")
+    migrated = lifecycle.sync_assets("codex", root)
+    assert migrated["results"]["halcon-style-develop"] == "updated"
+    assert not migrated["backups"]
+    assert (develop_path / "agents/openai.yaml").is_file()
+    assert not list(skill_root.glob("*.bak-*"))
+    migrated_owners = json.loads(owners_path.read_text(encoding="utf-8"))
+    migrated_record = migrated_owners["assets"]["skills"]["codex"]["halcon-style-develop"]
+    assert migrated_record["sha256"] == lifecycle._asset_digest(
+        lifecycle._directory_files(develop_path) or {}
+    )
+    assert lifecycle.verify_assets("codex", root)["ok"]
+
+    (develop_path / "agents/openai.yaml").unlink()
+    (develop_path / "agents").rmdir()
+    modified_old = old_develop["SKILL.md"] + b"\nmanual edit\n"
+    (develop_path / "SKILL.md").write_bytes(modified_old)
+    modified_upgrade = lifecycle.sync_assets("codex", root)
+    assert modified_upgrade["results"]["halcon-style-develop"] == "updated_with_backup"
+    modified_backup = Path(modified_upgrade["backups"]["halcon-style-develop"])
+    assert lifecycle._directory_files(modified_backup) == {"SKILL.md": modified_old}
+    assert (develop_path / "agents/openai.yaml").is_file()
+    assert lifecycle.verify_assets("codex", root)["ok"]
+
     repeated = lifecycle.sync_assets("codex", root)
     assert repeated["results"] == {
         "halcon-style-author": "updated", "halcon-style-develop": "updated", "default": "unchanged",
     }
     assert repeated["backups"] == {}
-    assert not list((user / ".halcon-mcp").glob(".bak-*"))
+    assert list((user / ".halcon-mcp").glob(".bak-*")) == [modified_backup.parent.parent]
     assert set(repeated["skill_receipts"].values()) == {"直接更新"}
     assert not list(skill_root.glob("*.bak-*"))
 
@@ -212,6 +294,7 @@ def test_skills_install_upgrade_owner_checksums_and_uninstall(
     }
     assert not (skill_root / "halcon-style-author").exists()
     assert not (skill_root / "halcon-style-develop").exists()
+    assert not (skill_root / "halcon-style-develop/agents").exists()
     assert not (user / ".halcon-mcp/style/default").exists()
     assert lifecycle.remove_assets(root)["results"] == {}
 

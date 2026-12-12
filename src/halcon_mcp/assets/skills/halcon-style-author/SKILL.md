@@ -4,7 +4,7 @@ description: MANUAL-ONLY：仅用户显式请求提炼、列出或切换 HALCON 
 disable-model-invocation: true
 ---
 
-守卫：先核对本次用户是否显式请求提炼、列出或切换风格；无用户显式请求则立即中止，不写文件。自动开发任务只使用 halcon-style-develop；请用户亲自调用本 skill 后再管理 profile。
+守卫：先核对本次用户是否显式请求提炼、列出或切换风格；无用户显式请求则立即中止，不写文件。仅用户显式调用或明确要求运行 halcon-style-develop 时才进入开发审查流程；本 skill 不自动链式调用 develop。请用户亲自调用本 skill 后再管理 profile。
 
 # HALCON 风格管理
 
