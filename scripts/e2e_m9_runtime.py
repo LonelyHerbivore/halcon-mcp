@@ -10,6 +10,7 @@
 
 覆盖：
 
+- T1 连续 validate/run、真实失败、并发/重复 Worker 生命周期、目录输入、动态路径警告与 SHA 篡改检测；
 - T9-1 正常与非法脚本（格式/语法/缺图片/缺变量/空 Tuple 可区分）+ 源文件哈希未变；
 - T9-2 超时、取消、Worker 被杀后重启、无残留子进程；
 - T9-3 DynOffset=12 → 5 枚、DynOffset=5 → 16 枚，返回面积与中心坐标；
@@ -136,8 +137,59 @@ def _write_assets(workdir: Path) -> dict[str, Path]:
     )
     library = assets / "m9_coin_stats.hdvp"
     write_source(library, render_procedure(_coin_procedure()), overwrite=True)
+    simple = assets / "t1_simple.hdev"
+    write_source(simple, render_program(statements=("Value := 42",)), overwrite=True)
+    input_dir = assets / "directory-inputs"
+    input_dir.mkdir(exist_ok=True)
+    (input_dir / "b.dat").write_bytes(b"b")
+    (input_dir / "a.dat").write_bytes(b"a")
+    nested = input_dir / "nested"
+    nested.mkdir(exist_ok=True)
+    (nested / "ignored.dat").write_bytes(b"nested")
+    listing = assets / "t1_static_list_files.hdev"
+    write_source(
+        listing,
+        render_program(
+            statements=(
+                f"list_files ('{input_dir.as_posix()}', 'files', Files)",
+                "tuple_length (Files, FileCount)",
+            )
+        ),
+        overwrite=True,
+    )
+    dynamic_image = assets / "t1_dynamic_read_image.hdev"
+    image_dir = DEFAULT_IMAGE.parent.as_posix()
+    image_name = DEFAULT_IMAGE.name
+    write_source(
+        dynamic_image,
+        render_program(
+            statements=(
+                f"ImagePath := '{image_dir}/' + '{image_name}'",
+                "read_image (Image, ImagePath)",
+                "get_image_size (Image, Width, Height)",
+            )
+        ),
+        overwrite=True,
+    )
+    tamper_loop = assets / "t1_tamper_loop.hdev"
+    write_source(
+        tamper_loop,
+        render_program(
+            statements=(
+                "for Index := 1 to 10000000 by 1",
+                "Value := Index",
+                "endfor",
+            )
+        ),
+        overwrite=True,
+    )
     return {
         "plain": plain,
+        "simple": simple,
+        "input_dir": input_dir,
+        "listing": listing,
+        "dynamic_image": dynamic_image,
+        "tamper_loop": tamper_loop,
         "syntax": syntax,
         "missing_image": missing_image,
         "empty_tuple": empty_tuple,
@@ -160,9 +212,7 @@ def _coin_procedure() -> ProcedureSpec:
         body=(
             BodyItem("comment", "M9：Image 输入 + 控制输入 -> Region/数值输出"),
             BodyItem("statement", "mean_image (Image, MeanImage, 51, 51)"),
-            BodyItem(
-                "statement", "dyn_threshold (Image, MeanImage, RegionDyn, Offset, 'dark')"
-            ),
+            BodyItem("statement", "dyn_threshold (Image, MeanImage, RegionDyn, Offset, 'dark')"),
             BodyItem("statement", "closing_circle (RegionDyn, RegionClosed, 2.0)"),
             BodyItem("statement", "fill_up (RegionClosed, RegionFilled)"),
             BodyItem("statement", "opening_circle (RegionFilled, RegionOpened, 1.0)"),
@@ -196,9 +246,7 @@ def check_environment() -> bool:
     return record("T9-0 Runtime 解释器", True, f"已找到装了绑定的解释器: {python}")
 
 
-def check_t9_1(
-    ctl: RuntimeController, assets: dict[str, Path], workdir: Path
-) -> None:
+def check_t9_1(ctl: RuntimeController, assets: dict[str, Path], workdir: Path) -> None:
     before_script = _sha(DEFAULT_SCRIPT)
     before_image = _sha(DEFAULT_IMAGE)
 
@@ -274,6 +322,178 @@ def check_t9_1(
     )
 
 
+def check_t1_cleanup_and_inputs(
+    ctl: RuntimeController,
+    assets: dict[str, Path],
+    workdir: Path,
+    halcon_bin: Path,
+) -> None:
+    validated = ctl.validate(contract.ValidateRequest(script=assets["simple"]))
+    first = ctl.run(contract.RunRequest(script=assets["simple"], outputs=("Value",)))
+    second = ctl.run(contract.RunRequest(script=assets["simple"], outputs=("Value",)))
+    sequential = (validated, first, second)
+    clean_runs = all(
+        item["status"] == contract.STATUS_OK
+        and "#4051" not in str(item["worker"].get("stderr_tail", ""))
+        and not item["worker"].get("cleanup_warnings")
+        for item in sequential
+    )
+    record(
+        "T1 连续 validate/run 双运行无 #4051",
+        clean_runs
+        and first["variables"]["Value"]["items"] == [42]
+        and second["variables"]["Value"]["items"] == [42],
+        f"statuses={[item['status'] for item in sequential]} "
+        f"stderr={[item['worker'].get('stderr_tail', '') for item in sequential]}",
+        workers=[item["worker"] for item in sequential],
+    )
+
+    failed = ctl.run(contract.RunRequest(script=assets["missing_image"], outputs=("Image",)))
+    record(
+        "T1 真实运行错误不降级",
+        failed["status"] == contract.STATUS_FAILED
+        and failed["failure"]["kind"] == contract.KIND_INPUT_MISSING
+        and failed["exit_status"] != contract.EXIT_OK,
+        f"status={failed['status']} kind={failed['failure']['kind']} exit={failed['exit_status']}",
+        failure=failed["failure"],
+    )
+
+    declared = ctl.run(
+        contract.RunRequest(
+            script=assets["simple"],
+            outputs=("Value",),
+            extra_input_dirs=(assets["input_dir"],),
+        )
+    )
+    declared_files = [entry for entry in declared["inputs"] if entry.get("relative_path")]
+    record(
+        "T1 extra_input_dirs 展开与 SHA",
+        declared["status"] == contract.STATUS_OK
+        and [entry["relative_path"] for entry in declared_files] == ["a.dat", "b.dat"]
+        and all(
+            entry.get("source") == "declared"
+            and entry.get("declared_via") == "extra_input_dirs[0]"
+            and entry.get("sha256") == entry.get("sha256_before")
+            for entry in declared_files
+        )
+        and len(declared_files) == 2,
+        f"files={[entry.get('relative_path') for entry in declared_files]} "
+        f"dirs={declared.get('input_directories')}",
+        inputs=declared["inputs"],
+        input_directories=declared.get("input_directories"),
+    )
+
+    static = ctl.run(contract.RunRequest(script=assets["listing"], outputs=("FileCount",)))
+    static_files = [entry for entry in static["inputs"] if entry.get("discovery") == "list_files"]
+    record(
+        "T1 静态 list_files 目录发现",
+        static["status"] == contract.STATUS_OK
+        and static["variables"]["FileCount"]["items"] == [2]
+        and [entry.get("relative_path") for entry in static_files] == ["a.dat", "b.dat"]
+        and all(entry.get("source") == "static" for entry in static_files)
+        and not static.get("inputs_untracked"),
+        f"status={static['status']} count={static['variables'].get('FileCount', {}).get('items')} "
+        f"static={[entry.get('relative_path') for entry in static_files]}",
+        inputs=static["inputs"],
+    )
+
+    dynamic = ctl.run(contract.RunRequest(script=assets["dynamic_image"]))
+    declared_dynamic = ctl.run(
+        contract.RunRequest(
+            script=assets["dynamic_image"],
+            extra_inputs=(DEFAULT_IMAGE,),
+        )
+    )
+    record(
+        "T1 动态 read_image 未声明告警及声明消除",
+        dynamic["status"] == contract.STATUS_OK
+        and dynamic.get("inputs_untracked") is True
+        and any("ImagePath" in warning for warning in dynamic.get("input_warnings", []))
+        and declared_dynamic["status"] == contract.STATUS_OK
+        and not declared_dynamic.get("inputs_untracked")
+        and any(
+            item.get("source") == "declared" and item.get("path") == str(DEFAULT_IMAGE)
+            for item in declared_dynamic["inputs"]
+        ),
+        f"untracked={dynamic.get('input_warnings')} declared={declared_dynamic.get('inputs')}",
+        dynamic=dynamic,
+        declared=declared_dynamic,
+    )
+
+    tamper_file = assets["input_dir"] / "b.dat"
+    original = tamper_file.read_bytes()
+    import threading
+
+    timer = threading.Timer(0.25, lambda: tamper_file.write_bytes(original + b"changed"))
+    timer.start()
+    tampered = ctl.run(
+        contract.RunRequest(
+            script=assets["tamper_loop"],
+            timeout_seconds=60,
+            extra_input_dirs=(assets["input_dir"],),
+        )
+    )
+    timer.join()
+    tamper_file.write_bytes(original)
+    tampered_entry = next(
+        (entry for entry in tampered["inputs"] if entry.get("relative_path") == "b.dat"), {}
+    )
+    record(
+        "T1 执行期间输入篡改检测",
+        tampered["status"] == contract.STATUS_OK
+        and tampered_entry.get("content_changed") is True
+        and tampered_entry.get("sha256") != tampered_entry.get("sha256_before"),
+        f"status={tampered['status']} changed={tampered_entry.get('content_changed')} "
+        f"sha_before={tampered_entry.get('sha256_before')} sha_after={tampered_entry.get('sha256')}",
+        input=tampered_entry,
+    )
+
+    from concurrent.futures import ThreadPoolExecutor
+
+    def fresh_worker(index: int) -> list[dict[str, Any]]:
+        local = RuntimeController(
+            RuntimeWorkerConfig(
+                home=workdir / f"t1-worker-{index}" / "home",
+                runs_dir=workdir / f"t1-worker-{index}" / "runs",
+                work_dir=workdir / f"t1-worker-{index}" / "work",
+                halcon_bin=halcon_bin,
+            )
+        )
+        try:
+            return [
+                local.run(
+                    contract.RunRequest(
+                        script=assets["simple"],
+                        outputs=("Value",),
+                    )
+                )
+                for _ in range(2)
+            ]
+        finally:
+            local.close()
+
+    try:
+        with ThreadPoolExecutor(max_workers=3) as executor:
+            concurrent = list(executor.map(fresh_worker, range(3)))
+        concurrent_ok = all(
+            result["status"] == contract.STATUS_OK
+            and result["variables"]["Value"]["items"] == [42]
+            and "#4051" not in str(result["worker"].get("stderr_tail", ""))
+            and not result["worker"].get("cleanup_warnings")
+            for pair in concurrent
+            for result in pair
+        )
+        detail = f"workers={len(concurrent)} runs={sum(map(len, concurrent))}"
+    except Exception as exc:
+        concurrent_ok = False
+        detail = f"{type(exc).__name__}: {exc}"
+    record(
+        "T1 并发 Worker 重复创建运行释放",
+        concurrent_ok,
+        detail,
+    )
+
+
 def check_t9_2(ctl: RuntimeController, assets: dict[str, Path]) -> None:
     started = time.monotonic()
     timed_out = ctl.run(
@@ -293,9 +513,7 @@ def check_t9_2(ctl: RuntimeController, assets: dict[str, Path]) -> None:
         kill=timed_out["worker"].get("kill"),
     )
 
-    after = ctl.run(
-        contract.RunRequest(script=DEFAULT_SCRIPT, outputs=("CoinCount",))
-    )
+    after = ctl.run(contract.RunRequest(script=DEFAULT_SCRIPT, outputs=("CoinCount",)))
     record(
         "T9-2b 超时后重启成功",
         after["status"] == contract.STATUS_OK
@@ -511,7 +729,7 @@ def check_t9_4(ctl: RuntimeController, workdir: Path) -> None:
         "T9-4b tools/call 真实执行",
         payload.get("status") == contract.STATUS_OK
         and payload["variables"]["CoinCount"]["items"] == [EXPECTED_FINAL_COUNT],
-        f"status={payload.get('status')} CoinCount={payload.get('variables',{}).get('CoinCount',{}).get('items')}",
+        f"status={payload.get('status')} CoinCount={payload.get('variables', {}).get('CoinCount', {}).get('items')}",
         run_id=payload.get("run_id"),
     )
     pure = all(line.strip().startswith("{") for line in raw_lines if line.strip())
@@ -573,12 +791,14 @@ def main(argv: list[str] | None = None) -> int:
     halcon_bin = Path(dll_env().get("HALCON_MCP_HALCON_BIN", ""))
     halcon_version = str(read_install_version(halcon_bin.parent.parent))
     config = RuntimeWorkerConfig(
-        home=args.workdir / "home", work_dir=args.workdir / "work",
+        home=args.workdir / "home",
+        work_dir=args.workdir / "work",
         halcon_bin=halcon_bin,
     )
     ctl = RuntimeController(config)
     try:
         check_t9_1(ctl, assets, args.workdir)
+        check_t1_cleanup_and_inputs(ctl, assets, args.workdir, halcon_bin)
         check_t9_2(ctl, assets)
         check_t9_3(ctl)
         check_procedure_path(ctl, assets)

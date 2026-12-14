@@ -127,7 +127,9 @@ class ActiveExperiment:
 
 def _experiment_controller(controller: Any, kind: str) -> Any:
     """验证归属只读取专用 Controller，其余实验复用会话 Controller。"""
-    return getattr(controller, "_validation_controller", None) if kind == "validation" else controller
+    return (
+        getattr(controller, "_validation_controller", None) if kind == "validation" else controller
+    )
 
 
 def _begin_cleanup(registry: ExperimentRegistry, experiment_id: str) -> None:
@@ -157,6 +159,7 @@ def new_experiment_id() -> str:
     import uuid
 
     return f"exp_{uuid.uuid4().hex[:12]}"
+
 
 INSTRUCTIONS = (
     "本服务在本机真实执行当前 HALCON HDevelop 脚本（HDevEngine），执行前校验安装、Python binding 与 native 版本，并返回控制变量、"
@@ -189,18 +192,14 @@ INSTRUCTIONS = (
     "body 为指定过程及可达依赖的非执行正文解析；coverage 分别披露执行和算法精度。"
     "库实际调用用独立 .hdev driver 精确 import 后 run_hdevelop，核对输出断言。"
     "会话结束先 discard 未提交候选、release_runtime_objects，再关闭 stdio 连接回收 Worker。\n"
-    "**输入/资源声明**：run_hdevelop 可用 extra_inputs=[本机文件路径, ...] 补齐变量拼接路径、"
-    "模型和规范文件；相对路径按服务当前工作目录解析，建议绝对路径。"
-    '回执 inputs[] 与 run.json 记录 source="declared"、sha256 和 sha256_before；'
-    '静态字面量发现保持 source="static"，重复路径合并并保留最强来源。'
-    "声明提供本次运行的文件身份，实际加载证据仍由 iconic_input 表示。"
-    "声明项逐项检查常规文件：缺失为 input_missing，目录等为 input_not_file；"
-    "权限/SHA 读取失败分别为 input_permission_denied/input_io_error。"
-    "inputs[].error 为结构化对象，errors[] 保留 before/after 各阶段的 code/kind、path、field 与原始 cause。"
-    "采样失败记 fingerprint_status=unverified，content_changed=true 仅用于两份有效 SHA 确认不同。"
-    "文件诊断与脚本执行状态独立；路径解析失败则在 Worker 启动前返回 ok=false，"
-    "error 含 phase=resolve、extra_inputs[index] 字段和原始原因。"
-    "省略 extra_inputs 时行为与回执字段保持不变。\n"
+    "**输入/资源声明**：run_hdevelop 可用 extra_inputs=[文件路径, ...] 或 extra_input_dirs=[目录, ...]"
+    "补齐变量路径；目录按文件名排序、非递归展开，最多 200 个文件 / 256 MiB，超限返回 inputs_truncated。"
+    '回执 inputs[] 与 run.json 记录 source="declared"、relative_path、declared_via 及执行前后 SHA；'
+    '静态 list_files/list_image_files 发现保持 source="static"、discovery="list_files"（best_effort）。'
+    "声明提供文件身份而非实际加载证明；动态未声明输入返回 inputs_untracked/input_warnings。"
+    "extra_inputs 逐项检查常规文件；extra_input_dirs 必须是现有目录，否则返回 phase=resolve、code=input_not_dir。"
+    "声明文件的 SHA/类型诊断独立于执行状态；执行期间变化记录 content_changed。"
+    "省略 extra_inputs/extra_input_dirs 时，原有输入发现行为保持不变。\n"
     "**控制变量留存**：outputs 默认空集合，默认不作即时采样；显式 outputs 的采样进入回执。"
     'capture_policy="lightweight"（默认）在成功后将其余标量/小元组保存到 run.json，'
     'capture_policy="none" 关闭此项。字符串上限 4 KiB、元组 64 项、单变量 16 KiB，'
@@ -225,17 +224,17 @@ INSTRUCTIONS = (
     "不改变 status/exit_status）。无头窗口下 dump_window_image 会得到空窗口（不含 dev_display "
     "的底图或区域）；可视化预览或写图请改用 observe 预览、open_view+capture_view 图层或显式 "
     "write_image（需叠加区域时先 paint_region/paint_xld 再 write_image）。\n"
-    "**典型流程**：1) 用知识 MCP 的 get_operator(batch=[...], detail=\"compact\") 一次核对"
-    "本任务真正要用的算子；需要参数细节时只对那一个算子查 detail=\"full\"；写多个对象的"
+    '**典型流程**：1) 用知识 MCP 的 get_operator(batch=[...], detail="compact") 一次核对'
+    '本任务真正要用的算子；需要参数细节时只对那一个算子查 detail="full"；写多个对象的'
     "操作时优先用控制元组与原生批量算子。2) 新建程序优先用 "
     'edit_hdevelop_code(mode="create") 创建新文件：.hdev 用 code 且入口固定 main；'
-    '.hdvp 用 code、与文件主名一致的 procedure 和可选 parameters；.hdpl 仅用非空 procedures 列表，'
-    '每项含唯一合法 name、非空 code，可选 parameters、visibility=public|private、documentation（字符串或 fields/parameters 结构）。'
-    '.hdpl 不允许 main，文件名不绑定过程名，并生成空 <library /> 标记；顶层须省略 code/procedure/parameters。'
-    '先 dry_run=true 检查 preview、predicted_sha256 和 validation，再 dry_run=false 创建；'
+    ".hdvp 用 code、与文件主名一致的 procedure 和可选 parameters；.hdpl 仅用非空 procedures 列表，"
+    "每项含唯一合法 name、非空 code，可选 parameters、visibility=public|private、documentation（字符串或 fields/parameters 结构）。"
+    ".hdpl 不允许 main，文件名不绑定过程名，并生成空 <library /> 标记；顶层须省略 code/procedure/parameters。"
+    "先 dry_run=true 检查 preview、predicted_sha256 和 validation，再 dry_run=false 创建；"
     '已有目标返回 target_exists。已有文件先 read_hdevelop_code，再用 mode="edit"、'
-    'expected_sha256、edits 精准编辑；创建字段与编辑字段按模式分别提供。'
-    '用 validate_hdevelop 做非执行加载，run_hdevelop 单独显式运行。'
+    "expected_sha256、edits 精准编辑；创建字段与编辑字段按模式分别提供。"
+    "用 validate_hdevelop 做非执行加载，run_hdevelop 单独显式运行。"
     '详情见 halcon_usage_guide(topic="generating")；`halcon-mcp hdev new` 作为备选。'
     "3) 先做数值试探：用 outputs 指定变量名，读取返回 variables "
     "中的 count/area 等数据判断方向，纯数值问题不必开预览。4) 首次拿到有效的 Image/Region/XLD 后，如果任务需要判断"
@@ -332,8 +331,11 @@ def build_context(
         else:
             controller = RuntimeController(cfg)
     return runtime_tools.RuntimeToolContext(
-        controller=controller, runs_dir=runs_dir, disabled_reason=reason,
-        allowed_roots=cfg.allowed_roots, home=cfg.home,
+        controller=controller,
+        runs_dir=runs_dir,
+        disabled_reason=reason,
+        allowed_roots=cfg.allowed_roots,
+        home=cfg.home,
     )
 
 
@@ -402,26 +404,35 @@ def create_server(
         detail: str = DEFAULT_RESPONSE_DETAIL,
         format: str | None = None,
     ) -> str:
-        return runtime_tools.dumps_tool(runtime_tools.read_hdevelop_code(
-            context, path, procedure=procedure, start_line=start_line, limit=limit,
-            search=search, expected_sha256=expected_sha256, detail=detail, format=format,
-        ))
+        return runtime_tools.dumps_tool(
+            runtime_tools.read_hdevelop_code(
+                context,
+                path,
+                procedure=procedure,
+                start_line=start_line,
+                limit=limit,
+                search=search,
+                expected_sha256=expected_sha256,
+                detail=detail,
+                format=format,
+            )
+        )
 
     @tool(
         description=(
             'mode="create" 按后缀创建原生 HDevelop 文件并拒绝覆盖：.hdev 仅接收 code、入口固定 main；'
-            '.hdvp 接收 code、procedure（须与文件主名一致）及可选 parameters；.hdpl 仅接收非空 procedures 列表，'
-            '每项须含唯一合法 name 与非空 code，可选 parameters、visibility=public|private、documentation（字符串或 fields/parameters 结构）。'
-            '.hdpl Procedure 名不能为 main，文件名不绑定过程名；生成包含空 <library /> 标记的原生库。'
-            'create 的 .hdpl 须省略顶层 code/procedure/parameters；procedures 不适用于 .hdev/.hdvp；未知字段及超过 4 MiB 的源码拒绝。'
+            ".hdvp 接收 code、procedure（须与文件主名一致）及可选 parameters；.hdpl 仅接收非空 procedures 列表，"
+            "每项须含唯一合法 name 与非空 code，可选 parameters、visibility=public|private、documentation（字符串或 fields/parameters 结构）。"
+            ".hdpl Procedure 名不能为 main，文件名不绑定过程名；生成包含空 <library /> 标记的原生库。"
+            "create 的 .hdpl 须省略顶层 code/procedure/parameters；procedures 不适用于 .hdev/.hdvp；未知字段及超过 4 MiB 的源码拒绝。"
             'mode="edit"（默认）按 Procedure 与 body_line 对已保存 .hdev/.hdvp/.hdpl 执行 insert/replace/delete 多编辑。'
-            'edits[] 还支持 operation=create_procedure|update_procedure|delete_procedure；以 procedure 名唯一定位。'
-            'create_procedure 在已有原生 .hdpl 中新增，须提供 code；update_procedure 可传 code（完整替换正文）、'
-            'parameters（完整接口）、visibility=public|private、documentation；delete_procedure 删除指定过程。'
-            'documentation 使用 fields:[{field,language,text}] 及 parameters:[{name,fields}]，只替换明确指定区段。'
-            'parameters 每项含 name、base_type=ctrl|iconic、direction=in|out、dimension=0。'
-            'create 请省略 expected_sha256/edits；edit 请省略 code/procedure/parameters；halcon_version 可指定源码 XML 版本，'
-            '默认从 Runtime bootstrap 回执、HALCON 配置或知识索引动态读取，且必须与 Runtime 版本一致。'
+            "edits[] 还支持 operation=create_procedure|update_procedure|delete_procedure；以 procedure 名唯一定位。"
+            "create_procedure 在已有原生 .hdpl 中新增，须提供 code；update_procedure 可传 code（完整替换正文）、"
+            "parameters（完整接口）、visibility=public|private、documentation；delete_procedure 删除指定过程。"
+            "documentation 使用 fields:[{field,language,text}] 及 parameters:[{name,fields}]，只替换明确指定区段。"
+            "parameters 每项含 name、base_type=ctrl|iconic、direction=in|out、dimension=0。"
+            "create 请省略 expected_sha256/edits；edit 请省略 code/procedure/parameters；halcon_version 可指定源码 XML 版本，"
+            "默认从 Runtime bootstrap 回执、HALCON 配置或知识索引动态读取，且必须与 Runtime 版本一致。"
             "edit 必须提供 read_hdevelop_code 返回的 expected_sha256；多编辑位置均针对同一原始快照。"
             "先 dry_run=true 检查 create 的 preview/预测 SHA 或 edit 的 HDevelop 风格 diff，"
             "再 dry_run=false 提交；create 独占写入，edit 原子替换。"
@@ -453,11 +464,22 @@ def create_server(
         procedures: list[dict[str, Any]] | None = None,
         halcon_version: str | None = None,
     ) -> str:
-        return runtime_tools.dumps_tool(runtime_tools.edit_hdevelop_code(
-            context, path, expected_sha256, edits, dry_run=dry_run,
-            mode=mode, code=code, procedure=procedure, parameters=parameters,
-            detail=detail, procedures=procedures, halcon_version=halcon_version,
-        ))
+        return runtime_tools.dumps_tool(
+            runtime_tools.edit_hdevelop_code(
+                context,
+                path,
+                expected_sha256,
+                edits,
+                dry_run=dry_run,
+                mode=mode,
+                code=code,
+                procedure=procedure,
+                parameters=parameters,
+                detail=detail,
+                procedures=procedures,
+                halcon_version=halcon_version,
+            )
+        )
 
     @tool_with_watch(
         description=(
@@ -479,28 +501,49 @@ def create_server(
         )
     )
     def convert_hdevelop_source(
-        path: str, action: str, expected_sha256: str, work_dir: str,
-        protection_scope: list[str], password: str | None = None,
-        candidate_path: str | None = None, candidate_sha256: str | None = None,
-        procedures: list[str] | None = None, verification_code: str | None = None,
-        verification_check: str | None = None, timeout_seconds: float = 60,
+        path: str,
+        action: str,
+        expected_sha256: str,
+        work_dir: str,
+        protection_scope: list[str],
+        password: str | None = None,
+        candidate_path: str | None = None,
+        candidate_sha256: str | None = None,
+        procedures: list[str] | None = None,
+        verification_code: str | None = None,
+        verification_check: str | None = None,
+        timeout_seconds: float = 60,
         added_procedures: list[str] | None = None,
         renamed_procedures: dict[str, str] | None = None,
         interface_procedures: list[str] | None = None,
         ctx: Context | None = NO_CONTEXT,
     ) -> str:
-        return runtime_tools.dumps_tool(ownership.execute(
-            ctx, tool="convert_hdevelop_source", label=path,
-            call=lambda signal: runtime_tools.convert_hdevelop_source(
-                context, path, action, expected_sha256, work_dir, protection_scope, password,
-                candidate_path=candidate_path, candidate_sha256=candidate_sha256,
-                procedures=procedures, verification_code=verification_code,
-                verification_check=verification_check, timeout_seconds=timeout_seconds,
-                added_procedures=added_procedures, renamed_procedures=renamed_procedures,
-                interface_procedures=interface_procedures,
-                cancel_event=signal,
-            ),
-        ))
+        return runtime_tools.dumps_tool(
+            ownership.execute(
+                ctx,
+                tool="convert_hdevelop_source",
+                label=path,
+                call=lambda signal: runtime_tools.convert_hdevelop_source(
+                    context,
+                    path,
+                    action,
+                    expected_sha256,
+                    work_dir,
+                    protection_scope,
+                    password,
+                    candidate_path=candidate_path,
+                    candidate_sha256=candidate_sha256,
+                    procedures=procedures,
+                    verification_code=verification_code,
+                    verification_check=verification_check,
+                    timeout_seconds=timeout_seconds,
+                    added_procedures=added_procedures,
+                    renamed_procedures=renamed_procedures,
+                    interface_procedures=interface_procedures,
+                    cancel_event=signal,
+                ),
+            )
+        )
 
     @tool_with_watch(
         description=(
@@ -546,18 +589,18 @@ def create_server(
             "parameters 是 Procedure 的输入控制参数（优先方式）；"
             "iconic_inputs 是 Procedure 的输入图标参数（名称 → 本机图像文件路径，"
             "如 {Image: 'D:/data/a.png'}），用于带 Image 输入的 .hdvp / procedure。"
-            "extra_inputs（可选 list[str]）显式声明输入/资源文件，补齐变量拼接图像路径、模型与规范；"
-            "相对路径按服务当前工作目录解析，建议绝对路径。"
-            'inputs[] 与 run.json 记录 source="declared"、sha256、sha256_before，'
-            '静态发现仍标 static；重复路径合并并保留最强来源。'
-            "声明提供文件身份，实际加载证据仍由 iconic_input 表示。"
-            "缺失文件/目录分别给 input_missing/input_not_file；权限与 SHA 读取故障分别给 "
-            "input_permission_denied/input_io_error。inputs[].error 为结构化对象，errors[] 保留 "
-            "before/after 阶段、code/kind、path、field 与原始 cause，写入 run.json；"
-            "采样失败记 fingerprint_status=unverified，content_changed=true 仅用于两份有效 SHA 确认不同。"
-            "文件诊断独立于执行状态；路径解析失败在启动 Worker 前返回 ok=false，"
-            "error 含 phase=resolve、extra_inputs[index] 字段、路径及原始原因。"
-            "省略声明时行为与回执字段保持不变。"
+            "extra_inputs（可选 list[str]）声明单个文件；extra_input_dirs（可选 list[str]）声明目录，"
+            "默认非递归并按文件名排序展开，数量上限 200、总大小上限 256 MiB。"
+            '目录文件在 inputs[]/run.json 记录 source="declared"、relative_path、'
+            "declared_via、sha256 与 sha256_before；超限置 inputs_truncated。"
+            '静态 list_files/list_image_files 目录发现标记 source="static"、'
+            'discovery="list_files"（best_effort）。'
+            "声明提供文件身份，实际加载证据仍由 iconic_input 表示；动态未声明路径返回 "
+            "inputs_untracked=true 与 input_warnings，不改变执行状态。"
+            "extra_input_dirs 非目录在启动 Worker 前以 phase=resolve、code=input_not_dir 拒绝。"
+            "worker.stderr_tail 仅包含本次调用未归类的 stderr，stderr_log 保留完整日志路径；"
+            "成功调用中 HObjectBase.__del__ 清理期 #4051 进入 worker.cleanup_warnings，"
+            "其他 stderr 异常或失败状态仍保留 failure。"
             "没有输入参数的 main 程序要用 constants——它只在隔离目录的临时 XML "
             "副本中改写指定常量，用户原始 .hdev 字节不变。"
             "outputs 默认空集合，默认不作即时采样；显式 outputs 采样进入回执。"
@@ -607,6 +650,7 @@ def create_server(
         timeout_seconds: float | None = None,
         detail: str = DEFAULT_RESPONSE_DETAIL,
         extra_inputs: list[str] | None = None,
+        extra_input_dirs: list[str] | None = None,
         ctx: Context | None = NO_CONTEXT,
     ) -> str:
         # 注解必须保持 ``-> str``：旧接口的 outputSchema 是
@@ -633,6 +677,7 @@ def create_server(
                 mode=mode,
                 timeout_seconds=timeout_seconds,
                 extra_inputs=extra_inputs,
+                extra_input_dirs=extra_input_dirs,
                 capture_iconic=capture_iconic,
                 capture_control=capture_control,
                 capture_policy=capture_policy,
@@ -716,25 +761,25 @@ def create_server(
                 tool="inspect_runtime",
                 label=run_id,
                 call=lambda signal: runtime_tools.inspect_runtime(
-                context,
-                run_id,
-                object_ref=object_ref,
-                object_type=object_type,
-                metrics=metrics,
-                region_ref=region_ref,
-                image_ref=image_ref,
-                channel=channel,
-                object_indices=object_indices,
-                domain_policy=domain_policy,
-                detail=detail,
-                limit=limit,
-                offset=offset,
-                point_offset=point_offset,
-                pixels=pixels,
-                percentiles=percentiles,
-                max_bytes=max_bytes,
-                time_budget_ms=time_budget_ms,
-                timeout_seconds=timeout_seconds,
+                    context,
+                    run_id,
+                    object_ref=object_ref,
+                    object_type=object_type,
+                    metrics=metrics,
+                    region_ref=region_ref,
+                    image_ref=image_ref,
+                    channel=channel,
+                    object_indices=object_indices,
+                    domain_policy=domain_policy,
+                    detail=detail,
+                    limit=limit,
+                    offset=offset,
+                    point_offset=point_offset,
+                    pixels=pixels,
+                    percentiles=percentiles,
+                    max_bytes=max_bytes,
+                    time_budget_ms=time_budget_ms,
+                    timeout_seconds=timeout_seconds,
                 ),
             )
         )
@@ -746,9 +791,7 @@ def create_server(
             "用于长会话中主动控制 Worker 内存，不影响已落盘的运行记录。"
         )
     )
-    def release_runtime_objects(
-        run_id: str | None = None, ctx: Context | None = NO_CONTEXT
-    ) -> str:
+    def release_runtime_objects(run_id: str | None = None, ctx: Context | None = NO_CONTEXT) -> str:
         return runtime_tools.dumps_tool(
             ownership.execute(
                 ctx,
@@ -1255,9 +1298,15 @@ class _Ownership:
 
     # -- 实验生命周期 ------------------------------------------------------
 
-    def execute(self, ctx: Any, *, tool: str, label: str = "",
-                evidence_dir: str | None = None,
-                call: Callable[[CancellationSignal], dict[str, Any]]) -> dict[str, Any]:
+    def execute(
+        self,
+        ctx: Any,
+        *,
+        tool: str,
+        label: str = "",
+        evidence_dir: str | None = None,
+        call: Callable[[CancellationSignal], dict[str, Any]],
+    ) -> dict[str, Any]:
         """登记一次实验、执行 ``call``、落终态，并把结果交给调用方。
 
         为什么不能用 ````with`` 上下文管理器：SDK 的请求级取消会把同步工具所在
@@ -1353,9 +1402,7 @@ class _Ownership:
             while not stop.wait(DISCONNECT_DETECT_POLL_SECONDS):
                 active.observe(self._controller)
 
-        threading.Thread(
-            target=probe, name="halcon-runtime-probe", daemon=True
-        ).start()
+        threading.Thread(target=probe, name="halcon-runtime-probe", daemon=True).start()
 
     @staticmethod
     def _track(channel: Any, signal: CancellationSignal) -> Any:
@@ -1407,10 +1454,17 @@ class _Ownership:
             self.registry.update(active.experiment_id, **fields)
         if isinstance(worker, dict) and worker.get("isolation") == "dedicated_process":
             self.registry.merge_cleanup(
-                active.experiment_id, started=True, finished=True, finished_at=_now(),
-                tree_stopped=(None if worker.get("top_pid_alive_after") is None
-                              else worker.get("recycled")),
-                detail={"worker_pid": pid, "top_pid_alive_after": worker.get("top_pid_alive_after")},
+                active.experiment_id,
+                started=True,
+                finished=True,
+                finished_at=_now(),
+                tree_stopped=(
+                    None if worker.get("top_pid_alive_after") is None else worker.get("recycled")
+                ),
+                detail={
+                    "worker_pid": pid,
+                    "top_pid_alive_after": worker.get("top_pid_alive_after"),
+                },
             )
 
     def settle_active(
@@ -1492,8 +1546,7 @@ class _Ownership:
         # 取消线程拥有取消路径的终态：它已经有结果就直接写，不再依赖「cleaning」
         # 状态判断（那条记录可能已被断连标成 disconnected）。
         allowed: tuple[str, ...] = (
-            ("running", "cleaning", "disconnected") if cancelled_path
-            else ("running", "cleaning")
+            ("running", "cleaning", "disconnected") if cancelled_path else ("running", "cleaning")
         )
         if record.status not in allowed:
             return record
@@ -1534,7 +1587,9 @@ class _Ownership:
         for active in actives:
             active.cancel(source=source, reason=reason)
             _begin_cleanup(self.registry, active.experiment_id)
-        return [record for record in (self.registry.get(a.experiment_id) for a in actives) if record]
+        return [
+            record for record in (self.registry.get(a.experiment_id) for a in actives) if record
+        ]
 
     def connection_closed(self) -> dict[str, Any]:
         """连接结束：标 disconnected、取消仍在运行的实验、回收 Worker 进程树。
@@ -1548,9 +1603,7 @@ class _Ownership:
         # 把当前 PID 回填进缺 PID 的本连接记录。取消会结束那棵树并在下次调用时
         # 拉起新进程，晚一步就只能拿到换过之后的 PID。
         self._backfill_worker_pid()
-        cancelled = self.cancel_all(
-            source=SOURCE_DISCONNECT, reason="MCP 客户端连接已断开"
-        )
+        cancelled = self.cancel_all(source=SOURCE_DISCONNECT, reason="MCP 客户端连接已断开")
         reconciled = self._wait_for_idle()
         marked = self.registry.mark_disconnected(self.connection_id)
         for record in marked:
@@ -1576,8 +1629,11 @@ class _Ownership:
         if pid is None:
             return
         for record in self.registry.all():
-            if (record.connection_id == self.connection_id and record.worker_pid is None
-                    and record.kind != "validation"):
+            if (
+                record.connection_id == self.connection_id
+                and record.worker_pid is None
+                and record.kind != "validation"
+            ):
                 self.registry.update(record.experiment_id, worker_pid=pid)
 
     def _wait_for_idle(self, timeout: float = CLEANUP_MAX_SWEEP_SECONDS) -> bool:
@@ -1620,14 +1676,20 @@ class _Ownership:
                 # 每条记录核对**它自己**那棵树的 PID：实验可能在清理前就已被取消
                 # 线程回收，顶层句柄已经没了，但记录里的 PID 才是要复核的对象。
                 per_record = dict(evidence)
-                own_pid = (record.worker_pid if record.worker_pid is not None
-                           or record.kind == "validation" else pid)
+                own_pid = (
+                    record.worker_pid
+                    if record.worker_pid is not None or record.kind == "validation"
+                    else pid
+                )
                 per_record["worker_pid"] = own_pid
                 # 结论必须绑定**同一棵树**：只有记录里已确认退出的 PID 与本次
                 # 复核的 PID 相同，才复用既有 True。PID 换了就是另一棵树（取消后
                 # 重启过），它的 true 不可继承；没有 PID 时保持 unknown。
-                previous_pid = (record.cleanup or {}).get("detail", {}).get("worker_pid") \
-                    if isinstance((record.cleanup or {}).get("detail"), dict) else None
+                previous_pid = (
+                    (record.cleanup or {}).get("detail", {}).get("worker_pid")
+                    if isinstance((record.cleanup or {}).get("detail"), dict)
+                    else None
+                )
                 previous = (record.cleanup or {}).get("tree_stopped")
                 if own_pid is None:
                     per_record["tree_stopped"] = None
@@ -1646,6 +1708,7 @@ class _Ownership:
         立即停止本连接的实验并回收 Worker 进程树。同步工具在线程池里执行，事件
         循环退出不会等它们，因此「检测到断连」与「正在跑的工具线程」互不阻塞。
         """
+
         def runner() -> None:
             self._eof_event.wait()
             self.connection_closed()
@@ -1905,8 +1968,16 @@ def _result_summary(result: Any) -> dict[str, Any]:
     if not isinstance(result, dict):
         return {}
     summary: dict[str, Any] = {}
-    for key in ("run_id", "status", "ok", "sweep_id", "count", "candidates_run",
-                "candidates_total", "stopped_early"):
+    for key in (
+        "run_id",
+        "status",
+        "ok",
+        "sweep_id",
+        "count",
+        "candidates_run",
+        "candidates_total",
+        "stopped_early",
+    ):
         if key in result and isinstance(result[key], (str, int, float, bool, type(None))):
             summary[key] = result[key]
     # Ticket #8 AC4：取消后「哪些候选没有跑、为什么」必须能在归属记录里读到，
@@ -1914,11 +1985,14 @@ def _result_summary(result: Any) -> dict[str, Any]:
     not_run = result.get("candidates_not_run")
     if isinstance(not_run, list):
         summary["candidates_not_run"] = [
-            {"candidate_index": item.get("candidate_index"),
-             "parameters": item.get("parameters"),
-             "status": item.get("status"),
-             "reason": item.get("reason")}
-            for item in not_run if isinstance(item, dict)
+            {
+                "candidate_index": item.get("candidate_index"),
+                "parameters": item.get("parameters"),
+                "status": item.get("status"),
+                "reason": item.get("reason"),
+            }
+            for item in not_run
+            if isinstance(item, dict)
         ]
     stop = result.get("stop")
     if isinstance(stop, dict):
@@ -1938,14 +2012,20 @@ def _result_summary(result: Any) -> dict[str, Any]:
                 "run_id": entry.get("run_id"),
                 "deadline": _deadline_summary(entry.get("deadline")),
             }
-            for entry in entries if isinstance(entry, dict)
+            for entry in entries
+            if isinstance(entry, dict)
         ]
     budget = result.get("budget")
     if isinstance(budget, dict):
         summary["budget"] = {
             key: budget.get(key)
-            for key in ("max_runs", "max_seconds", "timeout_seconds_per_run",
-                        "elapsed_seconds", "runs_completed")
+            for key in (
+                "max_runs",
+                "max_seconds",
+                "timeout_seconds_per_run",
+                "elapsed_seconds",
+                "runs_completed",
+            )
         }
         deadline_block = budget.get("deadline")
         if isinstance(deadline_block, dict):
@@ -1962,21 +2042,35 @@ def _deadline_summary(deadline: Any) -> dict[str, Any] | None:
     if not isinstance(deadline, dict):
         return None
     keep = (
-        "kind", "clamped", "configured_timeout_seconds", "effective_timeout_seconds",
-        "effective_source", "remaining_seconds_at_start", "remaining_overdraft_seconds",
+        "kind",
+        "clamped",
+        "configured_timeout_seconds",
+        "effective_timeout_seconds",
+        "effective_source",
+        "remaining_seconds_at_start",
+        "remaining_overdraft_seconds",
         # Ticket #9 增量 N4：剩余量未知时必须能读到「为什么是空」，否则历史里
         # 的 ``remaining_seconds_at_start=null`` 与「旧记录没这个字段」无法区分。
-        "remaining_source", "expired", "phase",
+        "remaining_source",
+        "expired",
+        "phase",
     )
     summary = {key: deadline.get(key) for key in keep if key in deadline}
     detection = deadline.get("detection")
     if isinstance(detection, dict):
         summary["detection"] = {
             key: detection.get(key)
-            for key in ("clock", "deadline_at_monotonic", "wait_started_at_monotonic",
-                        "wait_ended_at_monotonic", "detection_phase",
-                        "detection_latency_ms", "wait_elapsed_seconds", "post_wait_ms",
-                        "detection_max_ms")
+            for key in (
+                "clock",
+                "deadline_at_monotonic",
+                "wait_started_at_monotonic",
+                "wait_ended_at_monotonic",
+                "detection_phase",
+                "detection_latency_ms",
+                "wait_elapsed_seconds",
+                "post_wait_ms",
+                "detection_max_ms",
+            )
         }
     return summary
 
@@ -2011,9 +2105,7 @@ def _observe_content(payload: dict[str, Any]) -> Any:
     text = runtime_tools.dumps_tool(payload)
     observation = payload.get("observation")
     preview = (
-        observation.get("results", {}).get("preview")
-        if isinstance(observation, dict)
-        else None
+        observation.get("results", {}).get("preview") if isinstance(observation, dict) else None
     )
     if not isinstance(preview, dict) or not preview.get("ok"):
         return text

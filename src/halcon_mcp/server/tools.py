@@ -50,7 +50,7 @@ SOLUTION_DISCOVERY_GUIDANCE = (
     "方案发现：开放式或复杂定位、匹配、测量、标定、配准、缺陷检测及难以解释的鲁棒性问题，"
     "先明确目标、约束和图像变化因素，在选择算法前优先用 get_guide_links 或 "
     'search_knowledge(kind="guide") 检索官方方案，按需用 read_guide_section 读取少量相关页，'
-    "并用 search_examples / read_example 核对官方实现。kind=\"all\" 保持算子、示例、指南的顺序；"
+    '并用 search_examples / read_example 核对官方实现。kind="all" 保持算子、示例、指南的顺序；'
     "方案发现使用指南专用入口。\n"
     "简单阈值、形态学、已指定算子或明确修改任务可直接查算子和示例。"
     "无相关条目或页面不可读时，记录实际状态，转向示例、算子与实测；"
@@ -75,8 +75,8 @@ USAGE_GUIDE: dict[str, dict[str, str]] = {
             "所有结果都带 halcon_version 与来源路径；查不到时返回 unavailable，"
             "不要凭记忆补全签名。\n"
             + SOLUTION_DISCOVERY_GUIDANCE
-            + "**典型用法**：用 get_operator(batch=[...], detail=\"compact\") 一次核对本次"
-            "真正要用的算子；需要参数细节时只对那一个算子查 detail=\"full\"。"
+            + '**典型用法**：用 get_operator(batch=[...], detail="compact") 一次核对本次'
+            '真正要用的算子；需要参数细节时只对那一个算子查 detail="full"。'
             "编写多个对象的操作时优先考虑控制元组与原生批量算子；有顺序依赖、条件分支或"
             "语义不等价时用 for。\n"
             "需要交付**可运行**的 .hdev 时，先看 topic=generating：本机 HALCON 的 "
@@ -87,17 +87,16 @@ USAGE_GUIDE: dict[str, dict[str, str]] = {
     "workflow": {
         "title": "推荐的查询流程",
         "body": (
-            SOLUTION_DISCOVERY_GUIDANCE
-            + "1. 列出**这次真正要用的**算子（通常 5–10 个），用 "
-            "get_operator(batch=[...], detail=\"compact\") 一次核对签名与来源。\n"
+            SOLUTION_DISCOVERY_GUIDANCE + "1. 列出**这次真正要用的**算子（通常 5–10 个），用 "
+            'get_operator(batch=[...], detail="compact") 一次核对签名与来源。\n'
             "   逐名称单查会把每次 3–7 KB 的 description/params 全部塞进上下文；"
             "compact 返回签名、来源及适用的单位/坐标 attention。\n"
-            "   批量上限 10 个名称；需要参数细节时可用 parameter=\"orientation\" 等正式参数名或结果名"
-            "定向读取，先定位参数段再应用正文预算；其余细节使用 detail=\"full\"。\n"
-            "2. 名称查不到时看返回的 kind：kind=\"procedure\" 说明它是官方 procedure"
+            '   批量上限 10 个名称；需要参数细节时可用 parameter="orientation" 等正式参数名或结果名'
+            '定向读取，先定位参数段再应用正文预算；其余细节使用 detail="full"。\n'
+            '2. 名称查不到时看返回的 kind：kind="procedure" 说明它是官方 procedure'
             "库成员（如 disp_message、dev_update_off），按 call_form 调用并 import 对应"
-            " .hdvp/.hdpl；kind=\"unknown\" 才按 next_steps 换关键词或用 "
-            "search_knowledge(kind=\"operator\") 找正确名称。\n"
+            ' .hdvp/.hdpl；kind="unknown" 才按 next_steps 换关键词或用 '
+            'search_knowledge(kind="operator") 找正确名称。\n'
             "3. 方案涉及多个算子时，用 search_examples(operator=...) 找官方示例，"
             "再用 read_example 按行段读取真实代码。\n"
             "4. 若需补充方案依据，沿用前述方案发现路径，按页读取相关指南。\n"
@@ -108,12 +107,15 @@ USAGE_GUIDE: dict[str, dict[str, str]] = {
             "提交纯 HDevelop code；详情见 topic=generating，`halcon-mcp hdev new` 为备选。"
             "再用 validate_hdevelop 确认加载，并显式 run_hdevelop 验证变量。"
             "outputs 默认空集合，默认不作即时采样；显式 outputs 的采样进入回执。"
+            "脚本使用动态文件/目录时，用 run_hdevelop 的 extra_inputs 或 extra_input_dirs 声明；"
+            "目录声明默认非递归、文件名排序且最多 200 个文件 / 256 MiB。字面量 list_files/list_image_files"
+            "目录会 best-effort 发现；未解析且未声明的路径会显示 inputs_untracked/input_warnings。"
             'capture_policy="lightweight" 默认在成功后将其余标量/小元组仅写 run.json，'
             '"none" 关闭；get_run_variables 按名读取值或 skipped 与原因。'
             "预算为字符串 4 KiB、元组 64 项、单变量 16 KiB、每次 256 变量/4096 项/1 MiB。"
             + LIGHTWEIGHT_CAPTURE_TIME_DESCRIPTION
             + "capture_control 用于在 Worker 内留存控制变量引用，供 inspect_runtime。"
-            'Runtime 的 validate_hdevelop/run_hdevelop/read_hdevelop_code/capture_view/'
+            "Runtime 的 validate_hdevelop/run_hdevelop/read_hdevelop_code/capture_view/"
             'edit_hdevelop_code 均接受可选 detail="compact"（默认）/"full"（落盘记录始终完整）。'
             "Runtime 为无头（无 GUI）执行：dev_display/dev_disp_text 仅记录不渲染，触发 "
             'run_hdevelop 回执中的 warnings[]（code="display_not_rendered"，含被忽略调用名与次数），'
@@ -158,7 +160,7 @@ USAGE_GUIDE: dict[str, dict[str, str]] = {
     "generating": {
         "title": "用纯 HDevelop 源码创建、读取、编辑和验证程序",
         "body": (
-            "**新建首选：独立 Runtime MCP 的 edit_hdevelop_code(mode=\"create\")。**\n"
+            '**新建首选：独立 Runtime MCP 的 edit_hdevelop_code(mode="create")。**\n'
             "将纯 HDevelop body 提交给共享生成器，按文件后缀选择参数。示例：\n"
             '  edit_hdevelop_code(path="D:/work/new.hdev", mode="create", '
             'code="* 示例\\nCount := 3", dry_run=true)\n'
@@ -172,7 +174,7 @@ USAGE_GUIDE: dict[str, dict[str, str]] = {
             ".hdpl 仅接收非空 procedures 列表，项含唯一合法且非 main 的 name、非空 code，可选 parameters、"
             "visibility=public|private、documentation 字符串或 fields/parameters 结构；文件名不绑定过程名，生成原生 <library />。"
             "未知字段及超过 4 MiB 的源码会拒绝；procedures 只适用于 .hdpl。create 省略 expected_sha256/edits；"
-            "默认 mode=\"edit\" 仍要求它们。\n"
+            '默认 mode="edit" 仍要求它们。\n'
             "**已有文件：read → edit。** read_hdevelop_code 返回 file_sha256 与 Procedure 内"
             "1 起 body_line；将该 SHA 作为 expected_sha256，使用 edits 做精准修改，"
             "先 dry_run=true 看 diff，再 dry_run=false 提交。\n"
@@ -276,8 +278,12 @@ def _error(code: str, message: str) -> dict[str, Any]:
 def _base(kb: KnowledgeBase | None, runtime_version: str | None = None) -> dict[str, Any]:
     if kb is None:
         return {
-            "ok": True, "halcon_version": "", "index_built_at": "", "origin": "local",
-            "knowledge_available": False, "knowledge_compatibility": "UNVERIFIED",
+            "ok": True,
+            "halcon_version": "",
+            "index_built_at": "",
+            "origin": "local",
+            "knowledge_available": False,
+            "knowledge_compatibility": "UNVERIFIED",
         }
     try:
         payload = {
@@ -428,7 +434,7 @@ def search_knowledge(
 _OPERATOR_DETAILS = ("full", "compact")
 
 _UNKNOWN_NEXT_STEPS = (
-    "用 search_knowledge(kind=\"operator\", query=...) 核对官方名称拼写。",
+    '用 search_knowledge(kind="operator", query=...) 核对官方名称拼写。',
     "官方 procedure 库成员（如 disp_message、dev_update_off）不是算子，没有 Operator Reference 签名。",
     "确认本机 HALCON 安装包含 doc/html/reference/operators。",
 )
@@ -438,14 +444,20 @@ def _operator_attention(operator: dict[str, Any]) -> list[str]:
     name = str(operator.get("name") or "")
     attention = []
     if name == "get_data_code_2d_results":
-        attention.append("ResultNames='orientation' 的单位为度（degrees），范围 [-180, 180]，逆时针为正。")
+        attention.append(
+            "ResultNames='orientation' 的单位为度（degrees），范围 [-180, 180]，逆时针为正。"
+        )
     if name == "hom_vector_to_proj_hom_mat2d":
-        attention.append("图像点按 x=Row、y=Col 传入；用于图像/区域/XLD 的矩阵以像素左上角为原点，"
-                         "从像素中心坐标估计矩阵前，源点和目标点均加 0.5 px。")
+        attention.append(
+            "图像点按 x=Row、y=Col 传入；用于图像/区域/XLD 的矩阵以像素左上角为原点，"
+            "从像素中心坐标估计矩阵前，源点和目标点均加 0.5 px。"
+        )
     elif name.startswith("projective_trans_") and not name.endswith("_3d"):
-        attention.append("二维图像坐标按 x=Row、y=Col；像素中心与像素左上角相差 0.5 px。"
-                         "projective_trans_point_2d 使用像素中心坐标；projective_trans_image/region/contour_xld "
-                         "使用像素边缘约定；projective_trans_pixel 在内部对输入加 0.5、输出减 0.5。")
+        attention.append(
+            "二维图像坐标按 x=Row、y=Col；像素中心与像素左上角相差 0.5 px。"
+            "projective_trans_point_2d 使用像素中心坐标；projective_trans_image/region/contour_xld "
+            "使用像素边缘约定；projective_trans_pixel 在内部对输入加 0.5、输出减 0.5。"
+        )
     if re.search(r"calib|camera|data_code|bar_code|hom_mat|affine_trans|projective_trans", name):
         extras = operator.get("extras") or {}
         if isinstance(extras, str):
@@ -457,19 +469,26 @@ def _operator_attention(operator: dict[str, Any]) -> list[str]:
 
 def _parameter_filter(operator: dict[str, Any], parameter: str) -> dict[str, Any]:
     """先定位正式参数或结果名段落，再应用既有正文预算。"""
-    params = [item for item in operator.get("params", [])
-              if item["name"].casefold() == parameter.casefold()]
+    params = [
+        item
+        for item in operator.get("params", [])
+        if item["name"].casefold() == parameter.casefold()
+    ]
     description = str(operator.get("description") or "")
     headings = list(re.finditer(r"(?m)^'[^'\n]+'(?:,\s*'[^'\n]+')*:\s*$", description))
     sections = []
     for index, heading in enumerate(headings):
-        if parameter.casefold() in [name.casefold() for name in re.findall(r"'([^']+)'", heading[0])]:
+        if parameter.casefold() in [
+            name.casefold() for name in re.findall(r"'([^']+)'", heading[0])
+        ]:
             end = headings[index + 1].start() if index + 1 < len(headings) else len(description)
-            sections.append(description[heading.start():end].strip())
+            sections.append(description[heading.start() : end].strip())
     return {
-        "parameter": parameter, "parameter_status": "ok" if params or sections else "unavailable",
+        "parameter": parameter,
+        "parameter_status": "ok" if params or sections else "unavailable",
         "params": params,
-        "description": "\n\n".join(dict.fromkeys(sections)) if sections
+        "description": "\n\n".join(dict.fromkeys(sections))
+        if sections
         else "\n".join(str(item.get("description") or "") for item in params),
     }
 
@@ -557,7 +576,7 @@ def _unavailable_entry(ctx: ToolContext, name: str, *, normalized: str) -> dict[
             ),
             "next_steps": [
                 "需要调用它时按 call_form 传参，并在代码里 import 对应 .hdvp/.hdpl。",
-                "需要算子签名时改用 search_knowledge(kind=\"operator\", query=...)。",
+                '需要算子签名时改用 search_knowledge(kind="operator", query=...)。',
             ],
         }
         if ambiguous:
@@ -573,7 +592,7 @@ def _unavailable_entry(ctx: ToolContext, name: str, *, normalized: str) -> dict[
             )
             entry["next_steps"] = [
                 "先比对 candidates[].call_form，确认这次要用的库文件再传参。",
-                "需要算子签名时改用 search_knowledge(kind=\"operator\", query=...)。",
+                '需要算子签名时改用 search_knowledge(kind="operator", query=...)。',
             ]
         return entry
     return {
@@ -581,15 +600,17 @@ def _unavailable_entry(ctx: ToolContext, name: str, *, normalized: str) -> dict[
         "kind": "unknown",
         "status": "unavailable",
         "message": (
-            "本机索引中没有该算子。注意：只支持 本机 HALCON 的 HDevelop 签名；"
-            "参数不会被猜测。"
+            "本机索引中没有该算子。注意：只支持 本机 HALCON 的 HDevelop 签名；参数不会被猜测。"
         ),
         "next_steps": list(_UNKNOWN_NEXT_STEPS),
     }
 
 
 def _single_operator_payload(
-    ctx: ToolContext, normalized: str, operator: dict[str, Any], detail: str,
+    ctx: ToolContext,
+    normalized: str,
+    operator: dict[str, Any],
+    detail: str,
     parameter: str | None = None,
 ) -> dict[str, Any]:
     payload = _base(ctx.kb, ctx.runtime_version)
@@ -601,7 +622,9 @@ def _single_operator_payload(
         if attention := _operator_attention(operator):
             payload["attention"] = attention
     if parameter is not None:
-        payload.update(_parameter_filter(operator, parameter), description_truncated=False, truncated=False)
+        payload.update(
+            _parameter_filter(operator, parameter), description_truncated=False, truncated=False
+        )
     description = str(payload.get("description") or "")
     if parameter is None and len(description) > MAX_OPERATOR_DESCRIPTION_CHARS:
         payload["description"] = description[:MAX_OPERATOR_DESCRIPTION_CHARS]
@@ -615,7 +638,10 @@ def _single_operator_payload(
 
 
 def _batch_operator_payload(
-    ctx: ToolContext, names: list[str], detail: str, parameter: str | None = None,
+    ctx: ToolContext,
+    names: list[str],
+    detail: str,
+    parameter: str | None = None,
 ) -> dict[str, Any]:
     """批量查询：保持请求顺序与重复项，逐条给出可核验来源或未收录诊断。
 
@@ -659,9 +685,7 @@ def _batch_operator_payload(
             "returned": len(results),
             "limit": MAX_BATCH_NAMES,
             "results": results,
-            "not_found": [
-                row["name"] for row in results if row.get("status") == "unavailable"
-            ],
+            "not_found": [row["name"] for row in results if row.get("status") == "unavailable"],
         }
     )
     if invalid:
@@ -690,7 +714,11 @@ def get_operator(
     if detail not in _OPERATOR_DETAILS:
         return _error("invalid_argument", "detail 必须是 full 或 compact")
     if parameter is not None:
-        if not isinstance(parameter, str) or not parameter.strip() or len(parameter) > MAX_QUERY_CHARS:
+        if (
+            not isinstance(parameter, str)
+            or not parameter.strip()
+            or len(parameter) > MAX_QUERY_CHARS
+        ):
             return _error("invalid_argument", "parameter 须为非空参数名或结果名，最多 200 字符")
         parameter = parameter.strip()
     if batch is not None:
@@ -748,9 +776,7 @@ def search_examples(
     start = _clamp_offset(offset)
     try:
         # query 与 operator 同时给出时必须同时生效；只按算子过滤会静默丢弃关键词。
-        rows, total = ctx.kb.examples_matching(
-            text or "", operator=op, limit=limited, offset=start
-        )
+        rows, total = ctx.kb.examples_matching(text or "", operator=op, limit=limited, offset=start)
         results = [_example_summary(row) for row in rows]
     except KnowledgeError as exc:
         return _error("query_failed", str(exc))
@@ -1050,8 +1076,7 @@ def halcon_usage_guide(ctx: ToolContext, topic: str = "overview") -> dict[str, A
     if ctx.kb is None:
         payload["knowledge_index"] = {
             "available": False,
-            "reason": ctx.unavailable_reason
-            or "知识库不可用：请先运行 `halcon-mcp index update`",
+            "reason": ctx.unavailable_reason or "知识库不可用：请先运行 `halcon-mcp index update`",
         }
     return payload
 

@@ -165,7 +165,7 @@ Beyond running HALCON code, HALCON MCP includes a deterministic coding-style and
 | | `build_golden` | Generate a candidate Golden via an independent pipeline (`mark_verified=false` by default until human review) |
 | | `get_experiment_status` | Read connection-scoped experiment ownership, status, Worker PID, and cancellation/interruption state |
 
-The optional `run_hdevelop` parameter `extra_inputs: list[str]` declares input images, models, and standards files for a run, including paths assembled from script variables that static discovery misses. For example:
+The optional `run_hdevelop` parameters `extra_inputs: list[str]` and `extra_input_dirs: list[str]` declare individual resources or directories when script paths are dynamic. Directories are expanded non-recursively in filename order, capped at 200 files and 256 MiB; truncation is reported as `inputs_truncated`. Literal `list_files` / `list_image_files` directories are discovered best-effort. Unresolved dynamic inputs without declarations are reported as `inputs_untracked` and `input_warnings`. For example:
 
 ```json
 {
@@ -174,15 +174,16 @@ The optional `run_hdevelop` parameter `extra_inputs: list[str]` declares input i
     "D:/project/images/input.png",
     "D:/project/models/digits.omc",
     "D:/project/halcon-mcp/HALCON_CODING_STANDARDS.md"
-  ]
+  ],
+  "extra_input_dirs": ["D:/project/images"]
 }
 ```
 
-Use absolute paths when possible; relative paths resolve from the MCP service's current working directory, and `~` expands to the user's home directory. Existing files receive SHA-256 fingerprints before and after execution, tied to the current `run_id` in `inputs[]` and `run.json`: `source="declared"`, `sha256` (after), `sha256_before` (before), and `bytes`. Two valid, different hashes add `content_changed=true`; a failed sampling phase adds `fingerprint_status="unverified"` and preserves any hash already obtained.
+Use absolute paths when possible; relative paths resolve from the MCP service's current working directory, and `~` expands to the user's home directory. Existing declared files receive SHA-256 fingerprints before and after execution, tied to the current `run_id` in `inputs[]` and `run.json`: `source="declared"`, `sha256` (after), `sha256_before` (before), and `bytes`. Files expanded from `extra_input_dirs` also carry `relative_path` and `declared_via="extra_input_dirs[index]"`; the receipt lists directory declarations in `input_directories`. Two valid, different hashes add `content_changed=true`; a failed sampling phase adds `fingerprint_status="unverified"` and preserves any hash already obtained.
 
 Each declared path is checked for a regular file, with file diagnostics independent of the script's `ok/status/exit_status`: missing files report `input_missing` (`exists=false`), directories and other non-files report `input_not_file` (`exists=true` when the path exists), permission failures report `input_permission_denied`, and other file I/O or SHA read failures report `input_io_error`. `inputs[].error` is a structured object; `errors[]` retains every failure with `phase="before"|"after"`, stable `code/kind`, `path`, `field="extra_inputs[index]"`, and `message`. OS exceptions also retain `cause.type/message/errno/winerror`. These diagnostics appear identically in compact/full receipts and `run.json`. Path expansion or resolution exceptions return `ok=false` before Worker startup, with `phase="resolve"`, the field, original path, and cause inside the top-level `error`; invalid paths or home-directory resolution failures use `input_path_error`.
 
-Static discoveries retain `source="static"`, and iconic inputs actually passed to a Procedure use `source="iconic_input"`; duplicate paths merge under the strongest source. A declaration records file identity, while the source indicates the evidence for actual loading. The new diagnostics apply to explicitly declared paths; omitting the parameter or passing `null` or `[]` preserves existing behavior and receipt fields.
+Static `read_image` files retain `source="static"`; files found in literal `list_files` / `list_image_files` directories also carry `discovery="list_files"` and best-effort metadata. Iconic inputs actually passed to a Procedure use `source="iconic_input"`; duplicate paths merge under the strongest source. A declaration records file identity, not proof of loading. A non-directory in `extra_input_dirs` returns `phase="resolve"`, `code="input_not_dir"`. Dynamic unresolved paths without matching declarations return `inputs_untracked=true` and `input_warnings`; warnings do not change execution status. `worker.stderr_tail` contains only the current call's unclassified stderr, while `stderr_log` retains the full log path; successful cleanup-phase `HObjectBase.__del__` / `#4051` output is reported as `worker.cleanup_warnings`. Other stderr exceptions remain failures. Omitting either declaration parameter or passing `null` / `[]` preserves previous discovery behavior.
 
 ---
 

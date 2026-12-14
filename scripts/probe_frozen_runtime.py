@@ -6,6 +6,7 @@
 仅运行冻结目录中的 halcon-mcp.exe，MVTec 绑定来自用户指定解释器。
 所有日志和测试脚本写入项目 tmp/frozen-runtime-release-probe。
 """
+
 from __future__ import annotations
 
 import argparse
@@ -25,24 +26,25 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_EXE = PROJECT_ROOT / "build/pyinstaller/dist/halcon-mcp/halcon-mcp.exe"
 DEFAULT_PYTHON = PROJECT_ROOT / ".venv-runtime/Scripts/python.exe"
 DEFAULT_TEST = PROJECT_ROOT / "tmp/frozen-runtime-release-probe"
-EXPECTED_RUNTIME_TOOL_NAMES = frozenset({
-    "build_golden",
-    "capture_view",
-    "compare_runs",
-    "convert_hdevelop_source",
-    "edit_hdevelop_code",
-    "get_experiment_status",
-    "get_run_variables",
-    "inspect_runtime",
-    "open_view",
-    "read_hdevelop_code",
-    "release_runtime_objects",
-    "run_hdevelop",
-    "sweep_parameters",
-    "update_view",
-    "validate_hdevelop",
-})
-
+EXPECTED_RUNTIME_TOOL_NAMES = frozenset(
+    {
+        "build_golden",
+        "capture_view",
+        "compare_runs",
+        "convert_hdevelop_source",
+        "edit_hdevelop_code",
+        "get_experiment_status",
+        "get_run_variables",
+        "inspect_runtime",
+        "open_view",
+        "read_hdevelop_code",
+        "release_runtime_objects",
+        "run_hdevelop",
+        "sweep_parameters",
+        "update_view",
+        "validate_hdevelop",
+    }
+)
 
 
 def _payload(result: object) -> dict[str, object]:
@@ -76,9 +78,12 @@ def _write_script(path: Path, *, size: int = 5, syntax_error: bool = False) -> N
         "area_center (SelectedRegions, Area, Row, Column)",
     )
     if path.suffix == ".hdvp":
-        source = render_procedure(ProcedureSpec(
-            name=path.stem, body=tuple(BodyItem("statement", line) for line in statements),
-        ))
+        source = render_procedure(
+            ProcedureSpec(
+                name=path.stem,
+                body=tuple(BodyItem("statement", line) for line in statements),
+            )
+        )
     else:
         source = render_program(statements=statements)
     path.write_text(source, encoding="utf-8")
@@ -148,7 +153,9 @@ async def probe(exe: Path, runtime_python: Path, workspace: Path) -> dict[str, o
     workspace.mkdir(parents=True, exist_ok=True)
     home = workspace / "home"
     bootstrap_receipt = home / "runtime" / "bootstrap-result.json"
-    assert not bootstrap_receipt.exists(), f"probe 必须在无 bootstrap receipt 时执行: {bootstrap_receipt}"
+    assert not bootstrap_receipt.exists(), (
+        f"probe 必须在无 bootstrap receipt 时执行: {bootstrap_receipt}"
+    )
     _write_mismatched_knowledge_index(home / "data" / "knowledge.db")
     script = workspace / "release-runtime-smoke.hdev"
     negative = workspace / "release-runtime-failure.hdev"
@@ -184,6 +191,8 @@ async def probe(exe: Path, runtime_python: Path, workspace: Path) -> dict[str, o
         run_tool = next(t for t in tools if t.name == "run_hdevelop")
         assert "observe" in run_tool.input_schema["properties"]
         assert "observe" not in run_tool.input_schema.get("required", [])
+        assert "extra_input_dirs" in run_tool.input_schema["properties"]
+        assert "extra_input_dirs" not in run_tool.input_schema.get("required", [])
         assert run_tool.output_schema["properties"]["result"]["type"] == "string"
 
         validate = _payload(await session.call_tool("validate_hdevelop", {"path": str(script)}))
@@ -218,12 +227,17 @@ async def probe(exe: Path, runtime_python: Path, workspace: Path) -> dict[str, o
         assert Path(display["path"]).is_file(), display
         assert display["width"] == 128 and display["height"] == 128
 
-        negative_validate = _payload(await session.call_tool(
-            "validate_hdevelop", {"path": str(negative)},
-        ))
+        negative_validate = _payload(
+            await session.call_tool(
+                "validate_hdevelop",
+                {"path": str(negative)},
+            )
+        )
         assert negative_validate.get("ok") is True, negative_validate
         observation = {
-            "image": "Image", "regions": "SelectedRegions", "preview": True,
+            "image": "Image",
+            "regions": "SelectedRegions",
+            "preview": True,
             "metrics": ["count", "area", "center"],
         }
         negative_runs = []
@@ -233,31 +247,51 @@ async def probe(exe: Path, runtime_python: Path, workspace: Path) -> dict[str, o
             ("observe", {"observe": observation}),
             ("capture_observe", {"capture_iconic": ["Image", "Smoothed"], "observe": observation}),
         ):
-            failed = _payload(await session.call_tool(
-                "run_hdevelop", {"path": str(negative), **options},
-            ))
+            failed = _payload(
+                await session.call_tool(
+                    "run_hdevelop",
+                    {"path": str(negative), **options},
+                )
+            )
             negative_runs.append({"mode": mode, **_operator_failure(failed, negative)})
 
-        procedure_validate = _payload(await session.call_tool(
-            "validate_hdevelop", {"path": str(procedure)},
-        ))
+        procedure_validate = _payload(
+            await session.call_tool(
+                "validate_hdevelop",
+                {"path": str(procedure)},
+            )
+        )
         assert procedure_validate.get("ok") is True, procedure_validate
-        assert not bootstrap_receipt.exists(), "Worker .hdvp validation unexpectedly required bootstrap receipt"
-        procedure_failed = _payload(await session.call_tool("run_hdevelop", {"path": str(procedure)}))
+        assert not bootstrap_receipt.exists(), (
+            "Worker .hdvp validation unexpectedly required bootstrap receipt"
+        )
+        procedure_failed = _payload(
+            await session.call_tool("run_hdevelop", {"path": str(procedure)})
+        )
         procedure_receipt = _operator_failure(procedure_failed, procedure)
-        syntax_failed = _payload(await session.call_tool("validate_hdevelop", {"path": str(syntax)}))
+        syntax_failed = _payload(
+            await session.call_tool("validate_hdevelop", {"path": str(syntax)})
+        )
         syntax_receipt = _failure_receipt(syntax_failed, syntax)
         assert syntax_receipt["failure"]["kind"] == "program_syntax", syntax_receipt
 
-        recovered = _payload(await session.call_tool(
-            "run_hdevelop", {"path": str(script), "outputs": ["Count"]},
-        ))
-        assert recovered.get("ok") is True and recovered["variables"]["Count"]["items"] == [1], recovered
+        recovered = _payload(
+            await session.call_tool(
+                "run_hdevelop",
+                {"path": str(script), "outputs": ["Count"]},
+            )
+        )
+        assert recovered.get("ok") is True and recovered["variables"]["Count"]["items"] == [1], (
+            recovered
+        )
         assert "observation" not in recovered, recovered
         assert recovered["source_unchanged"] is True, recovered
-        variables = _payload(await session.call_tool(
-            "get_run_variables", {"run_id": recovered["run_id"], "names": ["Count"]},
-        ))
+        variables = _payload(
+            await session.call_tool(
+                "get_run_variables",
+                {"run_id": recovered["run_id"], "names": ["Count"]},
+            )
+        )
         assert variables["variables"]["Count"]["items"] == [1], variables
         return {
             "exe": str(exe),

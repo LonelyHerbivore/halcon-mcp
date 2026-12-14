@@ -165,24 +165,24 @@
 | | `build_golden` | 用独立管线生成候选 Golden（默认 `mark_verified=false`，须人工复核才算验收真值） |
 | | `get_experiment_status` | 查询本连接发起的实验归属、状态、Worker PID 与中断原因（只读本地记录） |
 
-`run_hdevelop` 的可选参数 `extra_inputs: list[str]` 可显式声明本次运行的输入图像、模型和规范文件，补齐脚本内变量拼接路径的静态发现缺口。例如：
+`run_hdevelop` 可用 `extra_inputs: list[str]` 声明单个文件，用 `extra_input_dirs: list[str]` 声明目录，补齐脚本动态路径的静态发现缺口。目录默认非递归、按文件名排序展开，上限为 200 个文件和 256 MiB；超限会返回 `inputs_truncated=true`。字面量 `list_files` / `list_image_files` 目录也会 best-effort 静态发现；未声明的动态输入会返回 `inputs_untracked` 与 `input_warnings`。例如：
 
 ```json
 {
   "path": "D:/project/inspect.hdev",
   "extra_inputs": [
-    "D:/project/images/input.png",
     "D:/project/models/digits.omc",
     "D:/project/halcon-mcp/HALCON_CODING_STANDARDS.md"
-  ]
+  ],
+  "extra_input_dirs": ["D:/project/images"]
 }
 ```
 
-声明路径建议使用绝对路径；相对路径按 MCP 服务的当前工作目录解析，`~` 展开为用户主目录。现有文件的执行前后 SHA-256 会随本次 `run_id` 记录在 `inputs[]` 和 `run.json` 中：`source="declared"`、`sha256`（运行后）、`sha256_before`（运行前）、`bytes`。两份有效 SHA 确认不同时追加 `content_changed=true`；任一阶段采样失败记 `fingerprint_status="unverified"`，保留已取得的 SHA。
+声明路径建议使用绝对路径；相对路径按 MCP 服务的当前工作目录解析，`~` 展开为用户主目录。声明文件的执行前后 SHA-256 会随本次 `run_id` 记录在 `inputs[]` 和 `run.json` 中：`source="declared"`、`sha256`（运行后）、`sha256_before`（运行前）、`bytes`。目录展开的每个文件还带 `relative_path` 与 `declared_via="extra_input_dirs[index]"`，目录本身记录在 `input_directories[]`。两份有效 SHA 确认不同时追加 `content_changed=true`；任一阶段采样失败记 `fingerprint_status="unverified"`，保留已取得的 SHA。
 
-声明项逐项检查常规文件类型，文件诊断独立于脚本的 `ok/status/exit_status`：缺失文件为 `input_missing`（`exists=false`），目录等为 `input_not_file`（路径存在时 `exists=true`）；权限失败为 `input_permission_denied`，其余文件 I/O/SHA 读取失败为 `input_io_error`。`inputs[].error` 是结构化对象，`errors[]` 按 `phase="before"|"after"` 保存全部失败，包含稳定的 `code/kind`、`path`、`field="extra_inputs[index]"`、`message`；操作系统异常另保留 `cause.type/message/errno/winerror`。这些诊断在 compact/full 与 `run.json` 中一致。路径展开或解析异常在 Worker 启动前返回 `ok=false`，顶层 `error` 以 `phase="resolve"` 标明字段、原始路径和原因；无效路径或主目录解析失败为 `input_path_error`。
+`extra_inputs` 声明项逐项检查常规文件类型，目录则必须是现有目录，否则 Worker 启动前返回 `phase="resolve"`、`code="input_not_dir"`。文件 SHA/类型诊断独立于脚本的 `ok/status/exit_status`，执行期间内容变化会记入 `content_changed`。`inputs[].error` 为结构化对象，`errors[]` 按 `phase="before"|"after"` 保存失败原因。
 
-静态发现的路径保持 `source="static"`，实际送入 Procedure 的图标输入使用 `source="iconic_input"`；同一路径去重并保留最强来源。声明记录文件身份，脚本的实际加载情况仍按来源分级。上述新增诊断仅用于显式声明的路径；省略、传 `null` 或 `[]` 时沿用现有行为与回执字段。
+静态 `read_image` 文件保持 `source="static"`；字面量 `list_files` / `list_image_files` 目录中的文件额外标记 `discovery="list_files"`、`best_effort=true`。实际送入 Procedure 的图标输入使用 `source="iconic_input"`；同一路径去重并保留最强来源。声明记录文件身份，不证明脚本实际加载。未声明动态路径会设置 `inputs_untracked=true` 和 `input_warnings`，但不改变执行状态。`worker.stderr_tail` 仅含本次未归类 stderr，`stderr_log` 保留完整日志路径；成功调用的 `HObjectBase.__del__` / `#4051` 清理期噪声进入 `worker.cleanup_warnings`，其他 stderr 异常仍按运行错误返回。省略、传 `null` 或 `[]` 时沿用现有行为。
 
 ---
 

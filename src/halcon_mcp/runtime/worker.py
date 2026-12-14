@@ -253,8 +253,8 @@ def _runtime_identity() -> RuntimeIdentity:
     try:
         ha = _halcon()
         image = ha.gen_image_const("byte", 4, 4)
-        with contextlib.suppress(Exception):
-            ha.clear_obj(image)
+        # Python 绑定拥有 HObject；显式 clear_obj 会与 __del__ 二次释放（#4051）。
+        del image
         halcon_bin = os.environ.get("HALCON_MCP_HALCON_BIN")
         root = Path(halcon_bin).parent.parent if halcon_bin else None
         if root is None:
@@ -269,7 +269,9 @@ def _runtime_identity() -> RuntimeIdentity:
             path_bin = halcon_bin_from_path(os.environ.get("PATH", ""))
             root = path_bin.parent.parent if path_bin is not None else None
         if root is None:
-            raise VersionPolicyError("halcon_root_unavailable", "无法确定 Runtime 使用的 HALCON 安装根目录。")
+            raise VersionPolicyError(
+                "halcon_root_unavailable", "无法确定 Runtime 使用的 HALCON 安装根目录。"
+            )
         install_version = str(read_install_version(root))
         binding_version = str(ha.meta.halcon_version)
         native_version = str(ha.get_system_s("file_version"))
@@ -309,7 +311,10 @@ def _runtime_identity_payload(*, strict_knowledge: bool = True) -> dict[str, Any
         knowledge_available=knowledge_error is None,
         knowledge_version=knowledge_version,
         knowledge_compatibility=compatibility.compatibility,
-        knowledge_warnings=[*compatibility.warnings, *([knowledge_error] if knowledge_error else [])],
+        knowledge_warnings=[
+            *compatibility.warnings,
+            *([knowledge_error] if knowledge_error else []),
+        ],
     )
     if (
         strict_knowledge
@@ -320,7 +325,10 @@ def _runtime_identity_payload(*, strict_knowledge: bool = True) -> dict[str, Any
         raise ContractError(
             "知识索引不可用或版本与 Runtime 不兼容；严格版本模式已启用。",
             kind="knowledge_version_mismatch",
-            details={"knowledge_version": knowledge_version, "runtime_version": identity.native_version},
+            details={
+                "knowledge_version": knowledge_version,
+                "runtime_version": identity.native_version,
+            },
         )
     return result
 
@@ -353,8 +361,11 @@ def _assert_source_runtime_version(script_text: str, runtime_version: str) -> li
         warnings.append(
             f"源码 HALCON 版本 {source_version} 与 Runtime 版本 {actual_version} 的 patch 不同；已放行。"
         )
-    if (source_version.build is not None and actual_version.build is not None
-            and source_version.build != actual_version.build):
+    if (
+        source_version.build is not None
+        and actual_version.build is not None
+        and source_version.build != actual_version.build
+    ):
         warnings.append(
             f"源码 HALCON build 版本 {source_version} 与 Runtime build 版本 {actual_version} 不同；已放行。"
         )
@@ -409,7 +420,8 @@ def _failure_from_exception(
         "errors": [],
         "errors_meta": {},
         "location_source": {
-            key: value for key, value in (location_source or {}).items()
+            key: value
+            for key, value in (location_source or {}).items()
             if key not in ("candidate_sources", "source_calls", "prior_loaded_procedures")
         },
     }
@@ -454,7 +466,9 @@ def _failure_from_exception(
         )
     except Exception as diagnostic:
         diagnostics.append(describe_diagnostic_error(diagnostic, stage="source_mapping"))
-    if "--protected--" in message or any(item.get("reason") == "protected_source" for item in failure["errors"]):
+    if "--protected--" in message or any(
+        item.get("reason") == "protected_source" for item in failure["errors"]
+    ):
         failure["operator"] = None
         failure["detail"] = "HALCON 返回受保护 Procedure 的公开错误；正文与算子保持隐藏"
     if diagnostics:
@@ -493,7 +507,10 @@ def _read_control_vars(
 
 
 def _read_lightweight_vars(
-    reader: Any, names: list[str], outputs: list[str], *,
+    reader: Any,
+    names: list[str],
+    outputs: list[str],
+    *,
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
     clock: Callable[[], float] | None = None,
 ) -> dict[str, Any]:
@@ -548,8 +565,10 @@ def _read_lightweight_vars(
         size = len(encoded.encode("utf-8")) + 2 * len(encoded.splitlines()) + 2
         if size > LIGHTWEIGHT_MAX_VARIABLE_BYTES:
             reason = "variable_too_large"
-        elif (used_bytes + size > LIGHTWEIGHT_MAX_TOTAL_BYTES
-              or used_items + len(values) > LIGHTWEIGHT_MAX_TOTAL_ITEMS):
+        elif (
+            used_bytes + size > LIGHTWEIGHT_MAX_TOTAL_BYTES
+            or used_items + len(values) > LIGHTWEIGHT_MAX_TOTAL_ITEMS
+        ):
             reason = "total_budget_exceeded"
         if reason:
             skipped[name] = {"reason": reason}
@@ -625,9 +644,7 @@ def _run_source_context(engine: Any, job: dict[str, Any]) -> dict[str, Any]:
     return context
 
 
-def _run_program_call(
-    job: dict[str, Any], script: Path, script_text: str
-) -> dict[str, Any]:
+def _run_program_call(job: dict[str, Any], script: Path, script_text: str) -> dict[str, Any]:
     ha = _halcon()
     recorder = SilentDevOperators()
     engine = ha.HDevEngine()
@@ -695,7 +712,9 @@ def _run_program_call(
         result["variable_errors"] = errors
     if job.get("capture_policy", DEFAULT_CAPTURE_POLICY) == CAPTURE_POLICY_LIGHTWEIGHT:
         result["lightweight_capture"] = _read_lightweight_vars(
-            call.get_control_var_by_name, available, outputs,
+            call.get_control_var_by_name,
+            available,
+            outputs,
             timeout_seconds=job.get("timeout_seconds", DEFAULT_TIMEOUT_SECONDS),
         )
     if iconic_names:
@@ -757,7 +776,9 @@ def _capture_objects(
     errors = dict(iconic.get("errors") or {})
     # 输入图标参数（Procedure 的 Image 等）不是「输出变量」，HALCON 没有按名读取
     # 它们的接口；但调用方显式要求捕获它们时，用 Worker 已持有的对象引用登记。
-    preset = {str(name): value for name, value in (iconic.get("preset") or {}).items() if name in names}
+    preset = {
+        str(name): value for name, value in (iconic.get("preset") or {}).items() if name in names
+    }
     stored = capture_run(
         ha,
         store,
@@ -778,9 +799,7 @@ def _capture_objects(
     }
 
 
-def _run_procedure_call(
-    job: dict[str, Any], script: Path, script_text: str
-) -> dict[str, Any]:
+def _run_procedure_call(job: dict[str, Any], script: Path, script_text: str) -> dict[str, Any]:
     ha = _halcon()
     recorder = SilentDevOperators()
     engine = ha.HDevEngine()
@@ -843,9 +862,7 @@ def _run_procedure_call(
         "procedure": procedure_name,
         "declared_output_control_params": declared_outputs,
         "applied_parameters": parameters,
-        "applied_iconic_inputs": {
-            name: str(path) for name, path in iconic_inputs.items()
-        },
+        "applied_iconic_inputs": {name: str(path) for name, path in iconic_inputs.items()},
     }
     variables: dict[str, dict[str, Any]] = {}
     errors: dict[str, str] = {}
@@ -866,13 +883,13 @@ def _run_procedure_call(
         payload["variable_errors"] = errors
     if job.get("capture_policy", DEFAULT_CAPTURE_POLICY) == CAPTURE_POLICY_LIGHTWEIGHT:
         payload["lightweight_capture"] = _read_lightweight_vars(
-            call.get_output_control_param_by_name, declared_outputs, outputs,
+            call.get_output_control_param_by_name,
+            declared_outputs,
+            outputs,
             timeout_seconds=job.get("timeout_seconds", DEFAULT_TIMEOUT_SECONDS),
         )
     if iconic_names:
-        payload["iconic"] = _read_iconic(
-            ha, call.get_output_iconic_param_by_name, iconic_names
-        )
+        payload["iconic"] = _read_iconic(ha, call.get_output_iconic_param_by_name, iconic_names)
     with contextlib.suppress(Exception):
         engine.unset_hdev_operator_impl()
     recorder.close()
@@ -917,13 +934,28 @@ def _validate(job: dict[str, Any], script: Path, script_text: str) -> dict[str, 
         if validation:
             from halcon_mcp.runtime.validation import verify_candidate_snapshot
 
-            payload.update({key: validation[key] for key in (
-                "target", "dependencies", "imports", "coverage", "validation_level", "body_verified", "executed")})
-            payload["environment"] = {"python_executable": sys.executable,
-                                      "python_version": sys.version.split()[0],
-                                      "halcon_version": _halcon_version(),
-                                      "halcon_root_env": os.environ.get("HALCONROOT"),
-                                      "worker_pid": os.getpid(), "worker_epoch": WORKER_EPOCH}
+            payload.update(
+                {
+                    key: validation[key]
+                    for key in (
+                        "target",
+                        "dependencies",
+                        "imports",
+                        "coverage",
+                        "validation_level",
+                        "body_verified",
+                        "executed",
+                    )
+                }
+            )
+            payload["environment"] = {
+                "python_executable": sys.executable,
+                "python_version": sys.version.split()[0],
+                "halcon_version": _halcon_version(),
+                "halcon_root_env": os.environ.get("HALCONROOT"),
+                "worker_pid": os.getpid(),
+                "worker_epoch": WORKER_EPOCH,
+            }
             verify_candidate_snapshot(validation)
             payload["snapshot_verified"] = True
             level = validation["validation_level"]
@@ -932,17 +964,25 @@ def _validate(job: dict[str, Any], script: Path, script_text: str) -> dict[str, 
             if level != "structure":
                 engine = ha.HDevEngine()
                 engine.set_procedure_path("")
-                payload["environment"]["initial_available_procedures"] = list(engine.get_procedure_names() or [])
-                payload["environment"]["initial_loaded_procedures"] = list(engine.get_loaded_procedure_names() or [])
+                payload["environment"]["initial_available_procedures"] = list(
+                    engine.get_procedure_names() or []
+                )
+                payload["environment"]["initial_loaded_procedures"] = list(
+                    engine.get_loaded_procedure_names() or []
+                )
                 import_only = level == "load" and script.suffix.lower() != ".hdev"
                 target_loading = not import_only
                 program = _load_program(ha, Path(validation["engine_file"]))
                 program_loaded = True
                 if validation.get("structural_failure"):
                     target_loading = False
-                    raise ContractError("共享源码结构校验失败；HALCON 加载回执仅作诊断", kind="program_format")
+                    raise ContractError(
+                        "共享源码结构校验失败；HALCON 加载回执仅作诊断", kind="program_format"
+                    )
                 if validation.get("driver_procedure"):
-                    loaded_target = ha.HDevProcedure.load_local(program, validation["driver_procedure"])
+                    loaded_target = ha.HDevProcedure.load_local(
+                        program, validation["driver_procedure"]
+                    )
                 elif script.suffix.lower() == ".hdev" and job["procedure"] != "main":
                     loaded_target = ha.HDevProcedure.load_local(program, job["procedure"])
                 else:
@@ -950,11 +990,13 @@ def _validate(job: dict[str, Any], script: Path, script_text: str) -> dict[str, 
                 payload["coverage"]["target_load"] = {
                     "status": "UNVERIFIED" if import_only else "PASS",
                     "evidence": "import_statement_load_only" if import_only else "HDevProgram.load",
-                    "scope": "driver_import_declaration" if import_only else "requested_target"}
+                    "scope": "driver_import_declaration" if import_only else "requested_target",
+                }
                 target_loading = False
                 native_used = list(loaded_target.get_used_procedure_names() or [])
-                payload["used_procedures"] = [name for name in native_used
-                                              if name != validation.get("driver_procedure")]
+                payload["used_procedures"] = [
+                    name for name in native_used if name != validation.get("driver_procedure")
+                ]
                 payload["local_procedures"] = list(program.get_local_procedure_names() or [])
                 payload["control_var_names"] = list(program.control_var_names or [])
                 payload["entry_procedure"] = job["procedure"]
@@ -966,48 +1008,85 @@ def _validate(job: dict[str, Any], script: Path, script_text: str) -> dict[str, 
                 identities = [validation["target"], *validation["dependencies"]]
                 available_procedures = set(payload["environment"]["initial_available_procedures"])
                 for name in dict.fromkeys(payload["used_procedures"]):
-                    sites = [site for site in validation.get("source_calls", [])
-                             if site["called_procedure"] == name]
+                    sites = [
+                        site
+                        for site in validation.get("source_calls", [])
+                        if site["called_procedure"] == name
+                    ]
                     if name == validation["target"]["procedure"]:
-                        sites.append({"candidate_sources": [validation["target"]["source_file"]],
-                                      "scope": "requested_target"})
+                        sites.append(
+                            {
+                                "candidate_sources": [validation["target"]["source_file"]],
+                                "scope": "requested_target",
+                            }
+                        )
                     for site in sites or [{}]:
-                        candidates = [{"source_file": item["source_file"], "file_sha256": item["file_sha256"]}
-                                      for item in identities
-                                      if item["source_file"] in site.get("candidate_sources", [])]
-                        builtin_dev = (not site.get("candidate_sources") and name.startswith("dev_")
-                                       and name in available_procedures)
-                        bindings.append({"procedure": name, "candidate_sources": candidates,
-                                         "call_site": {key: value for key, value in site.items()
-                                                       if key != "candidate_sources"},
-                                         "status": "PASS" if len(candidates) == 1 or builtin_dev else "UNVERIFIED",
-                                         "basis": ("halcon_available_dev_procedure" if builtin_dev else
-                                                   "native_used_names_and_lexical_call_scope")})
+                        candidates = [
+                            {"source_file": item["source_file"], "file_sha256": item["file_sha256"]}
+                            for item in identities
+                            if item["source_file"] in site.get("candidate_sources", [])
+                        ]
+                        builtin_dev = (
+                            not site.get("candidate_sources")
+                            and name.startswith("dev_")
+                            and name in available_procedures
+                        )
+                        bindings.append(
+                            {
+                                "procedure": name,
+                                "candidate_sources": candidates,
+                                "call_site": {
+                                    key: value
+                                    for key, value in site.items()
+                                    if key != "candidate_sources"
+                                },
+                                "status": "PASS"
+                                if len(candidates) == 1 or builtin_dev
+                                else "UNVERIFIED",
+                                "basis": (
+                                    "halcon_available_dev_procedure"
+                                    if builtin_dev
+                                    else "native_used_names_and_lexical_call_scope"
+                                ),
+                            }
+                        )
                 payload["dependency_bindings"] = bindings
                 unresolved = [item for item in bindings if item["status"] != "PASS"]
                 if unresolved:
-                    payload["candidate_sources"] = [source for item in unresolved for source in item["candidate_sources"]]
-                    payload["coverage"]["dependencies"] = {"status": "FAIL", "reason": "实际来源尚未唯一证实"}
+                    payload["candidate_sources"] = [
+                        source for item in unresolved for source in item["candidate_sources"]
+                    ]
+                    payload["coverage"]["dependencies"] = {
+                        "status": "FAIL",
+                        "reason": "实际来源尚未唯一证实",
+                    }
                     names = list(dict.fromkeys(item["procedure"] for item in unresolved))
                     raise ContractError(
                         "HALCON 已解析调用，但过程来源尚未唯一绑定: " + ", ".join(names),
-                        kind="dependency_ambiguous" if any(item["candidate_sources"] for item in unresolved)
+                        kind="dependency_ambiguous"
+                        if any(item["candidate_sources"] for item in unresolved)
                         else "dependency_unresolved",
                         details={"unresolved_procedures": names, "dependency_bindings": unresolved},
                     )
                 payload["coverage"]["dependencies"] = {
-                    "status": "UNVERIFIED" if any(edge.get("status") == "UNVERIFIED"
-                                                  for edge in validation["imports"]) else "PASS",
+                    "status": "UNVERIFIED"
+                    if any(edge.get("status") == "UNVERIFIED" for edge in validation["imports"])
+                    else "PASS",
                     "scope": "native_used_procedures_in_import_snapshot_or_available_dev_procedures",
                     "binding_details": "原生 used name 已从显式来源或 HALCON 可用 dev Procedure 核验；"
-                    "未使用缺失声明仍在 imports 保留 UNVERIFIED"}
+                    "未使用缺失声明仍在 imports 保留 UNVERIFIED",
+                }
                 if level == "body":
                     payload["body_verified"] = True
                     payload["coverage"]["body_parse"] = {
-                        "status": "PASS", "evidence": "HDevProgram.load_with_target_call",
-                        "scope": "target_and_native_reachable_procedures"}
+                        "status": "PASS",
+                        "evidence": "HDevProgram.load_with_target_call",
+                        "scope": "target_and_native_reachable_procedures",
+                    }
             verify_candidate_snapshot(validation)
-            payload["coverage"]["execution"]["reason"] = "validate 未调用 execute；执行须显式 run_hdevelop"
+            payload["coverage"]["execution"]["reason"] = (
+                "validate 未调用 execute；执行须显式 run_hdevelop"
+            )
         elif script.suffix.lower() == ".hdvp":
             engine = ha.HDevEngine()
             engine.set_procedure_path(str(script.parent))
@@ -1060,12 +1139,23 @@ def _validate(job: dict[str, Any], script: Path, script_text: str) -> dict[str, 
         if isinstance(exc, ContractError) and exc.details:
             payload["failure"]["details"] = dict(exc.details)
         if job.get("validation"):
-            native_procedure = getattr(exc, "procedure_name", None) or payload["failure"].get("procedure")
-            missing = [edge for edge in job["validation"]["imports"]
-                       if edge.get("status") == "UNVERIFIED" and edge["procedure"] == native_procedure]
-            if missing and any(token in str(exc) for token in ("unresolved procedure call", "No external procedure")):
+            native_procedure = getattr(exc, "procedure_name", None) or payload["failure"].get(
+                "procedure"
+            )
+            missing = [
+                edge
+                for edge in job["validation"]["imports"]
+                if edge.get("status") == "UNVERIFIED" and edge["procedure"] == native_procedure
+            ]
+            if missing and any(
+                token in str(exc)
+                for token in ("unresolved procedure call", "No external procedure")
+            ):
                 payload["failure"]["kind"] = "dependency_missing"
-                payload["coverage"]["dependencies"] = {"status": "FAIL", "reason": "原生调用无法解析，所在过程有缺失 import"}
+                payload["coverage"]["dependencies"] = {
+                    "status": "FAIL",
+                    "reason": "原生调用无法解析，所在过程有缺失 import",
+                }
             payload["failure"]["location_source"].update(
                 resolved=payload["failure"].get("resolved", False),
                 reason=payload["failure"].get("reason"),
@@ -1076,15 +1166,24 @@ def _validate(job: dict[str, Any], script: Path, script_text: str) -> dict[str, 
             os.chdir(cwd_before)
         except OSError as exc:
             payload["cwd_restore"] = {
-                "status": "failed", "path": cwd_before,
-                "error": {"type": type(exc).__name__, "message": str(exc),
-                          "errno": exc.errno, "winerror": getattr(exc, "winerror", None)},
+                "status": "failed",
+                "path": cwd_before,
+                "error": {
+                    "type": type(exc).__name__,
+                    "message": str(exc),
+                    "errno": exc.errno,
+                    "winerror": getattr(exc, "winerror", None),
+                },
             }
             payload["status"] = STATUS_FAILED
-            payload.setdefault("failure", {
-                "kind": "cwd_restore_failed", "message": str(exc),
-                "error_type": type(exc).__name__,
-            })
+            payload.setdefault(
+                "failure",
+                {
+                    "kind": "cwd_restore_failed",
+                    "message": str(exc),
+                    "error_type": type(exc).__name__,
+                },
+            )
     return payload
 
 
@@ -1113,15 +1212,11 @@ def _view_job(job: dict[str, Any], result_path: Path | None) -> dict[str, Any]:
     store = object_store()
     base = result_path.parent if result_path is not None else Path.cwd()
     output_dir = base / "images"
-    payload = handle_view_job(
-        ha, store, view_store(), job, output_dir=output_dir
-    )
+    payload = handle_view_job(ha, store, view_store(), job, output_dir=output_dir)
     payload.setdefault("worker_epoch", WORKER_EPOCH)
     # 作业协议要求顶层 status：成功=ok，业务拒绝=failed，但仍保留 ok=false 与
     # 结构化 error（父进程据此区分「作业没跑完」与「跑完了但业务拒绝」）。
-    payload.setdefault(
-        "status", STATUS_OK if payload.get("ok") else STATUS_FAILED
-    )
+    payload.setdefault("status", STATUS_OK if payload.get("ok") else STATUS_FAILED)
     return payload
 
 
@@ -1177,13 +1272,13 @@ def _inspect_job(job: dict[str, Any]) -> dict[str, Any]:
     payload["worker_epoch"] = store.epoch
     # 失败时保留 Inspector 自己给出的状态（expired 等），不要一律压成 failed：
     # 「引用已失效」与「这次检查出错」是两件不同的事。
-    payload["status"] = STATUS_OK if payload.get("ok") else str(payload.get("status") or STATUS_FAILED)
+    payload["status"] = (
+        STATUS_OK if payload.get("ok") else str(payload.get("status") or STATUS_FAILED)
+    )
     return payload
 
 
-def execute_job(
-    job: dict[str, Any], *, result_path: Path | None = None
-) -> dict[str, Any]:
+def execute_job(job: dict[str, Any], *, result_path: Path | None = None) -> dict[str, Any]:
     """执行一个作业字典，返回结果字典（永不抛，所有异常都变成结构化失败）。
 
     ``result_path`` 只用于把生成的 PNG 放进本次作业目录（``images/``）；不传时
@@ -1223,7 +1318,10 @@ def execute_job(
             )
             if kind == "validate":
                 result = _validate(job, script, script_text)
-            elif str(job.get("procedure") or "") not in ("", "main") or script.suffix.lower() == ".hdvp":
+            elif (
+                str(job.get("procedure") or "") not in ("", "main")
+                or script.suffix.lower() == ".hdvp"
+            ):
                 result = _run_procedure_call(job, script, script_text)
             else:
                 result = _run_program_call(job, script, script_text)

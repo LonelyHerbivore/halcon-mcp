@@ -75,6 +75,7 @@ from halcon_mcp.runtime.experiment_contract import (
     ExperimentError,
     parse_output_mapping,
 )
+from halcon_mcp.runtime.input_discovery import resolve_input_directory
 from halcon_mcp.runtime.objectives import ObjectivesError, parse_objectives
 from halcon_mcp.runtime.observe import (
     OBSERVE_KEYS,
@@ -110,17 +111,13 @@ if TYPE_CHECKING:  # 仅类型检查期导入：运行期避免与契约层的�
 class Controller(Protocol):
     """工具层依赖的最小控制器接口（便于用假实现做纯逻辑单测）。"""
 
-    def validate(self, request: ValidateRequest, *, cancel_event: Any = None) -> dict[str, Any]:
-        ...
+    def validate(self, request: ValidateRequest, *, cancel_event: Any = None) -> dict[str, Any]: ...
 
-    def run(self, request: RunRequest, *, cancel_event: Any = None) -> dict[str, Any]:
-        ...
+    def run(self, request: RunRequest, *, cancel_event: Any = None) -> dict[str, Any]: ...
 
-    def inspect(self, request: InspectRequest, *, cancel_event: Any = None) -> dict[str, Any]:
-        ...
+    def inspect(self, request: InspectRequest, *, cancel_event: Any = None) -> dict[str, Any]: ...
 
-    def release_objects(self, run_id: str, *, cancel_event: Any = None) -> dict[str, Any]:
-        ...
+    def release_objects(self, run_id: str, *, cancel_event: Any = None) -> dict[str, Any]: ...
 
     def view(
         self,
@@ -130,8 +127,7 @@ class Controller(Protocol):
         image_path: Path | None = None,
         timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
         cancel_event: Any = None,
-    ) -> dict[str, Any]:
-        ...
+    ) -> dict[str, Any]: ...
 
     def experiment(
         self,
@@ -145,8 +141,7 @@ class Controller(Protocol):
         # 截止；工具层的协议必须同形，否则 ``run_sweep`` / ``compare_runs`` 传进来
         # 的控制器在结构上不兼容（mypy strict 会直接报 arg-type）。
         deadline_at: float | None = None,
-    ) -> dict[str, Any]:
-        ...
+    ) -> dict[str, Any]: ...
 
 
 def _error(code: str, message: str, **extra: Any) -> dict[str, Any]:
@@ -383,13 +378,28 @@ def edit_hdevelop_code(
         from halcon_mcp.writers.create import create_hdevelop_source
 
         result = create_hdevelop_source(
-            path, code, procedure=procedure, parameters=parameters, procedures=procedures,
-            dry_run=dry_run, allowed_roots=ctx.allowed_roots, validator=validator,
-            home=ctx.home, halcon_version=halcon_version, detail=detail,
+            path,
+            code,
+            procedure=procedure,
+            parameters=parameters,
+            procedures=procedures,
+            dry_run=dry_run,
+            allowed_roots=ctx.allowed_roots,
+            validator=validator,
+            home=ctx.home,
+            halcon_version=halcon_version,
+            detail=detail,
         )
         return compact_edit_result(result) if detail == RESPONSE_DETAIL_COMPACT else result
-    if code is not None or procedure is not None or parameters is not None or procedures is not None:
-        return _error("invalid_argument", "edit 模式请省略 code、procedure、parameters 和 procedures")
+    if (
+        code is not None
+        or procedure is not None
+        or parameters is not None
+        or procedures is not None
+    ):
+        return _error(
+            "invalid_argument", "edit 模式请省略 code、procedure、parameters 和 procedures"
+        )
     if expected_sha256 is None or edits is None:
         return _error("invalid_argument", "edit 模式须提供 expected_sha256 和 edits")
     result = _edit(
@@ -405,12 +415,21 @@ def edit_hdevelop_code(
 
 
 def convert_hdevelop_source(
-    ctx: RuntimeToolContext, path: str, action: str, expected_sha256: str,
-    work_dir: str, protection_scope: list[str], password: str | None = None,
-    candidate_path: str | None = None, candidate_sha256: str | None = None,
-    procedures: list[str] | None = None, verification_code: str | None = None,
-    verification_check: str | None = None, timeout_seconds: float = 60,
-    *, added_procedures: list[str] | None = None,
+    ctx: RuntimeToolContext,
+    path: str,
+    action: str,
+    expected_sha256: str,
+    work_dir: str,
+    protection_scope: list[str],
+    password: str | None = None,
+    candidate_path: str | None = None,
+    candidate_sha256: str | None = None,
+    procedures: list[str] | None = None,
+    verification_code: str | None = None,
+    verification_check: str | None = None,
+    timeout_seconds: float = 60,
+    *,
+    added_procedures: list[str] | None = None,
     renamed_procedures: dict[str, str] | None = None,
     interface_procedures: list[str] | None = None,
     cancel_event: Any = None,
@@ -422,20 +441,39 @@ def convert_hdevelop_source(
         result = ctx.disabled()
         if action == "reprotect" and candidate_path is not None:
             result["candidate_cleanup"] = convert(
-                path, "discard", expected_sha256, work_dir, protection_scope,
-                candidate_path=candidate_path, allowed_roots=ctx.allowed_roots)
+                path,
+                "discard",
+                expected_sha256,
+                work_dir,
+                protection_scope,
+                candidate_path=candidate_path,
+                allowed_roots=ctx.allowed_roots,
+            )
         return result
     controller_config = getattr(ctx.controller, "config", None)
     with ctx.lock:
-        return convert(path, action, expected_sha256, work_dir, protection_scope, password,
-                       candidate_path=candidate_path, candidate_sha256=candidate_sha256,
-                       procedures=procedures, verification_code=verification_code,
-                       verification_check=verification_check, timeout_seconds=timeout_seconds,
-                       added_procedures=added_procedures, renamed_procedures=renamed_procedures,
-                       interface_procedures=interface_procedures,
-                       allowed_roots=ctx.allowed_roots, cancel_event=cancel_event, home=ctx.home,
-                       runtime_python=getattr(controller_config, "python", None),
-                       halcon_bin=getattr(controller_config, "halcon_bin", None))
+        return convert(
+            path,
+            action,
+            expected_sha256,
+            work_dir,
+            protection_scope,
+            password,
+            candidate_path=candidate_path,
+            candidate_sha256=candidate_sha256,
+            procedures=procedures,
+            verification_code=verification_code,
+            verification_check=verification_check,
+            timeout_seconds=timeout_seconds,
+            added_procedures=added_procedures,
+            renamed_procedures=renamed_procedures,
+            interface_procedures=interface_procedures,
+            allowed_roots=ctx.allowed_roots,
+            cancel_event=cancel_event,
+            home=ctx.home,
+            runtime_python=getattr(controller_config, "python", None),
+            halcon_bin=getattr(controller_config, "halcon_bin", None),
+        )
 
 
 def _load_validator(ctx: RuntimeToolContext) -> Any:
@@ -454,17 +492,24 @@ def _load_validator(ctx: RuntimeToolContext) -> Any:
             from halcon_mcp.writers.hdevelop import render_program
 
             library_version = parse_source(candidate.read_bytes()).root.get("halcon_version")
-            with tempfile.TemporaryDirectory(prefix=".library-import-", dir=candidate.parent) as folder:
+            with tempfile.TemporaryDirectory(
+                prefix=".library-import-", dir=candidate.parent
+            ) as folder:
                 driver = Path(folder) / "library_import.hdev"
                 literal = candidate.as_posix().replace("\\", "\\\\").replace("'", "\\'")
                 driver.write_text(
-                    render_program(statements=(f"import '{literal}'",), halcon_version=library_version),
+                    render_program(
+                        statements=(f"import '{literal}'",), halcon_version=library_version
+                    ),
                     encoding="utf-8",
                 )
                 result = validate(driver)
-            result.update(scope="library_import_statement_only", body_verified=False,
-                          validation_level="hdevengine_import_statement_load",
-                          note="仅加载引用候选库的 import 声明；库内 Procedure 正文仍未验证，须显式 driver 实际调用。")
+            result.update(
+                scope="library_import_statement_only",
+                body_verified=False,
+                validation_level="hdevengine_import_statement_load",
+                note="仅加载引用候选库的 import 声明；库内 Procedure 正文仍未验证，须显式 driver 实际调用。",
+            )
             return result
         try:
             with ctx.lock:
@@ -475,8 +520,12 @@ def _load_validator(ctx: RuntimeToolContext) -> Any:
                 "status": "FAIL",
                 "validation_level": "hdevengine_load",
                 "executed": False,
-                "error": {"code": exc.kind, "kind": exc.kind, "message": str(exc),
-                          "details": dict(exc.details)},
+                "error": {
+                    "code": exc.kind,
+                    "kind": exc.kind,
+                    "message": str(exc),
+                    "details": dict(exc.details),
+                },
             }
         return {
             # HALCON 能构造 HDevProgram 只说明格式/语法可解析，不等于算法执行成功。
@@ -532,7 +581,9 @@ def validate_hdevelop(
         request = ValidateRequest(
             script=Path(path).expanduser(),
             procedure=procedure,
-            timeout_seconds=float(DEFAULT_TIMEOUT_SECONDS if timeout_seconds is None else timeout_seconds),
+            timeout_seconds=float(
+                DEFAULT_TIMEOUT_SECONDS if timeout_seconds is None else timeout_seconds
+            ),
             validation_level=validation_level,
             expected_sha256=expected_sha256,
         )
@@ -549,17 +600,28 @@ def validate_hdevelop(
             from halcon_mcp.runtime.validation import coverage
 
             layers = coverage(validation_level)
-            layers["structure"] = {"status": "FAIL" if exc.kind == "program_format" else "UNVERIFIED"}
-            if exc.kind in ("protected_source", "dependency_unresolved", "semantic_unsupported", "source_encoding_unsupported"):
+            layers["structure"] = {
+                "status": "FAIL" if exc.kind == "program_format" else "UNVERIFIED"
+            }
+            if exc.kind in (
+                "protected_source",
+                "dependency_unresolved",
+                "semantic_unsupported",
+                "source_encoding_unsupported",
+            ):
                 layers["body_parse"] = {"status": "UNSUPPORTED", "reason": str(exc)}
             status = exc.kind if exc.kind in ("cancelled", "timeout") else "rejected"
             failure = {"kind": exc.kind, "message": str(exc), "details": dict(exc.details)}
             if exc.field is not None:
                 failure["field"] = exc.field
-            result = _error("invalid_argument" if exc.kind == "invalid_request" else exc.kind,
-                            str(exc), status=status,
-                            exit_status={"cancelled": 130, "timeout": 124}.get(status, 1),
-                            coverage=layers, **exc.details)
+            result = _error(
+                "invalid_argument" if exc.kind == "invalid_request" else exc.kind,
+                str(exc),
+                status=status,
+                exit_status={"cancelled": 130, "timeout": 124}.get(status, 1),
+                coverage=layers,
+                **exc.details,
+            )
             result["failure"] = failure
             result["error"]["details"] = dict(exc.details)
             if exc.field is not None:
@@ -582,6 +644,7 @@ def run_hdevelop(
     timeout_seconds: float | None = None,
     *,
     extra_inputs: list[str] | None = None,
+    extra_input_dirs: list[str] | None = None,
     capture_iconic: list[str] | None = None,
     capture_control: list[str] | None = None,
     capture_policy: str = DEFAULT_CAPTURE_POLICY,
@@ -596,14 +659,11 @@ def run_hdevelop(
     用 ``constants``，后者只在**隔离目录的临时 XML 副本**里改写，原文件保持
     字节不变。
 
-    ``extra_inputs`` 显式声明输入/资源文件（如变量拼接的图像路径、模型、规范），
-    相对路径按服务当前工作目录解析为绝对路径。复用既有执行前后指纹核对，
-    在 ``inputs[]`` 与 run.json 中记录 ``source="declared"``、``sha256``、
-    ``sha256_before``；声明表示文件身份，实际读取证据仍按既有来源分级。
-    声明项的文件类型/读取诊断使用结构化 ``error``，``errors[]`` 分别保留 before/after 原因；
-    证据不足标记 ``fingerprint_status=unverified``，两份有效 SHA 不同时才标记内容变化。
-    文件诊断独立于执行状态；解析失败在 Worker 启动前返回字段级错误。
-    重复路径合并并保留最强来源。省略时行为和回执字段保持不变。
+    ``extra_inputs`` 显式声明输入/资源文件；``extra_input_dirs`` 默认非递归、按文件名排序
+    展开目录（最多 200 个文件 / 256 MiB）。复用执行前后指纹核对；目录文件记录相对路径与
+    ``declared_via``，静态目录发现标记 ``discovery="list_files"`` 且仅为 best-effort。
+    目录声明无效时 Worker 启动前返回字段级错误。动态目录/图像路径缺少声明时，回执返回
+    ``inputs_untracked`` / ``input_warnings``，不改变执行状态。重复路径合并并保留最强来源。
 
     ``outputs`` 默认空集合，只对显式声明的名字即时采样并写入回执。
     ``capture_policy="lightweight"`` 默认在成功后把其余标量/小元组写入 run.json，
@@ -632,8 +692,13 @@ def run_hdevelop(
     if invalid is not None:
         return invalid
     if capture_policy not in CAPTURE_POLICIES:
-        return _error("invalid_argument", "capture_policy 必须是 lightweight/none",
-                      field="capture_policy", expected="/".join(CAPTURE_POLICIES), actual=capture_policy)
+        return _error(
+            "invalid_argument",
+            "capture_policy 必须是 lightweight/none",
+            field="capture_policy",
+            expected="/".join(CAPTURE_POLICIES),
+            actual=capture_policy,
+        )
     if not ctx.enabled:
         return ctx.disabled()
     if not (path or "").strip():
@@ -644,14 +709,46 @@ def run_hdevelop(
         not isinstance(extra_inputs, list)
         or any(not isinstance(value, str) or not value.strip() for value in extra_inputs)
     ):
-        return _error("invalid_argument", "extra_inputs 必须是非空文件路径字符串组成的列表",
-                      field="extra_inputs", expected="list[str]", actual=extra_inputs)
+        return _error(
+            "invalid_argument",
+            "extra_inputs 必须是非空文件路径字符串组成的列表",
+            field="extra_inputs",
+            expected="list[str]",
+            actual=extra_inputs,
+        )
     declared_paths: list[Path] = []
     for index, value in enumerate(extra_inputs or ()):
         try:
             declared_paths.append(Path(value).expanduser().resolve())
         except (OSError, RuntimeError, ValueError) as exc:
-            return {"ok": False, "error": input_file_error(value, f"extra_inputs[{index}]", "resolve", exc)}
+            return {
+                "ok": False,
+                "error": input_file_error(value, f"extra_inputs[{index}]", "resolve", exc),
+            }
+    if extra_input_dirs is not None and (
+        not isinstance(extra_input_dirs, list)
+        or any(not isinstance(value, str) or not value.strip() for value in extra_input_dirs)
+    ):
+        return _error(
+            "invalid_argument",
+            "extra_input_dirs 必须是非空目录路径字符串组成的列表",
+            field="extra_input_dirs",
+            expected="list[str]",
+            actual=extra_input_dirs,
+        )
+    declared_dirs: list[Path] = []
+    for index, value in enumerate(extra_input_dirs or ()):
+        try:
+            declared_dirs.append(resolve_input_directory(value, f"extra_input_dirs[{index}]"))
+        except ContractError as exc:
+            error = {
+                "code": exc.kind,
+                "kind": exc.kind,
+                "message": str(exc),
+                "field": exc.field,
+                **exc.details,
+            }
+            return {"ok": False, "error": error}
     observe_request: ObserveRequest | None = None
     capture_plan: dict[str, Any] | None = None
     if observe is not None:
@@ -687,6 +784,7 @@ def run_hdevelop(
             sample=sample,
             timeout_seconds=float(timeout_seconds or DEFAULT_TIMEOUT_SECONDS),
             extra_inputs=tuple(declared_paths),
+            extra_input_dirs=tuple(declared_dirs),
             capture_iconic=(
                 capture_plan["iconic"] if capture_plan else tuple(capture_iconic or ())
             ),
@@ -704,7 +802,18 @@ def run_hdevelop(
         try:
             result = ctx.controller.run(request, cancel_event=cancel_event)
         except ContractError as exc:
-            return _error("invalid_argument", str(exc))
+            if exc.details:
+                return {
+                    "ok": False,
+                    "error": {
+                        "code": exc.kind,
+                        "kind": exc.kind,
+                        "message": str(exc),
+                        "field": exc.field,
+                        **exc.details,
+                    },
+                }
+            return _error(exc.kind, str(exc), field=exc.field)
         # 参数被忽略时必须显式提示：Agent 常以为 "传了就会生效"。
         if request.parameters and not request.targets_procedure:
             result.setdefault("notes", []).append(
@@ -713,9 +822,8 @@ def run_hdevelop(
             )
         if request.constants and not result.get("constants_applied"):
             result.setdefault("notes", []).append(
-                "constants 未生效：" + "；".join(f"{k}: {v}" for k, v in (
-                    result.get("constants_skipped") or {}
-                ).items())
+                "constants 未生效："
+                + "；".join(f"{k}: {v}" for k, v in (result.get("constants_skipped") or {}).items())
                 if result.get("constants_skipped")
                 else "constants 未生效（脚本里没有匹配的字面量赋值）"
             )
@@ -1477,7 +1585,8 @@ def _verify_review_completeness(
     if missing:
         return _error(
             "golden_review_incomplete",
-            "mark_verified=true 但审核证据不完整，缺：" + "、".join(missing)
+            "mark_verified=true 但审核证据不完整，缺："
+            + "、".join(missing)
             + "。审核必须可追溯到人、带时区的时间、方法与实际标注指纹"
             + "（formal_review 还需 record）。",
             missing_review_fields=missing,
