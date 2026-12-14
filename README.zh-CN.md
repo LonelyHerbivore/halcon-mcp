@@ -139,7 +139,7 @@
 | --- | --- |
 | `search_knowledge` | 统一检索官方算子、范例和指南（做复杂视觉方案前可用 `kind="guide"` 先找官方思路） |
 | `get_operator` | 精确查询算子签名、参数表、默认值与帮助出处；支持 `batch`（最多 10 个）与 `detail="compact"`，也能识别官方 Procedure；单算子可用 `description_offset`/`description_limit`（Unicode 字符，最多 8000）显式去重分页 |
-| `search_examples` | 按关键词或算子名检索本机官方 `.hdev` / `.hdvp` 范例；算子过滤会回源确认真实调用并返回 `matched_procedures`；`operators_total` 是源码中去重后的官方算子名称数，不是调用次数 |
+| `search_examples` | 按关键词或算子名检索本机官方 `.hdev` / `.hdvp` 范例；所有结果摘要均优先按源码回源确认官方算子，源码不可读时标记 `UNVERIFIED`；`operators_total` 是去重后的官方算子名称数而非调用次数；算子过滤另返回 `matched_procedures` |
 | `read_example` | 按索引里的 `example_id` 分页读取官方范例代码片段（不接受任意磁盘路径）；默认 `format="json"` 保留 `lines[]`，显式 `format="text"` 返回紧凑 `code` |
 | `get_guide_links` | 查找 HALCON 官方 Solution Guide / User Guide 的相关章节与页码（本地路径 + 官方链接） |
 | `read_guide_section` | 按需提取指南对应 HTML 章节或 PDF 页文本（图表/公式不可提取时会如实说明） |

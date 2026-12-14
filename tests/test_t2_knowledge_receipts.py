@@ -48,7 +48,15 @@ class FakeKnowledge:
         return self.operator
 
     def examples_matching_all(self, query: str, *, operator: str | None = None) -> list[dict[str, object]]:
-        return self.indexed_rows if operator is not None and self.indexed_rows is not None else []
+        if operator is not None:
+            return self.indexed_rows if self.indexed_rows is not None else []
+        return self.rows if query else []
+
+    def examples_matching(
+        self, query: str, *, limit: int, offset: int
+    ) -> tuple[list[dict[str, object]], int]:
+        rows = self.examples_matching_all(query)
+        return rows[offset : offset + limit], len(rows)
 
     def examples_all(self) -> list[dict[str, object]]:
         return self.rows
@@ -281,6 +289,141 @@ def test_official_keyword_operator_and_user_procedure_are_distinct(tmp_path: Pat
         shadowed_ctx, operator="union_cocircular_contours_xld"
     )
     assert union_result["results"][0]["operators"] == ["union_cocircular_contours_xld"]
+
+
+@pytest.mark.parametrize("operator", [None, "union_cocircular_contours_xld", "stop"])
+def test_query_summaries_use_source_official_operators(
+    tmp_path: Path, operator: str | None
+) -> None:
+    source = tmp_path / "pump.hdev"
+    source.write_text(
+        '<hdevelop><procedure name="main"><interface/><body>'
+        "<l>stop ()</l><l>stop ()</l><l>rad (0.5)</l><l>sin (1)</l><l>cos (1)</l>"
+        "<l>dev_update_off ()</l><l>disp_message ()</l><l>set_display_font ()</l>"
+        "<l>disp_continue_message ()</l><l>local_helper ()</l>"
+        "<l>Message := 'read_image ()'</l><c>read_image ()</c>"
+        "<l>union_cocircular_contours_xld ()</l>"
+        '</body></procedure><procedure name="local_helper"><interface/><body>'
+        "<l>return ()</l></body></procedure></hdevelop>",
+        encoding="utf-8",
+    )
+    # 索引故意保留旧辅助名称并漏掉 stop；FTS 候选顺序也不按 ID 排序。
+    rows = [
+        {"id": name, "abs_path": str(source), "operators": "read_image dev_update_off"}
+        for name in ("pump_z", "union_cocircular_contours_xld", "pump_a")
+    ]
+
+    class CountingKnowledge(FakeKnowledge):
+        def __init__(self) -> None:
+            super().__init__(
+                {}, rows, {"stop", "union_cocircular_contours_xld", "read_image", "local_helper"},
+                indexed_rows=[rows[1]],
+            )
+            self.lookups: list[str] = []
+
+        def get_operator(self, name: str) -> dict[str, object] | None:
+            self.lookups.append(name)
+            return super().get_operator(name)
+
+    kb = CountingKnowledge()
+    ctx = _context(tmp_path, kb)
+    result = search_examples(ctx, query="pump", operator=operator, limit=2)
+    expected_ids = (
+        ["union_cocircular_contours_xld", "pump_z"]
+        if operator == "union_cocircular_contours_xld"
+        else ["pump_z", "union_cocircular_contours_xld"]
+    )
+    assert [item["example_id"] for item in result["results"]] == expected_ids
+    assert result["total"] == 3 and result["has_more"] is True
+    assert result["next_offset"] == 2
+    assert len(kb.lookups) == len(set(kb.lookups))
+    assert "stop" in kb.lookups and "local_helper" not in kb.lookups
+    for item in result["results"]:
+        assert set(item["operators"]) == {"stop", "union_cocircular_contours_xld"}
+        assert item["operators_total"] == 2
+        assert item["operators_truncated"] is False
+        assert item["matched_operator"] == operator
+        if operator is None:
+            assert item["matched_procedures"] == []
+            assert "strict_operator_match" not in result
+        else:
+            assert item["operators"][0] == operator
+            assert item["matched_procedures"] == (
+                [{"procedure": "main", "body_line": 1}, {"procedure": "main", "body_line": 2}]
+                if operator == "stop"
+                else [{"procedure": "main", "body_line": 13}]
+            )
+    second = search_examples(ctx, query="pump", operator=operator, limit=2, offset=2)
+    assert [item["example_id"] for item in second["results"]] == ["pump_a"]
+    assert second["total"] == 3 and second["has_more"] is False
+
+
+def test_query_summary_does_not_reuse_index_when_source_is_unavailable(tmp_path: Path) -> None:
+    row = {"id": "missing", "abs_path": str(tmp_path / "missing.hdev"), "operators": "stop rad"}
+    result = search_examples(
+        _context(tmp_path, FakeKnowledge({}, [row], {"stop"})), query="missing"
+    )
+    item = result["results"][0]
+    assert result["total"] == 1
+    assert item["operators"] == [] and item["operators_total"] is None
+    assert item["operators_verification"] == "UNVERIFIED"
+
+
+def test_real_example_statistics_across_query_paths(repo_tmp_path: Path) -> None:
+    layout = discover().layout
+    if layout is None or layout.operators_dir is None or layout.examples_dir is None:
+        pytest.skip("本机没有可用 HALCON 官方算子与示例资源")
+    if str(layout.version) != "24.11.1.0":
+        pytest.skip("真实算子数量基线对应 HALCON 24.11.1.0")
+    source = layout.examples_dir / "solution_guide/2d_measuring/measure_pump.hdev"
+    if not source.is_file():
+        pytest.skip("本机缺少 measure_pump 官方示例")
+    db = repo_tmp_path / "knowledge.db"
+    build_index(layout, db)
+    kb = KnowledgeBase(db)
+    try:
+        ctx = ToolContext(
+            AppConfig(repo_tmp_path, layout.root, layout.examples_dir, db), kb
+        )
+        expected = {
+            "connection", "count_obj", "dev_clear_window", "dev_close_window", "dev_display",
+            "dev_open_window", "dev_set_color", "dev_set_colored", "dev_set_draw",
+            "dev_set_line_width", "dev_set_part", "dev_update_var", "dev_update_window",
+            "dilation_circle", "dist_ellipse_contour_xld", "fast_threshold",
+            "fit_circle_contour_xld", "gen_circle_contour_xld", "get_image_size", "read_image",
+            "reduce_domain", "segment_contours_xld", "select_obj", "select_shape",
+            "select_shape_xld", "shape_trans", "sort_contours_xld", "stop", "threshold_sub_pix",
+            "union1", "union_cocircular_contours_xld",
+        }
+        for query, operator in (
+            ("pump", None),
+            ("pump", "union_cocircular_contours_xld"),
+            (None, "union_cocircular_contours_xld"),
+            ("pump", "stop"),
+        ):
+            result = search_examples(ctx, query=query, operator=operator)
+            item = next(row for row in result["results"] if row["example_id"] == "measure_pump")
+            assert item["operators_total"] == len(expected) == 31
+            assert item["operators_truncated"] is True
+            assert len(item["operators"]) == 30
+            assert set(item["operators"]) <= expected
+            assert "stop" in item["operators"]
+            assert all(kb.get_operator(name) is not None for name in item["operators"])
+            if operator is None:
+                assert item["matched_operator"] is None and item["matched_procedures"] == []
+            else:
+                assert item["operators"][0] == operator
+                assert item["matched_procedures"] == (
+                    [{"procedure": "main", "body_line": line} for line in (20, 35, 50)]
+                    if operator == "stop"
+                    else [{"procedure": "main", "body_line": 43}]
+                )
+        union = search_examples(ctx, operator="union_cocircular_contours_xld")["results"][0]
+        assert union["example_id"] == "union_cocircular_contours_xld"
+        assert union["operators_total"] == 11
+        assert union["matched_procedures"] == [{"procedure": "main", "body_line": 19}]
+    finally:
+        kb.close()
 
 
 def test_read_example_text_and_json_formats(tmp_path: Path) -> None:

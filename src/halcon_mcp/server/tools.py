@@ -833,11 +833,17 @@ def search_examples(
     limited = _clamp_limit(limit)
     start = _clamp_offset(offset)
     try:
+        operator_cache: dict[str, bool] = {}
         if op is None:
             rows, total = ctx.kb.examples_matching(
                 text or "", limit=limited, offset=start
             )
-            results = [_example_summary(row) for row in rows]
+            results = []
+            for row in rows:
+                found = _source_example_match(ctx, row, None, operator_cache)
+                results.append(
+                    _example_summary(row, source_operators=found[0] if found is not None else None)
+                )
         else:
             # 关系表只是候选证据，不足以证明完整性；始终扫描当前查询宇宙，
             # 这样部分关系表（已有一个命中但遗漏其他示例）也会被回源补齐。
@@ -856,7 +862,6 @@ def search_examples(
                 seen_rows.add(row_id)
                 rows_to_scan.append(row)
             verified: list[tuple[dict[str, Any], list[str], list[dict[str, Any]]]] = []
-            operator_cache: dict[str, bool] = {}
             for row in rows_to_scan:
                 found = _source_example_match(ctx, row, op, operator_cache)
                 if found is not None and found[1]:
@@ -929,10 +934,10 @@ def _strip_hdevelop_strings(text: str) -> str:
 def _source_example_match(
     ctx: ToolContext,
     row: dict[str, Any],
-    operator: str,
+    operator: str | None,
     operator_cache: dict[str, bool] | None = None,
 ) -> tuple[list[str], list[dict[str, Any]]] | None:
-    """按既有行级调用语义确认官方算子，并返回 procedure-local 命中行。"""
+    """统计源码中的官方唯一算子；指定 operator 时另返回 procedure-local 命中行。"""
     path_text = row.get("abs_path")
     if not path_text:
         return None
@@ -951,7 +956,7 @@ def _source_example_match(
     matches: list[dict[str, Any]] = []
     local_lines: dict[int, int] = {}
     local_counts: dict[str, int] = {}
-    target = operator.casefold()
+    target = operator.casefold() if operator is not None else None
     for line in parsed.lines:
         local_counts[line.procedure] = local_counts.get(line.procedure, 0) + 1
         local_lines[line.number] = local_counts[line.procedure]
@@ -985,13 +990,11 @@ def _example_summary(
     *,
     matched_operator: str | None = None,
     matched_procedures: list[dict[str, Any]] | None = None,
-    source_operators: list[str] | None = None,
+    source_operators: list[str] | None,
 ) -> dict[str, Any]:
-    # operators_total 表示去重后的算子名称数，不是调用次数；严格算子过滤时
-    # source_operators 来自源码调用并已通过 KnowledgeBase 的官方算子判定。
-    listed = source_operators if source_operators is not None else (row.get("operators") or "").split()
-    operators = list(dict.fromkeys(str(item) for item in listed if item))
-    operators_total = len(operators)
+    # 所有查询路径只接收通过官方算子判定的源码统计，不回退到旧索引关系。
+    operators = list(source_operators or [])
+    operators_total = len(operators) if source_operators is not None else None
     if matched_operator is not None:
         operators = [item for item in operators if item.casefold() != matched_operator.casefold()]
         operators.insert(0, matched_operator)
@@ -1003,7 +1006,12 @@ def _example_summary(
         "category": row.get("category"),
         "operators": visible,
         "operators_total": operators_total,
-        "operators_truncated": operators_total > len(visible),
+        "operators_truncated": len(operators) > len(visible),
+        **(
+            {"operators_verification": "UNVERIFIED", "operators_note": "源码不可读或不可解析，无法确认算子统计。"}
+            if source_operators is None
+            else {}
+        ),
         "matched_operator": matched_operator,
         "matched_procedures": matched_procedures or [],
         "source": row.get("abs_path"),
