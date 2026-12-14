@@ -139,7 +139,7 @@ Beyond running HALCON code, HALCON MCP includes a deterministic coding-style and
 | --- | --- |
 | `search_knowledge` | Unified FTS5 search across official operators, examples, and guides (use `kind="guide"` first for open-ended vision tasks) |
 | `get_operator` | Exact operator signature, parameter table, defaults, and help path; supports `batch` (up to 10) and `detail="compact"`, plus official procedure detection; single-operator `description_offset`/`description_limit` enables Unicode-aware deduplicated paging (limit 8000) |
-| `search_examples` | Find local official `.hdev` / `.hdvp` examples by keyword or operator name; operator filters verify source calls and return `matched_procedures` |
+| `search_examples` | Find local official `.hdev` / `.hdvp` examples by keyword or operator name; operator filters verify source calls and return `matched_procedures`; `operators_total` counts distinct official operator names in source, not call occurrences |
 | `read_example` | Paginated read of an official example by indexed `example_id` (never accepts arbitrary disk paths); default `format="json"` keeps `lines[]`, while explicit `format="text"` returns compact `code` |
 | `get_guide_links` | Locate relevant chapters and pages in HALCON Solution Guides / User Guides (local path + official URL) |
 | `read_guide_section` | Extract text from an HTML section or PDF page on demand (reports when figures/formulas cannot be extracted) |

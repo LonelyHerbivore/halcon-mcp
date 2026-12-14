@@ -919,11 +919,6 @@ def search_examples(
 
 _CALL_RE = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*\(")
 _HDEV_STRING_RE = re.compile(r"'(?:\\.|''|[^'\\])*'|\"(?:\\.|\"\"|[^\"\\])*\"")
-_EXAMPLE_KEYWORDS = {
-    "if", "elseif", "else", "endif", "for", "endfor", "while", "endwhile", "break",
-    "continue", "return", "stop", "repeat", "until", "switch", "case", "endswitch",
-    "try", "catch", "endtry", "throw", "exit", "import",
-}
 
 
 def _strip_hdevelop_strings(text: str) -> str:
@@ -967,10 +962,12 @@ def _source_example_match(
             continue
         name = match.group(1)
         lowered = name.casefold()
-        if lowered in _EXAMPLE_KEYWORDS or lowered in procedure_names:
+        if lowered in procedure_names:
             continue
         if lowered not in cache:
             cache[lowered] = kb.get_operator(name) is not None
+        # 官方 Operator Reference 是权威判据：名称即使与 HDevelop 控制词重名
+        # （例如 stop）也必须保留；未收录的语法名称自然会被过滤。
         if not cache[lowered]:
             continue
         if lowered not in seen:
@@ -990,6 +987,8 @@ def _example_summary(
     matched_procedures: list[dict[str, Any]] | None = None,
     source_operators: list[str] | None = None,
 ) -> dict[str, Any]:
+    # operators_total 表示去重后的算子名称数，不是调用次数；严格算子过滤时
+    # source_operators 来自源码调用并已通过 KnowledgeBase 的官方算子判定。
     listed = source_operators if source_operators is not None else (row.get("operators") or "").split()
     operators = list(dict.fromkeys(str(item) for item in listed if item))
     operators_total = len(operators)

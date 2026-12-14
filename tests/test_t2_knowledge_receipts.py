@@ -231,6 +231,58 @@ def test_operator_search_source_fallback_sorting_and_operator_visibility(tmp_pat
     assert string_result["results"] == []
 
 
+def test_official_keyword_operator_and_user_procedure_are_distinct(tmp_path: Path) -> None:
+    official = tmp_path / "official_stop.hdev"
+    official.write_text(
+        "<hdevelop><procedure name=\"main\"><interface/><body>"
+        "<l>stop ()</l><l>stop ()</l><l>rad (0.5)</l>"
+        "</body><docu><parameters/></docu></procedure></hdevelop>",
+        encoding="utf-8",
+    )
+    row = {"id": "official_stop", "title": "stop", "abs_path": str(official)}
+    ctx = _context(tmp_path, FakeKnowledge({}, [row], {"stop"}, indexed_rows=[row]))
+    result = search_examples(ctx, operator="stop")
+    assert result["total"] == 1
+    assert result["results"][0]["operators"] == ["stop"]
+    assert result["results"][0]["operators_total"] == 1
+    assert result["results"][0]["matched_procedures"] == [
+        {"procedure": "main", "body_line": 1},
+        {"procedure": "main", "body_line": 2},
+    ]
+
+    shadowed = tmp_path / "shadowed_stop.hdev"
+    shadowed.write_text(
+        "<hdevelop>"
+        "<procedure name=\"stop\"><interface/><body><l>return ()</l>"
+        "</body><docu><parameters/></docu></procedure>"
+        "<procedure name=\"main\"><interface/><body><l>stop ()</l>"
+        "<l>union_cocircular_contours_xld ()</l>"
+        "</body><docu><parameters/></docu></procedure>"
+        "</hdevelop>",
+        encoding="utf-8",
+    )
+    shadowed_row = {
+        "id": "shadowed_stop",
+        "title": "shadowed",
+        "abs_path": str(shadowed),
+    }
+    shadowed_ctx = _context(
+        tmp_path,
+        FakeKnowledge(
+            {},
+            [shadowed_row],
+            {"stop", "union_cocircular_contours_xld"},
+            indexed_rows=[shadowed_row],
+        ),
+    )
+    stop_result = search_examples(shadowed_ctx, operator="stop")
+    assert stop_result["results"] == []
+    union_result = search_examples(
+        shadowed_ctx, operator="union_cocircular_contours_xld"
+    )
+    assert union_result["results"][0]["operators"] == ["union_cocircular_contours_xld"]
+
+
 def test_read_example_text_and_json_formats(tmp_path: Path) -> None:
     source = tmp_path / "example.hdev"
     _example(source)

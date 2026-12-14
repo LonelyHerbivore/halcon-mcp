@@ -177,6 +177,7 @@ def create_server(ctx: tools.ToolContext | None = None) -> MCPServer:
             "检索本机官方 HDevelop 示例：可按关键词、也可按算子名过滤。"
             "返回示例 ID（配合 read_example 读取源码）、标题、类别与引用算子。"
             "operator 过滤严格回源确认实际调用，并提供 matched_procedures；同名/专精示例优先。"
+            "operators_total 是源码中去重后的官方算子名称数量，不是调用次数。"
         )
     )
     def search_examples(
