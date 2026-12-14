@@ -111,13 +111,17 @@ if TYPE_CHECKING:  # 仅类型检查期导入：运行期避免与契约层的�
 class Controller(Protocol):
     """工具层依赖的最小控制器接口（便于用假实现做纯逻辑单测）。"""
 
-    def validate(self, request: ValidateRequest, *, cancel_event: Any = None) -> dict[str, Any]: ...
+    def validate(self, request: ValidateRequest, *, cancel_event: Any = None) -> dict[str, Any]:
+        ...
 
-    def run(self, request: RunRequest, *, cancel_event: Any = None) -> dict[str, Any]: ...
+    def run(self, request: RunRequest, *, cancel_event: Any = None) -> dict[str, Any]:
+        ...
 
-    def inspect(self, request: InspectRequest, *, cancel_event: Any = None) -> dict[str, Any]: ...
+    def inspect(self, request: InspectRequest, *, cancel_event: Any = None) -> dict[str, Any]:
+        ...
 
-    def release_objects(self, run_id: str, *, cancel_event: Any = None) -> dict[str, Any]: ...
+    def release_objects(self, run_id: str, *, cancel_event: Any = None) -> dict[str, Any]:
+        ...
 
     def view(
         self,
@@ -127,7 +131,8 @@ class Controller(Protocol):
         image_path: Path | None = None,
         timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
         cancel_event: Any = None,
-    ) -> dict[str, Any]: ...
+    ) -> dict[str, Any]:
+        ...
 
     def experiment(
         self,
@@ -141,7 +146,8 @@ class Controller(Protocol):
         # 截止；工具层的协议必须同形，否则 ``run_sweep`` / ``compare_runs`` 传进来
         # 的控制器在结构上不兼容（mypy strict 会直接报 arg-type）。
         deadline_at: float | None = None,
-    ) -> dict[str, Any]: ...
+    ) -> dict[str, Any]:
+        ...
 
 
 def _error(code: str, message: str, **extra: Any) -> dict[str, Any]:
@@ -378,17 +384,9 @@ def edit_hdevelop_code(
         from halcon_mcp.writers.create import create_hdevelop_source
 
         result = create_hdevelop_source(
-            path,
-            code,
-            procedure=procedure,
-            parameters=parameters,
-            procedures=procedures,
-            dry_run=dry_run,
-            allowed_roots=ctx.allowed_roots,
-            validator=validator,
-            home=ctx.home,
-            halcon_version=halcon_version,
-            detail=detail,
+            path, code, procedure=procedure, parameters=parameters, procedures=procedures,
+            dry_run=dry_run, allowed_roots=ctx.allowed_roots, validator=validator,
+            home=ctx.home, halcon_version=halcon_version, detail=detail,
         )
         return compact_edit_result(result) if detail == RESPONSE_DETAIL_COMPACT else result
     if (
@@ -415,21 +413,12 @@ def edit_hdevelop_code(
 
 
 def convert_hdevelop_source(
-    ctx: RuntimeToolContext,
-    path: str,
-    action: str,
-    expected_sha256: str,
-    work_dir: str,
-    protection_scope: list[str],
-    password: str | None = None,
-    candidate_path: str | None = None,
-    candidate_sha256: str | None = None,
-    procedures: list[str] | None = None,
-    verification_code: str | None = None,
-    verification_check: str | None = None,
-    timeout_seconds: float = 60,
-    *,
-    added_procedures: list[str] | None = None,
+    ctx: RuntimeToolContext, path: str, action: str, expected_sha256: str,
+    work_dir: str, protection_scope: list[str], password: str | None = None,
+    candidate_path: str | None = None, candidate_sha256: str | None = None,
+    procedures: list[str] | None = None, verification_code: str | None = None,
+    verification_check: str | None = None, timeout_seconds: float = 60,
+    *, added_procedures: list[str] | None = None,
     renamed_procedures: dict[str, str] | None = None,
     interface_procedures: list[str] | None = None,
     cancel_event: Any = None,
@@ -492,15 +481,11 @@ def _load_validator(ctx: RuntimeToolContext) -> Any:
             from halcon_mcp.writers.hdevelop import render_program
 
             library_version = parse_source(candidate.read_bytes()).root.get("halcon_version")
-            with tempfile.TemporaryDirectory(
-                prefix=".library-import-", dir=candidate.parent
-            ) as folder:
+            with tempfile.TemporaryDirectory(prefix=".library-import-", dir=candidate.parent) as folder:
                 driver = Path(folder) / "library_import.hdev"
                 literal = candidate.as_posix().replace("\\", "\\\\").replace("'", "\\'")
                 driver.write_text(
-                    render_program(
-                        statements=(f"import '{literal}'",), halcon_version=library_version
-                    ),
+                    render_program(statements=(f"import '{literal}'",), halcon_version=library_version),
                     encoding="utf-8",
                 )
                 result = validate(driver)
@@ -581,9 +566,7 @@ def validate_hdevelop(
         request = ValidateRequest(
             script=Path(path).expanduser(),
             procedure=procedure,
-            timeout_seconds=float(
-                DEFAULT_TIMEOUT_SECONDS if timeout_seconds is None else timeout_seconds
-            ),
+            timeout_seconds=float(DEFAULT_TIMEOUT_SECONDS if timeout_seconds is None else timeout_seconds),
             validation_level=validation_level,
             expected_sha256=expected_sha256,
         )
@@ -822,8 +805,9 @@ def run_hdevelop(
             )
         if request.constants and not result.get("constants_applied"):
             result.setdefault("notes", []).append(
-                "constants 未生效："
-                + "；".join(f"{k}: {v}" for k, v in (result.get("constants_skipped") or {}).items())
+                "constants 未生效：" + "；".join(f"{k}: {v}" for k, v in (
+                    result.get("constants_skipped") or {}
+                ).items())
                 if result.get("constants_skipped")
                 else "constants 未生效（脚本里没有匹配的字面量赋值）"
             )
@@ -1585,8 +1569,7 @@ def _verify_review_completeness(
     if missing:
         return _error(
             "golden_review_incomplete",
-            "mark_verified=true 但审核证据不完整，缺："
-            + "、".join(missing)
+            "mark_verified=true 但审核证据不完整，缺：" + "、".join(missing)
             + "。审核必须可追溯到人、带时区的时间、方法与实际标注指纹"
             + "（formal_review 还需 record）。",
             missing_review_fields=missing,

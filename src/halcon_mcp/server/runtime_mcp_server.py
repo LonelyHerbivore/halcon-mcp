@@ -331,11 +331,8 @@ def build_context(
         else:
             controller = RuntimeController(cfg)
     return runtime_tools.RuntimeToolContext(
-        controller=controller,
-        runs_dir=runs_dir,
-        disabled_reason=reason,
-        allowed_roots=cfg.allowed_roots,
-        home=cfg.home,
+        controller=controller, runs_dir=runs_dir, disabled_reason=reason,
+        allowed_roots=cfg.allowed_roots, home=cfg.home,
     )
 
 
@@ -404,19 +401,10 @@ def create_server(
         detail: str = DEFAULT_RESPONSE_DETAIL,
         format: str | None = None,
     ) -> str:
-        return runtime_tools.dumps_tool(
-            runtime_tools.read_hdevelop_code(
-                context,
-                path,
-                procedure=procedure,
-                start_line=start_line,
-                limit=limit,
-                search=search,
-                expected_sha256=expected_sha256,
-                detail=detail,
-                format=format,
-            )
-        )
+        return runtime_tools.dumps_tool(runtime_tools.read_hdevelop_code(
+            context, path, procedure=procedure, start_line=start_line, limit=limit,
+            search=search, expected_sha256=expected_sha256, detail=detail, format=format,
+        ))
 
     @tool(
         description=(
@@ -464,22 +452,11 @@ def create_server(
         procedures: list[dict[str, Any]] | None = None,
         halcon_version: str | None = None,
     ) -> str:
-        return runtime_tools.dumps_tool(
-            runtime_tools.edit_hdevelop_code(
-                context,
-                path,
-                expected_sha256,
-                edits,
-                dry_run=dry_run,
-                mode=mode,
-                code=code,
-                procedure=procedure,
-                parameters=parameters,
-                detail=detail,
-                procedures=procedures,
-                halcon_version=halcon_version,
-            )
-        )
+        return runtime_tools.dumps_tool(runtime_tools.edit_hdevelop_code(
+            context, path, expected_sha256, edits, dry_run=dry_run,
+            mode=mode, code=code, procedure=procedure, parameters=parameters,
+            detail=detail, procedures=procedures, halcon_version=halcon_version,
+        ))
 
     @tool_with_watch(
         description=(
@@ -501,49 +478,28 @@ def create_server(
         )
     )
     def convert_hdevelop_source(
-        path: str,
-        action: str,
-        expected_sha256: str,
-        work_dir: str,
-        protection_scope: list[str],
-        password: str | None = None,
-        candidate_path: str | None = None,
-        candidate_sha256: str | None = None,
-        procedures: list[str] | None = None,
-        verification_code: str | None = None,
-        verification_check: str | None = None,
-        timeout_seconds: float = 60,
+        path: str, action: str, expected_sha256: str, work_dir: str,
+        protection_scope: list[str], password: str | None = None,
+        candidate_path: str | None = None, candidate_sha256: str | None = None,
+        procedures: list[str] | None = None, verification_code: str | None = None,
+        verification_check: str | None = None, timeout_seconds: float = 60,
         added_procedures: list[str] | None = None,
         renamed_procedures: dict[str, str] | None = None,
         interface_procedures: list[str] | None = None,
         ctx: Context | None = NO_CONTEXT,
     ) -> str:
-        return runtime_tools.dumps_tool(
-            ownership.execute(
-                ctx,
-                tool="convert_hdevelop_source",
-                label=path,
-                call=lambda signal: runtime_tools.convert_hdevelop_source(
-                    context,
-                    path,
-                    action,
-                    expected_sha256,
-                    work_dir,
-                    protection_scope,
-                    password,
-                    candidate_path=candidate_path,
-                    candidate_sha256=candidate_sha256,
-                    procedures=procedures,
-                    verification_code=verification_code,
-                    verification_check=verification_check,
-                    timeout_seconds=timeout_seconds,
-                    added_procedures=added_procedures,
-                    renamed_procedures=renamed_procedures,
-                    interface_procedures=interface_procedures,
-                    cancel_event=signal,
-                ),
-            )
-        )
+        return runtime_tools.dumps_tool(ownership.execute(
+            ctx, tool="convert_hdevelop_source", label=path,
+            call=lambda signal: runtime_tools.convert_hdevelop_source(
+                context, path, action, expected_sha256, work_dir, protection_scope, password,
+                candidate_path=candidate_path, candidate_sha256=candidate_sha256,
+                procedures=procedures, verification_code=verification_code,
+                verification_check=verification_check, timeout_seconds=timeout_seconds,
+                added_procedures=added_procedures, renamed_procedures=renamed_procedures,
+                interface_procedures=interface_procedures,
+                cancel_event=signal,
+            ),
+        ))
 
     @tool_with_watch(
         description=(
@@ -761,25 +717,25 @@ def create_server(
                 tool="inspect_runtime",
                 label=run_id,
                 call=lambda signal: runtime_tools.inspect_runtime(
-                    context,
-                    run_id,
-                    object_ref=object_ref,
-                    object_type=object_type,
-                    metrics=metrics,
-                    region_ref=region_ref,
-                    image_ref=image_ref,
-                    channel=channel,
-                    object_indices=object_indices,
-                    domain_policy=domain_policy,
-                    detail=detail,
-                    limit=limit,
-                    offset=offset,
-                    point_offset=point_offset,
-                    pixels=pixels,
-                    percentiles=percentiles,
-                    max_bytes=max_bytes,
-                    time_budget_ms=time_budget_ms,
-                    timeout_seconds=timeout_seconds,
+                context,
+                run_id,
+                object_ref=object_ref,
+                object_type=object_type,
+                metrics=metrics,
+                region_ref=region_ref,
+                image_ref=image_ref,
+                channel=channel,
+                object_indices=object_indices,
+                domain_policy=domain_policy,
+                detail=detail,
+                limit=limit,
+                offset=offset,
+                point_offset=point_offset,
+                pixels=pixels,
+                percentiles=percentiles,
+                max_bytes=max_bytes,
+                time_budget_ms=time_budget_ms,
+                timeout_seconds=timeout_seconds,
                 ),
             )
         )
@@ -791,7 +747,9 @@ def create_server(
             "用于长会话中主动控制 Worker 内存，不影响已落盘的运行记录。"
         )
     )
-    def release_runtime_objects(run_id: str | None = None, ctx: Context | None = NO_CONTEXT) -> str:
+    def release_runtime_objects(
+        run_id: str | None = None, ctx: Context | None = NO_CONTEXT
+    ) -> str:
         return runtime_tools.dumps_tool(
             ownership.execute(
                 ctx,
@@ -1402,7 +1360,9 @@ class _Ownership:
             while not stop.wait(DISCONNECT_DETECT_POLL_SECONDS):
                 active.observe(self._controller)
 
-        threading.Thread(target=probe, name="halcon-runtime-probe", daemon=True).start()
+        threading.Thread(
+            target=probe, name="halcon-runtime-probe", daemon=True
+        ).start()
 
     @staticmethod
     def _track(channel: Any, signal: CancellationSignal) -> Any:
@@ -1546,7 +1506,8 @@ class _Ownership:
         # 取消线程拥有取消路径的终态：它已经有结果就直接写，不再依赖「cleaning」
         # 状态判断（那条记录可能已被断连标成 disconnected）。
         allowed: tuple[str, ...] = (
-            ("running", "cleaning", "disconnected") if cancelled_path else ("running", "cleaning")
+            ("running", "cleaning", "disconnected") if cancelled_path
+            else ("running", "cleaning")
         )
         if record.status not in allowed:
             return record
@@ -1587,9 +1548,7 @@ class _Ownership:
         for active in actives:
             active.cancel(source=source, reason=reason)
             _begin_cleanup(self.registry, active.experiment_id)
-        return [
-            record for record in (self.registry.get(a.experiment_id) for a in actives) if record
-        ]
+        return [record for record in (self.registry.get(a.experiment_id) for a in actives) if record]
 
     def connection_closed(self) -> dict[str, Any]:
         """连接结束：标 disconnected、取消仍在运行的实验、回收 Worker 进程树。
@@ -1603,7 +1562,9 @@ class _Ownership:
         # 把当前 PID 回填进缺 PID 的本连接记录。取消会结束那棵树并在下次调用时
         # 拉起新进程，晚一步就只能拿到换过之后的 PID。
         self._backfill_worker_pid()
-        cancelled = self.cancel_all(source=SOURCE_DISCONNECT, reason="MCP 客户端连接已断开")
+        cancelled = self.cancel_all(
+            source=SOURCE_DISCONNECT, reason="MCP 客户端连接已断开"
+        )
         reconciled = self._wait_for_idle()
         marked = self.registry.mark_disconnected(self.connection_id)
         for record in marked:
@@ -1629,11 +1590,8 @@ class _Ownership:
         if pid is None:
             return
         for record in self.registry.all():
-            if (
-                record.connection_id == self.connection_id
-                and record.worker_pid is None
-                and record.kind != "validation"
-            ):
+            if (record.connection_id == self.connection_id and record.worker_pid is None
+                    and record.kind != "validation"):
                 self.registry.update(record.experiment_id, worker_pid=pid)
 
     def _wait_for_idle(self, timeout: float = CLEANUP_MAX_SWEEP_SECONDS) -> bool:
@@ -1676,11 +1634,8 @@ class _Ownership:
                 # 每条记录核对**它自己**那棵树的 PID：实验可能在清理前就已被取消
                 # 线程回收，顶层句柄已经没了，但记录里的 PID 才是要复核的对象。
                 per_record = dict(evidence)
-                own_pid = (
-                    record.worker_pid
-                    if record.worker_pid is not None or record.kind == "validation"
-                    else pid
-                )
+                own_pid = (record.worker_pid if record.worker_pid is not None
+                           or record.kind == "validation" else pid)
                 per_record["worker_pid"] = own_pid
                 # 结论必须绑定**同一棵树**：只有记录里已确认退出的 PID 与本次
                 # 复核的 PID 相同，才复用既有 True。PID 换了就是另一棵树（取消后
@@ -2012,8 +1967,7 @@ def _result_summary(result: Any) -> dict[str, Any]:
                 "run_id": entry.get("run_id"),
                 "deadline": _deadline_summary(entry.get("deadline")),
             }
-            for entry in entries
-            if isinstance(entry, dict)
+            for entry in entries if isinstance(entry, dict)
         ]
     budget = result.get("budget")
     if isinstance(budget, dict):
@@ -2042,18 +1996,11 @@ def _deadline_summary(deadline: Any) -> dict[str, Any] | None:
     if not isinstance(deadline, dict):
         return None
     keep = (
-        "kind",
-        "clamped",
-        "configured_timeout_seconds",
-        "effective_timeout_seconds",
-        "effective_source",
-        "remaining_seconds_at_start",
-        "remaining_overdraft_seconds",
+        "kind", "clamped", "configured_timeout_seconds", "effective_timeout_seconds",
+        "effective_source", "remaining_seconds_at_start", "remaining_overdraft_seconds",
         # Ticket #9 增量 N4：剩余量未知时必须能读到「为什么是空」，否则历史里
         # 的 ``remaining_seconds_at_start=null`` 与「旧记录没这个字段」无法区分。
-        "remaining_source",
-        "expired",
-        "phase",
+        "remaining_source", "expired", "phase",
     )
     summary = {key: deadline.get(key) for key in keep if key in deadline}
     detection = deadline.get("detection")
@@ -2105,7 +2052,9 @@ def _observe_content(payload: dict[str, Any]) -> Any:
     text = runtime_tools.dumps_tool(payload)
     observation = payload.get("observation")
     preview = (
-        observation.get("results", {}).get("preview") if isinstance(observation, dict) else None
+        observation.get("results", {}).get("preview")
+        if isinstance(observation, dict)
+        else None
     )
     if not isinstance(preview, dict) or not preview.get("ok"):
         return text

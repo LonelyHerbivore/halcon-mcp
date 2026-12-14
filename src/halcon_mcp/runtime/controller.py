@@ -230,14 +230,8 @@ def _binding_identity(
     try:
         with _external_python_dll_path():
             proc = subprocess.run(
-                [str(python), "-c", script],
-                capture_output=True,
-                timeout=60,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                check=False,
-                env=probe_env,
+                [str(python), "-c", script], capture_output=True, timeout=60, text=True,
+                encoding="utf-8", errors="replace", check=False, env=probe_env,
             )
         if proc.returncode != 0:
             raise RuntimeError(f"exit={proc.returncode} stderr={proc.stderr[-800:]!r}")
@@ -245,9 +239,7 @@ def _binding_identity(
         if selected_bin is None:
             selected_bin = halcon_bin_from_path(probe_env.get("PATH", ""))
         if selected_bin is None:
-            raise RuntimeError(
-                "HALCON import/smoke test passed, but PATH has no directory containing halcon.dll"
-            )
+            raise RuntimeError("HALCON import/smoke test passed, but PATH has no directory containing halcon.dll")
         if install_version is None:
             install_version = str(read_install_version(selected_bin.parent.parent))
             key = (
@@ -263,13 +255,7 @@ def _binding_identity(
             values.get("distribution"),
         )
     except (
-        OSError,
-        subprocess.SubprocessError,
-        RuntimeError,
-        ValueError,
-        IndexError,
-        KeyError,
-        TypeError,
+        OSError, subprocess.SubprocessError, RuntimeError, ValueError, IndexError, KeyError, TypeError,
     ) as exc:
         print(
             f"[halcon-runtime] Runtime identity probe failed: exe={python} error={exc}",
@@ -282,7 +268,9 @@ def _binding_identity(
     return identity
 
 
-def _has_binding(python: Path, *, home: Path | None = None, halcon_bin: Path | None = None) -> bool:
+def _has_binding(
+    python: Path, *, home: Path | None = None, halcon_bin: Path | None = None
+) -> bool:
     env = dict(os.environ)
     if home is not None:
         env["HALCON_MCP_HOME"] = str(home)
@@ -303,8 +291,7 @@ def _binding_error(
         env["HALCON_MCP_HALCON_BIN"] = str(halcon_bin)
     probe_env = dll_env(env, explicit_bin=halcon_bin)
     selected = next(
-        (path for path in _halcon_bin_candidates(probe_env) if _valid_halcon_bin(path)),
-        None,
+        (path for path in _halcon_bin_candidates(probe_env) if _valid_halcon_bin(path)), None,
     ) or halcon_bin_from_path(probe_env.get("PATH", ""))
     install_version = ""
     if selected is not None:
@@ -427,17 +414,11 @@ def active_runtime_identity(
         detail = _binding_error(interpreter, home=home, halcon_bin=halcon_bin)
         raise RuntimeUnavailable(detail or "Runtime HALCON 身份校验失败。")
     selected = next(
-        (
-            candidate
-            for candidate in _halcon_bin_candidates(child_env)
-            if _valid_halcon_bin(candidate)
-        ),
+        (candidate for candidate in _halcon_bin_candidates(child_env) if _valid_halcon_bin(candidate)),
         None,
     ) or halcon_bin_from_path(child_env.get("PATH", ""))
     if selected is None:
-        raise RuntimeUnavailable(
-            "Runtime 已通过 binding smoke，但无法从 DLL 搜索路径定位 HALCON 安装根。"
-        )
+        raise RuntimeUnavailable("Runtime 已通过 binding smoke，但无法从 DLL 搜索路径定位 HALCON 安装根。")
     return identity, selected
 
 
@@ -522,9 +503,7 @@ def _summarize_stdout(raw: str) -> dict[str, Any]:
         "bytes": len(raw),
         "tail": raw[-MAX_STDOUT_CAPTURE:],
         "non_protocol_lines": [
-            line
-            for line in lines
-            if not line.startswith("WORKER_DONE") and not line.startswith("WORKER_ERROR")
+            line for line in lines if not line.startswith("WORKER_DONE") and not line.startswith("WORKER_ERROR")
         ][:20],
     }
 
@@ -700,7 +679,9 @@ class RuntimeController:
 
     # -- 运行 --------------------------------------------------------------
 
-    def validate(self, request: ValidateRequest, *, cancel_event: Any = None) -> dict[str, Any]:
+    def validate(
+        self, request: ValidateRequest, *, cancel_event: Any = None
+    ) -> dict[str, Any]:
         """授权明文的全部验证副本随源码工作目录回收。"""
         from halcon_mcp.readers.cleanup import (
             cleanup_source_paths,
@@ -724,9 +705,8 @@ class RuntimeController:
         except UnsafePathError as exc:
             raise ContractError("授权明文或验证目录路径校验失败", kind="path_not_allowed") from exc
         checks = workspace / "checks" / uuid.uuid4().hex
-        isolated = RuntimeController(
-            replace(self.config, runs_dir=checks / "runs", work_dir=checks / "work")
-        )
+        isolated = RuntimeController(replace(self.config, runs_dir=checks / "runs",
+                                              work_dir=checks / "work"))
         self._validation_controller = isolated
         try:
             return isolated._validate(request, cancel_event=cancel_event)
@@ -734,14 +714,14 @@ class RuntimeController:
             isolated.close()
             self._validation_controller = None
             try:
-                record_source_artifacts(
-                    workspace, [path for path in checks.rglob("*") if path.is_file()]
-                )
+                record_source_artifacts(workspace, [path for path in checks.rglob("*") if path.is_file()])
             except Exception:
                 cleanup_source_paths([(checks, "tree")], {}, committed=False)
                 raise
 
-    def _validate(self, request: ValidateRequest, *, cancel_event: Any = None) -> dict[str, Any]:
+    def _validate(
+        self, request: ValidateRequest, *, cancel_event: Any = None
+    ) -> dict[str, Any]:
         """``validate_hdevelop``：只加载不执行。"""
         from halcon_mcp.runtime.validation import (
             changed_sources,
@@ -787,52 +767,34 @@ class RuntimeController:
             ):
                 try:
                     prepared = format_failure_candidate(
-                        script,
-                        run_dir / "sources",
-                        request.validation_level,
+                        script, run_dir / "sources", request.validation_level,
                         request.expected_sha256,
                     )
                 except (OSError, ContractError) as candidate_exc:
                     candidate_exc = self._reject_validation_exception(
-                        candidate_exc,
-                        run_id=run_id,
-                        run_dir=run_dir,
-                        script=script,
-                        request=request,
-                        source_sha=source_identities.get(script),
+                        candidate_exc, run_id=run_id, run_dir=run_dir,
+                        script=script, request=request, source_sha=source_identities.get(script),
                         kind="candidate_generation_failed",
                     )
                     raise candidate_exc
                 except Exception as candidate_exc:
                     self._reject_validation_exception(
-                        candidate_exc,
-                        run_id=run_id,
-                        run_dir=run_dir,
-                        script=script,
-                        request=request,
-                        source_sha=source_identities.get(script),
+                        candidate_exc, run_id=run_id, run_dir=run_dir,
+                        script=script, request=request, source_sha=source_identities.get(script),
                         kind="candidate_generation_failed",
                     )
                     raise
             else:
                 self._reject_validation_exception(
-                    exc,
-                    run_id=run_id,
-                    run_dir=run_dir,
-                    script=script,
-                    request=request,
-                    source_sha=source_identities.get(script),
+                    exc, run_id=run_id, run_dir=run_dir,
+                    script=script, request=request, source_sha=source_identities.get(script),
                     kind="preparation_failed",
                 )
                 raise exc
         except Exception as original_exc:
             self._reject_validation_exception(
-                original_exc,
-                run_id=run_id,
-                run_dir=run_dir,
-                script=script,
-                request=request,
-                source_sha=source_identities.get(script),
+                original_exc, run_id=run_id, run_dir=run_dir,
+                script=script, request=request, source_sha=source_identities.get(script),
                 kind="preparation_failed",
             )
             raise
@@ -849,10 +811,8 @@ class RuntimeController:
                 "procedure": prepared["target"]["procedure"],
                 "validation": prepared,
                 "location_source": {
-                    "executed_file": prepared["engine_file"],
-                    "original_file": str(script),
-                    "target_candidate_file": str(candidate),
-                    "isolated_copy": True,
+                    "executed_file": prepared["engine_file"], "original_file": str(script),
+                    "target_candidate_file": str(candidate), "isolated_copy": True,
                     "constants_rewritten": False,
                     "original_matches_executed": prepared["engine_file"] == str(candidate)
                     and prepared["target"]["candidate_sha256"] == script_sha,
@@ -862,28 +822,19 @@ class RuntimeController:
             }
         except Exception as prep_exc:
             self._reject_validation_exception(
-                prep_exc,
-                run_id=run_id,
-                run_dir=run_dir,
-                script=script,
-                request=request,
-                source_sha=source_identities.get(script),
+                prep_exc, run_id=run_id, run_dir=run_dir,
+                script=script, request=request, source_sha=source_identities.get(script),
                 kind="preparation_failed",
             )
             raise
         if stale:
             stale_exc = ContractError(
-                f"验证准备期间来源变化: {stale}",
-                kind="stale_source",
+                f"验证准备期间来源变化: {stale}", kind="stale_source",
                 details={"stale_sources": stale},
             )
             self._annotate_validation_error(
-                stale_exc,
-                run_id=run_id,
-                run_dir=run_dir,
-                script=script,
-                request=request,
-                source_sha=source_identities.get(script),
+                stale_exc, run_id=run_id, run_dir=run_dir,
+                script=script, request=request, source_sha=source_identities.get(script),
             )
             self._finish_validation_rejection(run_dir, request, script, stale_exc)
             raise stale_exc
@@ -901,25 +852,15 @@ class RuntimeController:
             self._validation_controller = isolated
             try:
                 outcome = isolated._dispatch(
-                    job,
-                    run_dir=run_dir,
-                    timeout_seconds=request.timeout_seconds,
-                    cancel_event=cancel_event,
-                    deadline_at=deadline,
+                    job, run_dir=run_dir, timeout_seconds=request.timeout_seconds,
+                    cancel_event=cancel_event, deadline_at=deadline,
                 )
             except OSError as exc:
                 outcome = {
-                    "status": STATUS_FAILED,
-                    "result": None,
-                    "duration_ms": 0,
-                    "worker": {
-                        "pid": isolated._worker.proc.pid
-                        if isolated._worker
-                        else isolated.last_worker_pid
-                    },
+                    "status": STATUS_FAILED, "result": None, "duration_ms": 0,
+                    "worker": {"pid": isolated._worker.proc.pid if isolated._worker else isolated.last_worker_pid},
                     "failure": RuntimeFailure(
-                        kind="validation_dispatch_failed",
-                        message=str(exc),
+                        kind="validation_dispatch_failed", message=str(exc),
                         details={"error_type": type(exc).__name__, "errno": exc.errno},
                     ),
                 }
@@ -933,9 +874,8 @@ class RuntimeController:
             except Exception as exc:
                 alive = None
                 outcome["worker"]["exit_probe_error"] = f"{type(exc).__name__}: {exc}"
-            outcome["worker"].update(
-                isolation="dedicated_process", recycled=alive is False, top_pid_alive_after=alive
-            )
+            outcome["worker"].update(isolation="dedicated_process", recycled=alive is False,
+                                     top_pid_alive_after=alive)
         payload = outcome["result"] or {}
         status = outcome["status"]
         validation_terminal = (
@@ -944,17 +884,13 @@ class RuntimeController:
         if not validation_terminal and status == STATUS_OK:
             status = STATUS_FAILED
             outcome["failure"] = RuntimeFailure(
-                kind="worker_cleanup_failed",
-                message="验证 Worker 退出尚未确认，证据目录继续受保护",
+                kind="worker_cleanup_failed", message="验证 Worker 退出尚未确认，证据目录继续受保护",
             )
-        stale = changed_sources(
-            [prepared["target"], *prepared["dependencies"]], prepared["imports"]
-        )
+        stale = changed_sources([prepared["target"], *prepared["dependencies"]], prepared["imports"])
         if stale:
             status = STATUS_FAILED
             outcome["failure"] = RuntimeFailure(
-                kind="stale_source",
-                message="验证期间来源变化",
+                kind="stale_source", message="验证期间来源变化",
                 details={"stale_sources": stale},
             )
             payload["stale_sources"] = stale
@@ -969,9 +905,7 @@ class RuntimeController:
             "duration_ms": outcome["duration_ms"],
             "kind": payload.get("kind"),
             "procedures": payload.get("procedures", []),
-            "loaded": payload.get(
-                "loaded", status == STATUS_OK and request.validation_level != "structure"
-            ),
+            "loaded": payload.get("loaded", status == STATUS_OK and request.validation_level != "structure"),
             "worker": outcome["worker"],
             "run_dir": str(run_dir),
         }
@@ -985,26 +919,12 @@ class RuntimeController:
             "imports",
         ):
             result[key] = payload.get(key, prepared[key])
-        result["dependency_inventory_scope"] = prepared.get(
-            "dependency_inventory_scope", "unavailable"
-        )
+        result["dependency_inventory_scope"] = prepared.get("dependency_inventory_scope", "unavailable")
         for key in (
-            "environment",
-            "stale_sources",
-            "dependency_bindings",
-            "snapshot_verified",
-            "candidate_sources",
-            "install_version",
-            "binding_version",
-            "native_version",
-            "distribution_version",
-            "compatibility",
-            "version_warnings",
-            "knowledge_available",
-            "knowledge_version",
-            "knowledge_compatibility",
-            "knowledge_warnings",
-            "source_version_warnings",
+            "environment", "stale_sources", "dependency_bindings", "snapshot_verified", "candidate_sources",
+            "install_version", "binding_version", "native_version", "distribution_version",
+            "compatibility", "version_warnings", "knowledge_available", "knowledge_version", "knowledge_compatibility",
+            "knowledge_warnings", "source_version_warnings",
         ):
             if key in payload:
                 result[key] = payload[key]
@@ -1062,12 +982,8 @@ class RuntimeController:
             from halcon_mcp.runtime.source_location import collect_run_sources
 
             sources = collect_run_sources(
-                script,
-                executed,
-                request.procedure,
-                self._check_allowed,
-                request.deadline_at or time.monotonic() + request.timeout_seconds,
-                cancel_event,
+                script, executed, request.procedure, self._check_allowed,
+                request.deadline_at or time.monotonic() + request.timeout_seconds, cancel_event,
                 original_sha256=script_sha,
             )
             job = {
@@ -1084,7 +1000,8 @@ class RuntimeController:
                 },
                 "parameters": dict(request.parameters),
                 "iconic_inputs": {
-                    name: str(Path(path).resolve()) for name, path in request.iconic_inputs.items()
+                    name: str(Path(path).resolve())
+                    for name, path in request.iconic_inputs.items()
                 },
                 "outputs": list(request.outputs),
                 "capture_policy": request.capture_policy,
@@ -1146,7 +1063,9 @@ class RuntimeController:
             sample=request.sample.as_dict(),
             request={
                 "parameters": dict(request.parameters),
-                "iconic_inputs": {name: str(path) for name, path in request.iconic_inputs.items()},
+                "iconic_inputs": {
+                    name: str(path) for name, path in request.iconic_inputs.items()
+                },
                 "constants": dict(request.constants),
                 "outputs": list(request.outputs),
                 # Ticket #5：映射随 run.json 落盘，compare_runs 才能用同一套契约
@@ -1574,7 +1493,9 @@ class RuntimeController:
             except ValueError:
                 continue
         allowed = ", ".join(str(root) for root in self.config.allowed_roots)
-        raise ContractError(f"{label}不在授权工作目录内: {script}；允许的根: {allowed}")
+        raise ContractError(
+            f"{label}不在授权工作目录内: {script}；允许的根: {allowed}"
+        )
 
     def _prepare_run_dir(self, run_id: str) -> Path:
         run_dir = self.config.resolved_runs_dir() / run_id
@@ -1600,14 +1521,8 @@ class RuntimeController:
         }
 
     def _annotate_validation_error(
-        self,
-        exc: ContractError,
-        *,
-        run_id: str,
-        run_dir: Path,
-        script: Path,
-        request: ValidateRequest,
-        source_sha: str | None = None,
+        self, exc: ContractError, *, run_id: str, run_dir: Path,
+        script: Path, request: ValidateRequest, source_sha: str | None = None,
     ) -> None:
         """复用已授权且限额读取取得的身份，补齐本次验证的运行信息。"""
         details = dict(exc.details)
@@ -1645,12 +1560,8 @@ class RuntimeController:
                 str(exc), kind=kind, details={"error_type": type(exc).__name__}
             )
         self._annotate_validation_error(
-            rejection,
-            run_id=run_id,
-            run_dir=run_dir,
-            script=script,
-            request=request,
-            source_sha=source_sha,
+            rejection, run_id=run_id, run_dir=run_dir, script=script,
+            request=request, source_sha=source_sha,
         )
         self._finish_validation_rejection(run_dir, request, script, rejection)
         return rejection
@@ -1710,7 +1621,9 @@ class RuntimeController:
             "run_dir": str(run_dir),
             "finished_at": _now(),
         }
-        self._finish_rejected_record(run_dir, record, failure, exc, rejection_label="预检拒绝回执")
+        self._finish_rejected_record(
+            run_dir, record, failure, exc, rejection_label="预检拒绝回执"
+        )
 
     def _finish_pre_dispatch_rejection(
         self, run_dir: Path, script: Path, request: RunRequest, exc: Exception
@@ -1779,8 +1692,7 @@ class RuntimeController:
             }
             if not identity_write.get("written"):
                 result["owner"] = {
-                    "written": False,
-                    "error": identity_write.get("error"),
+                    "written": False, "error": identity_write.get("error"),
                     "note": "Worker 身份更新失败；原有待登记状态继续保护证据",
                 }
             return
@@ -1788,7 +1700,9 @@ class RuntimeController:
         if validation_terminal:
             failure = result.get("failure") or result.get("error")
             if result.get("status") == STATUS_OK:
-                write = evidence.mark_settled(run_dir, worker_pid=worker_pid, terminal=True)
+                write = evidence.mark_settled(
+                    run_dir, worker_pid=worker_pid, terminal=True
+                )
             elif result.get("status") == STATUS_REJECTED:
                 write = evidence.mark_rejected(run_dir, failure=failure, worker_pid=worker_pid)
             else:
@@ -1845,11 +1759,7 @@ class RuntimeController:
                 "status": STATUS_FAILED,
                 "result": None,
                 "failure": RuntimeFailure(
-                    kind=(
-                        "validation_dispatch_failed"
-                        if job["kind"] == "validate"
-                        else "dispatch_failed"
-                    ),
+                    kind=("validation_dispatch_failed" if job["kind"] == "validate" else "dispatch_failed"),
                     message=str(exc),
                     details={"error_type": type(exc).__name__},
                 ),
@@ -1907,11 +1817,8 @@ class RuntimeController:
                 "duration_ms": round((time.perf_counter() - started) * 1000, 2),
             }
         except OSError as exc:
-            if (
-                job.get("kind") not in ("run", "validate")
-                or self._worker is not None
-                or self._worker_start_proc is not None
-            ):
+            if (job.get("kind") not in ("run", "validate") or self._worker is not None
+                    or self._worker_start_proc is not None):
                 raise
             return before_worker_failure(exc)
         worker_info["pid"] = worker.proc.pid
@@ -1940,7 +1847,9 @@ class RuntimeController:
                 "requested_timeout_seconds": round(timeout_seconds, 3),
             }
             effective_timeout = min(timeout_seconds, max(remaining, 0.0))
-            worker_info["deadline"]["effective_timeout_seconds"] = round(effective_timeout, 3)
+            worker_info["deadline"]["effective_timeout_seconds"] = round(
+                effective_timeout, 3
+            )
         # Ticket #9：把「真正开始等待」与「等待结束」记成**单调时刻事件**，与
         # ``deadline_at`` 同一坐标系。总耗时 ``duration_ms`` 里混着杀进程树与排空
         # stdout/stderr 的时间，用它减生效超时会把手脚算进检测时延；检测时延必须
@@ -1968,7 +1877,9 @@ class RuntimeController:
             status = STATUS_TIMEOUT
             failure = RuntimeFailure(
                 kind=KIND_TIMEOUT,
-                message=(f"运行超过 {effective_timeout:.1f}s 未完成，已强制结束 Worker 进程树"),
+                message=(
+                    f"运行超过 {effective_timeout:.1f}s 未完成，已强制结束 Worker 进程树"
+                ),
                 process_alive=False,
             )
             worker_info["timeout"] = True
@@ -2026,11 +1937,8 @@ class RuntimeController:
             worker_info["kill"]["started_at_monotonic"] = round(kill_started_monotonic, 3)
             worker_info["kill"]["ended_at_monotonic"] = round(time.monotonic(), 3)
 
-        if (
-            job.get("kind") == "validate"
-            and "kill" in worker_info
-            and worker_info["kill"].get("tree_stopped") is not True
-        ):
+        if (job.get("kind") == "validate" and "kill" in worker_info
+                and worker_info["kill"].get("tree_stopped") is not True):
             # 验证 Worker 杀树未确认时保留句柄，finally close 仍可再次收尾。
             self._worker = worker
         worker_info["restarts"] = self._restarts
@@ -2160,9 +2068,7 @@ stdout 只是诊断材料——等待必须有界，证据里写明是否读尽�
 """
 
 
-def _drain_stdout(
-    worker: _WorkerProcess, *, timeout: float = DRAIN_STDOUT_MAX_SECONDS
-) -> dict[str, Any]:
+def _drain_stdout(worker: _WorkerProcess, *, timeout: float = DRAIN_STDOUT_MAX_SECONDS) -> dict[str, Any]:
     """只有在进程**已退出**时才读到 EOF；存活进程读到底会永久阻塞。"""
     if worker.proc.poll() is None:
         return {"available": False, "note": "Worker 仍存活，stdout 未读尽"}
@@ -2313,7 +2219,9 @@ def _body_shape(script_text: str) -> list[tuple[str | None, int]]:
     ]
 
 
-def _location_source(original: Path, executed: Path, *, constants_changed: bool) -> dict[str, Any]:
+def _location_source(
+    original: Path, executed: Path, *, constants_changed: bool
+) -> dict[str, Any]:
     """错误位置归属：先给**实际执行的那份文件**，再声明与原件的关系。
 
     Ticket #38 的硬要求：constants 改写发生在隔离副本里，报出的行号属于副本。
@@ -2467,11 +2375,8 @@ def _hash_run_inputs(
         before = inputs_before.get(key)
         if key in declared_fields:
             entry["sha256_before"] = before.get("sha256") if before else None
-            errors = [
-                snapshot["error"]
-                for snapshot in (before, entry)
-                if snapshot and snapshot.get("error")
-            ]
+            errors = [snapshot["error"] for snapshot in (before, entry)
+                      if snapshot and snapshot.get("error")]
             if errors:
                 entry["errors"] = errors
                 entry["error"] = errors[-1]
@@ -2604,7 +2509,9 @@ def select_variables(
     return payload
 
 
-def _resample(entry: dict[str, Any], *, limit: int, offset: int, mode: str) -> dict[str, Any]:
+def _resample(
+    entry: dict[str, Any], *, limit: int, offset: int, mode: str
+) -> dict[str, Any]:
     """在已保存的 items 上重新分页；超出已保存范围时如实披露。"""
     items = list(entry.get("items") or [])
     length = int(entry.get("length") or 0)

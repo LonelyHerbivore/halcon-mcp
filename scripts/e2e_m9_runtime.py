@@ -212,7 +212,9 @@ def _coin_procedure() -> ProcedureSpec:
         body=(
             BodyItem("comment", "M9：Image 输入 + 控制输入 -> Region/数值输出"),
             BodyItem("statement", "mean_image (Image, MeanImage, 51, 51)"),
-            BodyItem("statement", "dyn_threshold (Image, MeanImage, RegionDyn, Offset, 'dark')"),
+            BodyItem(
+                "statement", "dyn_threshold (Image, MeanImage, RegionDyn, Offset, 'dark')"
+            ),
             BodyItem("statement", "closing_circle (RegionDyn, RegionClosed, 2.0)"),
             BodyItem("statement", "fill_up (RegionClosed, RegionFilled)"),
             BodyItem("statement", "opening_circle (RegionFilled, RegionOpened, 1.0)"),
@@ -246,7 +248,9 @@ def check_environment() -> bool:
     return record("T9-0 Runtime 解释器", True, f"已找到装了绑定的解释器: {python}")
 
 
-def check_t9_1(ctl: RuntimeController, assets: dict[str, Path], workdir: Path) -> None:
+def check_t9_1(
+    ctl: RuntimeController, assets: dict[str, Path], workdir: Path
+) -> None:
     before_script = _sha(DEFAULT_SCRIPT)
     before_image = _sha(DEFAULT_IMAGE)
 
@@ -513,7 +517,9 @@ def check_t9_2(ctl: RuntimeController, assets: dict[str, Path]) -> None:
         kill=timed_out["worker"].get("kill"),
     )
 
-    after = ctl.run(contract.RunRequest(script=DEFAULT_SCRIPT, outputs=("CoinCount",)))
+    after = ctl.run(
+        contract.RunRequest(script=DEFAULT_SCRIPT, outputs=("CoinCount",))
+    )
     record(
         "T9-2b 超时后重启成功",
         after["status"] == contract.STATUS_OK
@@ -729,7 +735,7 @@ def check_t9_4(ctl: RuntimeController, workdir: Path) -> None:
         "T9-4b tools/call 真实执行",
         payload.get("status") == contract.STATUS_OK
         and payload["variables"]["CoinCount"]["items"] == [EXPECTED_FINAL_COUNT],
-        f"status={payload.get('status')} CoinCount={payload.get('variables', {}).get('CoinCount', {}).get('items')}",
+        f"status={payload.get('status')} CoinCount={payload.get('variables',{}).get('CoinCount',{}).get('items')}",
         run_id=payload.get("run_id"),
     )
     pure = all(line.strip().startswith("{") for line in raw_lines if line.strip())
@@ -791,8 +797,7 @@ def main(argv: list[str] | None = None) -> int:
     halcon_bin = Path(dll_env().get("HALCON_MCP_HALCON_BIN", ""))
     halcon_version = str(read_install_version(halcon_bin.parent.parent))
     config = RuntimeWorkerConfig(
-        home=args.workdir / "home",
-        work_dir=args.workdir / "work",
+        home=args.workdir / "home", work_dir=args.workdir / "work",
         halcon_bin=halcon_bin,
     )
     ctl = RuntimeController(config)
