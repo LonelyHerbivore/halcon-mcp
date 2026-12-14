@@ -1,25 +1,54 @@
 from __future__ import annotations
 
+import shutil
+import sqlite3
+import tempfile
 from pathlib import Path
 
+import pytest
+
 from halcon_mcp.config import AppConfig
+from halcon_mcp.discovery import ResourceLayout, discover
+from halcon_mcp.knowledge.build import build_index
+from halcon_mcp.knowledge.publish import resolve_db_path
+from halcon_mcp.knowledge.query import KnowledgeBase
 from halcon_mcp.readers.html import parse_html, section_id_map, section_text
+from halcon_mcp.readers.operators import parse_operator_html
 from halcon_mcp.server.tools import ToolContext, get_operator, read_example, search_examples
+
+
+@pytest.fixture
+def repo_tmp_path() -> Path:
+    path = Path(tempfile.mkdtemp(prefix="t2-real-", dir=Path.cwd()))
+    try:
+        yield path
+    finally:
+        shutil.rmtree(path, ignore_errors=True)
 
 
 class FakeKnowledge:
     halcon_version = "24.11.1.0"
     built_at = "test"
 
-    def __init__(self, operator: dict[str, object], rows: list[dict[str, object]]) -> None:
+    def __init__(
+        self,
+        operator: dict[str, object],
+        rows: list[dict[str, object]],
+        known_operators: set[str] | None = None,
+        indexed_rows: list[dict[str, object]] | None = None,
+    ) -> None:
         self.operator = operator
         self.rows = rows
+        self.known_operators = known_operators
+        self.indexed_rows = indexed_rows
 
-    def get_operator(self, name: str) -> dict[str, object]:
+    def get_operator(self, name: str) -> dict[str, object] | None:
+        if self.known_operators is not None and name.casefold() not in self.known_operators:
+            return None
         return self.operator
 
     def examples_matching_all(self, query: str, *, operator: str | None = None) -> list[dict[str, object]]:
-        return []
+        return self.indexed_rows if operator is not None and self.indexed_rows is not None else []
 
     def examples_all(self) -> list[dict[str, object]]:
         return self.rows
@@ -57,6 +86,66 @@ def test_nested_html_blocks_keep_legacy_and_normalized_paths() -> None:
     section = section_id_map(root)["sec_description"]
     assert section_text(root, section, normalize=False).count("同一段") == 4
     assert section_text(root, section, normalize=True).splitlines() == ["同一段"]
+
+
+def test_real_operator_parse_index_and_old_revision_rebuild(repo_tmp_path: Path) -> None:
+    tmp_path = repo_tmp_path
+    discovered = discover()
+    if discovered.layout is None or discovered.layout.operators_dir is None:
+        pytest.skip("本机没有可用 HALCON Operator Reference")
+    source = discovered.layout.operators_dir / "union_cocircular_contours_xld.html"
+    if not source.is_file():
+        pytest.skip("本机没有 union_cocircular_contours_xld.html")
+    copied = tmp_path / "doc/html/reference/operators/union_cocircular_contours_xld.html"
+    copied.parent.mkdir(parents=True)
+    shutil.copyfile(source, copied)
+    layout = ResourceLayout(
+        root=tmp_path,
+        version=discovered.layout.version,
+        operators_dir=copied.parent,
+    )
+    db = tmp_path / "knowledge.db"
+    parsed = parse_operator_html(source.read_text(encoding="utf-8"), source=source)
+    assert len(parsed.description) == 5358
+    assert len(parsed.normalized_description) == 2622
+    assert "MaxRadiusDiff" in parsed.normalized_description
+    first = build_index(layout, db)
+    assert first.parsed == 1 and first.reused == 0
+    kb = KnowledgeBase(db)
+    indexed = kb.get_operator("union_cocircular_contours_xld")
+    assert indexed is not None
+    assert len(str(indexed["description"])) == 5358
+    assert len(str(indexed["description_normalized"])) == 2622
+    ctx = ToolContext(AppConfig(tmp_path, tmp_path, None, db), kb)
+    legacy = get_operator(ctx, "union_cocircular_contours_xld")
+    assert len(legacy["description"]) == 4000
+    assert legacy["description_total_chars"] == 5358
+    assert "description_normalized" not in legacy
+    page = get_operator(ctx, "union_cocircular_contours_xld", description_limit=8000)
+    assert page["description_total_chars"] == 2622
+    assert "MaxRadiusDiff" in page["description"]
+    kb.close()
+    current = resolve_db_path(db)
+    conn = sqlite3.connect(current)
+    try:
+        conn.execute(
+            "UPDATE meta SET value = 'operator-description-old' "
+            "WHERE key = 'operator_content_revision'"
+        )
+        conn.execute(
+            "UPDATE operators SET description_normalized = description "
+            "WHERE name = 'union_cocircular_contours_xld'"
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    rebuilt = build_index(layout, db)
+    assert rebuilt.parsed == 1 and rebuilt.reused == 0
+    kb = KnowledgeBase(db)
+    refreshed = kb.get_operator("union_cocircular_contours_xld")
+    assert refreshed is not None
+    assert len(str(refreshed["description_normalized"])) == 2622
+    kb.close()
 
 
 def test_operator_paging_is_unicode_and_batch_rejects_pages(tmp_path: Path) -> None:
@@ -106,7 +195,12 @@ def test_operator_search_source_fallback_sorting_and_operator_visibility(tmp_pat
         {"id": "explore_halcon", "title": "broad", "abs_path": str(broad), "line_count": 4},
         {"id": "union_cocircular_contours_xld", "title": "exact", "abs_path": str(exact), "line_count": 40},
     ]
-    result = search_examples(_context(tmp_path, FakeKnowledge({}, rows)), operator="union_cocircular_contours_xld", limit=3)
+    known = {"union_cocircular_contours_xld", *(f"operator_{index}" for index in range(31))}
+    result = search_examples(
+        _context(tmp_path, FakeKnowledge({}, rows, known, indexed_rows=[rows[1]])),
+        operator="union_cocircular_contours_xld",
+        limit=3,
+    )
     assert result["results"][0]["example_id"] == "union_cocircular_contours_xld"
     assert all(row["matched_operator"] == "union_cocircular_contours_xld" for row in result["results"])
     assert all(row["operators"][0] == "union_cocircular_contours_xld" for row in result["results"])
@@ -116,6 +210,25 @@ def test_operator_search_source_fallback_sorting_and_operator_visibility(tmp_pat
     assert empty["results"] == []
     assert empty["strict_operator_match"] is True
     assert "没有确认调用算子" in empty["note"]
+
+    string_only = tmp_path / "string_only.hdev"
+    string_only.write_text(
+        "<hdevelop><procedure name=\"main\"><interface/><body>"
+        "<l>Message := 'union_cocircular_contours_xld ()'</l>"
+        "</body><docu><parameters/></docu></procedure></hdevelop>",
+        encoding="utf-8",
+    )
+    string_row = {"id": "string_only", "title": "string", "abs_path": str(string_only)}
+    string_result = search_examples(
+        _context(
+            tmp_path,
+            FakeKnowledge(
+                {}, [string_row], {"union_cocircular_contours_xld"}, indexed_rows=[string_row]
+            ),
+        ),
+        operator="union_cocircular_contours_xld",
+    )
+    assert string_result["results"] == []
 
 
 def test_read_example_text_and_json_formats(tmp_path: Path) -> None:

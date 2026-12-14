@@ -225,7 +225,9 @@ def parse_operator_html(html: str, *, source: Path | None = None) -> OperatorDoc
     normalized_description = ""
     if "sec_description" in sections:
         description = section_text(root, sections["sec_description"], normalize=False)
-        normalized_description = section_text(root, sections["sec_description"])
+        normalized_description = section_text(
+            root, sections["sec_description"], normalize=True
+        )
 
     params: list[OperatorParam] = []
     if "sec_parameters" in sections:

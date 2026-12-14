@@ -839,23 +839,28 @@ def search_examples(
             )
             results = [_example_summary(row) for row in rows]
         else:
-            # 先取完整索引候选，再逐条回源确认；索引没有关系时扫描全部示例。
+            # 关系表只是候选证据，不足以证明完整性；始终扫描当前查询宇宙，
+            # 这样部分关系表（已有一个命中但遗漏其他示例）也会被回源补齐。
             indexed = ctx.kb.examples_matching_all(text or "", operator=op)
+            source_rows = (
+                ctx.kb.examples_all()
+                if text is None
+                else ctx.kb.examples_matching_all(text)
+            )
+            rows_to_scan: list[dict[str, Any]] = []
+            seen_rows: set[str] = set()
+            for row in [*source_rows, *indexed]:
+                row_id = str(row.get("id") or row.get("abs_path") or "")
+                if row_id in seen_rows:
+                    continue
+                seen_rows.add(row_id)
+                rows_to_scan.append(row)
             verified: list[tuple[dict[str, Any], list[str], list[dict[str, Any]]]] = []
-            for row in indexed:
-                found = _source_example_match(ctx, row, op)
+            operator_cache: dict[str, bool] = {}
+            for row in rows_to_scan:
+                found = _source_example_match(ctx, row, op, operator_cache)
                 if found is not None and found[1]:
                     verified.append((row, found[0], found[1]))
-            if not verified:
-                fallback = (
-                    ctx.kb.examples_all()
-                    if text is None
-                    else ctx.kb.examples_matching_all(text)
-                )
-                for row in fallback:
-                    found = _source_example_match(ctx, row, op)
-                    if found is not None and found[1]:
-                        verified.append((row, found[0], found[1]))
             # 算子单查的排序以专精度为主；带 query 时保留 FTS/BM25 的候选顺序，
             # 仅把同名示例提升到首位。
             if text is None:
@@ -912,17 +917,27 @@ def search_examples(
     return payload
 
 
-_CALL_RE = re.compile(r"(?<![A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)\s*\(")
+_CALL_RE = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*\(")
+_HDEV_STRING_RE = re.compile(r"'(?:\\.|''|[^'\\])*'|\"(?:\\.|\"\"|[^\"\\])*\"")
 _EXAMPLE_KEYWORDS = {
-    "if", "elseif", "else", "endif", "for", "endfor", "while", "endwhile",
-    "repeat", "until", "switch", "case", "endswitch", "try", "catch", "endtry",
+    "if", "elseif", "else", "endif", "for", "endfor", "while", "endwhile", "break",
+    "continue", "return", "stop", "repeat", "until", "switch", "case", "endswitch",
+    "try", "catch", "endtry", "throw", "exit", "import",
 }
 
 
+def _strip_hdevelop_strings(text: str) -> str:
+    """移除 HDevelop 字符串字面量，避免字符串中的 ``name()`` 被当作调用。"""
+    return _HDEV_STRING_RE.sub(" ", text)
+
+
 def _source_example_match(
-    ctx: ToolContext, row: dict[str, Any], operator: str
+    ctx: ToolContext,
+    row: dict[str, Any],
+    operator: str,
+    operator_cache: dict[str, bool] | None = None,
 ) -> tuple[list[str], list[dict[str, Any]]] | None:
-    """从当前示例源码确认算子调用，并返回 procedure-local 命中行。"""
+    """按既有行级调用语义确认官方算子，并返回 procedure-local 命中行。"""
     path_text = row.get("abs_path")
     if not path_text:
         return None
@@ -931,6 +946,11 @@ def _source_example_match(
         parsed = read_hdevelop(path)
     except (UnsafePathError, HDevelopParseError, OSError):
         return None
+    kb = ctx.kb
+    if kb is None:
+        return None
+    cache = operator_cache if operator_cache is not None else {}
+    procedure_names = {proc.name.casefold() for proc in parsed.procedures}
     operators: list[str] = []
     seen: set[str] = set()
     matches: list[dict[str, Any]] = []
@@ -942,18 +962,24 @@ def _source_example_match(
         local_lines[line.number] = local_counts[line.procedure]
         if line.is_comment:
             continue
-        for match in _CALL_RE.finditer(line.text):
-            name = match.group(1)
-            lowered = name.casefold()
-            if lowered in _EXAMPLE_KEYWORDS:
-                continue
-            if lowered not in seen:
-                seen.add(lowered)
-                operators.append(name)
-            if lowered == target and len(matches) < 3:
-                matches.append(
-                    {"procedure": line.procedure, "body_line": local_lines[line.number]}
-                )
+        match = _CALL_RE.match(_strip_hdevelop_strings(line.text))
+        if match is None:
+            continue
+        name = match.group(1)
+        lowered = name.casefold()
+        if lowered in _EXAMPLE_KEYWORDS or lowered in procedure_names:
+            continue
+        if lowered not in cache:
+            cache[lowered] = kb.get_operator(name) is not None
+        if not cache[lowered]:
+            continue
+        if lowered not in seen:
+            seen.add(lowered)
+            operators.append(name)
+        if lowered == target and len(matches) < 3:
+            matches.append(
+                {"procedure": line.procedure, "body_line": local_lines[line.number]}
+            )
     return operators, matches
 
 
