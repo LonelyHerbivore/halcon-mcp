@@ -14,9 +14,9 @@ from halcon_mcp.runtime.controller import (
     RuntimeWorkerConfig,
     _classify_cleanup_stderr,
     _hash_run_inputs,
-    _untracked_input_warnings,
     _stderr_since,
     _stderr_size,
+    _untracked_input_warnings,
 )
 from halcon_mcp.runtime.input_discovery import (
     MAX_DIR_INPUT_BYTES,
@@ -182,6 +182,49 @@ def test_static_directory_literals_and_single_assignment_and_dynamic_warnings(
     assert expanded.directories[0]["source"] == "static"
     assert expanded.directories[0]["discovery"] == "list_files"
     assert expanded.directories[0]["best_effort"] is True
+
+
+def test_run_receipt_reports_directory_truncation_and_untracked_inputs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    directory = tmp_path / "many"
+    directory.mkdir()
+    for index in range(MAX_DIR_INPUTS + 1):
+        (directory / f"{index:03}.dat").write_bytes(b"x")
+    script = _script(tmp_path, "Count := 1")
+    controller = RuntimeController(
+        RuntimeWorkerConfig(runs_dir=tmp_path / "runs", work_dir=tmp_path / "work")
+    )
+
+    def dispatch(*_args: object, **_kwargs: object) -> dict[str, object]:
+        return {
+            "status": contract.STATUS_OK,
+            "result": {"variables": {}, "iconic": {}, "halcon_version": "24.11.1.0"},
+            "failure": None,
+            "worker": {"pid": 123},
+            "started_at": "started",
+            "finished_at": "finished",
+            "duration_ms": 0.0,
+        }
+
+    monkeypatch.setattr(controller, "_dispatch", dispatch)
+    capped = controller.run(
+        contract.RunRequest(script=script, extra_input_dirs=(directory,))
+    )
+    assert capped["status"] == contract.STATUS_OK
+    assert capped["inputs_truncated"] is True
+    assert "200" in capped["inputs_truncation_note"]
+    assert len(capped["inputs"]) == MAX_DIR_INPUTS
+    assert capped["input_directories"][0]["files_count"] == MAX_DIR_INPUTS
+
+    dynamic_script = _script(
+        tmp_path, "Dir := RuntimeDir", "list_files (Dir, 'files', Files)"
+    )
+    untracked = controller.run(contract.RunRequest(script=dynamic_script))
+    assert untracked["status"] == contract.STATUS_OK
+    assert untracked["ok"] is True
+    assert untracked["inputs_untracked"] is True
+    assert any("'Dir'" in warning for warning in untracked["input_warnings"])
 
 
 def test_stderr_increment_and_cleanup_classification(tmp_path: Path) -> None:
