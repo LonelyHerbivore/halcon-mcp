@@ -469,6 +469,7 @@ def _read_control_vars(
     sample: dict[str, Any],
     *,
     after_failure: bool,
+    continuation: dict[str, Any] | None = None,
 ) -> tuple[dict[str, dict[str, Any]], dict[str, str]]:
     variables: dict[str, dict[str, Any]] = {}
     errors: dict[str, str] = {}
@@ -481,15 +482,53 @@ def _read_control_vars(
         entry = describe_value(
             raw,
             limit=int(sample.get("limit", 16)),
-            offset=int(sample.get("offset", 0)),
+            offset=int(sample.get("offset", 0)) if sample.get("mode") == "items" else 0,
             mode=str(sample.get("mode", "summary")),
         )
+        entry.setdefault("offset", 0)
+        if continuation is not None and entry["length"] > entry["limit"]:
+            _retain_truncated_output(name, raw, continuation)
         if after_failure:
             entry["available_after_failure"] = True
         if raw == []:
             entry["note"] = "空 Tuple：变量已声明但本次执行没有赋值（HALCON 返回 []）"
         variables[name] = entry
     return variables, errors
+
+
+def _retain_truncated_output(name: str, raw: Any, capture: dict[str, Any]) -> None:
+    """自动托管仅保留完整小元组，与轻量落盘共享总项数、字节与时间预算。"""
+    values = raw if isinstance(raw, (list, tuple)) else [raw]
+    reason = None
+    size = sys.getsizeof(values)
+    if capture.get("disabled"):
+        reason = "capture_disabled"
+    elif len(values) + capture.get("used_items", 0) > LIGHTWEIGHT_MAX_TOTAL_ITEMS:
+        reason = "total_item_budget_exceeded"
+    else:
+        for value in values:
+            if time.monotonic() - capture["started"] >= capture["budget_seconds"]:
+                reason = "capture_time_budget_exceeded"
+                break
+            if not isinstance(value, (int, float, str, bool)):
+                reason = "unsupported_type"
+                break
+            if isinstance(value, str) and (
+                len(value) > LIGHTWEIGHT_MAX_STRING_BYTES
+                or len(value.encode("utf-8")) > LIGHTWEIGHT_MAX_STRING_BYTES
+            ):
+                reason = "string_too_long"
+                break
+            size += sys.getsizeof(value)
+            if size + capture.get("used_bytes", 0) > LIGHTWEIGHT_MAX_TOTAL_BYTES:
+                reason = "total_byte_budget_exceeded"
+                break
+    if reason:
+        capture.setdefault("skipped", {})[name] = {"reason": reason}
+        return
+    capture.setdefault("values", {})[name] = list(values)
+    capture["used_items"] = capture.get("used_items", 0) + len(values)
+    capture["used_bytes"] = capture.get("used_bytes", 0) + size
 
 
 def _read_lightweight_vars(
@@ -680,9 +719,18 @@ def _run_program_call(
     available: list[str] = []
     with contextlib.suppress(Exception):
         available = list(getattr(program, "control_var_names", []) or [])
+    continuation = {
+        "disabled": job.get("capture_policy", DEFAULT_CAPTURE_POLICY) == "none",
+        "started": time.monotonic(),
+        "budget_seconds": lightweight_capture_budget_seconds(
+            job.get("timeout_seconds", DEFAULT_TIMEOUT_SECONDS)
+        ),
+    }
     variables, errors = _read_control_vars(
-        call.get_control_var_by_name, outputs, sample, after_failure=False
+        call.get_control_var_by_name, outputs, sample, after_failure=False,
+        continuation=continuation,
     )
+    result["capture_skipped"] = continuation.get("skipped", {})
     result.update(
         status=STATUS_OK,
         duration_ms=duration_ms,
@@ -712,11 +760,19 @@ def _run_program_call(
             captured = _capture_objects(
                 ha,
                 job,
-                iconic={"getter": call.get_iconic_var_by_name, "errors": {}},
-                variables=_control_values(
-                    call.get_control_var_by_name,
-                    [str(name) for name in (capture_spec.get("control") or ())],
-                ),
+                iconic={
+                    "getter": call.get_iconic_var_by_name,
+                    "errors": {},
+                    "runtime_capture_names": list(continuation.get("values", {})),
+                },
+                variables={
+                    **_control_values(
+                        call.get_control_var_by_name,
+                        [str(name) for name in (capture_spec.get("control") or ())
+                         if name not in continuation.get("values", {})],
+                    ),
+                    **continuation.get("values", {}),
+                },
             )
             result["objects"] = captured
         except Exception as exc:
@@ -773,6 +829,10 @@ def _capture_objects(
         "epoch": store.epoch,
         "stored_objects": sorted(stored.objects),
         "stored_tuples": sorted(stored.tuples),
+        "tuple_lengths": {name: len(value.values) for name, value in stored.tuples.items()},
+        "runtime_capture_tuples": sorted(
+            set(variables).intersection(stored.tuples)
+        ) if iconic.get("runtime_capture_names") else [],
         "store_runs": store.run_ids(),
         "capture_errors": dict(stored.capture_errors),
     }
@@ -847,20 +907,18 @@ def _run_procedure_call(
             name: str(path) for name, path in iconic_inputs.items()
         },
     }
-    variables: dict[str, dict[str, Any]] = {}
-    errors: dict[str, str] = {}
-    for name in outputs:
-        try:
-            raw = call.get_output_control_param_by_name(name)
-        except Exception as exc:
-            errors[name] = f"{type(exc).__name__}: {str(exc)[:200]}"
-            continue
-        variables[name] = describe_value(
-            raw,
-            limit=int(sample.get("limit", 16)),
-            offset=int(sample.get("offset", 0)),
-            mode=str(sample.get("mode", "summary")),
-        )
+    continuation = {
+        "disabled": job.get("capture_policy", DEFAULT_CAPTURE_POLICY) == "none",
+        "started": time.monotonic(),
+        "budget_seconds": lightweight_capture_budget_seconds(
+            job.get("timeout_seconds", DEFAULT_TIMEOUT_SECONDS)
+        ),
+    }
+    variables, errors = _read_control_vars(
+        call.get_output_control_param_by_name, outputs, sample, after_failure=False,
+        continuation=continuation,
+    )
+    payload["capture_skipped"] = continuation.get("skipped", {})
     payload["variables"] = variables
     if errors:
         payload["variable_errors"] = errors
@@ -889,11 +947,16 @@ def _run_procedure_call(
                     "getter": call.get_output_iconic_param_by_name,
                     "errors": {},
                     "preset": input_objects,
+                    "runtime_capture_names": list(continuation.get("values", {})),
                 },
-                variables=_control_values(
-                    call.get_output_control_param_by_name,
-                    [str(name) for name in (capture_spec.get("control") or ())],
-                ),
+                variables={
+                    **_control_values(
+                        call.get_output_control_param_by_name,
+                        [str(name) for name in (capture_spec.get("control") or ())
+                         if name not in continuation.get("values", {})],
+                    ),
+                    **continuation.get("values", {}),
+                },
             )
         except Exception as exc:
             payload["objects"] = {
@@ -1162,6 +1225,10 @@ def _inspect_job(job: dict[str, Any]) -> dict[str, Any]:
     kind = str(job.get("kind") or "inspect")
     if kind == "release":
         return {"status": STATUS_OK, **release_objects(store, job)}
+    if kind == "read_variables":
+        from halcon_mcp.runtime.inspector import read_captured_variables
+
+        return {"status": STATUS_OK, **read_captured_variables(store, job)}
     try:
         payload = inspect_objects(ha, store, job)
     except Exception as exc:  # 结构性错误也必须是结构化结果，不能变成 Worker 崩溃
@@ -1210,7 +1277,7 @@ def execute_job(
             # 裁剪/缩放/叠加与 PNG 输出。
             payload["halcon_version"] = _halcon_version()
             result = _view_job(job, result_path)
-        elif kind in ("inspect", "release"):
+        elif kind in ("inspect", "release", "read_variables"):
             # M10：对象检查/统计不读脚本、不重新执行，只在本进程的引用表上工作。
             payload["halcon_version"] = _halcon_version()
             result = _inspect_job(job)

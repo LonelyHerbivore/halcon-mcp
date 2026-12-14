@@ -115,8 +115,9 @@ USAGE_GUIDE: dict[str, dict[str, str]] = {
             "脚本使用动态文件/目录时，用 run_hdevelop 的 extra_inputs 或 extra_input_dirs 声明；"
             "目录声明非递归、按文件名排序且最多 200 个文件 / 256 MiB。字面量 list_files/list_image_files"
             "目录会 best-effort 发现；未解析且无对应输入证据的路径会显示 inputs_untracked/input_warnings。"
-            'capture_policy="lightweight" 默认在成功后将其余标量/小元组仅写 run.json，'
+            'capture_policy="lightweight" 默认在成功后将其余标量/小元组仅写 run.json；截断 outputs 在预算内托管完整元组，'
             '"none" 关闭；get_run_variables 按名读取值或 skipped 与原因。'
+            "截断变量用回执中的 resume.next_request 调用 get_run_variables 续读；Worker 过期会返回 run_expired，绝不自动重跑。"
             "预算为字符串 4 KiB、元组 64 项、单变量 16 KiB、每次 256 变量/4096 项/1 MiB。"
             + LIGHTWEIGHT_CAPTURE_TIME_DESCRIPTION
             + "capture_control 用于在 Worker 内留存控制变量引用，供 inspect_runtime。"
@@ -267,8 +268,9 @@ USAGE_GUIDE: dict[str, dict[str, str]] = {
             "脚本使用动态文件/目录时，用 run_hdevelop 的 extra_inputs 或 extra_input_dirs 声明；"
             "目录声明非递归、按文件名排序且最多 200 个文件 / 256 MiB。字面量 list_files/list_image_files"
             "目录会 best-effort 发现；未解析且无对应输入证据的路径会显示 inputs_untracked/input_warnings。"
-            'capture_policy="lightweight" 默认成功后将其余轻量控制值仅写 run.json，'
+            'capture_policy="lightweight" 默认成功后将其余轻量控制值仅写 run.json；截断 outputs 在预算内托管完整元组，'
             '"none" 关闭；get_run_variables 读取值或 skipped 与原因。'
+            "截断变量按 run_hdevelop 回执的 resume.next_request 调用 get_run_variables 续读；Worker 过期返回 run_expired，分页绝不自动重跑。"
             "预算为字符串 4 KiB、元组 64 项、单变量 16 KiB、每次 256 变量/4096 项/1 MiB。"
             + LIGHTWEIGHT_CAPTURE_TIME_DESCRIPTION
             + "capture_control 用于在 Worker 内留存控制变量引用，供 inspect_runtime。"

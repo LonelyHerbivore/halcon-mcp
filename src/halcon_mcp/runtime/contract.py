@@ -936,6 +936,28 @@ def summarize_values(
     return payload
 
 
+def add_variable_resume(
+    entry: dict[str, Any], run_id: str, name: str, *, requires_live_worker: bool
+) -> None:
+    """在真实可续读的页上附可直接提交的请求；不保留上一页的游标。"""
+    entry.pop("resume", None)
+    if entry.get("truncated") and entry.get("next_offset") is not None:
+        entry.update(run_id=run_id, name=name)
+        entry["resume"] = {
+            "next_request": {
+                "tool": "get_run_variables",
+                "arguments": {
+                    "run_id": run_id,
+                    "names": [name],
+                    "offset": entry["next_offset"],
+                    "limit": entry["limit"],
+                    "mode": MODE_ITEMS,
+                },
+            },
+            "requires_live_worker": requires_live_worker,
+        }
+
+
 def describe_value(value: Any, *, limit: int, offset: int, mode: str) -> dict[str, Any]:
     """把一个控制变量（``list``）或输出参数编码成采样结果。"""
     if isinstance(value, (list, tuple)):

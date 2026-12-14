@@ -117,6 +117,11 @@ class Controller(Protocol):
     def run(self, request: RunRequest, *, cancel_event: Any = None) -> dict[str, Any]:
         ...
 
+    def read_variables(
+        self, run_id: str, names: list[str], *, limit: int, offset: int, mode: str,
+    ) -> dict[str, Any]:
+        ...
+
     def inspect(self, request: InspectRequest, *, cancel_event: Any = None) -> dict[str, Any]:
         ...
 
@@ -857,14 +862,45 @@ def get_run_variables(
     try:
         record = load_run(config, run_id)
     except ContractError as exc:
-        return _error("not_found", str(exc))
-    return select_variables(
-        record,
-        list(names or []) or None,
-        limit=_clamp(limit, DEFAULT_SAMPLE_LIMIT, MAX_SAMPLE_LIMIT),
-        offset=max(0, int(offset or 0)),
-        mode=mode,
+        return _error(
+            "run_expired",
+            f"运行记录已过期或不存在：{exc}；未自动重新执行脚本。",
+            run_id=run_id,
+            run_expired=True,
+            available_from_record=False,
+        )
+    selected = list(names or []) or None
+    requested_limit = _clamp(limit, DEFAULT_SAMPLE_LIMIT, MAX_SAMPLE_LIMIT)
+    requested_offset = max(0, int(offset or 0))
+    result = select_variables(
+        record, selected, limit=requested_limit, offset=requested_offset, mode=mode
     )
+    needs_live = [
+        name for name, entry in result["variables"].items()
+        if not entry.get("available_from_record")
+    ]
+    if needs_live and ctx.controller is not None and hasattr(ctx.controller, "read_variables"):
+        with ctx.lock:
+            live = ctx.controller.read_variables(
+                run_id, needs_live, limit=requested_limit, offset=requested_offset, mode=mode
+            )
+        live_names = []
+        for name in needs_live:
+            if name in live.get("variables", {}):
+                result["variables"][name] = live["variables"][name]
+                if live["variables"][name].get("source") == "runtime_capture":
+                    live_names.append(name)
+        if live_names:
+            result["source"] = "runtime_capture" if len(live_names) == len(needs_live) else "mixed"
+        if live.get("error", {}).get("kind") == "run_expired":
+            result.update(
+                ok=False,
+                error=live["error"],
+                run_expired=True,
+                available_from_record=False,
+                note="运行结果不可续读；未自动重新执行脚本。调用方可自行决定是否重新运行。",
+            )
+    return result
 
 
 def inspect_runtime(

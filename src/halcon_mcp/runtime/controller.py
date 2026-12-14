@@ -1103,6 +1103,7 @@ class RuntimeController:
             result["inputs_untracked"] = True
             result["input_warnings"] = input_warnings
         for key in (
+            "capture_skipped",
             "available_control_vars",
             "dev_calls",
             "dev_closed_windows",
@@ -1163,10 +1164,84 @@ class RuntimeController:
             result["variables"] = sampled
             result.pop("skipped", None)
             result.pop("lightweight_capture", None)
+        from halcon_mcp.runtime.contract import add_variable_resume
+
+        live_tuples = set((payload.get("objects") or {}).get("runtime_capture_tuples") or ())
+        capture_skipped = dict(payload.get("capture_skipped") or {})
+        for name, entry in result.get("variables", {}).items():
+            if not entry.get("truncated"):
+                continue
+            entry.update(run_id=run_id, name=name)
+            if name in live_tuples:
+                add_variable_resume(entry, run_id, name, requires_live_worker=True)
+            else:
+                entry["capture_skipped"] = capture_skipped.get(
+                    name, {"reason": "capture_unavailable"}
+                )
+        if capture_skipped:
+            result["capture_skipped"] = capture_skipped
         self._attach_owner_note(result)
         return result
 
     # -- M10：对象检查 ------------------------------------------------------
+
+    def read_variables(
+        self, run_id: str, names: list[str], *, limit: int, offset: int, mode: str,
+    ) -> dict[str, Any]:
+        """只向原 Worker 查询已捕获元组；不会派发 run 作业。"""
+        try:
+            record = load_run(self.config, run_id)
+        except ContractError as exc:
+            return {
+                "ok": False,
+                "run_id": run_id,
+                "available_from_record": False,
+                "error": {"kind": "run_expired", "message": f"运行记录不可用：{exc}"},
+                "reason": "record_expired",
+            }
+        expected_epoch = (record.get("object_refs") or {}).get("worker_epoch")
+        worker = self._worker
+        if worker is None or not worker.alive() or not expected_epoch or worker.epoch != expected_epoch:
+            return {
+                "ok": False,
+                "run_id": run_id,
+                "available_from_record": False,
+                "error": {"kind": "run_expired", "message": "原 Worker 不再存活或捕获已释放；未重新执行脚本。"},
+                "reason": "worker_restarted",
+            }
+        job_id = f"readvars_{uuid.uuid4().hex[:12]}"
+        job = {
+            "job_id": job_id,
+            "kind": "read_variables",
+            "run_id": run_id,
+            "expected_epoch": expected_epoch,
+            "names": names,
+            "limit": limit,
+            "offset": offset,
+            "mode": mode,
+        }
+        run_dir = self._inspect_dir(run_id, job_id)
+        try:
+            outcome = self._dispatch(job, run_dir=run_dir, timeout_seconds=DEFAULT_TIMEOUT_SECONDS)
+        except Exception as exc:
+            return {
+                "ok": False,
+                "run_id": run_id,
+                "available_from_record": False,
+                "error": {"kind": "run_expired", "message": f"Worker 捕获不可读取：{exc}"},
+                "reason": "worker_unavailable",
+            }
+        if outcome["status"] != STATUS_OK:
+            failure = outcome.get("failure")
+            message = failure.message if failure else "Worker 未返回捕获的运行变量"
+            return {
+                "ok": False,
+                "run_id": run_id,
+                "available_from_record": False,
+                "error": {"kind": "run_expired", "message": message},
+                "reason": "worker_unavailable",
+            }
+        return dict(outcome.get("result") or {})
 
     def inspect(self, request: InspectRequest, *, cancel_event: Any = None) -> dict[str, Any]:
         """``inspect_runtime``：在**当前** Worker 进程的引用表上做检查/统计。
@@ -2493,8 +2568,8 @@ def select_variables(
         else None,
         "source": "run_record",
         "note": (
-            "值来自运行完成时保存的记录；未保存的元素无法事后补取，"
-            "需要对原脚本重新 run_hdevelop 并扩大 sample.limit。"
+            "优先读取运行记录；超出已保存范围时尝试同一 live Worker 的完整输出捕获，"
+            "不可用时返回 run_expired；续读不会自动重新执行脚本。"
         ),
     }
     if selected_skipped:
@@ -2503,7 +2578,17 @@ def select_variables(
         entry = stored.get(name)
         if entry is None:
             continue
-        payload["variables"][name] = _resample(entry, limit=limit, offset=offset, mode=mode)
+        sampled = _resample(entry, limit=limit, offset=offset, mode=mode)
+        if sampled.get("available_from_record"):
+            from halcon_mcp.runtime.contract import add_variable_resume
+
+            next_offset = sampled.get("next_offset")
+            requires_live = next_offset is not None and next_offset >= len(entry.get("items") or [])
+            add_variable_resume(
+                sampled, str(record.get("run_id") or ""), name,
+                requires_live_worker=requires_live,
+            )
+        payload["variables"][name] = sampled
     if record.get("failure"):
         payload["failure"] = record["failure"]
     return payload
@@ -2516,7 +2601,11 @@ def _resample(
     items = list(entry.get("items") or [])
     length = int(entry.get("length") or 0)
     page = items[offset : offset + limit] if mode == "items" else items[:limit]
-    available = offset + len(page) <= len(items)
+    available = (
+        offset <= len(items)
+        and offset + len(page) <= len(items)
+        and (offset < len(items) or offset >= length)
+    )
     if mode == "items" and not available:
         page = []
     result = dict(entry)
@@ -2535,7 +2624,7 @@ def _resample(
     if not available:
         result["note"] = (
             f"本 run 只保存了 {len(items)} 个采样值，offset={offset} 超出记录范围；"
-            "请重新运行并提高 sample.limit。"
+            "将尝试读取仍存活 Worker 中的完整捕获；不可用时返回 run_expired，未自动重跑。"
         )
     return result
 

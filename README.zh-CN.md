@@ -104,7 +104,7 @@
      - **像读普通代码一样读写 HDevelop 文件**：把 `.hdev`/`.hdvp`/`.hdpl` 里的 XML 解析成纯 HDevelop 代码和接口列表，支持紧凑文本输出与自适应分页；支持从零创建 `.hdev`、`.hdvp` 及多 Procedure 原生 `.hdpl` 库（`mode="create"`），也支持先 `dry_run` 看 diff 再按文件 SHA-256 精准修改（`mode="edit"`），编辑时支持 `kind="auto"` 保持原语句/注释节点类型，失配时直接返回 `actual_text`、前后上下文与 `closest_match` 定位诊断，不用手搓 XML。
      - **授权编辑受保护源码**：遇到 `allowed_roots` 内带密码的 `.hdev`/`.hdvp`/全库同密码 `.hdpl`，在用户当次给密码授权后，调用官方 `hdevelop.exe` 在授权目录解出临时明文副本修改并实测（全库同密码 `.hdpl` 支持显式授权 Procedure 新增、改名与接口调整，兼容版本适配后的受保护元数据并在解码失败时经官方探针保守归因），通过后再复保并以 Windows 文件事务原子替换原件；产品不存密码，放弃时一键清理明文。
      - **分层校验与跨文件报错定位**：支持 `structure`（纯结构）、`load`（导入声明）、`body`（零执行真实 HDevEngine 解析目标过程与可达依赖）；报错精确反查到具体文件、Procedure 和行号。
-     - **真实执行、安全隔离与省 Token 回执**：独立 Worker 子进程运行，原脚本和原图只读保护（修改 `:=` 常量只动隔离副本，跑完复核 SHA-256）；超时或取消直接结束整棵 Worker 进程树，下次自动拉起新进程。五个高频工具（`read_hdevelop_code`、`edit_hdevelop_code`、`validate_hdevelop`、`run_hdevelop`、`capture_view`）默认返回 `detail="compact"` 精简去重回执（可随时切 `detail="full"`，磁盘 `run.json` 始终保留完整记录）。`run_hdevelop` 还会对无头环境未实际绘制的 `dev_*` 调用显式发出 `display_not_rendered` 告警，并默认开启 `capture_policy="lightweight"` 持久化轻量控制变量，事后可直接用 `get_run_variables` 翻查而无需重跑。
+     - **真实执行、安全隔离与省 Token 回执**：独立 Worker 子进程运行，原脚本和原图只读保护（修改 `:=` 常量只动隔离副本，跑完复核 SHA-256）；超时或取消直接结束整棵 Worker 进程树，下次自动拉起新进程。五个高频工具（`read_hdevelop_code`、`edit_hdevelop_code`、`validate_hdevelop`、`run_hdevelop`、`capture_view`）默认返回 `detail="compact"` 精简去重回执（可随时切 `detail="full"`，磁盘 `run.json` 始终保留完整记录）。`run_hdevelop` 还会对无头环境未实际绘制的 `dev_*` 调用显式发出 `display_not_rendered` 告警，并默认开启 `capture_policy="lightweight"` 持久化轻量控制变量，事后可直接用 `get_run_variables` 翻查而无需重跑。截断的 `outputs` 变量会附带 `resume.next_request`；`get_run_variables` 先读运行记录，超出记录时续读同一 live Worker 的 `runtime_capture`，不可用则返回 `run_expired`，分页不会自动重跑脚本。
      - **对象检查与灰度/多通道统计**：可直接查看运行后捕获的 `HTuple` / `Image` / `Region` / `XLD` 属性，以及 `Region × Image` 的均值、标准差、极值、直方图、分位数和熵；多通道图必须显式指定通道或 `'all'`，不偷偷把 RGB 混成灰度。
      - **给 AI 装一双「眼睛」（Viewport）**：支持持久化缩放、平移、聚焦目标对象，自由开关 Region/XLD/编号叠加层，直接返回 PNG 给多模态模型看，支持 1:1 无损原图裁剪（`native_roi`），并如实标明保真度。
      - **拒绝「数对个数就算过」的调参实验**：支持受限网格搜索，按 IoU + 质心距离与独立 Golden 做空间一一对应，把差异细分为 `merged / split / shifted / false_positive / missed`。
@@ -154,7 +154,7 @@
 | | `convert_hdevelop_source` | 凭用户当次密码调用官方 `hdevelop.exe` 解锁临时副本（`unprotect`）、验证复保提交（`reprotect`）或清理（`discard`） |
 | **校验与运行** | `validate_hdevelop` | 不执行代码，按 `structure / load / body` 分层验证指定文件与 Procedure，带跨文件错误定位（`detail="compact"\|"full"`） |
 | | `run_hdevelop` | 真实运行脚本或 Procedure，支持传参、图像输入、隔离副本改常量、捕获对象、`observe` 一次拿统计和叠加图、无头 `display_not_rendered` 告警与轻量控制变量持久化（`detail="compact"\|"full"`） |
-| | `get_run_variables` | 分页读取某次运行已采集或轻量持久化的控制变量记录（不重跑 HALCON） |
+| | `get_run_variables` | 先分页读取运行记录，超出部分从仍存活 Worker 的 `runtime_capture` 续读；不可用时返回 `run_expired`，绝不自动重跑 |
 | **对象检查** | `inspect_runtime` | 查看捕获的 `HTuple / Image / Region / XLD` 属性（`detail="summary"\|"items"`），或做 `Region × Image` 灰度/颜色统计 |
 | | `release_runtime_objects` | 主动释放 Worker 内存里某个 run（或全部）的对象引用 |
 | **看图调试（Viewport）** | `open_view` | 打开一个持久视图，绑定磁盘图像或运行期捕获的 Image 对象 |

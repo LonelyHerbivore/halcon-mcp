@@ -560,7 +560,7 @@ def create_server(
             "没有输入参数的 main 程序要用 constants——它只在隔离目录的临时 XML "
             "副本中改写指定常量，用户原始 .hdev 字节不变。"
             "outputs 默认空集合，默认不作即时采样；显式 outputs 采样进入回执。"
-            'capture_policy="lightweight"（默认）成功后将其余轻量控制值仅写 run.json，'
+            'capture_policy="lightweight"（默认）成功后将其余轻量控制值写 run.json；截断 outputs 会在预算内托管完整元组，'
             '"none" 关闭；用 get_run_variables 事后读取值或 skipped 与原因。'
             "预算：字符串 4 KiB、元组 64 项、单变量 16 KiB、每次 256 变量/4096 项/1 MiB。"
             + LIGHTWEIGHT_CAPTURE_TIME_DESCRIPTION
@@ -580,6 +580,8 @@ def create_server(
             "执行成功与观察成功都不等于算法正确：预览是诊断图，不构成 PASS，"
             "精度仍需独立 Golden 经 sweep_parameters/compare_runs 判定。"
             "variables 默认只返回摘要，按需用 limit/offset/mode=items 展开。"
+            "outputs 截断时变量项提供 resume.next_request；按原请求调用 get_run_variables 续读，"
+            "Worker 在预算内托管完整小元组并从落盘记录优先读取，过期时返回 run_expired；不要为分页重跑脚本。"
             "Runtime 无 GUI：dev_display/dev_disp_text 仅记录不渲染并触发 warnings[]"
             '（code="display_not_rendered"），无头窗口下 dump_window_image 会得到空窗口；'
             "预览/写图请改用 observe、open_view+capture_view 或显式 write_image。"
@@ -655,7 +657,8 @@ def create_server(
             "names 为空时返回该 run 的全部已采集变量；limit/offset/mode=items 可翻页。"
             "读取 outputs 采样和 capture_policy=lightweight 保存的值；超预算名字返回 skipped 与原因，"
             "其余未捕获名字返回 missing；names 省略时同时列出全部 skipped。"
-            "记录里没保存的元素无法事后补取，会明确返回 truncated/available_from_record。"
+            "先读运行记录；超出记录范围时读取同一 live Worker 托管的完整 outputs 元组（source=runtime_capture）。"
+            "Worker 重启、引用释放、记录过期或捕获超限时返回 run_expired/capture_skipped；续读绝不自动重跑脚本。"
         )
     )
     def get_run_variables(

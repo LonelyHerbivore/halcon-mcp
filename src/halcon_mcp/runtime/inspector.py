@@ -334,6 +334,46 @@ def capture_run(
     return stored
 
 
+def read_captured_variables(store: ObjectStore, job: Mapping[str, Any]) -> dict[str, Any]:
+    """只读取本次 Worker 捕获的完整 Tuple，绝不重新调用脚本。"""
+    from halcon_mcp.runtime.contract import add_variable_resume, describe_value
+
+    run_id = str(job["run_id"])
+    expected_epoch = job.get("expected_epoch")
+    stored = store.get(run_id)
+    reason = None
+    if not expected_epoch or expected_epoch != store.epoch:
+        reason = "worker_restarted"
+    elif stored is None:
+        reason = store.expired_reason(run_id) or "not_captured"
+    variables: dict[str, Any] = {}
+    for name in job["names"]:
+        control = stored.tuples.get(name) if stored is not None and not reason else None
+        if control is None or control.truncated:
+            variables[name] = {
+                "available_from_record": False,
+                "error": {"kind": "run_expired", "message": "完整元组已不可用；未重新执行脚本。"},
+                "reason": reason or "capture_skipped",
+            }
+            continue
+        entry = describe_value(
+            control.values, limit=job["limit"], offset=job["offset"], mode=job["mode"]
+        )
+        entry["offset"] = job["offset"]
+        entry.update(source="runtime_capture", available_from_record=False)
+        add_variable_resume(entry, run_id, name, requires_live_worker=True)
+        variables[name] = entry
+    expired = any("error" in entry for entry in variables.values())
+    result: dict[str, Any] = {"ok": not expired, "run_id": run_id, "variables": variables}
+    if expired:
+        result.update(
+            available_from_record=False,
+            error={"kind": "run_expired", "message": "运行捕获已过期或未保留；未重新执行脚本。"},
+            reason=reason or "capture_skipped",
+        )
+    return result
+
+
 # ---------------------------------------------------------------------------
 # 指标校验
 # ---------------------------------------------------------------------------
