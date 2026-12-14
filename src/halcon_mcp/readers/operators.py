@@ -70,6 +70,7 @@ class OperatorDoc:
     module: str
     version: str | None
     extras: dict[str, str] = field(default_factory=dict)
+    normalized_description: str = ""
 
 
 def _split_signature(signature: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
@@ -221,8 +222,10 @@ def parse_operator_html(html: str, *, source: Path | None = None) -> OperatorDoc
                 signature = text
                 break
     description = ""
+    normalized_description = ""
     if "sec_description" in sections:
-        description = section_text(root, sections["sec_description"])
+        description = section_text(root, sections["sec_description"], normalize=False)
+        normalized_description = section_text(root, sections["sec_description"])
 
     params: list[OperatorParam] = []
     if "sec_parameters" in sections:
@@ -240,22 +243,22 @@ def parse_operator_html(html: str, *, source: Path | None = None) -> OperatorDoc
 
     module = ""
     if "sec_module" in sections:
-        module = normalize_space(section_text(root, sections["sec_module"]))
+        module = normalize_space(section_text(root, sections["sec_module"], normalize=False))
 
     image_names, control_names = (
         _split_signature(signature) if signature else ((), ())
     )
     extras: dict[str, str] = {}
     if "sec_attention" in sections:
-        attr = normalize_space(section_text(root, sections["sec_attention"]))
+        attr = normalize_space(section_text(root, sections["sec_attention"], normalize=False))
         if attr:
             extras["attention"] = attr
     if "sec_execution" in sections:
-        info = normalize_space(section_text(root, sections["sec_execution"]))
+        info = normalize_space(section_text(root, sections["sec_execution"], normalize=False))
         if info:
             extras["execution"] = info
     if "sec_example_all" in sections:
-        sample = section_text(root, sections["sec_example_all"])
+        sample = section_text(root, sections["sec_example_all"], normalize=False)
         if sample:
             extras["example"] = sample[:2000]
 
@@ -275,6 +278,7 @@ def parse_operator_html(html: str, *, source: Path | None = None) -> OperatorDoc
         module=module,
         version=version,
         extras=extras,
+        normalized_description=normalized_description,
     )
 
 

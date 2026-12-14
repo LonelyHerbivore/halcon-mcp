@@ -148,6 +148,8 @@ def create_server(ctx: tools.ToolContext | None = None) -> MCPServer:
             "绝不猜测参数。需要核对多个算子时用 batch 一次查询（最多 10 个），"
             "detail=\"compact\" 保留签名、来源及适用的单位/坐标 attention。"
             "parameter 可按正式参数名或结果名（如 orientation）定向读取，先定位再截断。"
+            "单算子可用 description_offset/description_limit（按 Unicode 字符、上限 8000）"
+            "显式启用去重清洗与分页；分页参数不能与 batch 同传。"
         )
     )
     def get_operator(
@@ -155,15 +157,26 @@ def create_server(ctx: tools.ToolContext | None = None) -> MCPServer:
         batch: list[str] | None = None,
         detail: str = "full",
         parameter: str | None = None,
+        description_offset: int | None = None,
+        description_limit: int | None = None,
     ) -> str:
         return tools.dumps(
-            tools.get_operator(context, name, batch=batch, detail=detail, parameter=parameter)
+            tools.get_operator(
+                context,
+                name,
+                batch=batch,
+                detail=detail,
+                parameter=parameter,
+                description_offset=description_offset,
+                description_limit=description_limit,
+            )
         )
 
     @server.tool(
         description=(
             "检索本机官方 HDevelop 示例：可按关键词、也可按算子名过滤。"
             "返回示例 ID（配合 read_example 读取源码）、标题、类别与引用算子。"
+            "operator 过滤严格回源确认实际调用，并提供 matched_procedures；同名/专精示例优先。"
         )
     )
     def search_examples(
@@ -182,14 +195,22 @@ def create_server(ctx: tools.ToolContext | None = None) -> MCPServer:
         description=(
             "按示例 ID 读取官方 .hdev/.hdvp 源码片段。只能使用索引中的 example_id，"
             "不接受文件路径。行号方案为 procedure_body_flattened，结果会明确标注。"
+            "默认 format=\"json\" 保留 lines[]；显式 format=\"text\" 返回紧凑 code 行文本。"
         )
     )
     def read_example(
-        example_id: str, start_line: int = 1, max_lines: int = 200
+        example_id: str,
+        start_line: int = 1,
+        max_lines: int = 200,
+        format: str = "json",
     ) -> str:
         return tools.dumps(
             tools.read_example(
-                context, example_id, start_line=start_line, max_lines=max_lines
+                context,
+                example_id,
+                start_line=start_line,
+                max_lines=max_lines,
+                format=format,
             )
         )
 

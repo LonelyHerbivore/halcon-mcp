@@ -389,6 +389,7 @@ class KnowledgeBase:
             "signature": row["signature"],
             "one_liner": row["one_liner"],
             "description": row["description"],
+            "description_normalized": row["description_normalized"],
             "module": row["module"],
             "version": row["version"],
             "help_path": row["help_path"],
@@ -456,6 +457,35 @@ class KnowledgeBase:
     def example(self, example_id: str) -> dict[str, object] | None:
         rows = self._rows("SELECT * FROM examples WHERE id = ?", (example_id.strip(),))
         return dict(rows[0]) if rows else None
+
+    def examples_all(self) -> list[dict[str, object]]:
+        """返回示例元数据，供算子过滤的源码回源校验使用。"""
+        return [dict(row) for row in self._rows("SELECT * FROM examples ORDER BY id")]
+
+    def examples_matching_all(
+        self, query: str, *, operator: str | None = None
+    ) -> list[dict[str, object]]:
+        """不分页返回候选示例，严格过滤由工具层用源码确认。"""
+        match = build_match_query(query)
+        if not match and operator is None:
+            return []
+        if not match:
+            return self.examples_all()
+        if operator is None:
+            rows = self._rows(
+                "SELECT e.* FROM example_fts f JOIN examples e ON e.id = f.example_id "
+                "WHERE example_fts MATCH ? ORDER BY bm25(example_fts), e.id",
+                (match,),
+            )
+        else:
+            rows = self._rows(
+                "SELECT e.* FROM example_fts f JOIN examples e ON e.id = f.example_id "
+                "JOIN example_operators eo ON eo.example_id = e.id "
+                "WHERE example_fts MATCH ? AND eo.operator = ? "
+                "ORDER BY bm25(example_fts), e.id",
+                (match, operator.strip().lower()),
+            )
+        return [dict(row) for row in rows]
 
     def examples_for_operator(
         self, operator: str, *, limit: int = DEFAULT_LIMIT, offset: int = 0

@@ -36,6 +36,8 @@ _OP_HELP_REL = Path("doc") / "html" / "reference" / "operators"
 _EXAMPLE_INDEX_FILES = ("index_examples_en_US.xml",)
 _FILE_INDEX_FILES = ("index_examples_file_en_US.xml",)
 _MANUAL_INDEX_FILES = ("index_manuals_en_US.xml",)
+# 仅解析器语义变更时也强制重建，不能按源文件 SHA 复用旧正文。
+OPERATOR_CONTENT_REVISION = "operator-description-2"
 
 
 class BuildError(Exception):
@@ -161,6 +163,7 @@ def _previous_state(db_path: Path, layout: ResourceLayout) -> bool:
     return (
         rows.get("schema_version") == str(SCHEMA_VERSION)
         and rows.get("halcon_version") == str(layout.version)
+        and rows.get("operator_content_revision") == OPERATOR_CONTENT_REVISION
     )
 
 
@@ -228,15 +231,16 @@ def _index_operators(
         source_id = _source_id(conn, "operator_help", path, version, data)
         conn.execute(
             "INSERT OR REPLACE INTO operators("
-            " name, signature, one_liner, description, module, version, help_path,"
+            " name, signature, one_liner, description, description_normalized, module, version, help_path,"
             " image_params, control_params, see_also, predecessors, successors,"
             " alternatives, extras, source_id)"
-            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 doc.name,
                 doc.signature,
                 doc.one_liner,
                 doc.description,
+                doc.normalized_description,
                 doc.module,
                 doc.version or version,
                 str(path),
@@ -622,6 +626,10 @@ def build_index(
             (str(layout.version),),
         )
         conn.execute(
+            "INSERT OR REPLACE INTO meta(key, value) VALUES ('operator_content_revision', ?)",
+            (OPERATOR_CONTENT_REVISION,),
+        )
+        conn.execute(
             "INSERT OR REPLACE INTO meta(key, value) VALUES ('halcon_root', ?)",
             (str(layout.root),),
         )
@@ -722,6 +730,10 @@ def _content_fingerprint(conn: sqlite3.Connection, counts: dict[str, int]) -> st
     运行都会得出不同指纹，幂等就失效了。
     """
     digest = hashlib.sha256()
+    revision = conn.execute(
+        "SELECT value FROM meta WHERE key = 'operator_content_revision'"
+    ).fetchone()
+    digest.update(str(revision["value"] if revision else "").encode("utf-8"))
     row = conn.execute("SELECT value FROM meta WHERE key = 'halcon_version'").fetchone()
     digest.update(str(row["value"] if row else "").encode("utf-8"))
     digest.update(repr(sorted(counts.items())).encode("utf-8"))

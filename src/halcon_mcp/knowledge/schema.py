@@ -12,9 +12,9 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-# 2（M13 复查）：procedures 主键由 name 改为 (name, rel_path)，保留同名 procedure 的
-# 每个 occurrence；旧索引缺这张表的正确形态，必须整体不可用而不是半可用。
-SCHEMA_VERSION = 2
+# 3（T2）：算子同时保存兼容的原始正文与显式清洗/去重正文；旧库由构建器
+# 的 schema 检查拒绝并在 index update 时重建，避免复用旧脏文本。
+SCHEMA_VERSION = 3
 DB_FILENAME = "knowledge.db"
 
 SCHEMA_SQL = """
@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS operators (
     signature TEXT,
     one_liner TEXT NOT NULL DEFAULT '',
     description TEXT NOT NULL DEFAULT '',
+    description_normalized TEXT NOT NULL DEFAULT '',
     module TEXT NOT NULL DEFAULT '',
     version TEXT,
     help_path TEXT NOT NULL,

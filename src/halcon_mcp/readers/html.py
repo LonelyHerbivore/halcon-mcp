@@ -243,13 +243,47 @@ def section_body_nodes(root: Node, node: Node) -> list[Node]:
     return body
 
 
-def section_text(root: Node, node: Node) -> str:
-    """取某个 h2 到下一个标题之间的正文文本。"""
-    pieces = [
-        render_text(item) for item in section_body_nodes(root, node) if item.tag in _BLOCK_TAGS
-    ]
-    text = "\n".join(p for p in pieces if p.strip())
-    return text.strip() if text.strip() else ""
+def section_text(root: Node, node: Node, *, normalize: bool = False) -> str:
+    """章节正文：仅渲染最外层块，按规范化文本去除精确重复块。
+
+    ``normalize=False`` 保留 0.5.x 的 DFS 渲染，供旧 description 默认路径使用。
+    """
+    body = section_body_nodes(root, node)
+    if not normalize:
+        return "\n".join(
+            text for item in body if item.tag in _BLOCK_TAGS
+            if (text := render_text(item)).strip()
+        ).strip()
+
+    allowed = {id(item) for item in body}
+    covered: set[int] = set()
+    seen: set[str] = set()
+
+    def clean(item: Node) -> Node | None:
+        if id(item) not in allowed:
+            return None
+        key = normalize_space(render_text(item)) if item.tag in _BLOCK_TAGS else ""
+        if key and key in seen:
+            return None
+        children: list[Node | str] = []
+        for child in item.children:
+            if isinstance(child, str):
+                children.append(child)
+            elif (cleaned := clean(child)) is not None:
+                children.append(cleaned)
+        # 先检查再登记：父块与其唯一子块文本相同不等于两个独立重复块。
+        if key:
+            seen.add(key)
+        return Node(item.tag, item.attrs, children)
+
+    pieces: list[str] = []
+    for item in body:
+        if item.tag not in _BLOCK_TAGS or id(item) in covered:
+            continue
+        covered.update(id(child) for child in item.iter())
+        if (cleaned := clean(item)) is not None and (text := render_text(cleaned)):
+            pieces.append(text)
+    return "\n".join(pieces).strip()
 
 
 def find_by_id(root: Node, node_id: str) -> Node | None:

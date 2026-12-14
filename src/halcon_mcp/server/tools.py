@@ -45,6 +45,8 @@ DEFAULT_GUIDE_CHARS = guide_reader.DEFAULT_MAX_CHARS
 # 官方描述章节最长可达 30 万字符（get_data_code_2d_results），整段返回会压垮
 # 客户端。这里按契约截断并显式披露，完整正文仍可按 help_path 打开原文。
 MAX_OPERATOR_DESCRIPTION_CHARS = 4000
+MAX_DESCRIPTION_PAGE_CHARS = 8000
+DEFAULT_DESCRIPTION_PAGE_CHARS = 4000
 
 SOLUTION_DISCOVERY_GUIDANCE = (
     "方案发现：开放式或复杂定位、匹配、测量、标定、配准、缺陷检测及难以解释的鲁棒性问题，"
@@ -93,7 +95,9 @@ USAGE_GUIDE: dict[str, dict[str, str]] = {
             "   逐名称单查会把每次 3–7 KB 的 description/params 全部塞进上下文；"
             "compact 返回签名、来源及适用的单位/坐标 attention。\n"
             "   批量上限 10 个名称；需要参数细节时可用 parameter=\"orientation\" 等正式参数名或结果名"
-            "定向读取，先定位参数段再应用正文预算；其余细节使用 detail=\"full\"。\n"
+            "定向读取，先定位参数段再应用正文预算；其余细节使用 detail=\"full\"。"
+            "单算子正文过长时显式传 description_offset/description_limit（按 Unicode 字符，limit 上限 8000）"
+            "分页；不要把分页参数与 batch 同传。\n"
             "2. 名称查不到时看返回的 kind：kind=\"procedure\" 说明它是官方 procedure"
             "库成员（如 disp_message、dev_update_off），按 call_form 调用并 import 对应"
             " .hdvp/.hdpl；kind=\"unknown\" 才按 next_steps 换关键词或用 "
@@ -149,7 +153,9 @@ USAGE_GUIDE: dict[str, dict[str, str]] = {
             "read_example 的 line 编号方案是 **procedure_body_flattened**："
             "把文件内所有 procedure 的 body 行按文档顺序展平后从 1 开始编号。"
             "它不等于 HDevelop 显示的行号，也不等于文件物理行号；引用时请一并说明。\n"
-            "每次最多返回 500 行，超出的部分用 next_start_line 继续读取。\n\n"
+            "每次最多返回 500 行，超出的部分用 next_start_line 继续读取。默认 format=\"json\""
+            "保留 lines[]；需要低体积回执时显式传 format=\"text\"，code 每行是"
+            "<procedure-local body_line>:<l|c>|<text>，并保留 next_start_line。\n\n"
             "**展开的代码行 ≠ 磁盘上的原始 XML 文件。** read_example 返回的是从 "
             "<l> / <c> 节点里取出的纯文本行，可以直接阅读和引用，但不能把这段纯文本"
             "改名保存成 .hdev —— 本机 HALCON 的 .hdev 是 XML 文档，纯文本会被拒绝"
@@ -595,28 +601,74 @@ def _unavailable_entry(ctx: ToolContext, name: str, *, normalized: str) -> dict[
 
 
 def _single_operator_payload(
-    ctx: ToolContext, normalized: str, operator: dict[str, Any], detail: str,
+    ctx: ToolContext,
+    normalized: str,
+    operator: dict[str, Any],
+    detail: str,
     parameter: str | None = None,
+    description_offset: int | None = None,
+    description_limit: int | None = None,
 ) -> dict[str, Any]:
     payload = _base(ctx.kb, ctx.runtime_version)
+    explicit_page = description_offset is not None or description_limit is not None
+    normalized_description = operator.get("description_normalized") or operator.get("description") or ""
     if detail == "compact":
         payload.update(_compact_operator(normalized, operator))
         payload["detail"] = "compact"
     else:
-        payload.update({"status": "ok", **operator})
+        public_operator = {key: value for key, value in operator.items() if key != "description_normalized"}
+        payload.update({"status": "ok", **public_operator})
         if attention := _operator_attention(operator):
             payload["attention"] = attention
+
+    if explicit_page and parameter is None:
+        payload["description"] = normalized_description
     if parameter is not None:
-        payload.update(_parameter_filter(operator, parameter), description_truncated=False, truncated=False)
+        source = dict(operator)
+        if explicit_page:
+            source["description"] = operator.get("description_normalized") or operator.get("description")
+        payload.update(_parameter_filter(source, parameter), description_truncated=False, truncated=False)
+
+    if not explicit_page:
+        description = str(payload.get("description") or "")
+        if parameter is None and len(description) > MAX_OPERATOR_DESCRIPTION_CHARS:
+            payload["description"] = description[:MAX_OPERATOR_DESCRIPTION_CHARS]
+            payload["description_truncated"] = True
+            payload["description_total_chars"] = len(description)
+            payload["truncated"] = True
+            payload["note"] = (
+                "description 已按输出上限截断；完整官方正文请打开 help_path 指向的本地帮助页。"
+            )
+        return payload
+
     description = str(payload.get("description") or "")
-    if parameter is None and len(description) > MAX_OPERATOR_DESCRIPTION_CHARS:
-        payload["description"] = description[:MAX_OPERATOR_DESCRIPTION_CHARS]
-        payload["description_truncated"] = True
-        payload["description_total_chars"] = len(description)
-        payload["truncated"] = True
-        payload["note"] = (
-            "description 已按输出上限截断；完整官方正文请打开 help_path 指向的本地帮助页。"
+    offset = description_offset or 0
+    limit = description_limit or DEFAULT_DESCRIPTION_PAGE_CHARS
+    if offset > len(description):
+        return _error(
+            "invalid_argument",
+            f"description_offset {offset} 超出正文范围（共 {len(description)} 个 Unicode 字符）",
         )
+    page = description[offset : offset + limit]
+    next_offset = offset + len(page) if offset + len(page) < len(description) else None
+    payload["description"] = page
+    payload.update(
+        {
+            "description_normalized": True,
+            "description_offset": offset,
+            "description_returned_chars": len(page),
+            "description_next_offset": next_offset,
+            "description_total_chars": len(description),
+            "description_truncated": next_offset is not None,
+            "truncated": next_offset is not None,
+        }
+    )
+    if next_offset is not None:
+        payload["note"] = (
+            f"description 当前页已截断；请使用 description_offset={next_offset} 继续读取。"
+        )
+    elif parameter is not None:
+        payload["note"] = f"已按 parameter=\"{parameter}\" 定向读取规范化正文。"
     return payload
 
 
@@ -682,6 +734,8 @@ def get_operator(
     batch: list[str] | str | None = None,
     detail: str = "full",
     parameter: str | None = None,
+    description_offset: int | None = None,
+    description_limit: int | None = None,
 ) -> dict[str, Any]:
     """按精确名取算子签名，支持批量、精简模式和参数定向查询。
 
@@ -699,6 +753,24 @@ def get_operator(
         if not isinstance(parameter, str) or not parameter.strip() or len(parameter) > MAX_QUERY_CHARS:
             return _error("invalid_argument", "parameter 须为非空参数名或结果名，最多 200 字符")
         parameter = parameter.strip()
+    if description_offset is not None and (
+        isinstance(description_offset, bool)
+        or not isinstance(description_offset, int)
+        or description_offset < 0
+    ):
+        return _error("invalid_argument", "description_offset 必须是非负整数")
+    if description_limit is not None and (
+        isinstance(description_limit, bool)
+        or not isinstance(description_limit, int)
+        or description_limit < 1
+        or description_limit > MAX_DESCRIPTION_PAGE_CHARS
+    ):
+        return _error(
+            "invalid_argument",
+            f"description_limit 必须是 1..{MAX_DESCRIPTION_PAGE_CHARS} 的整数",
+        )
+    if batch is not None and (description_offset is not None or description_limit is not None):
+        return _error("invalid_argument", "batch 不能与 description_offset/description_limit 同时使用")
     if batch is not None:
         names = [batch] if isinstance(batch, str) else list(batch)
         if not names:
@@ -731,7 +803,15 @@ def get_operator(
         payload = _base(ctx.kb, ctx.runtime_version)
         payload.update(_unavailable_entry(ctx, normalized, normalized=normalized.lower()))
         return payload
-    return _single_operator_payload(ctx, normalized, operator, detail, parameter)
+    return _single_operator_payload(
+        ctx,
+        normalized,
+        operator,
+        detail,
+        parameter,
+        description_offset,
+        description_limit,
+    )
 
 
 def search_examples(
@@ -753,11 +833,58 @@ def search_examples(
     limited = _clamp_limit(limit)
     start = _clamp_offset(offset)
     try:
-        # query 与 operator 同时给出时必须同时生效；只按算子过滤会静默丢弃关键词。
-        rows, total = ctx.kb.examples_matching(
-            text or "", operator=op, limit=limited, offset=start
-        )
-        results = [_example_summary(row) for row in rows]
+        if op is None:
+            rows, total = ctx.kb.examples_matching(
+                text or "", limit=limited, offset=start
+            )
+            results = [_example_summary(row) for row in rows]
+        else:
+            # 先取完整索引候选，再逐条回源确认；索引没有关系时扫描全部示例。
+            indexed = ctx.kb.examples_matching_all(text or "", operator=op)
+            verified: list[tuple[dict[str, Any], list[str], list[dict[str, Any]]]] = []
+            for row in indexed:
+                found = _source_example_match(ctx, row, op)
+                if found is not None and found[1]:
+                    verified.append((row, found[0], found[1]))
+            if not verified:
+                fallback = (
+                    ctx.kb.examples_all()
+                    if text is None
+                    else ctx.kb.examples_matching_all(text)
+                )
+                for row in fallback:
+                    found = _source_example_match(ctx, row, op)
+                    if found is not None and found[1]:
+                        verified.append((row, found[0], found[1]))
+            # 算子单查的排序以专精度为主；带 query 时保留 FTS/BM25 的候选顺序，
+            # 仅把同名示例提升到首位。
+            if text is None:
+                verified.sort(
+                    key=lambda item: (
+                        0 if str(item[0].get("id", "")).casefold() == op else 1,
+                        0 if str(item[0].get("id", "")).casefold().startswith(op) else 1,
+                        len(item[1]),
+                        int(item[0].get("line_count") or 0),
+                        str(item[0].get("id") or ""),
+                    )
+                )
+            elif verified:
+                verified.sort(
+                    key=lambda item: 0
+                    if str(item[0].get("id", "")).casefold() == op
+                    else 1
+                )
+            total = len(verified)
+            page = verified[start : start + limited]
+            results = [
+                _example_summary(
+                    row,
+                    matched_operator=op,
+                    matched_procedures=procedures,
+                    source_operators=operators,
+                )
+                for row, operators, procedures in page
+            ]
     except KnowledgeError as exc:
         return _error("query_failed", str(exc))
 
@@ -772,21 +899,88 @@ def search_examples(
     )
     if text is not None and op is not None:
         payload["filters"] = {"query": text, "operator": op}
+    if op is not None:
+        payload["strict_operator_match"] = True
+        payload["operator_match_confirmed"] = bool(results or total)
     if not results:
         payload["note"] = (
-            "没有匹配的官方示例。示例能力依赖本机 HALCONEXAMPLES 目录；"
+            f"没有确认调用算子 {op!r} 的官方示例；已严格过滤索引候选并回源扫描源码。"
+            if op
+            else "没有匹配的官方示例。示例能力依赖本机 HALCONEXAMPLES 目录；"
             "若未安装示例，算子查询仍然可用。"
         )
     return payload
 
 
-def _example_summary(row: dict[str, Any]) -> dict[str, Any]:
+_CALL_RE = re.compile(r"(?<![A-Za-z0-9_])([A-Za-z_][A-Za-z0-9_]*)\s*\(")
+_EXAMPLE_KEYWORDS = {
+    "if", "elseif", "else", "endif", "for", "endfor", "while", "endwhile",
+    "repeat", "until", "switch", "case", "endswitch", "try", "catch", "endtry",
+}
+
+
+def _source_example_match(
+    ctx: ToolContext, row: dict[str, Any], operator: str
+) -> tuple[list[str], list[dict[str, Any]]] | None:
+    """从当前示例源码确认算子调用，并返回 procedure-local 命中行。"""
+    path_text = row.get("abs_path")
+    if not path_text:
+        return None
+    try:
+        path = validate_child_path(ctx.resources_roots(), Path(str(path_text)))
+        parsed = read_hdevelop(path)
+    except (UnsafePathError, HDevelopParseError, OSError):
+        return None
+    operators: list[str] = []
+    seen: set[str] = set()
+    matches: list[dict[str, Any]] = []
+    local_lines: dict[int, int] = {}
+    local_counts: dict[str, int] = {}
+    target = operator.casefold()
+    for line in parsed.lines:
+        local_counts[line.procedure] = local_counts.get(line.procedure, 0) + 1
+        local_lines[line.number] = local_counts[line.procedure]
+        if line.is_comment:
+            continue
+        for match in _CALL_RE.finditer(line.text):
+            name = match.group(1)
+            lowered = name.casefold()
+            if lowered in _EXAMPLE_KEYWORDS:
+                continue
+            if lowered not in seen:
+                seen.add(lowered)
+                operators.append(name)
+            if lowered == target and len(matches) < 3:
+                matches.append(
+                    {"procedure": line.procedure, "body_line": local_lines[line.number]}
+                )
+    return operators, matches
+
+
+def _example_summary(
+    row: dict[str, Any],
+    *,
+    matched_operator: str | None = None,
+    matched_procedures: list[dict[str, Any]] | None = None,
+    source_operators: list[str] | None = None,
+) -> dict[str, Any]:
+    listed = source_operators if source_operators is not None else (row.get("operators") or "").split()
+    operators = list(dict.fromkeys(str(item) for item in listed if item))
+    operators_total = len(operators)
+    if matched_operator is not None:
+        operators = [item for item in operators if item.casefold() != matched_operator.casefold()]
+        operators.insert(0, matched_operator)
+    visible = operators[:30]
     return {
         "example_id": row.get("id"),
         "title": row.get("title"),
         "summary": row.get("summary") or row.get("description") or "",
         "category": row.get("category"),
-        "operators": (row.get("operators") or "").split()[:30],
+        "operators": visible,
+        "operators_total": operators_total,
+        "operators_truncated": operators_total > len(visible),
+        "matched_operator": matched_operator,
+        "matched_procedures": matched_procedures or [],
         "source": row.get("abs_path"),
         "halcon_version": row.get("halcon_version"),
         "line_count": row.get("line_count"),
@@ -798,7 +992,10 @@ def read_example(
     example_id: str,
     start_line: int | None = None,
     max_lines: int | None = None,
+    format: str = "json",
 ) -> dict[str, Any]:
+    if format not in ("text", "json"):
+        return _error("invalid_argument", "format 必须是 text 或 json")
     eid = (example_id or "").strip()
     if not eid:
         return _error("invalid_argument", "example_id 不能为空")
@@ -834,6 +1031,11 @@ def read_example(
     end = min(total, start + span - 1)
     selected = [line for line in parsed.lines if start <= line.number <= end]
     remaining = max(0, total - end)
+    local_counts: dict[str, int] = {}
+    local_lines: dict[int, int] = {}
+    for line in parsed.lines:
+        local_counts[line.procedure] = local_counts.get(line.procedure, 0) + 1
+        local_lines[line.number] = local_counts[line.procedure]
 
     payload = _base(ctx.kb, ctx.runtime_version)
     payload.update(
@@ -846,7 +1048,10 @@ def read_example(
             # XML。两者不能互换：把纯文本另存成 .hdev 会被 HALCON 拒绝加载。
             "source_format": "hdevelop_xml",
             "code_view": "flattened_procedure_body",
+            "format": format,
             "raw_xml_note": (
+                "code 是按 procedure-local body_line 展开的纯文本视图，原始文件仍是 source 指向的 XML。"
+                if format == "text" else
                 "lines[] 是解析后的纯文本代码行，不是可直接保存的源文件。"
                 "原始文件是 XML（<l> 语句 / <c> 注释，非空注释文本以 * 开头），"
                 "位于 source 给出的路径。要生成新的可加载脚本，请用 "
@@ -863,18 +1068,25 @@ def read_example(
             "remaining_lines": remaining,
             "truncated": remaining > 0,
             "next_start_line": end + 1 if remaining > 0 else None,
-            "lines": [
-                {
-                    "line": line.number,
-                    "physical_line": line.physical_line,
-                    "kind": line.kind,
-                    "text": line.text,
-                    "procedure": line.procedure,
-                }
-                for line in selected
-            ],
         }
     )
+    if format == "text":
+        payload["line_format"] = "<body_line>:<l|c>|<text>"
+        payload["code"] = "\n".join(
+            f"{local_lines[line.number]}:{'c' if line.is_comment else 'l'}|{line.text}"
+            for line in selected
+        )
+    else:
+        payload["lines"] = [
+            {
+                "line": line.number,
+                "physical_line": line.physical_line,
+                "kind": line.kind,
+                "text": line.text,
+                "procedure": line.procedure,
+            }
+            for line in selected
+        ]
     return payload
 
 
