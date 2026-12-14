@@ -195,13 +195,9 @@ class ContractError(ValueError):
 
 def lightweight_capture_budget_seconds(timeout_seconds: float) -> float:
     """从本次运行时限派生自动捕获预算（Issue #72）。"""
-    return min(
-        LIGHTWEIGHT_CAPTURE_TIME_MAX_SECONDS,
-        max(
-            LIGHTWEIGHT_CAPTURE_TIME_MIN_SECONDS,
-            timeout_seconds * LIGHTWEIGHT_CAPTURE_TIME_TIMEOUT_RATIO,
-        ),
-    )
+    return min(LIGHTWEIGHT_CAPTURE_TIME_MAX_SECONDS, max(
+        LIGHTWEIGHT_CAPTURE_TIME_MIN_SECONDS, timeout_seconds * LIGHTWEIGHT_CAPTURE_TIME_TIMEOUT_RATIO
+    ))
 
 
 def validate_response_detail(detail: Any) -> str:
@@ -301,9 +297,7 @@ def compact_validate_result(result: Mapping[str, Any]) -> dict[str, Any]:
             for env_key, env_value in value.items():
                 if env_key == "initial_loaded_procedures" and isinstance(env_value, (list, tuple)):
                     env["initial_loaded_procedures_count"] = len(env_value)
-                elif env_key == "initial_available_procedures" and isinstance(
-                    env_value, (list, tuple)
-                ):
+                elif env_key == "initial_available_procedures" and isinstance(env_value, (list, tuple)):
                     env["initial_available_procedures_count"] = len(env_value)
                 else:
                     env[env_key] = env_value
@@ -645,9 +639,7 @@ class BodyNode:
     procedure: str | None = None
 
 
-def body_nodes_per_procedure(
-    script_text: str,
-) -> tuple[tuple[str | None, tuple[BodyNode, ...]], ...]:
+def body_nodes_per_procedure(script_text: str) -> tuple[tuple[str | None, tuple[BodyNode, ...]], ...]:
     """按**文档顺序**列出每个 procedure 的 body 节点，各自从 1 重新编号。
 
     Ticket #38 的硬要求：``body_line`` 是「**有关** Procedure 的 body 直接子节点
@@ -663,19 +655,11 @@ def body_nodes_per_procedure(
     except (SourceError, UnicodeError):
         return ()
     return tuple(
-        (
-            item.name or None,
-            tuple(
-                BodyNode(
-                    line.body_line,
-                    line.kind,
-                    line.text.strip(),
-                    line.physical_line,
-                    item.name or None,
-                )
-                for line in item.lines
-            ),
-        )
+        (item.name or None, tuple(
+            BodyNode(line.body_line, line.kind, line.text.strip(), line.physical_line,
+                     item.name or None)
+            for line in item.lines
+        ))
         for item in document.procedures
     )
 
@@ -770,11 +754,7 @@ def _map_one_location(
         return payload
     node = next((node for node in nodes if node.index == body_line), None)
     if node is None:
-        payload["reason"] = (
-            "unsupported_body_node"
-            if body_line > 0 and body_line <= nodes[-1].index
-            else "line_out_of_range"
-        )
+        payload["reason"] = "unsupported_body_node" if body_line > 0 and body_line <= nodes[-1].index else "line_out_of_range"
         payload["note"] = f"HALCON 报的 line={body_line} 超出已知 body 节点或该节点尚未可靠解释"
         return payload
     statement = node.text
@@ -830,13 +810,8 @@ def map_error_locations(
     for procedure, body_line in locations[:MAX_ERRORS]:
         item = _map_one_location(per_procedure, procedure, body_line)
         if protected_marker:
-            item.update(
-                physical_line=None,
-                statement=None,
-                resolved=False,
-                reason="protected_source",
-                note="HALCON 标记该错误行属于受保护源码",
-            )
+            item.update(physical_line=None, statement=None, resolved=False,
+                        reason="protected_source", note="HALCON 标记该错误行属于受保护源码")
         if mapping_error is not None and not protected_marker:
             item["reason"] = "diagnostic_failed"
             item["note"] = (
@@ -955,7 +930,9 @@ def summarize_values(
             }
         )
     payload["truncated"] = (offset + payload["returned"]) < total
-    payload["next_offset"] = offset + payload["returned"] if payload["truncated"] else None
+    payload["next_offset"] = (
+        offset + payload["returned"] if payload["truncated"] else None
+    )
     return payload
 
 
@@ -987,7 +964,9 @@ def _render_literal(value: Any) -> str:
     raise ContractError(f"常量类型不支持: {type(value).__name__}（只支持 int/float/str/bool）")
 
 
-_ASSIGNMENT = re.compile(r"^(?P<name>[A-Za-z_][A-Za-z0-9_]*)\s*:=\s*(?P<value>.+)$", re.DOTALL)
+_ASSIGNMENT = re.compile(
+    r"^(?P<name>[A-Za-z_][A-Za-z0-9_]*)\s*:=\s*(?P<value>.+)$", re.DOTALL
+)
 
 
 @dataclass(frozen=True)
@@ -1021,7 +1000,9 @@ def _literal_looks_typed(literal: str) -> bool:
     return bool(re.fullmatch(r"[-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?", text))
 
 
-def rewrite_constants(script_text: str, constants: Mapping[str, Any]) -> ConstantRewrite:
+def rewrite_constants(
+    script_text: str, constants: Mapping[str, Any]
+) -> ConstantRewrite:
     """在**内存中的 XML 文本**里改写指定常量的 ``:=`` 赋值。
 
     M9 的硬约束（v0.2 计划 §M9 第 4 条）：``hrun -D`` 不会覆盖程序内部的
@@ -1134,10 +1115,7 @@ def file_sha256(path: Path) -> str:
 
 
 def input_file_error(
-    path: Path | str,
-    field: str,
-    phase: str,
-    exc: OSError | RuntimeError | ValueError,
+    path: Path | str, field: str, phase: str, exc: OSError | RuntimeError | ValueError,
 ) -> dict[str, Any]:
     """声明文件的分阶段诊断，保留操作系统原始原因。"""
     if isinstance(exc, FileNotFoundError):
@@ -1151,18 +1129,10 @@ def input_file_error(
     else:
         code = "input_path_error"
     return {
-        "code": code,
-        "kind": code,
-        "message": str(exc),
-        "path": str(path),
-        "field": field,
-        "phase": phase,
-        "cause": {
-            "type": type(exc).__name__,
-            "message": str(exc),
-            "errno": getattr(exc, "errno", None),
-            "winerror": getattr(exc, "winerror", None),
-        },
+        "code": code, "kind": code, "message": str(exc),
+        "path": str(path), "field": field, "phase": phase,
+        "cause": {"type": type(exc).__name__, "message": str(exc),
+                  "errno": getattr(exc, "errno", None), "winerror": getattr(exc, "winerror", None)},
     }
 
 
@@ -1183,12 +1153,9 @@ def _declared_input_snapshot(path: Path, field: str, phase: str) -> dict[str, An
         entry["exists"] = True
         if not stat.S_ISREG(info.st_mode):
             entry["error"] = {
-                "code": "input_not_file",
-                "kind": "input_not_file",
-                "message": "声明路径须指向常规文件",
-                "path": str(path),
-                "field": field,
-                "phase": phase,
+                "code": "input_not_file", "kind": "input_not_file",
+                "message": "声明路径须指向常规文件", "path": str(path),
+                "field": field, "phase": phase,
             }
         else:
             entry["sha256"] = file_sha256(path)
@@ -1201,9 +1168,7 @@ def _declared_input_snapshot(path: Path, field: str, phase: str) -> dict[str, An
 
 
 def snapshot_hashes(
-    paths: Iterable[Path],
-    *,
-    declared_fields: Mapping[str, str] | None = None,
+    paths: Iterable[Path], *, declared_fields: Mapping[str, str] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """执行**前**的输入指纹快照，按 ``str(Path)`` 建索引（Ticket #3 / P1）。
 
@@ -1335,16 +1300,10 @@ class ValidateRequest:
     def __post_init__(self) -> None:
         _check_timeout(self.timeout_seconds)
         if self.validation_level not in ("structure", "load", "body"):
-            raise ContractError(
-                "validation_level 须为 structure/load/body；执行请显式调用 run_hdevelop"
-            )
-        if self.procedure is not None and not re.fullmatch(
-            r"[A-Za-z_][A-Za-z0-9_]*", self.procedure
-        ):
+            raise ContractError("validation_level 须为 structure/load/body；执行请显式调用 run_hdevelop")
+        if self.procedure is not None and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", self.procedure):
             raise ContractError("procedure 须为有效过程名称")
-        if self.expected_sha256 is not None and not re.fullmatch(
-            r"[0-9a-f]{64}", self.expected_sha256
-        ):
+        if self.expected_sha256 is not None and not re.fullmatch(r"[0-9a-f]{64}", self.expected_sha256):
             raise ContractError("expected_sha256 须为小写 SHA256")
 
 
@@ -1387,7 +1346,6 @@ class RunRequest:
     # 因为「clamp 发生在准备之前」而重新获得一份旧预算。
     deadline_at: float | None = None
     capture_policy: str = DEFAULT_CAPTURE_POLICY
-    # 新增字段置于末尾，保留旧调用者使用的位置参数语义。
     extra_input_dirs: tuple[Path, ...] = ()
 
     def __post_init__(self) -> None:
@@ -1430,7 +1388,9 @@ class RunRequest:
         # 反向导入会成环）。
         for role, name in self.output_mapping.items():
             if not isinstance(name, str) or not _IDENTIFIER.fullmatch(name):
-                raise ContractError(f"output_mapping[{role}] 不是合法的 HALCON 变量名: {name!r}")
+                raise ContractError(
+                    f"output_mapping[{role}] 不是合法的 HALCON 变量名: {name!r}"
+                )
         if self.procedure is not None and not _IDENTIFIER.fullmatch(self.procedure):
             raise ContractError(f"procedure 名不是合法标识符: {self.procedure!r}")
         for name in self.capture_iconic:
@@ -1526,27 +1486,11 @@ class RuntimeFailure:
             "errors_meta": dict(self.errors_meta),
             **({"details": dict(self.details)} if self.details else {}),
             "location_source": dict(self.location_source),
-            **(
-                {
-                    key: value
-                    for key, value in self.errors[0].items()
-                    if key
-                    in (
-                        "source_file",
-                        "source_sha256",
-                        "resolved",
-                        "reason",
-                        "candidate_sources",
-                        "candidate_sources_meta",
-                        "executed_source_file",
-                        "executed_source_sha256",
-                        "executed_physical_line",
-                        "executed_statement",
-                    )
-                }
-                if self.errors
-                else {}
-            ),
+            **({key: value for key, value in self.errors[0].items()
+                if key in ("source_file", "source_sha256", "resolved", "reason",
+                           "candidate_sources", "candidate_sources_meta", "executed_source_file", "executed_source_sha256",
+                           "executed_physical_line", "executed_statement")}
+               if self.errors else {}),
         }
 
     @classmethod
@@ -1567,10 +1511,10 @@ class RuntimeFailure:
             body_line=_optional_int(raw.get("body_line")),
             physical_line=_optional_int(raw.get("physical_line")),
             statement=_optional_str(raw.get("statement")),
-            process_alive=raw.get("process_alive")
-            if isinstance(raw.get("process_alive"), bool)
-            else None,
-            errors=tuple(dict(item) for item in raw_errors if isinstance(item, Mapping))
+            process_alive=raw.get("process_alive") if isinstance(raw.get("process_alive"), bool) else None,
+            errors=tuple(
+                dict(item) for item in raw_errors if isinstance(item, Mapping)
+            )
             if isinstance(raw_errors, list)
             else (),
             errors_meta=dict(raw.get("errors_meta") or {})
@@ -2271,7 +2215,11 @@ def fit_budget(payload: Mapping[str, Any], max_bytes: int) -> dict[str, Any]:
         budget["shortened_strings"] = shortened
 
     # 先裁**最大**的分页容器：它占字节最多，保留小容器（例如用户明确要的点集）更有价值。
-    present = [key for key in _BUDGET_PAGE_KEYS if _page_items(data.get(key))]
+    present = [
+        key
+        for key in _BUDGET_PAGE_KEYS
+        if _page_items(data.get(key))
+    ]
     present.sort(key=lambda key: -payload_bytes({key: data[key]}))
     for key in present:
         if payload_bytes(data) <= max_bytes:
@@ -2299,39 +2247,22 @@ def fit_budget(payload: Mapping[str, Any], max_bytes: int) -> dict[str, Any]:
         # 「还有多少没发」以及该把 max_bytes 提到多少。
         budget["oversized"] = True
         skeleton_keys = (
-            "ok",
-            "mode",
-            "object_type",
-            "object_name",
-            "run_id",
-            "offset",
-            "limit",
-            "returned",
-            "truncated",
-            "next_offset",
-            "count",
-            "region_count",
-            "objects_total",
-            "channels",
+            "ok", "mode", "object_type", "object_name", "run_id", "offset",
+            "limit", "returned", "truncated", "next_offset", "count",
+            "region_count", "objects_total", "channels",
         )
         skeleton = {key: data[key] for key in skeleton_keys if key in data}
         dropped = sorted(key for key in data if key not in skeleton and key != "budget")
         full_budget = dict(budget)
         candidates: list[dict[str, Any]] = []
-        for budget_view in (
-            full_budget,
-            {
-                key: full_budget[key]
-                for key in ("max_bytes", "bytes_truncated", "oversized", "trimmed")
-                if key in full_budget
-            },
-        ):
+        for budget_view in (full_budget, {
+            key: full_budget[key]
+            for key in ("max_bytes", "bytes_truncated", "oversized", "trimmed")
+            if key in full_budget
+        }):
             for note, extra in (
-                (
-                    f"max_bytes 小于固定协议外壳，已退化为分页骨架；请提高 max_bytes"
-                    f"（当前 {max_bytes}，建议 >= 8192）",
-                    {"dropped_for_budget": dropped},
-                ),
+                (f"max_bytes 小于固定协议外壳，已退化为分页骨架；请提高 max_bytes"
+                 f"（当前 {max_bytes}，建议 >= 8192）", {"dropped_for_budget": dropped}),
                 ("max_bytes 过小，已退化为分页骨架；请提高 max_bytes", {}),
                 (None, {}),
             ):

@@ -16,7 +16,6 @@ from halcon_mcp.runtime.controller import (
     _hash_run_inputs,
     _stderr_since,
     _stderr_size,
-    _untracked_input_warnings,
 )
 from halcon_mcp.runtime.input_discovery import (
     MAX_DIR_INPUT_BYTES,
@@ -158,25 +157,12 @@ def test_static_directory_literals_and_single_assignment_and_dynamic_warnings(
     assert len(dynamic_warnings) == 2
     assert "'Dir'" in dynamic_warnings[0]
     assert "CurrentImage" in dynamic_warnings[1]
-    dynamic_request = contract.RunRequest(script=dynamic)
     assert (
-        _untracked_input_warnings(
-            expand_input_directories((), dynamic.read_text(), tmp_path), dynamic_request
-        )
+        expand_input_directories((), dynamic.read_text(), tmp_path).untracked_warnings()
         == dynamic_warnings
     )
-    declared_dynamic_request = contract.RunRequest(
-        script=dynamic,
-        extra_inputs=(tmp_path / "image.png",),
-        extra_input_dirs=(directory,),
-    )
-    assert (
-        _untracked_input_warnings(
-            expand_input_directories((directory,), dynamic.read_text(), tmp_path),
-            declared_dynamic_request,
-        )
-        == []
-    )
+    declared_inputs = expand_input_directories((directory,), dynamic.read_text(), tmp_path)
+    assert declared_inputs.untracked_warnings() == dynamic_warnings
 
     expanded = expand_input_directories((), direct.read_text(), tmp_path)
     assert expanded.directories[0]["source"] == "static"
@@ -225,6 +211,87 @@ def test_run_receipt_reports_directory_truncation_and_untracked_inputs(
     assert untracked["ok"] is True
     assert untracked["inputs_untracked"] is True
     assert any("'Dir'" in warning for warning in untracked["input_warnings"])
+
+
+def test_run_receipt_matches_dynamic_inputs_to_stable_declarations(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    empty = tmp_path / "unrelated-empty"
+    empty.mkdir()
+    images = tmp_path / "images"
+    images.mkdir()
+    (images / "a.png").write_bytes(b"image-a")
+    (images / "b.png").write_bytes(b"image-b")
+    controller = RuntimeController(
+        RuntimeWorkerConfig(runs_dir=tmp_path / "runs", work_dir=tmp_path / "work")
+    )
+
+    def dispatch(*_args: object, **_kwargs: object) -> dict[str, object]:
+        return {
+            "status": contract.STATUS_OK,
+            "result": {"variables": {}, "iconic": {}, "halcon_version": "24.11.1.0"},
+            "failure": None,
+            "worker": {"pid": 123},
+            "started_at": "started",
+            "finished_at": "finished",
+            "duration_ms": 0.0,
+        }
+
+    monkeypatch.setattr(controller, "_dispatch", dispatch)
+    unresolved_list = _script(
+        tmp_path,
+        "Dir := RuntimeBase + RuntimeSubdir",
+        "list_files (Dir, 'files', Files)",
+    )
+    unrelated = controller.run(
+        contract.RunRequest(script=unresolved_list, extra_input_dirs=(empty,))
+    )
+    assert unrelated["status"] == contract.STATUS_OK
+    assert unrelated["inputs_untracked"] is True
+    assert any("list_files" in warning for warning in unrelated["input_warnings"])
+
+    enumerated_read = _script(
+        tmp_path,
+        f"Dir := '{tmp_path.as_posix()}' + '/images'",
+        "list_files (Dir, 'files', Files)",
+        "for Index := 0 to |Files| - 1 by 1",
+        "read_image (Image, Files[Index])",
+        "endfor",
+    )
+    declared = controller.run(
+        contract.RunRequest(script=enumerated_read, extra_input_dirs=(images,))
+    )
+    assert declared["status"] == contract.STATUS_OK
+    assert "inputs_untracked" not in declared
+    assert "input_warnings" not in declared
+    assert [entry["source"] for entry in declared["inputs"]] == ["declared", "declared"]
+    assert all(entry["sha256_before"] == entry["sha256"] for entry in declared["inputs"])
+
+    image = tmp_path / "iconic.png"
+    image.write_bytes(b"not-applied")
+    iconic_read = _script(
+        tmp_path,
+        f"ImagePath := '{tmp_path.as_posix()}' + '/iconic.png'",
+        "read_image (Image, ImagePath)",
+    )
+    explicitly_declared = controller.run(
+        contract.RunRequest(script=iconic_read, extra_inputs=(image,))
+    )
+    extra_entry = explicitly_declared["inputs"][0]
+    assert extra_entry["path"] == str(image.resolve())
+    assert extra_entry["sha256_before"] == extra_entry["sha256"]
+    assert not extra_entry.get("error")
+    assert "inputs_untracked" not in explicitly_declared
+    assert explicitly_declared["inputs"][0]["source"] == "declared"
+    assert explicitly_declared["inputs"][0]["sha256_before"] == explicitly_declared["inputs"][0]["sha256"]
+
+    un_applied = controller.run(
+        contract.RunRequest(script=iconic_read, iconic_inputs={"Image": image})
+    )
+    assert un_applied["status"] == contract.STATUS_OK
+    assert un_applied["inputs_untracked"] is True
+    assert any("read_image" in warning for warning in un_applied["input_warnings"])
+    assert all(entry["source"] != "iconic_input" for entry in un_applied["inputs"])
 
 
 def test_stderr_increment_and_cleanup_classification(tmp_path: Path) -> None:

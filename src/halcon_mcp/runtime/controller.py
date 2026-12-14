@@ -1041,14 +1041,15 @@ class RuntimeController:
         try:
             script_sha = file_sha256(script)
             script_text = script.read_text(encoding="utf-8-sig")
-            directory_inputs = expand_input_directories(
-                request.extra_input_dirs, script_text, script.parent
-            )
-
             executed, rewrite = self._prepare_executed_copy(
                 script, script_text, request.constants, run_dir
             )
             executed_sha = file_sha256(executed)
+            directory_inputs = expand_input_directories(
+                request.extra_input_dirs,
+                executed.read_text(encoding="utf-8-sig") if executed != script else script_text,
+                script.parent,
+            )
             # Ticket #3 / P1：输入指纹必须在**执行前**采样。执行后再取哈希会把
             # 「运行期间同一路径被换成另一张图」误记成实际执行的输入（回执里的路径写
             # 的是 A，事后读到的却是 B 的内容）。执行后再采一次只用于核对稳定性。
@@ -1178,7 +1179,7 @@ class RuntimeController:
                 f"目录输入非递归展开已截断：合计上限 {MAX_DIR_INPUTS} 个文件 / "
                 f"{MAX_DIR_INPUT_BYTES} 字节。"
             )
-        input_warnings = _untracked_input_warnings(directory_inputs, request)
+        input_warnings = directory_inputs.untracked_warnings(inputs, request.extra_inputs)
         if input_warnings:
             result["inputs_untracked"] = True
             result["input_warnings"] = input_warnings
@@ -2351,20 +2352,6 @@ def _sha_unchanged(path: Path, expected: str) -> bool:
         return file_sha256(path) == expected
     except OSError:
         return False
-
-
-def _untracked_input_warnings(
-    directory_inputs: DirectoryInputs,
-    request: RunRequest,
-) -> list[str]:
-    warnings: list[str] = []
-    for warning in directory_inputs.unresolved:
-        if ("read_image" in warning and (request.extra_inputs or request.iconic_inputs)) or (
-            ("list_files" in warning or "list_image_files" in warning) and request.extra_input_dirs
-        ):
-            continue
-        warnings.append(warning)
-    return warnings
 
 
 def _declared_input_fields(

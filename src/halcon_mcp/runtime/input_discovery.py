@@ -5,6 +5,7 @@ from __future__ import annotations
 import heapq
 import os
 import re
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -63,18 +64,56 @@ def _arguments(text: str) -> list[str]:
     return parts
 
 
+def _string_value(expression: str, known: Mapping[str, str]) -> str | None:
+    """只为声明匹配解释字面量/已知字符串的加法；不执行 HDevelop 表达式。"""
+    term = re.compile(r"\s*('(?:[^']|'')*'|[A-Za-z_][A-Za-z0-9_]*)\s*")
+    value = ""
+    offset = 0
+    while match := term.match(expression, offset):
+        token = match[1]
+        literal = _LITERAL.fullmatch(token)
+        part = literal[1].replace("''", "'") if literal else known.get(token)
+        if part is None:
+            return None
+        value += part
+        if len(value) > 32768:
+            return None
+        offset = match.end()
+        if offset == len(expression):
+            return value
+        if expression[offset] != "+":
+            return None
+        offset += 1
+    return None
+
+
+@dataclass
+class InputReference:
+    warning: str
+    path: Path | None = None
+    directory: Path | None = None
+
+
 def discover_directories(
     script_text: str,
     base_dir: Path,
 ) -> tuple[list[Path], list[Path], list[str]]:
-    """只认同过程紧邻单次字面量赋值；不跨过程、分支或表达式传播常量。"""
+    directories, image_files, references = _scan_inputs(script_text, base_dir)
+    return directories, image_files, [reference.warning for reference in references]
+
+
+def _scan_inputs(
+    script_text: str,
+    base_dir: Path,
+) -> tuple[list[Path], list[Path], list[InputReference]]:
+    """自动发现仍只认紧邻字面量；更宽的字符串关系只用于核对显式声明。"""
     try:
         document = parse_source(script_text)
     except SourceError:
         return [], [], []
     directories: list[Path] = []
     image_files: list[Path] = []
-    unresolved: list[str] = []
+    unresolved: list[InputReference] = []
     for procedure in document.procedures:
         statements = [
             line for line in procedure.lines if line.kind == "statement" and line.text.strip()
@@ -86,8 +125,21 @@ def discover_directories(
                 name = match[1]
                 assignments[name] = assignments.get(name, 0) + 1
         previous = ""
+        known: dict[str, str] = {}
+        enumerated: dict[str, Path] = {}
+        depth = 0
         for line in statements:
             text = line.text.strip()
+            if re.match(r"(?:endif|endfor|endwhile|until|endtry|endswitch)\b", text):
+                depth = max(0, depth - 1)
+            assignment = _ASSIGN.fullmatch(text)
+            if assignment:
+                name = assignment[1]
+                known.pop(name, None)
+                enumerated.pop(name, None)
+                value = _string_value(assignment[2], known)
+                if depth == 0 and assignments[name] == 1 and value is not None:
+                    known[name] = value
             call = _CALL.fullmatch(text)
             if call:
                 operator = call[1].lower()
@@ -103,38 +155,49 @@ def discover_directories(
                     and assignments.get(expression) == 1
                 ):
                     literal = _LITERAL.fullmatch(assignment[2])
-                if literal and operator == "read_image":
-                    raw = literal[1].replace("''", "'")
+                raw = literal[1].replace("''", "'") if literal else _string_value(expression, known)
+                resolved = None
+                if raw is not None:
                     try:
                         path = Path(raw).expanduser()
-                        image_files.append(
-                            (path if path.is_absolute() else base_dir / path).resolve()
-                        )
-                    except (OSError, RuntimeError, ValueError) as exc:
-                        unresolved.append(
-                            f"{procedure.name}:{line.body_line} read_image 路径 {raw!r} 无法解析: {exc}"
-                        )
-                elif literal:
-                    raw = literal[1].replace("''", "'")
-                    try:
-                        path = Path(raw).expanduser()
-                        directories.append(
-                            (path if path.is_absolute() else base_dir / path).resolve()
-                        )
-                    except (OSError, RuntimeError, ValueError) as exc:
-                        unresolved.append(
-                            f"{procedure.name}:{line.body_line} {operator} 目录 {raw!r} 无法解析: {exc}"
-                        )
+                        resolved = (path if path.is_absolute() else base_dir / path).resolve()
+                    except (OSError, RuntimeError, ValueError):
+                        pass
+                if literal and resolved is not None:
+                    (image_files if operator == "read_image" else directories).append(resolved)
                 elif operator == "read_image":
-                    unresolved.append(
+                    member = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_]*)(?:\[[^\[\]]+\])?", expression)
+                    unresolved.append(InputReference(
                         f"{procedure.name}:{line.body_line} read_image 未解析图像路径 {expression!r}；"
-                        "请用 extra_inputs 或 iconic_inputs 声明对应输入。"
-                    )
+                        "请用 extra_inputs 或 extra_input_dirs 声明对应输入，并确保路径关系可确认。",
+                        path=resolved,
+                        directory=enumerated.get(member[1]) if member else None,
+                    ))
                 else:
-                    unresolved.append(
+                    unresolved.append(InputReference(
                         f"{procedure.name}:{line.body_line} {operator} 未解析目录 {expression!r}；"
-                        "请用 extra_input_dirs 声明对应输入目录。"
+                        "请用 extra_input_dirs 声明对应输入目录，并确保路径关系可确认。",
+                        directory=resolved,
+                    ))
+                if operator != "read_image" and arguments:
+                    output = arguments[-1]
+                    known.pop(output, None)
+                    enumerated.pop(output, None)
+                    nonrecursive = (
+                        len(arguments) == 3 and arguments[1] == "'files'"
+                        if operator == "list_files"
+                        else len(arguments) == 4 and arguments[2] == "[]"
                     )
+                    if depth == 0 and resolved is not None and nonrecursive:
+                        enumerated[output] = resolved
+            elif not assignment:
+                # 未知算子/Procedure 的参数方向不可证，不能把可能改写的变量继续传播。
+                for name in re.findall(r"\b[A-Za-z_][A-Za-z0-9_]*\b", text):
+                    if re.match(r"[A-Za-z_][A-Za-z0-9_]*\s*\(", text):
+                        known.pop(name, None)
+                        enumerated.pop(name, None)
+            if re.match(r"(?:if|for|while|repeat|try|switch)\b", text):
+                depth += 1
             previous = text
     return directories, image_files, unresolved
 
@@ -147,8 +210,51 @@ class DirectoryInputs:
     static_files: list[Path] = field(default_factory=list)
     directories: list[dict[str, Any]] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
-    unresolved: list[str] = field(default_factory=list)
+    unresolved: list[InputReference] = field(default_factory=list)
     truncated: bool = False
+
+    def untracked_warnings(
+        self,
+        inputs: Sequence[Mapping[str, Any]] = (),
+        declared_files: Sequence[Path] = (),
+    ) -> list[str]:
+        """逐调用核对路径关系与本次指纹，声明存在本身不是覆盖证据。"""
+        stable = {
+            str(entry["path"])
+            for entry in inputs
+            if entry.get("sha256_before")
+            and entry.get("sha256_before") == entry.get("sha256")
+            and not entry.get("error")
+            and not entry.get("content_changed")
+        }
+        files = {
+            str(entry["path"])
+            for entry in inputs
+            if str(entry["path"]) in stable and entry.get("source") == "iconic_input"
+        }
+        files.update(
+            str(path.expanduser().resolve()) for path in declared_files
+            if str(path.expanduser().resolve()) in stable
+        )
+        directories: set[str] = set()
+        for declaration in self.directories:
+            path = str(declaration["path"])
+            members = [str(file) for file, metadata in self.files.items()
+                       if metadata.get("directory") == path]
+            if (members
+                    and not declaration.get("truncated")
+                    and len(members) == declaration.get("files_count")
+                    and all(member in stable for member in members)):
+                directories.add(path)
+                files.update(members)
+        return [
+            reference.warning
+            for reference in self.unresolved
+            if not (
+                (reference.path is not None and str(reference.path) in files)
+                or (reference.directory is not None and str(reference.directory) in directories)
+            )
+        ]
 
 
 def expand_input_directories(
@@ -157,7 +263,7 @@ def expand_input_directories(
     base_dir: Path,
 ) -> DirectoryInputs:
     """所有目录合计最多 200 文件 / 256 MiB，只取文件名排序后的前缀，不跟随链接。"""
-    static, image_files, unresolved = discover_directories(script_text, base_dir)
+    static, image_files, unresolved = _scan_inputs(script_text, base_dir)
     result = DirectoryInputs(static_files=list(dict.fromkeys(image_files)), unresolved=unresolved)
     candidates = [
         (
