@@ -130,6 +130,7 @@ LIGHTWEIGHT_CAPTURE_TIME_DESCRIPTION = (
     f"timeout_seconds * {LIGHTWEIGHT_CAPTURE_TIME_TIMEOUT_RATIO})) 秒，使用单调时钟在每次读取前后检查；"
     "耗尽即停止后续读取，当前与剩余候选记 skipped.reason=capture_time_budget_exceeded。"
     "显式 outputs 优先采样且不占此预算；单次 getter 本身不可中断，可能超过预算并占用瞬时内存。"
+    "截断 outputs 的 live 托管使用独立池，另有相同的总项数、总字节与时间上限；两池合计可超过单池上限，live 池按 ObjectStore LRU 生命周期逐出。"
     "run.json.lightweight_capture 保存 budget_ms/spent_ms/stopped_reason；回执保持精简。"
 )
 

@@ -210,7 +210,13 @@ def test_skipped_or_disabled_capture_never_advertises_a_resume_page(tmp_path: Pa
             {"RegionDetails": {"reason": "total_budget_exceeded"}},
             "lightweight_capture_skipped",
         ),
-        ("disabled", contract.CAPTURE_POLICY_NONE, {}, {}, "capture_disabled"),
+        (
+            "disabled",
+            contract.CAPTURE_POLICY_NONE,
+            {"RegionDetails": {"reason": "capture_disabled"}},
+            {},
+            "capture_disabled",
+        ),
     ):
         runs_dir = tmp_path / run_id
         _saved_run(
@@ -231,6 +237,15 @@ def test_skipped_or_disabled_capture_never_advertises_a_resume_page(tmp_path: Pa
         variable = first_page["variables"]["RegionDetails"]
         assert "resume" not in variable
         assert variable["capture_skipped"]["reason"] == reason
+
+        if capture_policy == contract.CAPTURE_POLICY_NONE:
+            complete = get_run_variables(
+                context, run_id, names=["Stats"], limit=500, offset=0, mode="items"
+            )["variables"]["Stats"]
+            assert complete["items"] == list(range(16))
+            assert complete["length"] == 16
+            assert "capture_skipped" not in complete
+            assert "note" not in complete
 
         expired = get_run_variables(
             context, run_id, names=["RegionDetails"], limit=500, offset=500, mode="items"
@@ -302,3 +317,5 @@ def test_t3_mcp_contract_keeps_tools_arguments_and_string_result(tmp_path: Path)
     assert "resume.next_request" in run_tool.description
     assert "runtime_capture" in variables_tool.description
     assert "run_expired" in variables_tool.description
+    assert "独立池" in run_tool.description
+    assert "两池合计可超过单池上限" in run_tool.description

@@ -2554,7 +2554,6 @@ def select_variables(
     selected_capture_skipped = {
         name: capture_skipped[name] for name in (names or capture_skipped) if name in capture_skipped
     }
-    capture_policy = (record.get("request") or {}).get("capture_policy")
     missing = [name for name in selected if name not in stored and name not in skipped]
     payload: dict[str, Any] = {
         "run_id": record.get("run_id"),
@@ -2586,10 +2585,8 @@ def select_variables(
         if entry is None:
             continue
         sampled = _resample(entry, limit=limit, offset=offset, mode=mode)
-        is_capture_skipped = (
-            name in capture_skipped
-            or name in skipped
-            or capture_policy == contract.CAPTURE_POLICY_NONE
+        is_capture_skipped = sampled.get("truncated") and (
+            name in capture_skipped or name in skipped
         )
         if sampled.get("available_from_record") and not is_capture_skipped:
             from halcon_mcp.runtime.contract import add_variable_resume
@@ -2602,10 +2599,7 @@ def select_variables(
             )
         elif sampled.get("available_from_record") and is_capture_skipped:
             sampled["capture_skipped"] = capture_skipped.get(
-                name,
-                {"reason": "capture_disabled"}
-                if capture_policy == contract.CAPTURE_POLICY_NONE
-                else {"reason": "lightweight_capture_skipped"},
+                name, {"reason": "lightweight_capture_skipped"}
             )
             sampled["note"] = "该变量未托管完整元组，当前记录页仅供查看；没有可续读的 live capture。"
         payload["variables"][name] = sampled
