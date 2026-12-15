@@ -73,12 +73,16 @@ def _check_lines(read: dict[str, Any], kinds: str, texts: list[str]) -> None:
 def _apply(
     ctx: RuntimeToolContext, path: Path, edits: list[dict[str, Any]], *,
     removed: list[str], added: list[str], detail: str = "full",
+    hunk_header: str | None = None,
 ) -> dict[str, Any]:
     sha = _read(ctx, path)["file_sha256"]
     preview = edit_hdevelop_code(ctx, str(path), sha, edits, dry_run=True, detail=detail)
     assert preview["ok"] and preview["validation"]["status"] == "UNVERIFIED", preview
     assert preview["edits_applied"] == len(edits) and not preview["validation"]["executed"]
     diff = preview["diff"].splitlines()[2:]
+    assert "\0" not in preview["diff"]
+    if hunk_header is not None:
+        assert [line for line in diff if line.startswith("@@")] == [hunk_header], diff
     assert [line[1:] for line in diff if line.startswith("-")] == removed
     assert [line[1:] for line in diff if line.startswith("+")] == added
     assert _sha(path) == sha
@@ -133,6 +137,51 @@ def test_pure_statements_remove_comments_and_blanks(
     edit = {**REPLACE, "kind": kind, "new_lines": lines}
     read = _apply(ctx, source, [edit], removed=OLD, added=lines, detail=detail)
     _check_lines(read, "llll", [BEFORE, *lines, AFTER])
+
+
+@pytest.mark.parametrize("kind", ["auto", "statement"])
+@pytest.mark.parametrize("detail", ["compact", "full"])
+def test_repeated_block_diff_removes_only_selected_lines(
+    ctx: RuntimeToolContext, tmp_path: Path, kind: str, detail: str,
+) -> None:
+    path = tmp_path / "repeated.hdev"
+    block = ["* 分段", "", "Tail := 8"]
+    lines = ["", *block, "", *block, ""]
+    _check_lines(_create(ctx, path, "\n".join(lines)), "ccclccclc", lines)
+    edit = {**REPLACE, "kind": kind, "expected_text": "\n".join(block), "new_text": "B := 4"}
+    # 统一差异包含三行 Procedure 元数据。正文 2–4 行在差异视图中为 5–7 行。
+    read = _apply(ctx, path, [edit], removed=block, added=["B := 4"], detail=detail,
+                  hunk_header="@@ -2,9 +2,7 @@")
+    _check_lines(read, "clccclc", ["", "B := 4", "", *block, ""])
+
+
+def test_identical_lines_in_separate_edits_do_not_cancel_each_other(
+    ctx: RuntimeToolContext, source: Path,
+) -> None:
+    edits = [
+        {**INSERT, "start_line": 5, "position": "after", "new_lines": OLD},
+        {**REPLACE, "operation": "delete"},
+    ]
+    read = _apply(ctx, source, edits, removed=OLD, added=OLD, detail="compact")
+    _check_lines(read, "llccl", [BEFORE, AFTER, *OLD])
+
+
+def test_identical_result_keeps_empty_preview_and_summary(
+    ctx: RuntimeToolContext, tmp_path: Path,
+) -> None:
+    path = tmp_path / "unchanged.hdev"
+    sha = _create(ctx, path, "A := 1\nA := 1")["file_sha256"]
+    edits = [
+        {**INSERT, "start_line": 1, "new_text": "A := 1"},
+        {"procedure": "main", "operation": "delete", "start_line": 2, "expected_text": "A := 1"},
+    ]
+    preview = edit_hdevelop_code(ctx, str(path), sha, edits, dry_run=True)
+    assert preview["ok"] and not preview["changed"] and preview["diff"] == ""
+    commit = edit_hdevelop_code(ctx, str(path), sha, edits, dry_run=False)
+    assert commit["ok"] and commit["new_file_sha256"] == _sha(path) == sha
+    assert commit["diff_summary"] == {
+        "files_changed": 0, "hunks": 0, "lines_added": 0, "lines_removed": 0,
+    }
 
 
 @pytest.mark.parametrize("kind", [{}, {"kind": "auto"}])
@@ -220,6 +269,30 @@ def test_invalid_new_lines_do_not_report_selection_conflict(
 ) -> None:
     error = _reject(ctx, source, [{**target, "kind": kind, "new_lines": lines}])
     assert "lines" not in error
+
+
+@pytest.mark.parametrize("target", [INSERT, REPLACE])
+@pytest.mark.parametrize("fields", [{}, {"new_lines": []}])
+def test_missing_payload_and_empty_array_reject_without_writing(
+    ctx: RuntimeToolContext, source: Path, target: dict[str, Any], fields: dict[str, Any],
+) -> None:
+    edit = {**target, "kind": "auto", **fields}
+    error = _reject(ctx, source, [edit])
+    assert "lines" not in error
+    _reject(ctx, source, [{**INSERT, "start_line": 1, "new_text": "X := 1"}, edit], detail="full")
+    omitted = _reject(ctx, source, [{**target, **fields}])
+    if target == REPLACE:
+        assert [line["text"] for line in omitted["lines"]] == OLD
+        _reject(ctx, source, [{**edit, "expected_text": "stale"}], "expected_text_mismatch")
+
+
+@pytest.mark.parametrize("fields", [{"new_text": ""}, {"new_lines": [""]}, {"text": ""}])
+def test_explicit_blank_still_writes_one_line(
+    ctx: RuntimeToolContext, source: Path, fields: dict[str, Any],
+) -> None:
+    edit = {**REPLACE, "kind": "auto", **fields}
+    read = _apply(ctx, source, [edit], removed=[OLD[0], OLD[2]], added=[], detail="compact")
+    _check_lines(read, "lcl", [BEFORE, "", AFTER])
 
 
 @pytest.mark.parametrize("detail", ["compact", "full"])

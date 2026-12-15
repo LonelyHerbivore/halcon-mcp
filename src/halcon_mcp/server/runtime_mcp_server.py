@@ -432,7 +432,8 @@ def create_server(
             "前后各三行 context（body_line/kind/text）与 closest_match（unique 时给行区间、text、similarity；"
             "ambiguous/unavailable 附原因）；覆盖单行、多行及 Procedure 正文，Procedure 级 context=[] 去重。"
             'insert/replace 混排用 kind="auto"。与 create 一样，空白行和忽略前导空白后以 * 开头的行是注释，'
-            "其余为语句，保留原文。new_text 末尾单个换行不增加空行，new_lines 每项一行，空字符串表示空行，禁止内嵌换行。"
+            "其余为语句，保留原文。insert/replace 须提供 new_text 或非空数组 new_lines。"
+            "new_text 末尾单个换行不增加空行，new_lines 每项一行，空字符串表示空行，禁止内嵌换行。"
             "省略 kind 时 insert 默认 auto，replace 继承同类选区的类型并拒绝混选。选区类型冲突时 invalid_edit "
             "的 error.lines 逐行给出 body_line/kind/text，可按类型分段 replace。显式 statement/comment 严格校验新文本。"
             "auto 允许转换类型。相同文本对应两种节点时 diff 用 [comment] 或 [statement] 标明类型。"

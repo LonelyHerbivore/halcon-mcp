@@ -5,6 +5,7 @@
 ## [未发布]
 
 ### 编辑兼容性（#105）
+- 重复代码段的预览和提交摘要按原选区定位。插入或替换时，漏传新文本或传入 `new_lines=[]` 会返回 `invalid_edit` 并保留原文件。要写入一条空行，请用 `new_text=""` 或 `new_lines=[""]`。
 - `edit_hdevelop_code` 的 `insert` 省略 `kind` 或显式指定 `kind="auto"` 时都能一次写入语句、注释和空行。此前会拒绝的混合插入、显式 `auto` 插入、显式 `auto` 混选替换和单行类型转换现在可以写入。`new_text` 末尾的单个换行只结束当前行，`new_lines` 的空字符串项表示空行。
 - `replace` 省略 `kind` 仍继承同类选区的类型，混选返回带 `error.lines` 的 `invalid_edit`，注释漏写星号仍拒绝。显式 `statement` / `comment` 仍严格检查新文本。用纯语句覆盖混合选区时，`statement` 和 `auto` 都会删除未写回的注释和空行。提交前请核对 `diff`，提交后用新 SHA 回读确认。
 

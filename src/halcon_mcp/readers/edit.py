@@ -260,7 +260,9 @@ def _texts(edit: dict[str, Any]) -> list[str]:
         if not isinstance(values, list) or not all(isinstance(value, str) for value in values):
             raise ValueError("new_lines 必须是字符串数组")
         return list(values)
-    value = edit.get("new_text", edit.get("text", ""))
+    if "new_text" not in edit and "text" not in edit:
+        return []
+    value = edit.get("new_text", edit.get("text"))
     if not isinstance(value, str):
         raise ValueError("new_text 必须是字符串")
     # 仅消耗一个终止换行；空字符串和连续换行之间的空行都显式占一行。
@@ -421,10 +423,17 @@ def _edit_lines(edit: dict[str, Any], selected: list[_Node] | None = None) -> li
             raise _kind_conflict(selected, "选中的节点类型不一致，省略 kind 时请按类型分段替换")
     else:
         kind = str(edit.get("kind", "auto"))
+    # 保留省略 kind 时的混选诊断。没有输入行与显式输入一条空行不同。
+    if not values:
+        raise ValueError('insert/replace 必须提供 new_text 或非空的 new_lines，空行请用 [""]')
     return [(body_line_kind(text) if kind == "auto" else kind, text) for text in values]
 
 
-def _build_diff(old: SourceDocument, new: SourceDocument) -> str:
+# 每项为原 Procedure 中从 0 起的半开区间 [start, stop) 和写入行数。
+_LineChanges = dict[str, list[tuple[int, int, int]]]
+
+
+def _build_diff(old: SourceDocument, new: SourceDocument, changes: _LineChanges) -> str:
     # 旧文件可能含无星号的注释。仅当同一文本对应两种节点时标明类型，
     # 避免 auto 把注释变成同文语句却显示空 diff。
     def texts(kind: str) -> set[str]:
@@ -433,18 +442,31 @@ def _build_diff(old: SourceDocument, new: SourceDocument) -> str:
 
     ambiguous = texts("comment") & texts("statement")
 
-    def view(document: SourceDocument) -> list[str]:
+    # 未选中行按原行号对齐，选中行只在同一编辑内按内容比对。
+    # 从后往前更新候选行号，避免前一项增删行影响原快照的坐标。
+    before = {p.name: list(range(len(p.lines))) for p in old.procedures if p.name in changes}
+    after = {name: ids.copy() for name, ids in before.items()}
+    for name, spans in changes.items():
+        for index, (start, stop, count) in enumerate(sorted(spans, reverse=True), 1):
+            before[name][start:stop] = [-index] * (stop - start)
+            after[name][start:stop] = [-index] * count
+
+    def view(document: SourceDocument, anchors: dict[str, list[int]]) -> list[str]:
         lines: list[str] = []
         for procedure in document.procedures:
             lines.append(f"Procedure {procedure.name} [{procedure.visibility}]\n")
             lines.append("parameters: " + json.dumps(procedure.parameters, ensure_ascii=False) + "\n")
             lines.append("documentation: " + json.dumps(procedure.documentation, ensure_ascii=False) + "\n")
-            for line in procedure.lines:
+            ids = anchors.get(procedure.name)
+            for i, line in enumerate(procedure.lines):
                 prefix = f"[{line.kind}] " if line.text in ambiguous else ""
-                lines.append(prefix + line.text + "\n")
+                # NUL 不会出现在 XML 文本中，内部定位标记只参与比对。
+                anchor = f"{procedure.name}:{ids[i]}\0" if ids is not None else ""
+                lines.append(anchor + prefix + line.text + "\n")
         return lines
 
-    return "".join(difflib.unified_diff(view(old), view(new), fromfile="before", tofile="after"))
+    diff = difflib.unified_diff(view(old, before), view(new, after), fromfile="before", tofile="after")
+    return "".join(row[0] + row.partition("\0")[2] if "\0" in row else row for row in diff)
 
 
 def _document_markup(name: str, value: Any) -> str:
@@ -594,13 +616,14 @@ def _procedure_patches(
 
 def _apply(
     raw: bytes, document: Any, edits: list[dict[str, Any]], encoding: str
-) -> tuple[bytes, list[dict[str, Any]]]:
+) -> tuple[bytes, _LineChanges]:
     nodes, bodies = _scan_nodes(raw, document, encoding)
     by_proc: dict[str, list[_Node]] = {}
     for node in nodes:
         by_proc.setdefault(node.procedure, []).append(node)
     body_by_proc = {body.procedure: body for body in bodies}
     patches: list[tuple[int, int, bytes, dict[str, Any]]] = []
+    changes: _LineChanges = {}
     created: set[str] = set()
     for edit in edits:
         _validate_edit_shape(edit)
@@ -636,10 +659,13 @@ def _apply(
             body = body_by_proc.get(procedure)
             if body is None:
                 raise ValueError(f"Procedure 缺少 body: {procedure}")
+            lines = _edit_lines(edit)
+            position = edit.get("position", "before")
             start_at, end_at, payload = _render_insert(
-                raw, selected, proc_nodes, body, _edit_lines(edit), encoding,
-                edit.get("position", "before"),
+                raw, selected, proc_nodes, body, lines, encoding, position,
             )
+            at = start if selected and position == "after" else start - 1
+            changes.setdefault(procedure, []).append((at, at, len(lines)))
             patches.append((start_at, end_at, payload, edit))
             continue
         if end > len(proc_nodes):
@@ -649,6 +675,7 @@ def _apply(
         if expected is not None and expected != _expected_range(selected):
             raise _text_mismatch(procedure, selected, proc_nodes, expected)
         if operation == "delete":
+            changes.setdefault(procedure, []).append((start - 1, end, 0))
             # 只有整行都是被删节点时才移除行尾换行，避免留下空代码行；
             # 同一物理行上还有别的节点时只删节点本身，绝不连带删掉兄弟节点。
             newline = _line_ending(raw)
@@ -663,6 +690,7 @@ def _apply(
                 patches.append((selected[0].start, selected[-1].end, b"", edit))
             continue
         lines = _edit_lines(edit, selected)
+        changes.setdefault(procedure, []).append((start - 1, end, len(lines)))
         if len(selected) == 1 and len(lines) == 1 and "\n" not in lines[0][1]:
             kind, text = lines[0]
             if kind != selected[0].kind and edit.get("kind") != "auto":
@@ -698,7 +726,7 @@ def _apply(
         patches, key=lambda item: (item[0], item[1]), reverse=True
     ):
         result = result[:start] + payload + result[end:]
-    return result, edits
+    return result, changes
 
 
 _RESPONSE_DETAILS = ("compact", "full")
@@ -773,7 +801,7 @@ def edit_hdevelop_code(
                 "unsupported_encoding",
                 f"字节级保真编辑仅支持单字节兼容编码，当前源码声明为 {encoding}",
             )
-        candidate, applied = _apply(raw, document, edits, encoding)
+        candidate, changes = _apply(raw, document, edits, encoding)
         if len(candidate) > MAX_SOURCE_BYTES:
             return _error("source_too_large", "编辑候选超过 4 MiB 写入限额")
         candidate_document = parse_source(candidate)
@@ -802,8 +830,8 @@ def edit_hdevelop_code(
         "new_file_sha256": candidate_sha,
         "changed": changed,
         "dry_run": dry_run,
-        "edits_applied": len(applied),
-        "diff": _build_diff(document, candidate_document),
+        "edits_applied": len(edits),
+        "diff": _build_diff(document, candidate_document, changes) if changed else "",
         "validation": validation,
     }
     temp_dir: Path | None = None
