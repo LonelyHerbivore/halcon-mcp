@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import xml.etree.ElementTree as ET
+from itertools import permutations
 from pathlib import Path
 
 import pytest
@@ -893,6 +894,77 @@ _BLOCKS = {
     "if (Ready)": "endif", "while (More)": "endwhile", "for I := 0 to 2 by 1": "endfor",
     "repeat": "until (Done)", "try": "endtry", "switch (Mode)": "endswitch",
 }
+
+
+def test_paired_for_before_stray_endif_in_project_and_samples(
+    v6_file: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    v6_file.write_bytes(source_lines(
+        "if (Ready)", "    while (More)", "        for I := 1 to 2 by 1", "Flat := 1",
+        "        endfor", "        endif", "    endwhile", "endif",
+    ))
+    args = ["style", "scan", str(v6_file)]
+    code, output, _ = call(args, capsys)
+    report = json.loads(output)
+    assert code == 1 and report["scan_verdict"] == "FAIL"
+    review, failure = report["checks"]
+    assert review["verdict"] == "REVIEW" and review["body_line"] == 1
+    assert failure["location"] == "main.hdev:main:4" and failure["severity"] == "hard"
+    assert failure["rule_id"] == "R02-INDENT" and "至少缩进 4 空格" in failure["message"]
+    metric = report["enforced_files"][0]["procedures"][0]["typography"]["indent"]
+    assert (metric["total"], metric["evaluated"], metric["passed"]) == (8, 1, 0)
+    code, output, _ = call([*args, "--samples"], capsys)
+    samples = json.loads(output)
+    assert code == 0 and not samples["checks"]
+    observed = samples["enforced_files"][0]["procedures"][0]["typography"]["indent"]
+    assert observed == {**metric, "evaluated": 0, "passed": None}
+
+
+@pytest.mark.parametrize(("outer", "middle", "inner"), permutations(_BLOCKS, 3))
+def test_paired_body_survives_outer_mismatch_or_eof(
+    v6_file: Path, capsys: pytest.CaptureFixture[str], outer: str, middle: str, inner: str,
+) -> None:
+    opening = [outer, "    " + middle]
+    closing = ["    " + _BLOCKS[middle], _BLOCKS[outer]]
+    misplaced = "        " + _BLOCKS[outer]
+    for before, after, exact in (
+        (opening, closing, True),
+        ([*opening, misplaced], closing, False),
+        (opening, [misplaced, *closing], False),
+        (opening, [], False),
+    ):
+        for indent in (12, 0):
+            lines = [*before, "        " + inner, " " * indent + "Flat := 1", "        " + _BLOCKS[inner], *after]
+            v6_file.write_bytes(source_lines(*lines))
+            code, output, _ = call(["style", "scan", str(v6_file)], capsys)
+            report = json.loads(output)
+            assert code == int(indent == 0) and report["scan_verdict"] == ("FAIL" if indent == 0 else "PASS")
+            expected = [] if exact else [(1, "REVIEW")]
+            if indent == 0:
+                expected.append((len(before) + 2, "FAIL"))
+            assert [(c["body_line"], c["verdict"]) for c in report["checks"]] == expected
+            for check in report["checks"]:
+                assert check["rule_id"] == "R02-INDENT" and check["hard"] == (check["verdict"] == "FAIL")
+            metric = report["enforced_files"][0]["procedures"][0]["typography"]["indent"]
+            assert metric["evaluated"] == (len(lines) if exact else int(indent == 0))
+
+
+@pytest.mark.parametrize("ending", [[], ["    endif", "endwhile"]])
+def test_paired_siblings_and_nested_minimum_depth(v6_file: Path, ending: list[str]) -> None:
+    # Only the outer while is uncertain. Keep both sibling pairs and count
+    # the switch case and nested for inside the second pair independently.
+    v6_file.write_bytes(source_lines(
+        "while (More)", "    if (Ready)", "Flat := 1", "    endif",
+        "    switch (Mode)", "        case 1:", "            for I := 1 to 2 by 1",
+        "        TooShallow := 1", "            Enough := 2", "            endfor",
+        "        default:", "    * 说明", "    endswitch", *ending,
+    ))
+    report = scan(v6_file)
+    checks = [c for c in report["checks"] if c["rule_id"] == "R02-INDENT"]
+    assert [(c["body_line"], c["verdict"]) for c in checks] == [
+        (1, "REVIEW"), (3, "FAIL"), (8, "FAIL"), (12, "FAIL"),
+    ]
+    assert all(f"至少缩进 {width} 空格" in c["message"] for width, c in zip((4, 12, 8), checks[1:], strict=True))
 
 
 @pytest.mark.parametrize(("outer", "inner"), [

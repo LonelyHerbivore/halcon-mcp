@@ -61,10 +61,23 @@ class _Level:
 _UNKNOWN = _Level(0, False)
 
 
+def _mark_uncertain(levels: list[_Level], start: int, pairs: dict[int, int]) -> None:
+    """Drop unproved ancestors but keep relative depth within each complete block."""
+    while start < len(levels):
+        # Walk each outermost pair once, retaining any nested blocks and cases.
+        # A line outside a pair has no provable depth of its own.
+        end = pairs.get(start, start)
+        base = levels[start].depth
+        for index in range(start, end + 1):
+            levels[index] = _Level(levels[index].depth - base, False)
+        start = end + 1
+
+
 def _levels(statements: list[str]) -> list[_Level]:
     """Only a closer matching the innermost open block can restore a known depth."""
     levels: list[_Level] = []
     stack: list[tuple[str, int, int]] = []
+    pairs: dict[int, int] = {}
     depth = 0
     # Keep unmatched enclosing blocks separate from new, locally paired ones.
     pending: list[str] = []
@@ -77,8 +90,7 @@ def _levels(statements: list[str]) -> list[_Level]:
             stack and (_BRANCH.get(head) == stack[-1][0] or _OPEN[stack[-1][0]] == head)
         ):
             if stack:
-                start = stack[0][1]
-                levels[start:] = [_UNKNOWN] * (index - start)
+                _mark_uncertain(levels, stack[0][1], pairs)
                 pending.extend(_OPEN[opener] for opener, _, _ in stack)
                 stack.clear()
                 depth = 0
@@ -92,17 +104,17 @@ def _levels(statements: list[str]) -> list[_Level]:
             stack.append((head, index, depth))
             depth += 1
         elif boundary:
-            opener, _, level = stack[-1]
+            opener, start, level = stack[-1]
             if head in _BRANCH:
                 level += int(opener == "switch")
                 depth = level + 1
             else:
                 stack.pop()
+                pairs[start] = index
                 depth = level
         levels.append(_Level(level, not pending))
     if stack:
-        start = stack[0][1]
-        levels[start:] = [_UNKNOWN] * (len(levels) - start)
+        _mark_uncertain(levels, stack[0][1], pairs)
     return levels
 
 
