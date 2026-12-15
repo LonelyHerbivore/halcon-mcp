@@ -1513,6 +1513,10 @@ def handle_view_job(
 ) -> dict[str, Any]:
     """``kind=view`` 的统一入口：open / update / capture / close。"""
     action = str(job.get("action") or "")
+    if action == "mosaic":
+        from halcon_mcp.runtime.mosaic import capture_mosaic
+
+        return capture_mosaic(ha, store, job, output_dir=output_dir)
     if action == "open":
         return open_view(ha, store, views, job)
     if action == "update":

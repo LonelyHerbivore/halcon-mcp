@@ -127,6 +127,10 @@ USAGE_GUIDE: dict[str, dict[str, str]] = {
             'run_hdevelop 回执中的 warnings[]（code="display_not_rendered"，含被忽略调用名与次数），'
             "无头窗口下 dump_window_image 会得到空窗口；可视化预览或写图请改用 observe 预览、"
             "open_view+capture_view 图层或显式 write_image（需叠加区域时先 paint_region/paint_xld）。"
+            "多图探针先用 HDevelop concat_obj 聚合，再在 run_hdevelop 的 observe 中显式设 "
+            "aggregation='mosaic'（max_items 默认 6、上限 9，像素预算默认 1024×1024）；"
+            "最终 PNG 无损编码并通过 HALCON 全图像素读回比较，缩放/通道变换/非原生映射会单独披露且不宣称源像素无损。"
+            "细节用 inspect_runtime 或 open_view/capture_view 查看，避免写盘后反复读图。"
             "顺序上**先出可加载"
             "初稿再回头补细节**，不要先把整份文档读完。\n"
             "8. **错误处理要据实归因**：算子名查不到时按返回的 kind 与 next_steps 处理，"

@@ -17,8 +17,10 @@ import re
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
+from halcon_mcp.readers.source import SourceError, parse_source
 from halcon_mcp.runtime.contract import (
     DEFAULT_INSPECT_BYTES,
     DEFAULT_INSPECT_LIMIT,
@@ -75,7 +77,15 @@ OBSERVE_KEYS = (
     "viewport_width",
     "viewport_height",
     "zoom",
+    "aggregation",
+    "max_items",
+    "layout",
+    "max_pixels",
+    "max_dimension",
 )
+MAX_MOSAIC_ITEMS = 9
+MAX_MOSAIC_PIXELS = 1024 * 1024
+MAX_MOSAIC_DIMENSION = 1024
 MAX_OBSERVE_METRICS = 32
 # 预览层引用由本模块自动填充，调用方不得自带（否则会画到别的 run 的对象上）。
 _OBSERVE_FORBIDDEN_LAYER_KEYS = {
@@ -139,6 +149,11 @@ class ObserveRequest:
     viewport_width: int = DEFAULT_VIEWPORT_WIDTH
     viewport_height: int = DEFAULT_VIEWPORT_HEIGHT
     zoom: float = DEFAULT_ZOOM
+    aggregation: str | None = None
+    max_items: int = 6
+    layout: str = "grid"
+    max_pixels: int = MAX_MOSAIC_PIXELS
+    max_dimension: int = MAX_MOSAIC_DIMENSION
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "image", _identifier(self.image, "image"))
@@ -204,12 +219,25 @@ class ObserveRequest:
             if isinstance(value, bool) or not isinstance(value, int) or value < 1:
                 raise ContractError("observe.channel 必须是 >=1 的整数或 'all'")
 
+        if self.aggregation not in (None, "mosaic"):
+            raise ContractError("observe.aggregation 仅支持 mosaic（省略时保持旧行为）")
+        if self.layout != "grid":
+            raise ContractError("observe.layout 仅支持 grid")
+        for label, value, minimum, maximum in (
+            ("max_items", self.max_items, 1, MAX_MOSAIC_ITEMS),
+            ("max_pixels", self.max_pixels, 4096, MAX_MOSAIC_PIXELS),
+            ("max_dimension", self.max_dimension, 64, MAX_MOSAIC_DIMENSION),
+        ):
+            if isinstance(value, bool) or not isinstance(value, int) or not minimum <= value <= maximum:
+                raise ContractError(f"observe.{label} 必须是 {minimum}..{maximum} 的整数")
+        if not isinstance(self.preview, bool):
+            raise ContractError("observe.preview 必须是布尔值")
+        if self.aggregation == "mosaic":
+            object.__setattr__(self, "preview", True)
         if self.preview and not self.image:
             raise ContractError(
                 "observe.preview 需要 image：预览把 Region/XLD 叠加到该 Image 上"
             )
-        if not isinstance(self.preview, bool):
-            raise ContractError("observe.preview 必须是布尔值")
         for label, value, minimum in (
             ("viewport_width", self.viewport_width, MIN_VIEWPORT),
             ("viewport_height", self.viewport_height, MIN_VIEWPORT),
@@ -399,6 +427,26 @@ def _preview_for(
             "error": {"kind": "runtime_unavailable", "message": "当前控制器不支持 Viewport"},
         }
     layers = request.layers_for(run_id=run_id)
+    if request.aggregation == "mosaic":
+        try:
+            return dict(view(
+                "mosaic",
+                {
+                    "run_id": run_id,
+                    "image_ref": f"{run_id}:{request.image}",
+                    "layers": layers,
+                    "max_items": request.max_items,
+                    "max_pixels": request.max_pixels,
+                    "max_dimension": request.max_dimension,
+                    "layout": request.layout,
+                },
+                timeout_seconds=timeout_seconds,
+                cancel_event=cancel_event,
+            ))
+        except ContractError as exc:
+            return {"ok": False, "error": {"kind": exc.kind, "message": str(exc)}}
+        except Exception as exc:
+            return {"ok": False, "error": {"kind": "preview_error", "message": str(exc)[:300]}}
     try:
         opened = dict(
             view(
@@ -467,6 +515,45 @@ def _cancelled(cancel_event: Any) -> bool:
     return bool(is_set()) if callable(is_set) else False
 
 
+def loop_overwrite_warning(path: str, names: Sequence[str]) -> dict[str, Any]:
+    """Best-effort HDevelop source check for loop assignments to observed outputs."""
+    try:
+        document = parse_source(Path(path).read_bytes())
+    except (OSError, SourceError):
+        return {}
+    targets = set(names)
+    depth = 0
+    overwritten: set[str] = set()
+    for procedure in document.procedures:
+        depth = 0
+        for line in procedure.lines:
+            if line.kind != "statement":
+                continue
+            text = line.text.strip()
+            if re.match(r"(?:for|while|repeat)\b", text, re.IGNORECASE):
+                depth += 1
+            elif re.match(r"(?:endfor|endwhile|until)\b", text, re.IGNORECASE):
+                depth = max(0, depth - 1)
+            assignment = re.match(r"([A-Za-z_][A-Za-z0-9_]*)\s*:=\s*(.*)", text)
+            if (
+                depth
+                and assignment
+                and assignment[1] in targets
+                and not re.search(r"\bconcat_obj\s*\(", assignment[2], re.IGNORECASE)
+            ):
+                overwritten.add(assignment[1])
+    overwritten_names = sorted(overwritten)
+    if not overwritten_names:
+        return {"last_iteration_only": False}
+    return {
+        "last_iteration_only": True,
+        "observation_warning": (
+            f"脚本循环内覆盖了 {overwritten_names}；observe 只能看到循环结束后的对象，"
+            "不能自动保留每次迭代。请先用 concat_obj 显式聚合，再请求 aggregation='mosaic'。"
+        ),
+    }
+
+
 def observe_run(
     controller: Any,
     request: ObserveRequest,
@@ -493,6 +580,11 @@ def observe_run(
             "metrics": list(request.metrics),
             "region_stats": list(request.region_stats),
             "preview": request.preview,
+            "aggregation": request.aggregation,
+            "max_items": request.max_items if request.aggregation else None,
+            "max_pixels": request.max_pixels if request.aggregation else None,
+            "max_dimension": request.max_dimension if request.aggregation else None,
+            "layout": request.layout if request.aggregation else None,
             "detail": request.detail,
             "limit": request.limit,
             "offset": request.offset,
@@ -509,6 +601,10 @@ def observe_run(
         observation["timing"] = {"observation_ms": 0.0}
         return observation
 
+    loop_warning = loop_overwrite_warning(
+        str(run_result.get("script") or ""), request.capture_names()
+    )
+    observation.update(loop_warning)
     results: dict[str, Any] = {}
     errors: list[dict[str, Any]] = []
     timings: dict[str, float] = {}
