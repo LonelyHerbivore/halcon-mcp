@@ -603,7 +603,10 @@ def loop_overwrite_warning(path: str, names: Sequence[str]) -> dict[str, Any]:
                 if position >= len(arguments):
                     continue
                 output = arguments[position]
-                if _VARIABLE.fullmatch(output) and output in targets and operator != "concat_obj":
+                self_accumulating = (
+                    operator == "concat_obj" and output in arguments[:2]
+                )
+                if _VARIABLE.fullmatch(output) and output in targets and not self_accumulating:
                     overwritten.add(output)
     overwritten_names = sorted(overwritten)
     if not overwritten_names:

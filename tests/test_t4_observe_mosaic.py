@@ -120,6 +120,17 @@ def test_loop_overwrite_warning_and_concat_aggregation_paths(tmp_path: Path) -> 
             "    concat_obj (Images, Image, Images)", "endfor",
         ),
     )
+    rebuilt = _script(
+        tmp_path / "rebuilt.hdev",
+        (
+            "gen_image_const (Base, 'byte', 16, 16)", "for Index := 1 to 3 by 1",
+            "    gen_image_const (Part, 'byte', 16, 16)",
+            "    concat_obj (Base, Part, Combined)", "endfor",
+        ),
+    )
+    no_loop = _script(
+        tmp_path / "no-loop.hdev", ("gen_image_const (Image, 'byte', 16, 16)",)
+    )
     warning = loop_overwrite_warning(str(loop), ["Image"])
     assert warning["last_iteration_only"] is True
     assert "concat_obj" in warning["observation_warning"]
@@ -128,6 +139,8 @@ def test_loop_overwrite_warning_and_concat_aggregation_paths(tmp_path: Path) -> 
     assert loop_overwrite_warning(str(aggregated), ["Images"]) == {
         "last_iteration_only": False,
     }
+    assert loop_overwrite_warning(str(rebuilt), ["Combined"])["last_iteration_only"] is True
+    assert loop_overwrite_warning(str(no_loop), ["Image"]) == {"last_iteration_only": False}
     assert loop_overwrite_warning(str(loop), ["Missing"]) == {"last_iteration_only": False}
     assert loop_overwrite_warning(str(tmp_path / "missing.hdev"), ["Image"]) == {}
 
@@ -255,6 +268,28 @@ def test_real_halcon_mosaic_receipt_and_legacy_previews(tmp_path: Path) -> None:
         assert operator_observation["last_iteration_only"] is True
         assert "observation_warning" in operator_observation
         assert operator_observation["results"]["preview"]["display"]["resampled"] is False
+
+        rebuilt_loop = _script(
+            root / "concat-rebuilt-loop.hdev",
+            (
+                "gen_image_const (Base, 'byte', 64, 64)", "for Index := 1 to 3 by 1",
+                "    gen_image_const (Part, 'byte', 64, 64)",
+                "    concat_obj (Base, Part, Combined)", "endfor",
+            ),
+        )
+        rebuilt_result = run_hdevelop(
+            context, str(rebuilt_loop),
+            observe={
+                "image": "Combined", "aggregation": "mosaic", "max_items": 3,
+                "max_pixels": 8192, "max_dimension": 64,
+            },
+            detail="full", timeout_seconds=60,
+        )
+        assert rebuilt_result["ok"] is True
+        rebuilt_observation = rebuilt_result["observation"]
+        assert rebuilt_observation["last_iteration_only"] is True
+        assert "observation_warning" in rebuilt_observation
+        assert rebuilt_observation["results"]["preview"]["shown_items"] == 2
 
         aggregate_loop = _script(
             root / "aggregate-loop.hdev",
