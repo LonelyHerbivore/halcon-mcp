@@ -123,6 +123,11 @@ def capture_mosaic(
             "lossless_vs_source": False,
             "fidelity_note": "PNG 编码无损；缩放、通道变换或显示映射可能改变源像素值，详见 display_mapping。",
         })
+    resampled = any(
+        item["image_width"] != item["source_width"]
+        or item["image_height"] != item["source_height"]
+        for item in items
+    )
     offsets_row = [item["row"] for item in items]
     offsets_column = [item["column"] for item in items]
     all_pixels = [-1] * shown
@@ -170,7 +175,7 @@ def capture_mosaic(
             "width": width, "height": height, "preview_dtype": "byte",
             "preview_channels": 3, "format": "png", "png_lossless": True,
             "lossless_vs_source": False, "lossless_vs_final_preview_pixels": True,
-            "resampled": True, "index_labels": list(range(1, shown + 1)), **written,
+            "resampled": resampled, "index_labels": list(range(1, shown + 1)), **written,
         },
         "note": (
             "最终诊断栅格以 PNG 无损编码，并以 HALCON 全图像素比较验证读回一致；"

@@ -989,8 +989,9 @@ def linear_display_mapping(
         "formula": "display = clip(round((source - source_min) * scale), 0, 255)",
         "lossless": False,
         "note": (
-            "原图类型无法由 PNG 原样表达（本机实测 write_image 报 #9001）；"
-            "这里给出的是带映射元数据的视觉显示图，原始数值请用 object_ref + inspect_runtime"
+            "该映射是预览显示路径的有损 byte 映射，不表示 PNG 无法保存源类型；"
+            "uint2 源图本身可由 PNG 无损保存，而窗口渲染与叠加后的预览以 byte 表达。"
+            "原始数值请用 object_ref + inspect_runtime"
         ),
     }
 

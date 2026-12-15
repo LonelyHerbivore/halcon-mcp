@@ -11,6 +11,7 @@ import pytest
 
 from halcon_mcp.runtime.observe import ObserveRequest, loop_overwrite_warning
 from halcon_mcp.runtime.tools import RuntimeToolContext, run_hdevelop
+from halcon_mcp.runtime.viewport_contract import linear_display_mapping
 from halcon_mcp.server.runtime_mcp_server import _observe_content, create_server
 from halcon_mcp.writers.hdevelop import render_program
 
@@ -92,22 +93,38 @@ def test_mcp_run_receipt_emits_one_explicit_mosaic_and_preserves_legacy_path(
     assert legacy["observation"]["results"]["preview"]["display"]["path"] == str(preview)
 
 
+def test_linear_mapping_note_distinguishes_png_support_from_display_mapping() -> None:
+    mapping = linear_display_mapping(source_min=0, source_max=65535, dtype="uint2")
+    assert mapping["lossless"] is False
+    assert "uint2 源图本身可由 PNG 无损保存" in mapping["note"]
+    assert "预览显示路径的有损 byte 映射" in mapping["note"]
+
+
 def test_loop_overwrite_warning_and_concat_aggregation_paths(tmp_path: Path) -> None:
     loop = _script(
         tmp_path / "loop.hdev",
         ("for Index := 1 to 3 by 1", "    Image := gen_image_const('byte', 16, 16)", "endfor"),
     )
+    operator_loop = _script(
+        tmp_path / "operator-loop.hdev",
+        (
+            "for Index := 1 to 3 by 1",
+            "    gen_image_const (Image, 'byte', 16, 16)", "endfor",
+        ),
+    )
     aggregated = _script(
         tmp_path / "aggregated.hdev",
         (
-            "Images := gen_empty_obj()", "for Index := 1 to 3 by 1",
-            "    Image := gen_image_const('byte', 16, 16)",
-            "    Images := concat_obj(Images, Image)", "endfor",
+            "gen_empty_obj (Images)", "for Index := 1 to 3 by 1",
+            "    gen_image_const (Image, 'byte', 16, 16)",
+            "    concat_obj (Images, Image, Images)", "endfor",
         ),
     )
     warning = loop_overwrite_warning(str(loop), ["Image"])
     assert warning["last_iteration_only"] is True
     assert "concat_obj" in warning["observation_warning"]
+    operator_warning = loop_overwrite_warning(str(operator_loop), ["Image"])
+    assert operator_warning["last_iteration_only"] is True
     assert loop_overwrite_warning(str(aggregated), ["Images"]) == {
         "last_iteration_only": False,
     }
@@ -136,7 +153,7 @@ def test_real_halcon_mosaic_receipt_and_legacy_previews(tmp_path: Path) -> None:
         root / "mosaic.hdev",
         (
             "gen_empty_obj (Images)", "gen_empty_obj (Regions)", "gen_empty_obj (Contours)",
-            "gen_empty_obj (RealImages)",
+            "gen_empty_obj (RealImages)", "gen_empty_obj (Uint2Images)",
             "for Index := 1 to 12 by 1",
             "    gen_image_const (Image, 'byte', 1280, 960)",
             "    gen_rectangle1 (Region, 100, 120, 760, 1100)",
@@ -147,6 +164,8 @@ def test_real_halcon_mosaic_receipt_and_legacy_previews(tmp_path: Path) -> None:
             "endfor", "count_obj (Images, ImageCount)",
             "gen_image_const (RealImage, 'real', 1280, 960)",
             "concat_obj (RealImages, RealImage, RealImages)",
+            "gen_image_const (Uint2Image, 'uint2', 1280, 960)",
+            "concat_obj (Uint2Images, Uint2Image, Uint2Images)",
         ),
     )
     config = RuntimeWorkerConfig(
@@ -216,6 +235,49 @@ def test_real_halcon_mosaic_receipt_and_legacy_previews(tmp_path: Path) -> None:
         assert pixels["xld_red"] > pixels["xld_green"]
         assert pixels["labels"] == [True] * 9
 
+        operator_loop = _script(
+            root / "operator-loop.hdev",
+            (
+                "for Index := 1 to 3 by 1",
+                "    gen_image_const (Image, 'byte', 64, 64)", "endfor",
+            ),
+        )
+        operator_result = run_hdevelop(
+            context, str(operator_loop),
+            observe={
+                "image": "Image", "aggregation": "mosaic", "max_items": 1,
+                "max_pixels": 4096, "max_dimension": 64,
+            },
+            detail="full", timeout_seconds=60,
+        )
+        assert operator_result["ok"] is True
+        operator_observation = operator_result["observation"]
+        assert operator_observation["last_iteration_only"] is True
+        assert "observation_warning" in operator_observation
+        assert operator_observation["results"]["preview"]["display"]["resampled"] is False
+
+        aggregate_loop = _script(
+            root / "aggregate-loop.hdev",
+            (
+                "gen_empty_obj (Images)", "for Index := 1 to 3 by 1",
+                "    gen_image_const (Image, 'byte', 64, 64)",
+                "    concat_obj (Images, Image, Images)", "endfor",
+            ),
+        )
+        aggregate_result = run_hdevelop(
+            context, str(aggregate_loop),
+            observe={
+                "image": "Images", "aggregation": "mosaic", "max_items": 3,
+                "max_pixels": 4096, "max_dimension": 64,
+            },
+            detail="full", timeout_seconds=60,
+        )
+        assert aggregate_result["ok"] is True
+        aggregate_observation = aggregate_result["observation"]
+        assert aggregate_observation["last_iteration_only"] is False
+        assert "observation_warning" not in aggregate_observation
+        assert aggregate_observation["results"]["preview"]["display"]["resampled"] is True
+
         real_result = run_hdevelop(
             context, str(script),
             observe={
@@ -234,6 +296,23 @@ def test_real_halcon_mosaic_receipt_and_legacy_previews(tmp_path: Path) -> None:
         assert real_item["lossless_vs_source"] is False
         assert real_preview["display"]["png_lossless"] is True
         assert real_preview["display"]["roundtrip"]["pixels_equal"] is True
+
+        uint2_result = run_hdevelop(
+            context, str(script),
+            observe={
+                "image": "Uint2Images", "aggregation": "mosaic", "max_items": 1,
+                "max_pixels": 90_000, "max_dimension": 300,
+            },
+            detail="full", timeout_seconds=60,
+        )
+        assert uint2_result["ok"] is True
+        uint2_preview = uint2_result["observation"]["results"]["preview"]
+        uint2_item = uint2_preview["items"][0]
+        uint2_mapping = uint2_item["display_mapping"]["value_mapping"]
+        assert uint2_item["source_dtype"] == "uint2"
+        assert uint2_mapping["lossless"] is False
+        assert "uint2 源图本身可由 PNG 无损保存" in uint2_mapping["note"]
+        assert uint2_preview["display"]["roundtrip"]["pixels_equal"] is True
 
         for name in ("Images", "Image"):
             legacy = run_hdevelop(

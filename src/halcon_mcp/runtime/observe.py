@@ -515,8 +515,57 @@ def _cancelled(cancel_event: Any) -> bool:
     return bool(is_set()) if callable(is_set) else False
 
 
+_OPERATOR_OUTPUT_ARGUMENTS: dict[str, tuple[int, ...]] = {
+    "concat_obj": (2,),
+    "connection": (1,),
+    "gen_contour_polygon_xld": (0,),
+    "gen_empty_obj": (0,),
+    "gen_image_const": (0,),
+    "gen_rectangle1": (0,),
+    "read_image": (0,),
+    "read_region": (0,),
+    "reduce_domain": (2,),
+    "select_obj": (1,),
+    "threshold": (1,),
+    "zoom_image_size": (1,),
+}
+_OPERATOR_CALL = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\s*\((.*)\)\s*$")
+_VARIABLE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def _operator_arguments(text: str) -> tuple[str, list[str]] | None:
+    match = _OPERATOR_CALL.fullmatch(text)
+    if not match:
+        return None
+    operator, body = match.groups()
+    arguments: list[str] = []
+    start = 0
+    depth = 0
+    quote = ""
+    escaped = False
+    for index, character in enumerate(body):
+        if quote:
+            if escaped:
+                escaped = False
+            elif character == "\\":
+                escaped = True
+            elif character == quote:
+                quote = ""
+        elif character in ("'", '"'):
+            quote = character
+        elif character in "([{":
+            depth += 1
+        elif character in ")]}":
+            depth -= 1
+        elif character == "," and depth == 0:
+            arguments.append(body[start:index].strip())
+            start = index + 1
+    arguments.append(body[start:].strip())
+    return operator.lower(), arguments
+
+
 def loop_overwrite_warning(path: str, names: Sequence[str]) -> dict[str, Any]:
-    """Best-effort HDevelop source check for loop assignments to observed outputs."""
+    """Best-effort source scan for observed variables overwritten inside loops."""
     try:
         document = parse_source(Path(path).read_bytes())
     except (OSError, SourceError):
@@ -534,14 +583,28 @@ def loop_overwrite_warning(path: str, names: Sequence[str]) -> dict[str, Any]:
                 depth += 1
             elif re.match(r"(?:endfor|endwhile|until)\b", text, re.IGNORECASE):
                 depth = max(0, depth - 1)
+            if not depth:
+                continue
             assignment = re.match(r"([A-Za-z_][A-Za-z0-9_]*)\s*:=\s*(.*)", text)
             if (
-                depth
-                and assignment
+                assignment
                 and assignment[1] in targets
                 and not re.search(r"\bconcat_obj\s*\(", assignment[2], re.IGNORECASE)
             ):
                 overwritten.add(assignment[1])
+            call = _operator_arguments(text)
+            if call is None:
+                continue
+            operator, arguments = call
+            output_positions = _OPERATOR_OUTPUT_ARGUMENTS.get(operator)
+            if output_positions is None and operator.startswith(("gen_", "read_")):
+                output_positions = (0,)
+            for position in output_positions or ():
+                if position >= len(arguments):
+                    continue
+                output = arguments[position]
+                if _VARIABLE.fullmatch(output) and output in targets and operator != "concat_obj":
+                    overwritten.add(output)
     overwritten_names = sorted(overwritten)
     if not overwritten_names:
         return {"last_iteration_only": False}
