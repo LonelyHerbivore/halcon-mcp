@@ -5,7 +5,10 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import runpy
+import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -54,16 +57,29 @@ def sha(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
-def encode(data: dict[str, Any]) -> bytes:
-    return (json.dumps(data, ensure_ascii=False, indent=2) + "\n").encode()
+def json_text(data: dict[str, Any]) -> str:
+    return json.dumps(data, ensure_ascii=False, indent=2) + "\n"
 
 
 def build(library: Path, choices: list[dict[str, Any]], zero_reason: str = "") -> dict[str, Any]:
+    """完整组装后才发布到新目录，失败时只清理本次暂存内容。"""
+    library.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".style-fixture-", dir=library.parent) as work:
+        staged = Path(work) / "library"
+        receipt = _write_library(staged, choices, zero_reason)
+        # POSIX 的 rename 可替换已有空目录，悬空链接也须保留。
+        if os.path.lexists(library):
+            raise FileExistsError(f"目标已存在，未覆盖。请为 --dest 指定新目录。目标为 {library}")
+        staged.rename(library)
+        return receipt
+
+
+def _write_library(library: Path, choices: list[dict[str, Any]], zero_reason: str) -> dict[str, Any]:
     """模拟已获授权的组装，复制包内 default 作为隔离环境中已安装的模板源。"""
     script = ROOT / "src/halcon_mcp/assets/skills/halcon-style-author/scripts/approved_examples.py"
     render = runpy.run_path(str(script))["render_examples"]
     index, examples = render(choices, zero_reason=zero_reason)
-    library.mkdir(parents=True, exist_ok=False)
+    library.mkdir()
     default = library / "default"
     default.mkdir()
     for key, raw in bundled_files("style/default").items():
@@ -76,7 +92,7 @@ def build(library: Path, choices: list[dict[str, Any]], zero_reason: str = "") -
     assets = {
         MAIN: (main.rstrip() + "\n\n## 示例留存\n\n" + index + "\n").encode(),
         TEMPLATE: template,
-        "r02.json": encode({"schema_version": 1, "confirmed": CONFIRMED}),
+        "r02.json": json_text({"schema_version": 1, "confirmed": CONFIRMED}).encode(),
         **examples,
     }
     metadata = {
@@ -88,7 +104,7 @@ def build(library: Path, choices: list[dict[str, Any]], zero_reason: str = "") -
         "files": {key: sha(raw) for key, raw in assets.items()},
     }
     style_rules.parameters(assets["r02.json"], metadata)
-    assets["metadata.json"] = encode(metadata)
+    assets["metadata.json"] = json_text(metadata).encode()
     profile = library / "two-space"
     profile.mkdir()
     for key, raw in assets.items():
@@ -104,7 +120,16 @@ def build(library: Path, choices: list[dict[str, Any]], zero_reason: str = "") -
 
 
 if __name__ == "__main__":
+    # 与主 CLI 一致，管道和重定向也输出 UTF-8，保留平台换行。
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dest", type=Path, required=True, help="新的隔离风格库目录")
     args = parser.parse_args()
-    print(encode(build(args.dest, decisions())).decode(), end="")
+    try:
+        receipt = build(args.dest, decisions())
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
+    sys.stdout.write(json_text(receipt))

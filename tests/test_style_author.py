@@ -6,6 +6,8 @@ import hashlib
 import json
 import os
 import runpy
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -52,6 +54,53 @@ def manifest(root: Path) -> dict[str, Any]:
     data = json.loads(actual.pop("metadata.json"))
     assert data["files"] == {k: hashlib.sha256(v).hexdigest() for k, v in actual.items()}
     return data
+
+
+@pytest.mark.parametrize("redirect", [False, True], ids=["pipe", "file"])
+def test_fixture_cli_utf8_receipt_and_exclusive_retry(tmp_path: Path, redirect: bool) -> None:
+    script = ROOT / "scripts/style_author_fixture.py"
+    env = {**os.environ, "PYTHONPATH": str(ROOT / "src"), "PYTHONIOENCODING": "cp950"}
+    library = tmp_path / "合成库"
+    command = [sys.executable, str(script), "--dest", str(library)]
+    receipt_path = tmp_path / "receipt.json"
+    with receipt_path.open("wb") as output:
+        first = subprocess.run(command, env=env, stdout=output if redirect else subprocess.PIPE,
+                               stderr=subprocess.PIPE, check=False)
+    assert first.returncode == 0, first.stderr
+    raw = receipt_path.read_bytes() if redirect else first.stdout
+    receipt = json.loads(raw.decode("utf-8"))
+    assert receipt["manual"] == ["阶段之间至少一个空行", "每个阶段前有说明目的的注释"]
+    assert receipt["approved_count"] == 3
+    profile = library / "two-space"
+    assert receipt["global_sha256"] == manifest(profile)["origin_sha256"]
+    assert receipt["files"] == {k: hashlib.sha256(v).hexdigest() for k, v in snapshot(profile).items()}
+    reference = tmp_path / "reference"
+    expected = FIXTURE["build"](reference, FIXTURE["decisions"]())
+    assert receipt == expected and snapshot(library) == snapshot(reference)
+
+    (library / "keep.txt").write_bytes(b"keep existing data")
+    before = snapshot(library)
+    retry = subprocess.run(command, env=env, capture_output=True, check=False)
+    assert retry.returncode != 0 and retry.stdout == b""
+    assert "已存在" in retry.stderr.decode("utf-8") and b"Traceback" not in retry.stderr
+    assert snapshot(library) == before
+
+
+def test_fixture_failed_write_allows_retry(library: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    write = Path.write_bytes
+
+    def fail_late(path: Path, raw: bytes) -> int:
+        if path.name == "examples.md":
+            raise OSError("simulated write failure")
+        return write(path, raw)
+
+    before = set(library.parent.iterdir())
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "write_bytes", fail_late)
+        with pytest.raises(OSError, match="simulated write failure"):
+            FIXTURE["build"](library, FIXTURE["decisions"]())
+    assert set(library.parent.iterdir()) == before
+    assert FIXTURE["build"](library, FIXTURE["decisions"]())["approved_count"] == 3
 
 
 def create(ctx: RuntimeToolContext, path: Path, lines: list[str]) -> str:

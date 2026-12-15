@@ -407,6 +407,8 @@ PYTHONPATH=src python scripts/style_author_fixture.py --dest tmp/style-107
 HALCON_MCP_STYLE_HOME=tmp/style-107 PYTHONPATH=src python -m halcon_mcp.cli.main style use two-space --dest tmp/project-107 --json
 ```
 
+生成器将 UTF-8 JSON 回执写到标准输出，管道和重定向也使用相同编码。风格库组装完成后才写入目标位置。若 `--dest` 已存在，生成器会报错退出并保留原内容。再次生成请指定新目录。
+
 ---
 
 ## 从源码构建安装包

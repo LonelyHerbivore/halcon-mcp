@@ -401,6 +401,8 @@ PYTHONPATH=src python scripts/style_author_fixture.py --dest tmp/style-107
 HALCON_MCP_STYLE_HOME=tmp/style-107 PYTHONPATH=src python -m halcon_mcp.cli.main style use two-space --dest tmp/project-107 --json
 ```
 
+The generator writes a UTF-8 JSON receipt to stdout, including when piped or redirected. It publishes the library only after assembly succeeds. If `--dest` already exists, it exits with an error and preserves that path. Use a new directory to generate another copy.
+
 ---
 
 ## Building the Windows Installer from Source
