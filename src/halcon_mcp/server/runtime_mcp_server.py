@@ -32,6 +32,7 @@ from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.context import Context
 
 from halcon_mcp import __version__
+from halcon_mcp.guidance import EDIT_GUIDE_ZH
 from halcon_mcp.runtime import tools as runtime_tools
 from halcon_mcp.runtime.cancellation import (
     CANCEL_DETECTION_MAX_MS,
@@ -171,13 +172,7 @@ INSTRUCTIONS = (
     "（约 500 行级 Procedure 可一次读完，上限 text 1000 行 / json 500 行且受 128 KiB 字节预算约束）；"
     '需要原有 JSON 行对象结构时显式传 format="json" 或 detail="full"。后续分页传 expected_sha256，'
     "文件变化后重新读取首屏；incomplete_semantic_view 表示存在尚未可靠解释的内容。读取无需 Worker。\n"
-    "**编辑诊断**：edit_hdevelop_code 的 expected_text_mismatch 在 error 内返回 procedure、"
-    "start_line/end_line、expected_text/actual_text、前后各三行 context 和 closest_match"
-    "（unique 才给匹配行区间与文本；ambiguous/unavailable 附原因）；Procedure 级以 context=[] 去重完整正文。"
-    'insert/replace 混排用 kind="auto" 逐行识别新文本。省略 kind 时 insert 默认 auto，'
-    "replace 继承同类选区类型并拒绝混选。选区类型冲突时 invalid_edit 的 error.lines 逐行列出 "
-    "body_line/kind/text。显式 statement/comment 严格校验新文本。诊断在 compact/full 和预览/提交中一致。"
-    "先 dry_run 核对删除行，按原 SHA 提交，再用新 SHA 回读核对类型和排版，验证正文后显式运行。\n"
+    f"{EDIT_GUIDE_ZH}\n"
     "**多 Procedure 工程**：在原生 .hdpl 上用 edit_hdevelop_code 的 create_procedure/"
     "update_procedure/delete_procedure 新增、修改、删除正文或接口，先 dry_run 再提交同一 SHA。"
     "修复时依据 failure.errors[] 的 source_file/source_sha256/procedure/body_line 定位确切文件；"
@@ -235,7 +230,7 @@ INSTRUCTIONS = (
     "先 dry_run=true 检查 preview、predicted_sha256 和 validation，再 dry_run=false 创建；"
     '已有目标返回 target_exists。已有文件先 read_hdevelop_code，再用 mode="edit"、'
     "expected_sha256、edits 精准编辑；创建字段与编辑字段按模式分别提供。"
-    "用 validate_hdevelop 做非执行加载，run_hdevelop 单独显式运行。"
+    "提交后按上文锁定新 SHA 回读、验证正文并显式执行。"
     '详情见 halcon_usage_guide(topic="generating")；`halcon-mcp hdev new` 作为备选。'
     "3) 先做数值试探：用 outputs 指定变量名，读取返回 variables "
     "中的 count/area 等数据判断方向，纯数值问题不必开预览。4) 首次拿到有效的 Image/Region/XLD 后，如果任务需要判断"
@@ -422,27 +417,11 @@ def create_server(
             "parameters 每项含 name、base_type=ctrl|iconic、direction=in|out、dimension=0。"
             "create 请省略 expected_sha256/edits；edit 请省略 code/procedure/parameters；halcon_version 可指定源码 XML 版本，"
             "默认从 Runtime bootstrap 回执、HALCON 配置或知识索引动态读取，且必须与 Runtime 版本一致。"
-            "edit 必须提供 read_hdevelop_code 返回的 expected_sha256；多编辑位置均针对同一原始快照。"
-            "先 dry_run=true 检查 create 的 preview/预测 SHA 或 edit 的 HDevelop 风格 diff，"
-            "核对所有增删行后用相同入参改为 dry_run=false 提交，create 独占写入，edit 按原 SHA 原子替换。"
-            "用 new_file_sha256 作为 expected_sha256 调 read_hdevelop_code，按新行号核对类型、文本、缩进、空行和相邻行。"
-            "回读有偏差时停止。对同一 SHA 做 validate_hdevelop(validation_level=body)，再显式 run_hdevelop 核对输出。"
-            "文件操作继承运行进程的 Windows 用户权限；expected_text、重叠/歧义目标或语义不完整源码会拒绝且保持原文件。"
-            "expected_text_mismatch 的 error 含 procedure、start_line/end_line、expected_text、actual_text、"
-            "前后各三行 context（body_line/kind/text）与 closest_match（unique 时给行区间、text、similarity；"
-            "ambiguous/unavailable 附原因）；覆盖单行、多行及 Procedure 正文，Procedure 级 context=[] 去重。"
-            'insert/replace 混排用 kind="auto"。与 create 一样，空白行和忽略前导空白后以 * 开头的行是注释，'
-            "其余为语句，保留原文。insert/replace 须提供 new_text 或非空数组 new_lines。"
+            "文件操作继承运行进程的 Windows 用户权限。expected_text 不匹配、重叠/歧义目标或语义不完整源码会拒绝且保持原文件。"
+            "insert/replace 须提供 new_text 或非空数组 new_lines。"
             "new_text 末尾单个换行不增加空行，new_lines 每项一行，空字符串表示空行，禁止内嵌换行。"
-            "省略 kind 时 insert 默认 auto，replace 继承同类选区的类型并拒绝混选。选区类型冲突时 invalid_edit "
-            "的 error.lines 逐行给出 body_line/kind/text，可按类型分段 replace。显式 statement/comment 严格校验新文本。"
-            "auto 允许转换类型。相同文本对应两种节点时 diff 用 [comment] 或 [statement] 标明类型。"
-            "用 statement 或 auto 将混合选区替换为纯语句会删除原注释和空行。"
-            "上述诊断在 dry_run/提交和 compact/full 中一致，SHA 校验及 file_changed 拒绝顺序保持原样。"
-            "此工具只做结构校验和可选非执行加载验证，绝不隐式运行编辑后的用户代码。"
-            "detail=compact（默认）提交成功时以 diff_summary（文件/hunk/增删行数）替代全文 diff，"
-            "create 提交同样省略 preview 正文；保留哈希、validation 与 edits_applied。"
-            "dry_run=true 保留现有预览；detail=full 逐字段恢复既有完整回执。"
+            "相同文本对应两种节点时 diff 用 [comment] 或 [statement] 标明类型。提交可做非执行加载校验。\n"
+            f"{EDIT_GUIDE_ZH}"
         )
     )
     def edit_hdevelop_code(

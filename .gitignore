@@ -71,6 +71,7 @@ tests/.tmp/
 !/tests/test_style_author.py
 !/tests/test_runtime_input_discovery.py
 !/tests/test_t5_defaults_migration.py
+!/tests/test_edit_guidance.py
 !/tests/fixtures/
 !/tests/fixtures/knowledge/
 !/tests/fixtures/knowledge/sample_operator.html

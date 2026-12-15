@@ -24,7 +24,7 @@
 </p>
 
 <p>
-  <img src="https://img.shields.io/badge/version-0.6.0-blue?style=flat-square" alt="Version 0.6.0" />
+  <img src="https://img.shields.io/badge/version-0.7.0-blue?style=flat-square" alt="Version 0.7.0" />
   <img src="https://img.shields.io/badge/protocol-MCP-1f6feb?style=flat-square" alt="MCP" />
   <img src="https://img.shields.io/badge/HALCON-20.11%2B-2ea043?style=flat-square" alt="HALCON 20.11 and newer" />
   <img src="https://img.shields.io/badge/platform-Windows%20x64-0969da?style=flat-square" alt="Windows x64" />
@@ -195,7 +195,7 @@ Static `read_image` files retain `source="static"`; files found in literal `list
 
 ### Option 1: Windows Installer (Recommended, no Python required)
 
-1. Run `HALCON-MCP-0.6.0-Setup.exe` as Administrator, pick a **single installation root** (all binaries, configs, indexes, logs, and the isolated runtime stay inside this folder), and point it to your local **HALCON 20.11+ installation directory**.
+1. Run `HALCON-MCP-0.7.0-Setup.exe` as Administrator, pick a **single installation root** (all binaries, configs, indexes, logs, and the isolated runtime stay inside this folder), and point it to your local **HALCON 20.11+ installation directory**.
    - If an earlier HALCON MCP installation is detected, the wizard lets you choose **"Uninstall existing version first, then install"** (stops running `halcon-mcp.exe` process trees and silently removes the previous version) or uncheck it for an in-place upgrade.
 2. The installer handles three steps automatically:
    - **Builds the knowledge index** from your local HALCON docs and examples (usually 20–40 seconds).
@@ -376,6 +376,12 @@ halcon-mcp runtime view capture --image sample.png --zoom 2 --mode display
 halcon-mcp runtime sweep / compare / golden / evidence status|list|clean
 ```
 
+### Editing with project conventions
+
+Before creating or editing a program, read the project's existing `halcon-mcp/HALCON_CODING_STANDARDS.md`. Its confirmed conventions take precedence over the examples in the common instructions, Runtime, `edit_hdevelop_code` and `halcon_usage_guide(topic="generating")`. Both style skills require an explicit request. Ordinary edits do not start a scan, extract a profile or launch an independent review.
+
+Plan non-overlapping edits against one snapshot. Check the full preview for omitted comments and blank lines, including when replacing a mixed selection with statements alone. Submit the same inputs with `dry_run=false`. A compact receipt may contain only `diff_summary`. Read back using `expected_sha256` set to `new_file_sha256` (creation uses `file_sha256`). Check line types, exact spacing, comments, blank lines and neighbors. Stop on discrepancies. Validate the body on that SHA, then explicitly run and verify the executed SHA and outputs. See the [isolated client comparison](scripts/acceptance_108.md) for coverage and reproduction steps.
+
 ### Reading a schema 3 style scan
 
 `style scan` looks up the nearest project for each file, stopping at the Git root or a project with only a prose standard. Top-level `r02`, `policy_source` and `forbidden_operators` describe the scan entry point. When a file belongs to another project, use the corresponding fields on its `enforced_files[]` or `skipped_exempt[]` entry. This also applies to `--samples`.
@@ -418,7 +424,7 @@ bash packaging/build_installer.sh --frozen-only # PyInstaller freeze only
 python -m halcon_mcp.packaging licenses
 python -m halcon_mcp.packaging manifest \
     --frozen build/pyinstaller/dist/halcon-mcp \
-    --installer dist/HALCON-MCP-0.6.0-Setup.exe \
+    --installer dist/HALCON-MCP-0.7.0-Setup.exe \
     --out dist/release-manifest.json
 ```
 
@@ -429,7 +435,7 @@ The build script only writes under `build/` and `dist/`; it never runs the insta
 <a id="limitations"></a>
 ## Honest Limitations & Current Boundaries
 
-Version `0.6.0` supports HALCON releases with official Python bindings (20.11 and newer); tested baseline: 24.11.1.0. A few things to know upfront before you rely on it:
+Version `0.7.0` supports HALCON releases with official Python bindings (20.11 and newer); tested baseline: 24.11.1.0. A few things to know upfront before you rely on it:
 
 - **Platform & version**: Windows x64 + HDevelop; Runtime supports releases with official Python bindings, from HALCON 20.11 onward. The tested baseline is 24.11.1.0; other releases follow the runtime identity checks and local documentation compatibility warnings.
 - **Bring your own HALCON**: neither this repository nor the installer ships MVTec documentation, examples, binaries, or licenses. `mvtec-halcon` is installed on your machine during bootstrap from PyPI or a local wheel.

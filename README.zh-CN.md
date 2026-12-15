@@ -24,7 +24,7 @@
 </p>
 
 <p>
-  <img src="https://img.shields.io/badge/version-0.6.0-blue?style=flat-square" alt="版本 0.6.0" />
+  <img src="https://img.shields.io/badge/version-0.7.0-blue?style=flat-square" alt="版本 0.7.0" />
   <img src="https://img.shields.io/badge/protocol-MCP-1f6feb?style=flat-square" alt="MCP" />
   <img src="https://img.shields.io/badge/HALCON-20.11%2B-2ea043?style=flat-square" alt="HALCON 20.11 及以上" />
   <img src="https://img.shields.io/badge/platform-Windows%20x64-0969da?style=flat-square" alt="Windows x64" />
@@ -194,7 +194,7 @@
 
 ### 方式一：Windows 安装包（推荐，无需预装 Python）
 
-1. 以管理员权限运行 `HALCON-MCP-0.6.0-Setup.exe`，选择**安装根目录**（所有程序、配置、索引、日志和专用运行时都会收在这一个目录里，不往系统别处乱放文件），并指定本机 **HALCON 20.11 或更高版本安装目录**。
+1. 以管理员权限运行 `HALCON-MCP-0.7.0-Setup.exe`，选择**安装根目录**（所有程序、配置、索引、日志和专用运行时都会收在这一个目录里，不往系统别处乱放文件），并指定本机 **HALCON 20.11 或更高版本安装目录**。
    - 若检测到本机已安装旧版 HALCON MCP，向导会提示并允许勾选**「先卸载现有版本，再安装新版本」**（自动结束占用中的 `halcon-mcp.exe` 及其子进程并静默卸载旧版）；取消勾选则沿用原目录覆盖升级。
 2. 安装器会自动完成三件事：
    - **初始化知识索引**：扫描本机 HALCON 官方文档和范例并建立本地 FTS5 索引（通常需要 20–40 秒）。
@@ -382,6 +382,12 @@ halcon-mcp runtime view capture --image sample.png --zoom 2 --mode display
 halcon-mcp runtime sweep / compare / golden / evidence status|list|clean
 ```
 
+### 按项目约定编辑
+
+新建和编辑前，先读项目已有的 `halcon-mcp/HALCON_CODING_STANDARDS.md`。已确认的项目约定优先于共享指令、Runtime、`edit_hdevelop_code` 和 `halcon_usage_guide(topic="generating")` 中的示例。两项风格技能仍须显式调用，普通编辑不启动扫描、提炼或独立审查。
+
+一批编辑按同一原始快照定位，范围不能重叠。先看完整预览，尤其检查用纯语句覆盖混合选区时删除的注释和空行。同一输入只改为 `dry_run=false` 提交。紧凑提交可能只给出 `diff_summary`。把 `new_file_sha256`（新建用 `file_sha256`）作为 `expected_sha256` 回读，逐行核对类型、间距、注释、空行及相邻行。有偏差就停止并报告。同一 SHA 验证正文后显式运行，核对执行 SHA 和实际输出。覆盖范围和复现步骤见[三端隔离对照记录](scripts/acceptance_108.md)。
+
 ### 如何阅读 schema 3 风格报告
 
 `style scan` 从每个文件所在目录向上查找最近的项目规范，遇到 Git 根或只有自然语言规范的项目即停止。顶层 `r02`、`policy_source` 和 `forbidden_operators` 描述扫描入口。文件属于另一项目时，以 `enforced_files[]` 或 `skipped_exempt[]` 对应条目的同名字段为准。`--samples` 也按此方式确定规则来源。
@@ -428,7 +434,7 @@ bash packaging/build_installer.sh --frozen-only
 python -m halcon_mcp.packaging licenses
 python -m halcon_mcp.packaging manifest \
     --frozen build/pyinstaller/dist/halcon-mcp \
-    --installer dist/HALCON-MCP-0.6.0-Setup.exe \
+    --installer dist/HALCON-MCP-0.7.0-Setup.exe \
     --out dist/release-manifest.json
 ```
 
@@ -439,7 +445,7 @@ python -m halcon_mcp.packaging manifest \
 <a id="limitations"></a>
 ## 先把丑话说在前头（当前限制与未验证项）
 
-这个项目目前还在早期版本（`0.6.0`），有些边界和还没测透的地方直接写明白，省得你踩坑：
+这个项目目前还在早期版本（`0.7.0`），有些边界和还没测透的地方直接写明白，省得你踩坑：
 
 - **平台与版本**：Windows x64 + HDevelop；Runtime 支持具备官方 Python 绑定的 HALCON 版本（20.11 及以上），实测基线为 24.11.1.0。Runtime 会执行身份一致性校验；本机文档与 Runtime 版本不一致时默认告警，并将知识兼容性标记为 `UNVERIFIED`。
 - **不自带 HALCON**：本仓库和安装包都不包含 MVTec 官方文档、范例、HALCON 本体或授权许可；Runtime 依赖的 `mvtec-halcon` 绑定也是安装时在目标机按授权自行从 PyPI 或本地 wheel 安装。

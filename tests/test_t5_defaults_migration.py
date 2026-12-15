@@ -142,6 +142,11 @@ def test_compact_json_and_mcp_tool_contracts(tmp_path: Path) -> None:
         knowledge_tools = anyio.run(create_server(context).list_tools)
         knowledge_names = {item.name for item in knowledge_tools}
         assert len(knowledge_tools) == 7
+        assert {t.name: t.input_schema.get("required", []) for t in knowledge_tools} == {
+            "search_knowledge": ["query"], "get_operator": [], "search_examples": [],
+            "read_example": ["example_id"], "get_guide_links": ["topic"],
+            "read_guide_section": ["guide_id"], "halcon_usage_guide": [],
+        }
         assert knowledge_names == {
             "search_knowledge", "get_operator", "search_examples", "read_example",
             "get_guide_links", "read_guide_section", "halcon_usage_guide",
@@ -164,6 +169,14 @@ def test_compact_json_and_mcp_tool_contracts(tmp_path: Path) -> None:
         ).list_tools
     )
     assert len(runtime_tools) == 15
+    assert {t.name: t.input_schema.get("required", []) for t in runtime_tools} == {
+        "read_hdevelop_code": ["path"], "edit_hdevelop_code": ["path"],
+        "convert_hdevelop_source": ["path", "action", "expected_sha256", "work_dir", "protection_scope"],
+        "validate_hdevelop": ["path"], "run_hdevelop": ["path"], "get_run_variables": ["run_id"],
+        "inspect_runtime": ["run_id"], "release_runtime_objects": [], "open_view": [],
+        "update_view": ["view_id"], "capture_view": ["view_id"], "sweep_parameters": ["script", "grid"],
+        "compare_runs": ["run_ids"], "build_golden": ["image_path"], "get_experiment_status": [],
+    }
     edit_tool = next(item for item in runtime_tools if item.name == "edit_hdevelop_code")
     assert edit_tool.input_schema["required"] == ["path"]
     assert edit_tool.output_schema["properties"]["result"]["type"] == "string"
@@ -223,4 +236,9 @@ def test_release_version_is_consistent() -> None:
     installer = (ROOT / "packaging/halcon-mcp.iss").read_text(encoding="utf-8")
     match = re.search(r'#define MyAppVersion "([^"]+)"', installer)
     assert match is not None
-    assert pyproject["project"]["version"] == __version__ == match.group(1) == "0.6.0"
+    assert pyproject["project"]["version"] == __version__ == match.group(1) == "0.7.0"
+    packages = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))["package"]
+    assert [p["version"] for p in packages if p["name"] == "halcon-mcp"] == [__version__]
+    for name in ("README.md", "README.zh-CN.md"):
+        assert f"HALCON-MCP-{__version__}-Setup.exe" in (ROOT / name).read_text(encoding="utf-8")
+    assert f"## [{__version__}]" in (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")

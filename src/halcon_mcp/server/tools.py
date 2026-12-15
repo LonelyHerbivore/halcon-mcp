@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from halcon_mcp.config import AppConfig
+from halcon_mcp.guidance import EDIT_GUIDE_ZH
 from halcon_mcp.knowledge.query import (
     DEFAULT_LIMIT,
     MAX_LIMIT,
@@ -194,19 +195,10 @@ USAGE_GUIDE: dict[str, dict[str, str]] = {
             "**已有文件：read → edit。** read_hdevelop_code 返回 file_sha256 与 Procedure 内"
             "1 起 body_line；将该 SHA 作为 expected_sha256，使用 edits 做精准修改，"
             "先 dry_run=true 看 diff，再 dry_run=false 提交。\n"
-            "**编辑失败：** expected_text_mismatch 的 error.actual_text 是目标节点文本，"
-            "error.context 给出前后各三行及 body_line/kind/text；Procedure 级正文已由 actual_text 完整覆盖，"
-            "context 返回空列表以去重。确认目标后可用 actual_text 修正 expected_text；"
-            "若行号偏移，核对 error.closest_match.status=unique 的 start_line/end_line/text 后修正位置与期望文本。"
-            "ambiguous/unavailable 时结合实际文本和上下文确认目标。"
-            "选区类型冲突时 invalid_edit 的 error.lines 逐行给出 body_line/kind/text，可按同类分段 replace。"
-            "insert/replace 混排用 kind=auto 按新文本逐行识别。省略 kind 时 insert 默认 auto，"
-            "replace 继承同类选区类型并拒绝混选。显式 statement/comment 严格校验新文本。预览须核对未写回的注释和空行。"
-            "优先依据单次错误对象修正，再 dry-run 并提交同一 SHA；file_changed 时重新读取。\n"
+            f"{EDIT_GUIDE_ZH}\n"
             "**多 Procedure：** read_hdevelop_code 支持 .hdev/.hdvp/.hdpl；已有原生 .hdpl 的 edits "
             "支持 create_procedure/update_procedure/delete_procedure，正文、完整接口、可见性与文档按需修改。\n"
-            "**验证** 创建或修改后用新 SHA 回读并核对类型、文本、缩进和相邻行，调用 validate_hdevelop(procedure=..., "
-            "validation_level=body, expected_sha256=...) 做非执行正文解析。structure 为结构，"
+            "**验证** structure 为结构，"
             "库的 load 只检查 import 声明；coverage 分别披露正文、执行与算法质量。"
             "随后显式 run_hdevelop 并核对实际变量；库用精确 import 的 .hdev driver 实际调用。"
             "dry-run 与无 Worker 创建仅结构校验，validation.status=UNVERIFIED。"

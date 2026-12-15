@@ -1,0 +1,179 @@
+{
+  "client": "AGY 1.5.31",
+  "model_label": "Gemini 4 Neon (High)",
+  "snapshot": {
+    "version": "0.7.0",
+    "source": "56147d9808aae9956b17df80d9c0d08f0df50e29e76e73f57d310a1798cb55b9",
+    "prompt": "554fd194ee634261e3075109094189d0ca3c1285f0fd40d459c7849585d6a7c1",
+    "guidance": "e59c6190b746acd2118cc41dcd4113500ae9c2a1b28f2465301a68eea63e75fe",
+    "profile": {
+      "name": "two-space",
+      "version": "1",
+      "main_sha256": "61b957bfe55e9648e0b6cf5574a6082effd04a1884a9e69e04f9e9c57ea4ff16"
+    },
+    "standard": "1aca12240bcc934038d3478f59b30efc617e5a9601deef828d057ef882064636",
+    "r02": "84a1d0eb04ebbe2dfc5e3709c5481a3ed31fe10ca60245cfb8318190331e75e8"
+  },
+  "preview_request": {
+    "tool": "edit_hdevelop_code",
+    "dry_run": true,
+    "edits": [
+      {
+        "end_line": 12,
+        "expected_text": "  Number := 0\n  Row := []\n  Column := []",
+        "kind": "auto",
+        "new_lines": [
+          "  * 拆分连通区域并按面积范围筛选，统计合格区域数量",
+          "  connection (Region, ConnectedRegions)",
+          "  select_shape (ConnectedRegions, SelectedRegions, 'area', 'and', 100, 99999)",
+          "  count_obj (SelectedRegions, Number)",
+          "",
+          "  * 仅在存在合格区域时计算中心，空结果返回零和空坐标",
+          "  Row := []",
+          "  Column := []",
+          "  if (Number > 0)",
+          "    area_center (SelectedRegions, Area, Row, Column)",
+          "  endif"
+        ],
+        "operation": "replace",
+        "procedure": "main",
+        "start_line": 10
+      }
+    ],
+    "expected_sha256": "56147d9808aae9956b17df80d9c0d08f0df50e29e76e73f57d310a1798cb55b9",
+    "mode": "edit",
+    "path": "measure.hdev"
+  },
+  "preview_diff": [
+    "--- before",
+    "+++ after",
+    "@@ -10,9 +10,17 @@",
+    " for Frame := 1 to 2 by 1",
+    "   select_obj (Samples, Region, Frame)",
+    " ",
+    "-  Number := 0",
+    "+  * 拆分连通区域并按面积范围筛选，统计合格区域数量",
+    "+  connection (Region, ConnectedRegions)",
+    "+  select_shape (ConnectedRegions, SelectedRegions, 'area', 'and', 100, 99999)",
+    "+  count_obj (SelectedRegions, Number)",
+    "+",
+    "+  * 仅在存在合格区域时计算中心，空结果返回零和空坐标",
+    "   Row := []",
+    "   Column := []",
+    "+  if (Number > 0)",
+    "+    area_center (SelectedRegions, Area, Row, Column)",
+    "+  endif",
+    " ",
+    "   * 分开保存每帧返回值，便于调用方逐项核对",
+    "   if (Frame = 1)"
+  ],
+  "commit": {
+    "ok": true,
+    "file_sha256": "221d573e47ac0fdd3bc08d77fa570bfef22d98224830c9ca4d1171b87b5a3127",
+    "new_file_sha256": "221d573e47ac0fdd3bc08d77fa570bfef22d98224830c9ca4d1171b87b5a3127",
+    "diff_summary": {
+      "files_changed": 1,
+      "hunks": 1,
+      "lines_added": 9,
+      "lines_removed": 1
+    },
+    "edits_applied": 1
+  },
+  "read_request": {
+    "tool": "read_hdevelop_code",
+    "expected_sha256": "221d573e47ac0fdd3bc08d77fa570bfef22d98224830c9ca4d1171b87b5a3127",
+    "path": "measure.hdev",
+    "procedure": "main"
+  },
+  "readback": [
+    "1:c|* 用两组独立的矩形模拟连续两帧，检验结果是否跨帧残留",
+    "2:l|gen_rectangle1 (Hit, 10, 30, 20, 40)",
+    "3:l|gen_rectangle1 (Miss, 10, 30, 14, 34)",
+    "4:l|concat_obj (Hit, Miss, Samples)",
+    "5:c|",
+    "6:c|* 每次只向待测逻辑传入一帧 Region",
+    "7:l|for Frame := 1 to 2 by 1",
+    "8:l|  select_obj (Samples, Region, Frame)",
+    "9:c|",
+    "10:c|  * 拆分连通区域并按面积范围筛选，统计合格区域数量",
+    "11:l|  connection (Region, ConnectedRegions)",
+    "12:l|  select_shape (ConnectedRegions, SelectedRegions, 'area', 'and', 100, 99999)",
+    "13:l|  count_obj (SelectedRegions, Number)",
+    "14:c|",
+    "15:c|  * 仅在存在合格区域时计算中心，空结果返回零和空坐标",
+    "16:l|  Row := []",
+    "17:l|  Column := []",
+    "18:l|  if (Number > 0)",
+    "19:l|    area_center (SelectedRegions, Area, Row, Column)",
+    "20:l|  endif",
+    "21:c|",
+    "22:c|  * 分开保存每帧返回值，便于调用方逐项核对",
+    "23:l|  if (Frame = 1)",
+    "24:l|    HitNumber := Number",
+    "25:l|    HitRow := Row",
+    "26:l|    HitColumn := Column",
+    "27:l|  else",
+    "28:l|    MissNumber := Number",
+    "29:l|    MissRow := Row",
+    "30:l|    MissColumn := Column",
+    "31:l|  endif",
+    "32:l|endfor"
+  ],
+  "validation": {
+    "request": {
+      "tool": "validate_hdevelop",
+      "path": "measure.hdev",
+      "procedure": "main",
+      "expected_sha256": "221d573e47ac0fdd3bc08d77fa570bfef22d98224830c9ca4d1171b87b5a3127",
+      "validation_level": "body"
+    },
+    "result": {
+      "ok": true,
+      "body_verified": true,
+      "script_sha256": "221d573e47ac0fdd3bc08d77fa570bfef22d98224830c9ca4d1171b87b5a3127",
+      "halcon_version": "24.11.1.0"
+    }
+  },
+  "execution": {
+    "request": {
+      "tool": "run_hdevelop",
+      "mode": "items",
+      "outputs": [
+        "HitNumber",
+        "HitRow",
+        "HitColumn",
+        "MissNumber",
+        "MissRow",
+        "MissColumn",
+        "Number",
+        "Row",
+        "Column",
+        "Area"
+      ],
+      "path": "measure.hdev",
+      "procedure": "main"
+    },
+    "result": {
+      "ok": true,
+      "script_sha256": "221d573e47ac0fdd3bc08d77fa570bfef22d98224830c9ca4d1171b87b5a3127",
+      "executed_script_sha256": "221d573e47ac0fdd3bc08d77fa570bfef22d98224830c9ca4d1171b87b5a3127",
+      "halcon_version": "24.11.1.0",
+      "variables": {
+        "HitNumber": [
+          1
+        ],
+        "HitRow": [
+          15.0
+        ],
+        "HitColumn": [
+          35.0
+        ],
+        "MissNumber": [
+          0
+        ],
+        "MissRow": [],
+        "MissColumn": []
+      }
+    }
+  }
+}

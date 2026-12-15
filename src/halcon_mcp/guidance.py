@@ -19,6 +19,75 @@ from typing import Literal
 BEGIN = "<!-- halcon-mcp:begin -->"
 END = "<!-- halcon-mcp:end -->"
 
+# Use a self-contained example unrelated to the client acceptance task. Both edits
+# refer to the original three lines, so the unchanged first line tests anchoring.
+EDIT_EXAMPLE = r"""
+```hdevelop
+* Count samples before computing a mean
+Values := [2, 4]
+tuple_length (Values, Count)
+
+* Return zero for an empty sample
+Mean := 0
+if (Count > 0)
+    tuple_mean (Values, Mean)
+endif
+```
+
+Original `main` (body_line 1-3)
+```hdevelop
+tuple_length (Values, Count)
+* TODO
+Mean := -1
+```
+
+`edit_hdevelop_code` (substitute the actual path and file_sha256)
+```json
+{"path":"D:/work/mean.hdev","expected_sha256":"<file_sha256>","dry_run":true,"edits":[
+  {"procedure":"main","operation":"insert","start_line":1,"position":"before","kind":"auto",
+   "new_lines":["* Count samples before computing a mean","Values := [2, 4]"]},
+  {"procedure":"main","operation":"replace","start_line":2,"end_line":3,"kind":"auto",
+   "expected_text":"* TODO\nMean := -1",
+   "new_lines":["","* Return zero for an empty sample","Mean := 0","if (Count > 0)","    tuple_mean (Values, Mean)","endif"]}
+]}
+```
+"""
+
+PROJECT_STYLE = (
+    "First read `halcon-mcp/HALCON_CODING_STANDARDS.md` at the project root if present. "
+    "Follow its confirmed indentation, spacing, stage breaks and purpose comments. "
+    "Project rules take precedence over examples. Without explicit skill invocation, "
+    "do not start a style scan, profile extraction or independent review."
+)
+
+EDIT_GUIDE_ZH = (
+    "编辑或新建前先读取项目已有的 halcon-mcp/HALCON_CODING_STANDARDS.md，"
+    "按已确认的缩进、间距、阶段空行与目的注释约定实现。项目规则优先于示例。"
+    "halcon-style-develop 和 halcon-style-author 仅由用户显式调用，日常不启动风格扫描、提炼或独立审查。\n"
+    "已有文件先用 read_hdevelop_code 读原文，将 file_sha256 作为 expected_sha256。edits[] 都按同一原始快照内从 1 起的 "
+    "Procedure body_line 定位，不重叠，不在同一位置重复插入。insert 用 position=before|after，"
+    "replace/delete 核对 expected_text。省略 kind 时 insert 默认 auto，replace 继承同类选区类型并拒绝混选。"
+    '混选或转换类型的 replace 要按新文本逐行识别，须显式用 kind="auto"。与 create 一样，空白行和'
+    "忽略前导空白后以 * 开头的行是注释，其余为语句，保留原文。显式 statement/comment 严格校验新文本。"
+    "用 statement 或 auto 将混合选区覆盖为纯语句会删除未写回的注释和空行。\n"
+    "遇到 expected_text_mismatch，核对 error 的 procedure、start_line/end_line、expected_text、"
+    "error.actual_text、error.context（前后各三行，Procedure 正文去重为 context=[]）和 error.closest_match。"
+    "只有 unique 才提供候选行区间、text 和 similarity，ambiguous/unavailable 时按原因和上下文确认。"
+    "诊断在预览、提交和 compact/full 中一致。选区类型冲突时 invalid_edit 的 "
+    "error.lines 逐行给出 body_line/kind/text，可按类型分段。修正后重新预览，file_changed 时重读并重新规划。\n"
+    "先 dry_run=true 核对完整 diff 的增删行与 edits_applied，新建检查 preview 与 predicted_sha256。"
+    "预览仅结构检查（validation.status=UNVERIFIED）。同一输入只改 dry_run=false 提交，"
+    "编辑仍传原 expected_sha256 原子替换，新建省略 expected_sha256 和 edits 并独占创建。"
+    '默认 detail="compact" 提交可仅给 diff_summary，保留哈希、validation 和编辑的 edits_applied，'
+    'detail="full" 给完整回执。编辑不隐式执行或回读。\n'
+    "用提交的 new_file_sha256（新建用 file_sha256）作为 expected_sha256 调 read_hdevelop_code，"
+    "按新行号核对类型、文本、缩进、注释、空行及相邻未改动行。发现偏差停止交付并报告。"
+    '同一 SHA 调 validate_hdevelop(validation_level="body", expected_sha256=...) 做非执行正文解析，'
+    "再显式 run_hdevelop 核对执行 SHA 和实际输出断言。库用精确 import 的 .hdev 驱动调用。\n"
+    "分阶段参考与同一原始快照的混排请求（替换实际路径与 SHA）\n"
+    + EDIT_EXAMPLE
+)
+
 GUIDANCE_TEXT = """## HALCON Development
 For HALCON/HDevelop image-processing tasks, prefer the `halcon` and `halcon-runtime` MCP tools when available. Use native HALCON operators and HDevelop for algorithm development, testing, and debugging.
 These preferences apply to HALCON vision algorithms. For general software development, installers, MCP server implementation, and other tasks, use the tools and languages appropriate to those tasks.
@@ -31,13 +100,16 @@ Prefer `get_operator`, `search_examples`, and `halcon_usage_guide` over guessing
 Batch related `get_operator` queries (up to 10 names). Start with `detail="compact"` and request `detail="full"` when needed.
 Prefer native batch operators, iconic object arrays, and tuple operations over equivalent per-object loops when their semantics match. Batch support does not imply internal parallel execution.
 ### Existing HDevelop source
+""" + PROJECT_STYLE + """
 For saved `.hdev` / `.hdvp` / `.hdpl`, use the Runtime MCP `read_hdevelop_code` first (`procedure`, `start_line`, `limit`, `search`); `halcon-mcp hdev show` is a read-only terminal alternative. Prefer this code view over raw XML.
 Use 1-based Procedure-local `body_line` positions, not XML physical lines. Carry `file_sha256` as `expected_sha256` for pagination and edits; on `file_changed`, reread first. Check `incomplete_semantic_view` and its warnings before editing.
 For saved-file changes, use the Runtime MCP `edit_hdevelop_code(mode="edit")` (the default) with `path`, `expected_sha256`, and `edits[]`. Line edits specify `procedure`, `operation=insert|replace|delete`, and `start_line` (optional `end_line`); use `position=before|after` for insertion and `expected_text` for replacement/deletion. Existing native `.hdpl` libraries also support `create_procedure`, `update_procedure`, and `delete_procedure`; update can replace the complete body, ordered parameters, visibility, or documentation. Batch independent changes against the same original snapshot; retain other Procedures unchanged.
-Use `kind="auto"` for mixed `insert` or `replace` blocks. It classifies each new line as in create, allowing type changes. Omitting `kind` defaults to auto for insert. For replace it inherits a uniform selection's type and rejects mixed selections. Explicit `statement/comment` still validate the new text. With `statement` or `auto`, replacing a mixed selection with statements alone removes the selected comments and blank lines.
-Call `dry_run=true` first, check `diff` for unintended deletions and inspect `edits_applied`. Submit the same edit with the original SHA and `dry_run=false`. On `file_changed`, reread and re-plan.
+Do not overlap ranges or insert twice at one position. Omitting `kind` defaults to auto for insert. For replace it inherits a uniform selection's type and rejects mixed selections. For mixed selections or type changes, explicitly use `kind="auto"` to classify each new line as in create. Blank lines and lines starting with * after indentation become comments. Explicit `statement/comment` still validate the new text. With `statement` or `auto`, replacing a mixed selection with statements alone removes the selected comments and blank lines.
+Use this staged example as a reference for edits and new programs. Adapt it to confirmed project rules.
+""" + EDIT_EXAMPLE + """
+Call `dry_run=true` first, check the full `diff` for unintended deletions and inspect `edits_applied`. Submit the same edit with the original SHA and `dry_run=false`. On `file_changed`, reread and re-plan. Default `detail="compact"` commits can return only `diff_summary` with hashes, validation and edit count. Use `detail="full"` for the complete receipt. Editing never implicitly rereads or executes the program.
 For `expected_text_mismatch`, `error.actual_text` is the target node text and `error.context` gives three lines before and after with `body_line/kind/text`. A Procedure-level body is fully covered by `actual_text` with a deduplicated `context=[]`. After confirming the target, correct `expected_text` with `actual_text`. On a line-offset mismatch, check the `error.closest_match.status="unique"` line range and `text` before fixing the position and expected text. When `ambiguous/unavailable`, confirm the target from the actual text and context. For `invalid_edit` caused by a selection type conflict, `error.lines` lists `body_line/kind/text` per line. Split replacements by type or use explicit `auto` for intentional conversions. After fixing, dry-run again, then submit the same SHA.
-Dry-run performs structural checks only (`validation.status=UNVERIFIED`). A commit can perform non-executing HDevEngine load validation. Reread with `expected_sha256` set to `new_file_sha256`. Check types, exact text, indentation, comments, blank lines and neighbors at the new line numbers. Stop and report any discrepancy. Call `validate_hdevelop(path=..., procedure=..., validation_level="body", expected_sha256=...)` on the same version. `structure` checks source structure. Library `load` checks the import declaration. `body` parses the selected Procedure and reachable dependencies without execution. Inspect `coverage` for each layer. Explicitly `run_hdevelop` and verify output assertions. Call library Procedures through a `.hdev` driver with an exact import.
+Dry-run performs structural checks only (`validation.status=UNVERIFIED`). A commit can perform non-executing HDevEngine load validation. Pass the committed `new_file_sha256` as `expected_sha256` to `read_hdevelop_code`. Check types, exact text, indentation, comments, blank lines and neighbors at the new line numbers. Stop and report any discrepancy. Call `validate_hdevelop(path=..., procedure=..., validation_level="body", expected_sha256=...)` on the same version. `structure` checks source structure. Library `load` checks the import declaration. `body` parses the selected Procedure and reachable dependencies without execution. Inspect `coverage` for each layer. Explicitly `run_hdevelop` and verify the executed SHA and output assertions. Call library Procedures through a `.hdev` driver with an exact import.
 Operate on saved files under authorized work roots; copy official HALCON examples before modifying them. Unsaved HDevelop editor changes are outside this disk view. Reserve raw XML inspection/writing for targeted diagnostics or unavailable MCP tools, preserving unaffected source bytes.
 ### Protected HDevelop source
 When `password_required` appears, ask the user for the password for this session and explain that the password may appear in the conversation, terminal history and the local process list; the tool receipt omits the password and the product does not store it separately.
@@ -46,9 +118,10 @@ The conversion returns a plain temporary candidate_path and candidate_sha256, in
 Before re-protection, obtain explicit authorization for real call verification, then call the same tool with action="reprotect", the original SHA, candidate_path/candidate_sha256, the authorized body procedures and verification_check; for a fully password-protected `.hdpl`, `added_procedures`, `renamed_procedures` and `interface_procedures` can explicitly authorize Procedure additions, renames or interface changes. The library must also provide verification_code (plain HDevelop verification body); the tool adds the exact candidate import, executes it and checks that verification_check is true; a .hdev executes main directly and checks its output assertions. Private bodies are verified through reachable Public entries.
 Statically resolvable same-disk source dependencies keep their relative layout and version checks; existing edit/validation snapshots are recycled with the plaintext work directory. The tool strictly preserves unauthorized Procedures and file metadata; after official re-protection (including added or renamed procedures) it reopens with the original password and performs independent real calls, and only after plaintext cleanup succeeds does it verify the SHA and commit atomically inside a Windows local file transaction; when file-system transaction support is missing it returns capability_unavailable. Correct failures from structured receipts; on cancel or completion call action="discard" to clean candidate_path without a password. Every conversion uses the parameters of this call, with no credential session or persistent GUI dependency.
 ### New HDevelop programs
+""" + PROJECT_STYLE + """
 Prefer Runtime MCP `edit_hdevelop_code(mode="create")` for native HDevelop files. `.hdev` accepts `code` with fixed `main`; `.hdvp` accepts `code`, a `procedure` matching the file stem, and optional `parameters`; `.hdpl` accepts only a non-empty `procedures` list, with unique legal non-`main` names, non-empty `code`, and optional `parameters`, `visibility="public"|"private"`, and `documentation` (a string or the existing `fields`/`parameters` structure). `.hdpl` names are independent of the file stem and contain a native empty `<library />` marker. For all formats, provide one complete statement per physical line, retaining comments, blank lines and indentation; create mode omits `expected_sha256` and `edits`.
 Use `dry_run=true` to inspect `preview`, `predicted_sha256` and validation scope, then submit the same create request with `dry_run=false`. Creation is exclusive: on `target_exists`, read the existing file and use the saved-source edit workflow above. Create rejects unknown fields and source over 4 MiB; `procedures` is only valid for `.hdpl`.
-After creation, use `read_hdevelop_code`, carry the committed `file_sha256` into subsequent edits, then call `validate_hdevelop`. Execute only with explicit `run_hdevelop` and verify actual outputs. Structural checks report `UNVERIFIED`; `.hdvp` import-only validation leaves its body unverified until a real call.
+After creation call `read_hdevelop_code` with `expected_sha256` set to the committed `file_sha256`. Check actual line numbers, types, text, indentation, comments and blank lines. Stop and report discrepancies. Call `validate_hdevelop(validation_level="body", expected_sha256=...)` on that SHA, then explicitly `run_hdevelop` and check the executed SHA and outputs. Structural checks report `UNVERIFIED`. Call library Procedures through a driver with an exact import.
 When source-creation MCP is unavailable, use `halcon-mcp hdev new` as the fallback; see `halcon_usage_guide(topic="generating")` for examples.
 ### HDevelop experiments
 When comparing parameters or processing alternatives, share common preprocessing and intermediate objects.
@@ -83,7 +156,7 @@ Before closing a session, discard outstanding plaintext candidates with `convert
 Report actual results, unresolved failures, and relevant artifact paths.
 ## HALCON Coding Style
 - `halcon-style-develop` and `halcon-style-author` are manual-only skills: use either one only when the user explicitly invokes or requests it. Never auto-load them or start the style workflow on your own.
-- When the user has not invoked `halcon-style-develop`, continue the requested HALCON work under applicable repository instructions. If `<project-root>/halcon-mcp/HALCON_CODING_STANDARDS.md` already exists, you may follow its conventions while editing deliverable `.hdev`/`.hdpl`/`.hdvp` files, without running `halcon-mcp style use`, creating `halcon-mcp/`, or launching an independent review subagent.
+- When the user has not invoked `halcon-style-develop`, continue the requested HALCON work under applicable repository instructions. If `<project-root>/halcon-mcp/HALCON_CODING_STANDARDS.md` already exists, follow its confirmed conventions while editing deliverable `.hdev`/`.hdpl`/`.hdvp` files, without running `halcon-mcp style use`, creating `halcon-mcp/`, or launching an independent review subagent.
 - When the user has not invoked `halcon-style-develop`, do not run its style scan or start an independent reviewer, and report that style acceptance was not performed. If the work is about to be delivered, you may briefly remind the user that they can invoke the skill for the full pre-review and independent review workflow.
 - When the user explicitly invokes `halcon-style-develop` (including when promoting probe or experiment code to production), read `<project-root>/halcon-mcp/HALCON_CODING_STANDARDS.md`; if it is missing, run `halcon-mcp style use default --dest <project-root>` and pause to ask the user if that fails or another profile is named. Follow the skill's full pre-review and independent read-only review workflow before delivery.
 - Extract or switch standards only through `halcon-style-author`, and only when the user explicitly requests it; never generate, replace, or infer standards on your own.
