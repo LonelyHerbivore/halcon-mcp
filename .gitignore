@@ -65,6 +65,7 @@ tests/.tmp/
 /halcon test/
 /tests/*
 !/tests/test_create_hdpl.py
+!/tests/test_mixed_edit.py
 !/tests/test_style_cli.py
 !/tests/test_style_assets.py
 !/tests/test_runtime_input_discovery.py

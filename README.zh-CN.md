@@ -101,7 +101,8 @@
 2. **`halcon-runtime`（执行与调试服务，15 个工具，可选）**
    - 支持 HALCON 20.11 及以上的官方 Python 绑定；执行前核验绑定、native Runtime 与安装版本。只有显式启用才会跑代码。
    - 覆盖从**读/写源码 → 分层校验 → 真实执行 → 查对象与灰度统计 → 看叠加图 → 参数网格实验**的完整闭环：
-     - **像读普通代码一样读写 HDevelop 文件**：把 `.hdev`/`.hdvp`/`.hdpl` 里的 XML 解析成纯 HDevelop 代码和接口列表，支持紧凑文本输出与自适应分页；支持从零创建 `.hdev`、`.hdvp` 及多 Procedure 原生 `.hdpl` 库（`mode="create"`），也支持先 `dry_run` 看 diff 再按文件 SHA-256 精准修改（`mode="edit"`），编辑时支持 `kind="auto"` 保持原语句/注释节点类型，失配时直接返回 `actual_text`、前后上下文与 `closest_match` 定位诊断，不用手搓 XML。
+     - **读写 HDevelop 源码**，支持紧凑文本输出、接口列表与自适应分页。可以新建 `.hdev`、`.hdvp` 及多 Procedure 原生 `.hdpl` 库（`mode="create"`），也可以按文件 SHA-256 精准修改（`mode="edit"`）。失配时返回 `actual_text`、前后上下文与 `closest_match` 定位诊断。
+     - **混排语句、注释和空行**时，`insert` 和 `replace` 都可以显式用 `kind="auto"`。省略 `kind` 时，`insert` 自动逐行识别，`replace` 继承同类选区的类型并拒绝混选。先 `dry_run` 检查删掉的注释和空行，再按原 SHA 提交，用新 SHA 回读确认后验证和运行。
      - **授权编辑受保护源码**：遇到 `allowed_roots` 内带密码的 `.hdev`/`.hdvp`/全库同密码 `.hdpl`，在用户当次给密码授权后，调用官方 `hdevelop.exe` 在授权目录解出临时明文副本修改并实测（全库同密码 `.hdpl` 支持显式授权 Procedure 新增、改名与接口调整，兼容版本适配后的受保护元数据并在解码失败时经官方探针保守归因），通过后再复保并以 Windows 文件事务原子替换原件；产品不存密码，放弃时一键清理明文。
      - **分层校验与跨文件报错定位**：支持 `structure`（纯结构）、`load`（导入声明）、`body`（零执行真实 HDevEngine 解析目标过程与可达依赖）；报错精确反查到具体文件、Procedure 和行号。
      - **真实执行、安全隔离与省 Token 回执**：独立 Worker 子进程运行，原脚本和原图只读保护（修改 `:=` 常量只动隔离副本，跑完复核 SHA-256）；超时或取消直接结束整棵 Worker 进程树，下次自动拉起新进程。五个高频工具（`read_hdevelop_code`、`edit_hdevelop_code`、`validate_hdevelop`、`run_hdevelop`、`capture_view`）默认返回 `detail="compact"` 精简去重回执（可随时切 `detail="full"`，磁盘 `run.json` 始终保留完整记录）。`run_hdevelop` 还会对无头环境未实际绘制的 `dev_*` 调用显式发出 `display_not_rendered` 告警，并默认开启 `capture_policy="lightweight"` 持久化轻量控制变量，事后可直接用 `get_run_variables` 翻查而无需重跑。截断的 `outputs` 变量会附带 `resume.next_request`；`get_run_variables` 先读运行记录，超出记录时续读同一 live Worker 的 `runtime_capture`，不可用则返回 `run_expired`，分页不会自动重跑脚本。

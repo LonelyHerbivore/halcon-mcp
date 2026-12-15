@@ -368,8 +368,9 @@ def edit_hdevelop_code(
     ``start_line/end_line``、``expected_text/actual_text``、目标前后各三行 ``context`` 与
     ``closest_match``；Procedure 级正文由 ``actual_text`` 完整返回，``context=[]`` 去重。
     类型冲突含逐行 ``lines``（``body_line/kind/text``）及修正建议。
-    replace 的 ``kind="auto"`` 仅沿用同类选中节点的类型，混合时返回 ``invalid_edit``；
-    insert 使用显式 ``statement/comment``（省略时仍默认 statement）。
+    insert 和 replace 的 ``kind="auto"`` 按新文本逐行识别语句、注释和空行。
+    省略 kind 时 insert 默认 auto，replace 继承同类选区的类型并拒绝混选。
+    显式 ``statement/comment`` 仍严格校验新文本。替换会删除选区内未写回的注释和空行。
 
     ``detail``（Issue #65 / #71）：``compact``（默认）在成功提交时以 ``diff_summary``
     替代全文 ``diff``（create 模式替代 ``preview``），保留全部哈希、``validation`` 与

@@ -164,6 +164,9 @@ def test_compact_json_and_mcp_tool_contracts(tmp_path: Path) -> None:
         ).list_tools
     )
     assert len(runtime_tools) == 15
+    edit_tool = next(item for item in runtime_tools if item.name == "edit_hdevelop_code")
+    assert edit_tool.input_schema["required"] == ["path"]
+    assert edit_tool.output_schema["properties"]["result"]["type"] == "string"
     schema_tools = [item for item in runtime_tools if item.output_schema is not None]
     assert len(schema_tools) == 14
     assert all(

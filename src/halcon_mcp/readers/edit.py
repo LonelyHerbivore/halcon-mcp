@@ -29,6 +29,7 @@ from halcon_mcp.readers.source import (
     tag_end,
 )
 from halcon_mcp.security.paths import UnsafePathError, validate_child_path
+from halcon_mcp.writers.hdevelop import body_line_kind
 
 MAX_SOURCE_BYTES = 4 * 1024 * 1024
 _MAX_EDITS = 200
@@ -262,9 +263,9 @@ def _texts(edit: dict[str, Any]) -> list[str]:
     value = edit.get("new_text", edit.get("text", ""))
     if not isinstance(value, str):
         raise ValueError("new_text 必须是字符串")
-    if "\n" in value or "\r" in value:
-        return value.replace("\r\n", "\n").replace("\r", "\n").split("\n")
-    return [value]
+    # 仅消耗一个终止换行；空字符串和连续换行之间的空行都显式占一行。
+    normalized = value.replace("\r\n", "\n").replace("\r", "\n")
+    return normalized.removesuffix("\n").split("\n")
 
 
 def _line_ending(raw: bytes) -> bytes:
@@ -330,7 +331,7 @@ def _kind_conflict(selected: list[_Node], message: str) -> _EditError:
         "invalid_edit", message, procedure=selected[0].procedure,
         start_line=selected[0].body_line, end_line=selected[-1].body_line,
         lines=_line_details(selected),
-        suggestion="按 lines 中相同 kind 分段 replace；转换单个节点类型请使用 delete + insert。",
+        suggestion="按 lines 中相同 kind 分段 replace，或显式用 kind=auto 混排或转换类型，先预览删除内容。",
     )
 
 
@@ -370,11 +371,11 @@ def _validate_edit_shape(edit: Any) -> dict[str, Any]:
 
 
 def _render_insert(raw: bytes, selected: list[_Node], siblings: list[_Node], body: _Body,
-                   lines: list[str], kind: str, encoding: str,
+                   lines: list[tuple[str, str]], encoding: str,
                    position: str) -> tuple[int, int, bytes]:
     """返回 ``(start, end, payload)``：普通插入 ``start == end``，空 body 会重建元素。"""
     newline = _line_ending(raw)
-    rendered = [(_node_markup(kind, text, encoding)) for text in lines]
+    rendered = [_node_markup(kind, text, encoding) for kind, text in lines]
     if selected:
         target = selected[0] if position == "before" else selected[-1]
         indent = target.indent
@@ -411,25 +412,36 @@ def _closing_indent(raw: bytes, body: _Body, newline: bytes) -> bytes:
     return prefix if prefix.strip() == b"" else b""
 
 
-def _replacement_kind(selected: list[_Node], edit: dict[str, Any]) -> str:
-    """省略 kind 或 auto 时沿用统一节点类型；显式类型保留区间重建语义。"""
-    declared = edit.get("kind")
-    if declared is not None and declared != "auto":
-        return str(declared)
-    kinds = {node.kind for node in selected}
-    if len(kinds) != 1:
-        raise _kind_conflict(selected, "选中的节点类型不一致，省略 kind 或 kind=auto 时请按类型分段替换")
-    return selected[0].kind
+def _edit_lines(edit: dict[str, Any], selected: list[_Node] | None = None) -> list[tuple[str, str]]:
+    """插入默认自动分类，只有省略类型的替换才从原选区继承类型。"""
+    values = _texts(edit)
+    if selected is not None and edit.get("kind") is None:
+        kind = selected[0].kind
+        if any(node.kind != kind for node in selected):
+            raise _kind_conflict(selected, "选中的节点类型不一致，省略 kind 时请按类型分段替换")
+    else:
+        kind = str(edit.get("kind", "auto"))
+    return [(body_line_kind(text) if kind == "auto" else kind, text) for text in values]
 
 
-def _build_diff(old: bytes, new: bytes, encoding: str) -> str:
-    def view(raw: bytes) -> list[str]:
+def _build_diff(old: SourceDocument, new: SourceDocument) -> str:
+    # 旧文件可能含无星号的注释。仅当同一文本对应两种节点时标明类型，
+    # 避免 auto 把注释变成同文语句却显示空 diff。
+    def texts(kind: str) -> set[str]:
+        return {line.text for doc in (old, new) for proc in doc.procedures
+                for line in proc.lines if line.kind == kind}
+
+    ambiguous = texts("comment") & texts("statement")
+
+    def view(document: SourceDocument) -> list[str]:
         lines: list[str] = []
-        for procedure in parse_source(raw).procedures:
+        for procedure in document.procedures:
             lines.append(f"Procedure {procedure.name} [{procedure.visibility}]\n")
             lines.append("parameters: " + json.dumps(procedure.parameters, ensure_ascii=False) + "\n")
             lines.append("documentation: " + json.dumps(procedure.documentation, ensure_ascii=False) + "\n")
-            lines.extend(line.text + "\n" for line in procedure.lines)
+            for line in procedure.lines:
+                prefix = f"[{line.kind}] " if line.text in ambiguous else ""
+                lines.append(prefix + line.text + "\n")
         return lines
 
     return "".join(difflib.unified_diff(view(old), view(new), fromfile="before", tofile="after"))
@@ -620,15 +632,12 @@ def _apply(
         if operation == "insert":
             if start > len(proc_nodes) + 1:
                 raise ValueError(f"insert 行号超出范围: {procedure}:{start}")
-            kind = edit.get("kind", "statement")
-            if kind == "auto":
-                raise ValueError("kind=auto 仅支持 replace；insert 请显式指定 kind=statement 或 comment")
             selected = proc_nodes[start - 1:start] if start <= len(proc_nodes) else []
             body = body_by_proc.get(procedure)
             if body is None:
                 raise ValueError(f"Procedure 缺少 body: {procedure}")
             start_at, end_at, payload = _render_insert(
-                raw, selected, proc_nodes, body, _texts(edit), kind, encoding,
+                raw, selected, proc_nodes, body, _edit_lines(edit), encoding,
                 edit.get("position", "before"),
             )
             patches.append((start_at, end_at, payload, edit))
@@ -653,21 +662,21 @@ def _apply(
             else:
                 patches.append((selected[0].start, selected[-1].end, b"", edit))
             continue
-        values = _texts(edit)
-        kind = _replacement_kind(selected, edit)
-        if len(selected) == 1 and len(values) == 1 and "\n" not in values[0]:
-            if kind != selected[0].kind:
+        lines = _edit_lines(edit, selected)
+        if len(selected) == 1 and len(lines) == 1 and "\n" not in lines[0][1]:
+            kind, text = lines[0]
+            if kind != selected[0].kind and edit.get("kind") != "auto":
                 raise _kind_conflict(
                     selected, f"{procedure}:{start} 的节点类型是 {selected[0].kind}，"
-                    f"改写为 {kind} 请改用 delete + insert",
+                    f"改写为 {kind} 请使用 kind=auto",
                 )
-            _validate_node_text(kind, values[0])
-            if _is_self_closing(raw, selected[0]):
-                # ``<c/>`` 没有文本区：写入文本区会得到 ``<c/>text``，必须重建整个元素。
+            if kind != selected[0].kind or _is_self_closing(raw, selected[0]):
+                # 类型转换或自闭合元素需要重建标签，其余单行只替换文本区。
                 patches.append((selected[0].start, selected[0].end,
-                                _node_markup(kind, values[0], encoding), edit))
+                                _node_markup(kind, text, encoding), edit))
             else:
-                payload = escape(values[0]).encode(_byte_encoding(encoding))
+                _validate_node_text(kind, text)
+                payload = escape(text).encode(_byte_encoding(encoding))
                 patches.append((selected[0].text_start, selected[0].text_end, payload,
                                 edit))
         else:
@@ -675,7 +684,7 @@ def _apply(
             indent = selected[0].indent
             # 替换区间从原节点标签开始，行首缩进留在原文里；首行不能重复前缀。
             rendered = newline.join(
-                indent + _node_markup(kind, value, encoding) for value in values
+                indent + _node_markup(kind, text, encoding) for kind, text in lines
             )[len(indent):]
             patches.append((selected[0].start, selected[-1].end, rendered, edit))
     intervals = sorted(((start, end) for start, end, _payload, _edit in patches))
@@ -794,7 +803,7 @@ def edit_hdevelop_code(
         "changed": changed,
         "dry_run": dry_run,
         "edits_applied": len(applied),
-        "diff": _build_diff(raw, candidate, encoding),
+        "diff": _build_diff(document, candidate_document),
         "validation": validation,
     }
     temp_dir: Path | None = None

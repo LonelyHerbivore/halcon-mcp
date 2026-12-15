@@ -231,6 +231,7 @@ def test_skills_install_upgrade_owner_checksums_and_uninstall(
     for name in ("halcon-style-author", "halcon-style-develop"):
         record = owners["assets"]["skills"]["codex"][name]
         assert Path(record["path"]) == skill_root / name
+        assert record["sha256"] == lifecycle._asset_digest(bundled_files(f"skills/{name}"))
         assert record["sha256"] == lifecycle._asset_digest(lifecycle._directory_files(skill_root / name) or {})
     default_path = user / ".halcon-mcp/style/default"
     default_record = owners["assets"]["default"]

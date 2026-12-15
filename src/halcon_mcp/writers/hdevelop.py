@@ -194,6 +194,12 @@ class ProcedureSpec:
             seen.add(parameter.name)
 
 
+def body_line_kind(text: str) -> str:
+    """新建与自动编辑共用的行分类，缩进和尾部空白仍由原文提供。"""
+    content = text.lstrip()
+    return "comment" if not content or content.startswith("*") else "statement"
+
+
 def procedure_from_code(name: str, code: str, parameters: Any = None) -> ProcedureSpec:
     """把单个 Procedure 的纯代码和接口转换为生成器模型，与文件类型规则分离。"""
     if parameters is not None and (not isinstance(parameters, list) or len(parameters) > 200):
@@ -212,7 +218,7 @@ def procedure_from_code(name: str, code: str, parameters: Any = None) -> Procedu
     items: list[BodyItem] = []
     for number, line in enumerate(code.replace("\r\n", "\n").replace("\r", "\n").split("\n"), 1):
         location = f"code 第 {number} 行"
-        if not line.strip() or line.lstrip().startswith("*"):
+        if body_line_kind(line) == "comment":
             items.append(BodyItem("comment", line))
             continue
         quote: str | None = None
@@ -520,6 +526,7 @@ __all__ = [
     "HDevelopWriteError",
     "Parameter",
     "ProcedureSpec",
+    "body_line_kind",
     "minimal_program",
     "procedure_from_code",
     "render",

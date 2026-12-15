@@ -14,7 +14,19 @@ disable-model-invocation: true
 
 1. 确认项目根，读取 `<项目根>/halcon-mcp/HALCON_CODING_STANDARDS.md`、`metadata.json` 及继承/拆分索引，校验全部 `files` SHA。项目规范不存在时，先运行 `halcon-mcp style use default --dest <项目根>` 使用已安装的默认规范（不生成、不改写规则），再读取校验；命令失败或用户指定了其他 profile 时，暂停并询问用户。项目风格事实源与内置 engineering E01–E03 共同生效；旧项目需通过 `style use` 组合基线（迁移见 author 的 profile-layout）。
 2. 按“最终交付文件”的角色、glob 与豁免展开最终清单，直接使用已确认范围；报告新增、改名、缺失并由维护者确认差异。保存全部输入、输出契约和 hard 原子项清单，逐项标明适用性及所需证据。
-3. 按规范实现。已有文件先 `read_hdevelop_code`，按 Procedure-local `body_line` 与 `file_sha256` 定位，修改先 dry-run 再提交同一 SHA；按需查官方签名/示例。R06 循环保留须有候选算子语义比较及差分实验，单句注释仅作线索。
+3. 按规范实现。已有文件先 `read_hdevelop_code`，按 Procedure 内的 `body_line` 与 `file_sha256` 定位。按需查官方签名和示例。R06 循环保留须有候选算子语义比较及差分实验，单句注释仅作线索。
+   - 混排插入和替换均显式用 `kind="auto"` 按新文本逐行识别。省略 `kind` 时 `insert` 默认自动识别，`replace` 继承同类选区类型并拒绝混选。显式 `statement` 和 `comment` 仍严格检查新文本。
+   - 例如原 `main` 共三行，第 1 行是保留的赋值，第 2、3 行是占位注释和初始结果。以下 `edits` 均按同一原始快照定位。
+
+     ```json
+     [
+       {"procedure":"main","operation":"insert","start_line":1,"kind":"auto","new_lines":["* 记录计算上限","Base := 2",""]},
+       {"procedure":"main","operation":"replace","start_line":2,"end_line":3,"kind":"auto","expected_text":"* 占位\nResult := -1","new_text":"* 仅累计正区间的整数\nResult := 0\nif (Base > 0)\n    for I := 1 to Base by 1\n        Result := Result + I\n    endfor\nendif"}
+     ]
+     ```
+
+   - 先用 `dry_run=true` 核对 `diff` 所有增删行和 `edits_applied`。`auto` 不补回遗漏的注释和空行。确认后只改 `dry_run=false`，仍传原 `expected_sha256`。遇到 `file_changed` 就重读并重新规划。
+   - 提交后把 `new_file_sha256` 作为 `expected_sha256` 调 `read_hdevelop_code`，按实际新行号核对类型、中文、缩进、行尾空格、空行与相邻行。发现偏差则停止交付并报告。按下方预检流程验证正文并显式运行同一版本。
 4. 建立 `evidence/review_session.json`：稳定的 `review_session`、任务目标、标准版本/hash、全部代码 SHA、累计轮数、当前预算与历史预算、历史 FAIL/UNVERIFIED 和证据路径。恢复、换 Worker、换 Task 时先读账本并延续同一 session，目标与同一交付链保持关联。
 
 ## 豁免与晋级
