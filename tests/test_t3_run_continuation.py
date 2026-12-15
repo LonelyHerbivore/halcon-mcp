@@ -2,15 +2,19 @@ from __future__ import annotations
 
 import json
 import time
-
-import anyio
 from pathlib import Path
 from typing import Any
+
+import anyio
 
 from halcon_mcp.runtime import contract
 from halcon_mcp.runtime.inspector import ObjectStore, capture_run, read_captured_variables
 from halcon_mcp.runtime.tools import RuntimeToolContext, get_run_variables
-from halcon_mcp.runtime.worker import _read_control_vars, _retain_truncated_output
+from halcon_mcp.runtime.worker import (
+    _read_control_vars,
+    _read_lightweight_vars,
+    _retain_truncated_output,
+)
 from halcon_mcp.server.runtime_mcp_server import create_server
 
 
@@ -38,12 +42,22 @@ class _LiveController:
         )
 
 
-def _saved_run(runs_dir: Path, run_id: str) -> None:
+def _saved_run(
+    runs_dir: Path,
+    run_id: str,
+    *,
+    capture_policy: str = contract.CAPTURE_POLICY_LIGHTWEIGHT,
+    capture_skipped: dict[str, Any] | None = None,
+    skipped: dict[str, Any] | None = None,
+) -> None:
     values = list(range(804))
     record = {
         "run_id": run_id,
         "status": "ok",
         "exit_status": 0,
+        "request": {"capture_policy": capture_policy},
+        "capture_skipped": capture_skipped or {},
+        "skipped": skipped or {},
         "variables": {
             "RegionDetails": contract.describe_value(
                 values, limit=500, offset=0, mode="items"
@@ -157,6 +171,72 @@ def test_capture_budget_skips_oversized_tuple_and_none_policy() -> None:
     _retain_truncated_output("Huge", list(range(804)), disabled)
     assert "Huge" not in disabled.get("values", {})
     assert disabled["skipped"]["Huge"]["reason"] == "capture_disabled"
+
+
+def test_truncated_output_and_lightweight_values_have_independent_budgets() -> None:
+    output_capture: dict[str, Any] = {
+        "started": time.monotonic(), "budget_seconds": 1.0, "disabled": False,
+    }
+    _retain_truncated_output("RegionDetails", list(range(4000)), output_capture)
+    assert len(output_capture["values"]["RegionDetails"]) == 4000
+
+    lightweight = _read_lightweight_vars(
+        lambda _name: [1],
+        [f"Value{index:03}" for index in range(100)],
+        [],
+        timeout_seconds=5,
+    )
+    assert lightweight["budget"]["used_items"] == 100
+    assert (
+        len(output_capture["values"]["RegionDetails"])
+        + lightweight["budget"]["used_items"]
+        > contract.LIGHTWEIGHT_MAX_TOTAL_ITEMS
+    )
+
+
+def test_skipped_or_disabled_capture_never_advertises_a_resume_page(tmp_path: Path) -> None:
+    for run_id, capture_policy, capture_skipped, skipped, reason in (
+        (
+            "oversized",
+            contract.CAPTURE_POLICY_LIGHTWEIGHT,
+            {"RegionDetails": {"reason": "total_item_budget_exceeded"}},
+            {},
+            "total_item_budget_exceeded",
+        ),
+        (
+            "lightweight-skipped",
+            contract.CAPTURE_POLICY_LIGHTWEIGHT,
+            {},
+            {"RegionDetails": {"reason": "total_budget_exceeded"}},
+            "lightweight_capture_skipped",
+        ),
+        ("disabled", contract.CAPTURE_POLICY_NONE, {}, {}, "capture_disabled"),
+    ):
+        runs_dir = tmp_path / run_id
+        _saved_run(
+            runs_dir,
+            run_id,
+            capture_policy=capture_policy,
+            capture_skipped=capture_skipped,
+            skipped=skipped,
+        )
+        context = RuntimeToolContext(
+            controller=_LiveController(ObjectStore(epoch="epoch-1")),
+            runs_dir=runs_dir,
+        )  # type: ignore[arg-type]
+
+        first_page = get_run_variables(
+            context, run_id, names=["RegionDetails"], limit=500, offset=0, mode="items"
+        )
+        variable = first_page["variables"]["RegionDetails"]
+        assert "resume" not in variable
+        assert variable["capture_skipped"]["reason"] == reason
+
+        expired = get_run_variables(
+            context, run_id, names=["RegionDetails"], limit=500, offset=500, mode="items"
+        )
+        assert expired["error"]["kind"] == "run_expired"
+        assert expired["available_from_record"] is False
 
 
 def test_released_or_restarted_capture_returns_run_expired_without_rerun() -> None:

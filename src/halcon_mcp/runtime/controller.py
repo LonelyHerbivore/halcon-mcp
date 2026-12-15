@@ -2550,6 +2550,11 @@ def select_variables(
     skipped = record.get("skipped") or {}
     selected = list(names) if names else list(stored)
     selected_skipped = {name: skipped[name] for name in (names or skipped) if name in skipped}
+    capture_skipped = record.get("capture_skipped") or {}
+    selected_capture_skipped = {
+        name: capture_skipped[name] for name in (names or capture_skipped) if name in capture_skipped
+    }
+    capture_policy = (record.get("request") or {}).get("capture_policy")
     missing = [name for name in selected if name not in stored and name not in skipped]
     payload: dict[str, Any] = {
         "run_id": record.get("run_id"),
@@ -2574,12 +2579,19 @@ def select_variables(
     }
     if selected_skipped:
         payload["skipped"] = selected_skipped
+    if selected_capture_skipped:
+        payload["capture_skipped"] = selected_capture_skipped
     for name in selected:
         entry = stored.get(name)
         if entry is None:
             continue
         sampled = _resample(entry, limit=limit, offset=offset, mode=mode)
-        if sampled.get("available_from_record"):
+        is_capture_skipped = (
+            name in capture_skipped
+            or name in skipped
+            or capture_policy == contract.CAPTURE_POLICY_NONE
+        )
+        if sampled.get("available_from_record") and not is_capture_skipped:
             from halcon_mcp.runtime.contract import add_variable_resume
 
             next_offset = sampled.get("next_offset")
@@ -2588,6 +2600,14 @@ def select_variables(
                 sampled, str(record.get("run_id") or ""), name,
                 requires_live_worker=requires_live,
             )
+        elif sampled.get("available_from_record") and is_capture_skipped:
+            sampled["capture_skipped"] = capture_skipped.get(
+                name,
+                {"reason": "capture_disabled"}
+                if capture_policy == contract.CAPTURE_POLICY_NONE
+                else {"reason": "lightweight_capture_skipped"},
+            )
+            sampled["note"] = "该变量未托管完整元组，当前记录页仅供查看；没有可续读的 live capture。"
         payload["variables"][name] = sampled
     if record.get("failure"):
         payload["failure"] = record["failure"]

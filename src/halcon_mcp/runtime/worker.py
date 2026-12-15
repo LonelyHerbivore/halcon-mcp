@@ -497,7 +497,10 @@ def _read_control_vars(
 
 
 def _retain_truncated_output(name: str, raw: Any, capture: dict[str, Any]) -> None:
-    """自动托管仅保留完整小元组，与轻量落盘共享总项数、字节与时间预算。"""
+    """自动托管完整 Tuple，单独限额，不占显式 outputs 豁免的轻量预算。
+
+    轻量捕获契约明确显式 outputs 不占其预算；本池仍受相同总项数、总字节数和时间上限约束。
+    """
     values = raw if isinstance(raw, (list, tuple)) else [raw]
     reason = None
     size = sys.getsizeof(values)
@@ -526,7 +529,7 @@ def _retain_truncated_output(name: str, raw: Any, capture: dict[str, Any]) -> No
     if reason:
         capture.setdefault("skipped", {})[name] = {"reason": reason}
         return
-    capture.setdefault("values", {})[name] = list(values)
+    capture.setdefault("values", {})[name] = values
     capture["used_items"] = capture.get("used_items", 0) + len(values)
     capture["used_bytes"] = capture.get("used_bytes", 0) + size
 
