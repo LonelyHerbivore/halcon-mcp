@@ -14,9 +14,11 @@ from collections.abc import Callable
 from pathlib import Path, PureWindowsPath
 from typing import Any
 
+from halcon_mcp import style_rules
 from halcon_mcp.assets import bundled_files
 from halcon_mcp.readers.source import SourceError, SourceProcedure, parse_source
 from halcon_mcp.security.paths import is_reparse_point
+from halcon_mcp.typography import analyze
 
 _SUFFIXES = {".hdev", ".hdpl", ".hdvp"}
 _SKIPPED_DIRS = {".git", "__pycache__"}
@@ -65,7 +67,7 @@ def _procedure_stats(item: SourceProcedure, *, has_docu: bool) -> tuple[dict[str
         variables.update(_VARIABLES.findall(text))
     return {
         "name": item.name, "visibility": item.visibility,
-        "lines": len(item.lines), "comments": sum(line.kind == "comment" for line in item.lines),
+        "lines": len(item.lines),
         "interface_counts": dict(zip(
             ("iconic_in", "iconic_out", "ctrl_in", "ctrl_out"),
             (len(item.interface[key]) for key in (
@@ -367,7 +369,7 @@ def _procedure_checks(item: SourceProcedure, file: str,
     return checks
 
 
-def _scan_file(path: Path, relative_path: str, *, limited: bool = False,
+def _scan_file(path: Path, relative_path: str, *, r02: dict[str, Any], limited: bool = False,
                compact: bool = True, forbidden: set[str] | None = None) -> dict[str, Any]:
     entry: dict[str, Any] = {
         "relative_path": relative_path, "sha256": None,
@@ -423,10 +425,21 @@ def _scan_file(path: Path, relative_path: str, *, limited: bool = False,
     elements = document.root.findall("procedure")
     for item, element in zip(document.procedures, elements, strict=True):
         stats, names = _procedure_stats(item, has_docu=element.find("docu") is not None)
+        counts, typography, findings = analyze(item, r02)
+        stats.update(counts, typography=typography)
         if not compact:
             stats["variables"] = names
         entry["procedures"].append(stats)
         entry["checks"].extend(_procedure_checks(item, relative_path, forbidden or set()))
+        for finding in findings:
+            rule = r02["rules"][finding.parameter]
+            check = _check(rule["rule_id"], relative_path, item.name, finding.line,
+                           hard=finding.hard, message=finding.message)
+            check.update(source=rule["source"], version=rule["version"], profile=rule["profile"],
+                         parameter=finding.parameter, hard=finding.hard)
+            if finding.end is not None:
+                check["end_body_line"] = finding.end
+            entry["checks"].append(check)
         variables.extend(names)
     entry.update(status="ok", proc_prefixes_top=_top([item.name for item in document.procedures]),
                  var_prefixes_top=_top(variables))
@@ -434,7 +447,8 @@ def _scan_file(path: Path, relative_path: str, *, limited: bool = False,
 
 
 def scan(path: Path, *, max_files: int = 200, include_skipped_dirs: bool = False,
-         compact: bool = True, forbidden_operators: list[str] | None = None) -> dict[str, Any]:
+         compact: bool = True, forbidden_operators: list[str] | None = None,
+         samples: bool = False) -> dict[str, Any]:
     if max_files < 1:
         raise ValueError("--max-files 须为正整数")
     root = path.expanduser().resolve(strict=True)
@@ -461,11 +475,17 @@ def scan(path: Path, *, max_files: int = 200, include_skipped_dirs: bool = False
         raise ValueError("扫描路径须为普通文件或目录")
     forbidden = set(_operator_names(forbidden_operators or []))
     policy_source = None
+    metadata = None
+    inherited = {}
     scope_root = base
     for parent in (base, *base.parents):
         metadata_file = parent / "halcon-mcp" / "metadata.json"
-        if metadata_file.is_file():
+        if metadata_file.exists() or (metadata_file.parent / style_rules.PARAMETERS).exists():
             metadata = _verify_profile(metadata_file.parent)
+            for slug in metadata.get("inherits", []):
+                snapshot = metadata_file.parent / "inherited" / slug
+                if snapshot.exists():
+                    inherited[slug] = _verify_profile(snapshot)
             forbidden.update(_operator_names(metadata.get("forbidden_operators", [])))
             policy_source = {"path": str(metadata_file),
                              "sha256": hashlib.sha256(metadata_file.read_bytes()).hexdigest()}
@@ -474,6 +494,7 @@ def scan(path: Path, *, max_files: int = 200, include_skipped_dirs: bool = False
         if (parent / ".git").exists():
             scope_root = parent
             break
+    r02 = style_rules.resolve_rules(scope_root / "halcon-mcp", metadata, inherited, samples=samples)
     candidates = sorted(candidates, key=lambda item: item.relative_to(base).as_posix())
     file_reports: list[dict[str, Any]] = []
     exempt: list[dict[str, Any]] = []
@@ -487,7 +508,7 @@ def scan(path: Path, *, max_files: int = 200, include_skipped_dirs: bool = False
             exempt.append({"relative_path": relative.as_posix(), "reason": reason})
             continue
         entry = _scan_file(candidate, relative.as_posix(), limited=len(file_reports) >= max_files,
-                           compact=compact, forbidden=forbidden)
+                           compact=compact, forbidden=forbidden, r02=r02)
         if entry["status"] == "exempt":
             exempt.append({"relative_path": entry["relative_path"], "reason": entry["reason"],
                            "sha256": entry["sha256"]})
@@ -500,7 +521,7 @@ def scan(path: Path, *, max_files: int = 200, include_skipped_dirs: bool = False
     checks = [check for item in file_reports for check in item["checks"]]
     hard_fail = any(check["severity"] == "hard" for check in checks)
     return {
-        "schema_version": 2, "root": str(root),
+        "schema_version": 3, "root": str(root), "r02": r02,
         "totals": {
             "files": len(file_reports) + len(exempt),
             "ok": sum(item["status"] == "ok" for item in file_reports),
@@ -647,6 +668,9 @@ def _verify_profile_files(profile: Path) -> dict[str, Any]:
         raise ValueError("metadata.json inherits 须为 profile slug 列表")
     for name in inherits:
         _profile_slug(name)
+    direct = metadata.get("direct_inherits", [])
+    if not isinstance(direct, list) or any(name not in inherits for name in direct):
+        raise ValueError("metadata.json direct_inherits 须为 inherits 的子集")
     _operator_names(metadata.get("forbidden_operators", []))
     if not isinstance(metadata.get("files"), dict):
         raise ValueError("metadata.json 缺少 files 哈希映射")
@@ -654,6 +678,7 @@ def _verify_profile_files(profile: Path) -> dict[str, Any]:
     if _MAIN_DOCUMENT not in {str(name).replace("\\", "/") for name in files}:
         raise ValueError(f"metadata.json files 须包含主文档 {_MAIN_DOCUMENT}")
     normalized_files: set[str] = set()
+    r02_bytes = None
     for raw_path, expected in files.items():
         relative, target = _profile_file(profile, raw_path)
         if relative == "metadata.json" or relative in normalized_files:
@@ -663,11 +688,15 @@ def _verify_profile_files(profile: Path) -> dict[str, Any]:
             raise ValueError(f"无效 SHA-256: {relative}")
         if not stat.S_ISREG(target.stat().st_mode):
             raise ValueError(f"profile 须使用普通文件: {relative}")
-        actual = hashlib.sha256(target.read_bytes()).hexdigest()
+        raw = target.read_bytes()
+        if relative == style_rules.PARAMETERS:
+            r02_bytes = raw
+        actual = hashlib.sha256(raw).hexdigest()
         if actual.lower() != expected.lower():
             raise ValueError(f"SHA-256 不符: {relative}")
     if actual_files != normalized_files:
         raise ValueError("metadata.json files 未覆盖完整 profile 文件")
+    style_rules.parameters(r02_bytes, metadata)
     return metadata
 
 
@@ -761,8 +790,10 @@ def _compose_profile(name: str, library: Path, stage: Path,
     if links:
         main = staged / _MAIN_DOCUMENT
         with main.open("a", encoding="utf-8", newline="\n") as stream:
-            stream.write("\n继承规范（全部适用 hard 项参与同一门禁）：\n\n" + "\n".join(links) + "\n")
-    metadata.update(schema_version=_PROFILE_SCHEMA, inherits=[item[0] for item in profiles if item[0] != name],
+            stream.write("\n继承规范（R02 按项目已确认的参数逐项覆盖，其他适用 hard 项共同检查）：\n\n"
+                         + "\n".join(links) + "\n")
+    metadata.update(schema_version=_PROFILE_SCHEMA, direct_inherits=metadata.get("inherits", []),
+                    inherits=[item[0] for item in profiles if item[0] != name],
                     composition=composition, forbidden_operators=sorted(operators))
     if fallbacks:
         metadata["fallbacks"] = fallbacks

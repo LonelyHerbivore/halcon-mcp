@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import argparse
+import csv
 import json
 import os
 import shutil
@@ -117,13 +118,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     style_scan = style_sub.add_parser("scan", help="只读统计 .hdev/.hdpl/.hdvp 风格")
     style_scan.add_argument("path", type=Path, help="待扫描的源码文件或目录")
-    style_scan.add_argument("--format", choices=("json", "table"), default="json")
+    style_scan.add_argument("--format", choices=("json", "table", "csv"), default="json")
+    style_scan.add_argument("--samples", action="store_true",
+                            help="提炼参考样本，保留排版频次与分母，R02 只统计，其他规则照常检查")
     style_scan.add_argument("--compact", action=argparse.BooleanOptionalAction, default=True)
     style_scan.add_argument("--max-files", type=int, default=200)
     style_scan.add_argument("--forbid-operator", action="append", default=[],
                             help="追加禁用算子名称，可重复；同时读取项目 profile 配置")
     style_scan.add_argument("--include-skipped-dirs", action="store_true",
-                            help="包含默认跳过的 .git、__pycache__、tmp 目录")
+                            help="包含默认跳过的 .git、__pycache__ 目录，tmp 等豁免目录仍豁免")
 
     style_list = style_sub.add_parser("list", help="列出全局风格 profile")
     style_list.add_argument("--format", choices=("json", "table"), default="table")
@@ -2349,20 +2352,32 @@ def cmd_style(args: argparse.Namespace) -> int:
             report = style.scan(
                 args.path, max_files=args.max_files,
                 include_skipped_dirs=args.include_skipped_dirs, compact=args.compact,
-                forbidden_operators=args.forbid_operator,
+                forbidden_operators=args.forbid_operator, samples=args.samples,
             )
             if args.format == "json":
                 print(json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True))
             else:
-                columns = (
+                columns: tuple[str, ...] = (
                     "relative_path", "sha256", "role_hint", "status", "reason", "procedure",
-                    "visibility", "lines", "comments", "interface_counts", "has_docu",
+                    "visibility", "lines", "comments", "blank_lines", "comment_lines",
+                    "statement_lines", "typography", "interface_counts", "has_docu",
                     "for_count", "max_for_depth", "has_try_catch", "dev_ops", "tuple_ops",
                     "tuple_count", "variables", "proc_prefixes_top", "var_prefixes_top",
                 )
-                print("\t".join(columns))
-                for item in report["enforced_files"]:
+                as_csv = args.format == "csv"
+                if as_csv:
+                    columns += ("schema_version", "scan_verdict", "r02", "checks")
+                writer = csv.writer(sys.stdout, delimiter="," if as_csv else "\t", lineterminator="\n")
+                writer.writerow(columns)
+                entries = report["enforced_files"]
+                if as_csv:
+                    entries = [*entries, *({**e, "status": "exempt", "procedures": [], "checks": []}
+                                           for e in report["skipped_exempt"])]
+                for item in entries:
                     procedures = item["procedures"] or [{}]
+                    checks: dict[str, list[dict[str, Any]]] = {}
+                    for check in item["checks"]:
+                        checks.setdefault(check["procedure"], []).append(check)
                     for proc in procedures:
                         row = {
                             **{key: item.get(key) for key in (
@@ -2371,19 +2386,30 @@ def cmd_style(args: argparse.Namespace) -> int:
                             )},
                             **proc,
                             "procedure": proc.get("name"),
+                            "schema_version": report["schema_version"],
+                            "scan_verdict": report["scan_verdict"],
+                            "r02": report["r02"],
+                            "checks": checks.get(proc.get("name"), []),
                         }
-                        print("\t".join(
+                        cells = [
                             json.dumps(row[key], ensure_ascii=False, separators=(",", ":"))
                             if isinstance(row.get(key), (list, dict))
                             else "" if row.get(key) is None else str(row[key])
                             for key in columns
-                        ))
-                print(
-                    f"heuristic={report['heuristic']} compact={report['compact']} "
-                    f"totals={report['totals']}"
-                )
-                for check in report["checks"]:
-                    print(f"{check['severity']}\t{check['rule_id']}\t{check['location']}\t{check['message']}")
+                        ]
+                        if as_csv:
+                            writer.writerow(cells)
+                        else:
+                            print("\t".join(cells))
+                if not as_csv:
+                    print(
+                        f"heuristic={report['heuristic']} compact={report['compact']} "
+                        f"totals={report['totals']} schema_version={report['schema_version']} "
+                        f"scan_verdict={report['scan_verdict']}"
+                    )
+                    print("r02=" + json.dumps(report["r02"], ensure_ascii=False, separators=(",", ":")))
+                    for check in report["checks"]:
+                        print(f"{check['severity']}\t{check['rule_id']}\t{check['location']}\t{check['message']}")
             if report["scan_verdict"] == "FAIL":
                 return 1
             return 2 if report["scan_verdict"] == "UNVERIFIED" else 0

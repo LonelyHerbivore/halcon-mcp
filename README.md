@@ -118,11 +118,11 @@ To keep read-only lookup lightweight and execution strictly opt-in, HALCON MCP s
 Beyond running HALCON code, HALCON MCP includes a deterministic coding-style and delivery-gate framework (`halcon-mcp style` + two bundled Agent Skills) so production `.hdev/.hdvp/.hdpl` deliverables stay maintainable, auditable, and reproducible:
 
 - **Composable Standards with a Built-in Engineering Baseline**:
-  - Ships with the built-in `engineering` baseline (`E01` resource create/release pairing across normal and error paths, `E02` discriminative acceptance assertions with positive/negative counterexamples, `E03` reproducible evidence with SHA-256 snapshots and metric denominators) plus the `default` v5 standard with four coding skeletons and a five-item first-review evidence checklist in `templates_and_checklist.md` (naming, formatting, native batch operators over unnecessary loops, output pre-initialization, forbidden operators).
+  - Ships with the built-in `engineering` baseline (`E01` resource create/release pairing across normal and error paths, `E02` discriminative acceptance assertions with positive/negative counterexamples, `E03` reproducible evidence with SHA-256 snapshots and metric denominators) plus the `default` v6 standard with four coding skeletons and a five-item first-review evidence checklist in `templates_and_checklist.md` (naming, formatting, native batch operators over unnecessary loops, output pre-initialization, forbidden operators).
   - `halcon-mcp style use <profile> --dest <project-root>` composes the `engineering` baseline with the selected profile and recursive `inherits`, writes `halcon-mcp/HALCON_CODING_STANDARDS.md` and `metadata.json` (schema 2), records source snapshots in `composition`, and verifies every copied file hash.
 - **Deterministic Static Scanner (`halcon-mcp style scan`)**:
-  - Schema 2 output cleanly separates `enforced_files[]`, `skipped_exempt[]`, unread `skipped[]`, and located `checks[]` (with rule source, coordinates, confidence, and `hard` / `advisory` severity).
-  - Enforces custom `forbidden_operators` (via profile or repeatable `--forbid-operator`, e.g., banning `dl_*` / Deep OCR in traditional-vision deliverables) and flags tautological acceptance assertions (`E02`), late output initialization (`R07.2`), advisory resource pairing (`E01`), and same-source RGB writes (`A-IMAGE`).
+  - Schema 3 preserves `enforced_files[]`, `skipped_exempt[]`, unread `skipped[]`, and located `checks[]`. Each R02 rule reports its source, profile version, scope, value and any reason for manual review.
+  - Checks named `forbidden_operators` and repeatable `--forbid-operator` entries, tautological acceptance assertions (`E02`), ignored exceptions (`R07.2`) and unsafe uses of `tuple_find` results (`R09`). Resource pairing (`E01`) and same-source RGB writes (`A-IMAGE`) receive advisory checks. Loop counts and nesting support manual R06 review.
   - Clear exit codes for automation: `0` deterministic checks pass, `1` hard failure, `2` incomplete coverage (`UNVERIFIED`), `3` encoding or invocation error.
 - **Two Bundled Agent Skills (auto-synced to Codex, Claude Code, DSH, and Antigravity)**:
   - **`halcon-style-develop`** *(manual-only)*: runs only when explicitly invoked or requested by the user, including when promoting experimental/probe code to deliverable `.hdev/.hdvp/.hdpl` files. Runs the full deterministic pre-review gate (`validate_hdevelop(validation_level="body")` + `style scan` + real `run_hdevelop`), an independent read-only reviewer loop with cumulative budgets tracked in `evidence/review_session.json`, and a 4-status synthesized gate verdict (`style`, `execution`, `accuracy`, `evidence`).
@@ -354,6 +354,8 @@ halcon-mcp index cleanup
 # Read-only coding-style scan and global profile library
 halcon-mcp style scan "D:\\work\\hdevelop" --format json
 halcon-mcp style scan . --format table --max-files 200 --forbid-operator create_deep_ocr
+halcon-mcp style scan . --format csv --no-compact
+halcon-mcp style scan "D:\work\references" --samples --format json
 halcon-mcp style list
 halcon-mcp style use default --dest . --force
 
@@ -374,7 +376,15 @@ halcon-mcp runtime view capture --image sample.png --zoom 2 --mode display
 halcon-mcp runtime sweep / compare / golden / evidence status|list|clean
 ```
 
-Schema 1 profiles remain readable and produce schema 2 project copies via `style use`; existing projects migrate with an authorized `--force` copy and retained `.bak`. The installed `halcon-style-author` skill's `references/profile-layout.md` describes the full profile schema, migration steps, and `review_session.json` evidence format.
+### Reading a schema 3 style scan
+
+`style scan` reads the nearest verified project `halcon-mcp/metadata.json` up to the Git root. The optional `r02.json` is covered by `metadata.json.files` (SHA-256). For example, `{"schema_version":1,"confirmed":{"indent_width":2}}` confirms two spaces per level. Each project setting overrides explicitly inherited snapshots. Copying a template alone enables no rules. Inspect `r02.rules` for missing, ambiguous or conflicting settings. Unresolved settings require review. Damaged assets return exit code 3.
+
+With default v6, tabs in indentation, incorrect four-space nesting, misaligned branches or closing lines, and definite violations of call, comma, assignment or comment spacing fail the scan (exit 1). Ten consecutive statements prompt a layout review. Ten or more statements without a substantive comment prompt a comment review. These `REVIEW` findings leave the exit code unchanged. A skipped required file or an empty scope yields `UNVERIFIED` (2) unless a hard failure takes priority.
+
+For each Procedure, `comment_lines = blank_lines + comments`. A trimmed empty or star-only comment node is blank. `*text` counts as a comment and fails v6 spacing. `statement_lines` counts statements separately. `typography` reports the ten most frequent widths or spacing patterns, `other`, `total`, `evaluated` and `passed`. Both compact and full output omit source bodies. Only `--samples` selects raw R02 observations with `passed: null`. Keep all readable samples, including outliers. Other rules, exemptions and coverage checks still apply. See the [parameter and output examples](src/halcon_mcp/assets/skills/halcon-style-author/references/profile-layout.md).
+
+Profile metadata stays at schema 2 and schema 1 remains readable. The installer records the global default's directory digest in `config/installer-agent-owners.json`, including the parameter file and template. Scanning and upgrading leave existing project copies intact. Explicitly applying `style use` with authorized `--force` retains a `.bak` copy.
 
 ---
 

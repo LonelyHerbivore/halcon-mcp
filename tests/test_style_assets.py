@@ -80,10 +80,15 @@ def test_default_profile_sections_metadata_and_packaging() -> None:
     assert set(metadata) == {
         "schema_version", "name", "version", "updated_at", "halcon_version",
         "source_summary", "skill_version", "origin_sha256", "files", "inherits", "forbidden_operators",
+        "template_source",
     }
     assert metadata["schema_version"] == 2
     assert metadata["inherits"] == ["engineering"]
-    assert metadata["version"] == "5"
+    assert metadata["version"] == "6" and metadata["template_source"] == "default@6"
+    assert metadata["files"] == {name: _sha(raw) for name, raw in files.items() if name != "metadata.json"}
+    assert json.loads(files["r02.json"])["confirmed"]["indent_width"] == 4
+    assert "default v6" in files["templates_and_checklist.md"].decode()
+    assert "[r02.json](r02.json)" in document
     assert metadata["name"] == "default"
     assert metadata["files"]["HALCON_CODING_STANDARDS.md"] == _sha(files["HALCON_CODING_STANDARDS.md"])
     assert metadata["origin_sha256"] == metadata["files"]["HALCON_CODING_STANDARDS.md"]
@@ -100,6 +105,11 @@ def test_default_profile_sections_metadata_and_packaging() -> None:
     assert "profile-layout.md" in bundled_files(
         "skills/halcon-style-author/references"
     )
+    layout = bundled_files("skills/halcon-style-author/references")["profile-layout.md"].decode()
+    assert "default@6" in layout and "r02.json" in layout and "schema 3" in layout
+    assert all(key in layout for key in json.loads(files["r02.json"])["confirmed"])
+    assert 'style scan "<path>" --samples --format json' in bundled_files("skills/halcon-style-author")["SKILL.md"].decode()
+    assert 'style scan "<项目根>" --format json' in bundled_files("skills/halcon-style-develop")["SKILL.md"].decode()
 
 
 def test_hard_cards_engineering_baseline_and_skill_gate_contract() -> None:
@@ -235,6 +245,8 @@ def test_skills_install_upgrade_owner_checksums_and_uninstall(
         assert record["sha256"] == lifecycle._asset_digest(lifecycle._directory_files(skill_root / name) or {})
     default_path = user / ".halcon-mcp/style/default"
     default_record = owners["assets"]["default"]
+    assert default_record["sha256"] == lifecycle._asset_digest(bundled_files("style/default"))
+    assert (default_path / "r02.json").read_bytes() == bundled_files("style/default")["r02.json"]
     assert Path(default_record["path"]) == default_path
     assert default_record["sha256"] == lifecycle._asset_digest(lifecycle._directory_files(default_path) or {})
 

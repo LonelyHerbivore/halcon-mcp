@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "confirmed": {
+    "indent_width": 4,
+    "allow_tabs": false,
+    "call_space": 1,
+    "comma_before": 0,
+    "comma_after": 1,
+    "assign_before": 1,
+    "assign_after": 1,
+    "comment_space": 1,
+    "layout_threshold": 10,
+    "comment_threshold": 10
+  }
+}

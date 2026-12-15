@@ -1,6 +1,30 @@
 # 编码骨架与首轮证据自检
 
-适用 default v5 / HALCON 24.11。编码前按任务选取骨架，替换路径、输入与验收契约；每轮核对语义陷阱，首轮审查前核对末尾 5 条清单。规则结论以主规范及继承的 engineering 基线为准；阶段与阶段注释之间留一个空行。
+适用 default v6 / HALCON 24.11。编码前按任务选取骨架，替换路径、输入与验收契约。首轮审查前核对末尾 5 条清单。复制本模板的个人项目按其已确认的参数执行。
+
+## 分阶段示例与排版自检（R02）
+
+输入为已有区域 `Region`。按面积筛选后返回数量和中心，空结果保留空坐标。
+
+```hdevelop
+* 先排除小区域，避免噪声影响计数
+MinArea := 100
+connection (Region, ConnectedRegions)
+select_shape (ConnectedRegions, SelectedRegions, 'area', 'and', MinArea, 99999)
+
+* 没有合格区域时返回空坐标，避免沿用上一帧结果
+Row := []
+Column := []
+count_obj (SelectedRegions, Number)
+if (Number > 0)
+    area_center (SelectedRegions, Area, Row, Column)
+endif
+```
+
+- [ ] 阶段之间有空行，阶段前的注释以 `* ` 开头，并解释处理目的。
+- [ ] 非空行每层 4 空格，无 Tab，分支、结束行与对应起始行对齐。
+- [ ] 语句首调用或控制关键字与左括号之间一个空格，逗号前无空格、后接元素时一个空格，`:=` 两侧各一个空格。
+- [ ] 对照 schema 3 的 `r02.rules` 与各过程 `typography` 核对来源和计数。连续 10 行语句或累计至少 10 行语句且零正文注释时复核提示，不能仅凭行数判定阶段及注释质量。
 
 ## R01 / R05 红线
 

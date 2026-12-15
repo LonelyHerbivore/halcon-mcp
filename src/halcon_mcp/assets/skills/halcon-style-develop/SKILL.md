@@ -45,7 +45,7 @@ disable-model-invocation: true
 每次代码或标准变化后，先完成下列三项，全部满足才启动 reviewer 并消耗 LLM 轮次；预检失败保留日志并修复，本身占用 0 轮。
 
 1. 对最终保存 SHA 调用 `validate_hdevelop(validation_level="body", expected_sha256=...)`；核对指定 Procedure 与可达依赖 coverage。结构检查或库 import 检查的 UNVERIFIED 按原样记录。
-2. `halcon-mcp style scan "<项目根>" --format json`，保存完整 JSON、命令与退出码。核对 `enforced_files[]` 覆盖最终清单、`skipped_exempt[]` 豁免理由和 `skipped[]` 缺口；适用 hard 检查全部通过且受约束范围完整。退出码 1 为确定性 FAIL，2 为覆盖 UNVERIFIED，3 为编码或调用错误；扫描 PASS 继续人工核对全部 hard 卡。资源配对及 A-IMAGE 告警逐条复核，图像语义以输出契约为准。
+2. `halcon-mcp style scan "<项目根>" --format json`，保存完整 JSON、命令与退出码。核对 `enforced_files[]` 覆盖最终清单、`skipped_exempt[]` 豁免理由和 `skipped[]` 缺口。schema 3 的 `r02.mode` 应为 `project`，`--samples` 仅供提炼取证。核对 `r02.rules` 中的项目参数和来源，按过程查看 `typography`，分段、注释密度及无法判定项逐条复核。适用 hard 检查须全部通过且受约束范围完整。退出码 1 为确定性 FAIL，2 为覆盖 UNVERIFIED，3 为编码或调用错误。扫描 PASS 继续人工核对全部 hard 卡。资源配对及 A-IMAGE 告警逐条复核，图像语义以输出契约为准。
 3. 显式 `run_hdevelop` 执行准确版本，库使用精确 import 的 `.hdev` driver。对产物进行非退化抽检：存在性、数量/维度、空对象、全零/全常量图、几何范围、通道/颜色等按输出契约选择；每个验收断言验证至少一个相关失败场景被拒绝，保存正反例实际结果。记录与先前基线的关键输出对比。
 
 预检完整通过只证明进入审查的资格；execution_status、accuracy_status 与规则结论分别记录。

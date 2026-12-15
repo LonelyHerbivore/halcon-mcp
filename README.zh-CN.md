@@ -118,11 +118,11 @@
 为了让 AI 写出的 HALCON 代码不只是一次性跑通的脚本，而是可长期维护、可复算审计的工程交付物，项目内置了一套编码规范框架（`halcon-mcp style` + 两个内置 Skill）：
 
 - **可组合规范与不可绕过的工程底线**：
-  - 内置 `engineering` 工程基线（`E01` 正常/异常路径资源创建与释放配对、`E02` 具备判别力且有正反例验证的验收断言、`E03` 含 SHA-256 快照与指标分母的可复算证据）以及 `default` v5 编码规范（附 `templates_and_checklist.md` 四个骨架与五条首轮证据自检），其规则涵盖（命名、格式、优先原生批量能力、易失败过程输出初值前置、禁用算子清单等）。
+  - 内置 `engineering` 工程基线（`E01` 正常/异常路径资源创建与释放配对、`E02` 具备判别力且有正反例验证的验收断言、`E03` 含 SHA-256 快照与指标分母的可复算证据）以及 `default` v6 编码规范（附 `templates_and_checklist.md` 四个骨架与五条首轮证据自检），其规则涵盖（命名、格式、优先原生批量能力、易失败过程输出初值前置、禁用算子清单等）。
   - 运行 `halcon-mcp style use <profile> --dest <项目根>` 会把内置 `engineering` 基线、选中 profile 及递归 `inherits` 组合落盘到项目的 `halcon-mcp/` 目录，生成 schema 2 的 `metadata.json`，在 `composition` 中留存来源快照并校验全部复制文件的 SHA-256。
 - **确定性静态扫描（`halcon-mcp style scan`）**：
-  - Schema 2 结构化输出区分 `enforced_files[]`（受约束文件）、`skipped_exempt[]`（豁免探针）、未读 `skipped[]` 与带规则来源、坐标、置信度和 `hard` / `advisory` 级别的 `checks[]`。
-  - 支持通过 profile 的 `forbidden_operators` 或可重复参数 `--forbid-operator` 拦截禁用算子（例如在纯传统视觉项目中一票否决 `dl_*` / Deep OCR），并确定性检查恒真验收断言（`E02`）、输出晚初始化（`R07.2`），同时给出资源配对（`E01`）与同源通道覆写（`A-IMAGE`）的 advisory 告警。
+  - Schema 3 保留 `enforced_files[]`（受约束文件）、`skipped_exempt[]`（豁免探针）、未读 `skipped[]` 与带定位的 `checks[]`。R02 逐项列出来源、版本、适用范围、实际值与复核原因。
+  - 按 `forbidden_operators` 和可重复参数 `--forbid-operator` 拦截指定算子，检查恒真验收断言（`E02`）、忽略异常（`R07.2`）及未处理 `tuple_find` 哨兵的计数或索引（`R09`）。资源配对（`E01`）与同源通道覆写（`A-IMAGE`）提示复核，循环数量与嵌套深度供人工核对 R06。
   - 清晰的自动化门禁退出码：`0` 确定性检查通过，`1` hard FAIL，`2` 覆盖不完整（`UNVERIFIED`），`3` 编码或调用错误。
 - **两个内置 Agent Skills（由安装器自动同步至 Codex、Claude Code、DSH、Antigravity）**：
   - **`halcon-style-develop`** *（仅手动触发）*：仅在用户显式调用或明确要求运行时启动，包括将探针/实验代码晋级为交付 `.hdev`/`.hdvp`/`.hdpl` 的情况。执行完整 Pre-review 确定性预检门（`validate_hdevelop(validation_level="body")` + `style scan` + 真实 `run_hdevelop`）、分预算独立只读子代理审查（累计轮次与历史记录写入 `evidence/review_session.json`），以及 `style / execution / accuracy / evidence` 四状态门禁合成。
@@ -360,6 +360,8 @@ halcon-mcp index cleanup                      # 清理旧版本（被占用只�
 # HDevelop 风格只读扫描与全局风格库
 halcon-mcp style scan "D:\\work\\hdevelop" --format json
 halcon-mcp style scan . --format table --max-files 200 --forbid-operator create_deep_ocr
+halcon-mcp style scan . --format csv --no-compact
+halcon-mcp style scan "D:\work\references" --samples --format json
 halcon-mcp style list
 halcon-mcp style use default --dest . --force
 
@@ -380,7 +382,15 @@ halcon-mcp runtime view capture --image sample.png --zoom 2 --mode display
 halcon-mcp runtime sweep / compare / golden / evidence status|list|clean
 ```
 
-Schema 1 profile 仍保持可读，经 `style use` 生成 schema 2 项目副本；已有项目在明确覆盖授权后用 `--force` 迁移并保留 `.bak` 备份。完整规范结构、迁移说明与 `review_session.json` 审查证据格式见安装后的 `halcon-style-author` Skill 中 `references/profile-layout.md`。
+### 如何阅读 schema 3 风格报告
+
+`style scan` 从扫描入口向上查找到 Git 根为止，读取最近的项目 `halcon-mcp/metadata.json`，按 `files` 校验所有文件的 SHA-256。可选的 `r02.json` 也在校验范围内。例如 `{"schema_version":1,"confirmed":{"indent_width":2}}` 表示已确认每层缩进两空格。项目参数逐项优先于显式继承的快照。仅复制模板不会启用其中的规则。查看 `r02.rules` 即可了解未声明、冲突或无法解析的项及复核原因。资产损坏返回 3。
+
+启用 default v6 后，缩进含 Tab、违反每层四空格、分支或结束行错位，以及可确定的调用、逗号、赋值和注释间距错误都会触发 FAIL（退出码 1）。连续 10 条语句提示复核分段，过程累计至少 10 条语句且无正文注释提示复核注释。此类 REVIEW 不改变退出码。无可检查文件或受约束文件未读时返回 UNVERIFIED（2），已有硬失败优先。
+
+每个过程满足 `comment_lines = blank_lines + comments`。去掉两端空白后为空或仅一个星号的注释节点计为空行。`*text` 计为正文注释，同时违反 v6 格式。`statement_lines` 单独统计语句。`typography` 提供频次最高的十种缩进宽度或间距组合、其余计数 `other`、完整分母 `total`、可判定数 `evaluated` 和通过数 `passed`。紧凑与完整输出均省略源码正文。显式加 `--samples` 才进入提炼模式，保留全部可读样本的 R02 实测分布，包括偏离规范的样本，`passed` 为 null。其他规则、豁免和覆盖检查照常执行。详见[参数和输出示例](src/halcon_mcp/assets/skills/halcon-style-author/references/profile-layout.md)。
+
+项目 profile 元数据仍为 schema 2，兼容读取 schema 1。安装器在 `config/installer-agent-owners.json` 记录全局 default 的目录摘要，包含参数文件和模板。扫描和升级均保留既有项目副本。明确授权后用 `style use` 加 `--force` 更新，原目录保留为 `.bak`。
 
 ---
 

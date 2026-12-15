@@ -1,5 +1,10 @@
+import csv
 import hashlib
+import io
 import json
+import os
+import re
+import shutil
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -7,6 +12,8 @@ import pytest
 
 from halcon_mcp.cli.main import main
 from halcon_mcp.style import scan
+
+DEFAULT = Path(__file__).parents[1] / "src/halcon_mcp/assets/style/default"
 
 
 @pytest.fixture(autouse=True)
@@ -51,7 +58,7 @@ def source_lines(*lines: str) -> bytes:
     assert body is not None
     body.clear()
     for text in lines:
-        ET.SubElement(body, "c" if text.lstrip().startswith("*") else "l").text = text
+        ET.SubElement(body, "c" if not text.strip() or text.lstrip().startswith("*") else "l").text = text
     return ET.tostring(root, encoding="utf-8")
 
 
@@ -69,9 +76,10 @@ def test_style_scan_file_and_stable_json_without_source(tmp_path: Path, capsys: 
     assert code == 0
     assert set(report) == {
         "schema_version", "root", "totals", "heuristic", "enforced_files", "skipped_exempt",
-        "skipped", "checks", "scan_verdict", "policy_source", "forbidden_operators", "compact",
+        "skipped", "checks", "scan_verdict", "policy_source", "forbidden_operators", "compact", "r02",
     }
-    assert report["schema_version"] == 2
+    assert report["schema_version"] == 3
+    assert report["r02"]["rules"]["indent_width"]["reason"] == "no_profile"
     assert report["heuristic"] is True
     entry = report["enforced_files"][0]
     assert set(entry) == {
@@ -577,3 +585,403 @@ def test_old_hdev_cli_remains_available(tmp_path: Path, capsys: pytest.CaptureFi
     file = tmp_path / "existing.hdev"
     file.write_bytes(source("main"))
     assert call(["hdev", "check", str(file), "--require-main", "--json"], capsys)[0] == 0
+
+
+@pytest.fixture
+def style_library(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    library = tmp_path / "library"
+    shutil.copytree(DEFAULT, library / "default")
+    monkeypatch.setenv("HALCON_MCP_STYLE_HOME", str(library))
+    return library
+
+
+def confirm(profile: Path, **values: object) -> None:
+    raw = json.dumps({"schema_version": 1, "confirmed": values}).encode()
+    (profile / "r02.json").write_bytes(raw)
+    files = json.loads((profile / "metadata.json").read_bytes())["files"]
+    files["r02.json"] = hashlib.sha256(raw).hexdigest()
+    set_metadata(profile, files=files, schema_version=2)
+
+
+@pytest.fixture
+def v6_file(style_library: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> Path:
+    project = tmp_path / "project"
+    assert call(["style", "use", "default", "--dest", str(project)], capsys)[0] == 0
+    return project / "main.hdev"
+
+
+@pytest.mark.parametrize(("name", "samples", "expected"), [
+    ("default", False, 1), ("personal", False, 0), ("legacy", False, 0), ("default", True, 0),
+])
+def test_same_two_space_sample(
+    tmp_path: Path, style_library: Path, capsys: pytest.CaptureFixture[str],
+    name: str, samples: bool, expected: int,
+) -> None:
+    if name != "default":
+        profile = make_profile(style_library, name)
+        if name == "personal":
+            template = "templates_and_checklist.md"
+            raw = (DEFAULT / template).read_bytes()
+            (profile / template).write_bytes(raw)
+            files = json.loads((profile / "metadata.json").read_bytes())["files"]
+            files[template] = hashlib.sha256(raw).hexdigest()
+            set_metadata(profile, files=files, template_source="default@6", inherits=["default"])
+            confirm(profile, indent_width=2)
+    project = tmp_path / "project"
+    assert call(["style", "use", name, "--dest", str(project)], capsys)[0] == 0
+    file = project / "main.hdev"
+    file.write_bytes(source_lines("if (Ready)", "  Value := 1", "endif"))
+    before = {p: p.read_bytes() for p in project.rglob("*") if p.is_file()}
+    code, output, _ = call(["style", "scan", str(file), *(["--samples"] if samples else [])], capsys)
+    assert before == {p: p.read_bytes() for p in project.rglob("*") if p.is_file()}
+    report = json.loads(output)
+    assert code == expected and report["scan_verdict"] == ("FAIL" if expected else "PASS")
+    assert report["r02"]["mode"] == ("samples" if samples else "project")
+    rules = report["r02"]["rules"]
+    rule = rules["indent_width"]
+    assert (rule["profile"], rule["version"]) == (name, "6" if name == "default" else "1")
+    assert rule["scope"] and rule["hard"] is bool(not samples and name != "legacy")
+    assert rule["value"] == {"default": 4, "personal": 2, "legacy": None}[name]
+    if name == "personal":
+        assert rules["call_space"]["source"] == "halcon-mcp/inherited/default/r02.json"
+        assert rules["call_space"]["version"] == "6"
+    if name == "legacy":
+        assert rule["reason"] == "undeclared"
+    else:
+        assert rule["source"] == "halcon-mcp/r02.json"
+    typography = report["enforced_files"][0]["procedures"][0]["typography"]
+    assert typography["indent"]["distribution"] == {"0": 2, "2": 1}
+    assert typography["indent"]["total"] == 3
+    assert typography["indent"]["passed"] == (
+        None if samples or name == "legacy" else 3 if name == "personal" else 2
+    )
+    issues = [item for item in report["checks"] if item["rule_id"] == "R02-INDENT"]
+    if expected or name == "legacy":
+        assert len(issues) == 1
+        issue = issues[0]
+        assert issue["location"] == "main.hdev:main:2"
+        assert issue["version"] == rule["version"] and issue["source"] == rule["source"]
+        assert issue["severity"] == ("hard" if expected else "advisory")
+        assert issue["verdict"] == ("FAIL" if expected else "REVIEW")
+    else:
+        assert not issues
+
+
+@pytest.mark.parametrize(("lines", "expected"), [
+    (("if (Ok)", "Value := 1", "endif"), {"INDENT": [2]}),
+    (("for I := 0 to 2 by 1", "    A := 1", "    endfor"), {"INDENT": [3]}),
+    (("if (Ready)", "    elseif (Ok)", "    else", "endif"), {"INDENT": [2, 3]}),
+    (("while (Ok)", "\tA := 1", "\t* test", "endwhile"), {"INDENT": [2, 3]}),
+    (("if (Ok)", "    while (Ready)", "    A := 1", "    endwhile", "endif"), {"INDENT": [3]}),
+    (("if (Ready)", "    if (Ok)", "        * 中文", "    endif", "else", "endif"), {}),
+    (("switch (Mode)", "    case 1:", "        Value := 1", "    default:", "        Value := 0",
+      "endswitch", "repeat", "    Value := Value + 1", "until (Value > 1)"), {}),
+    (("switch(Mode)", "    case 1:", "    Value := 1", "endswitch"), {"CALL-SPACE": [1], "INDENT": [3]}),
+    (("if (Ok)", "    * 写入结果", "    A := 1", "endif", "  * 说明"), {"INDENT": [5]}),
+    (("threshold(Image,Region,0,100)",), {"CALL-SPACE": [1], "COMMA-SPACE": [1]}),
+    (("if(Ready)", "elseif  (Other)", "endif"), {"CALL-SPACE": [1, 2]}),
+    (("A := [1 , 2]", "A := [1,  2]", "A := [1,\t2]"), {"COMMA-SPACE": [1, 2, 3]}),
+    (("A:=1", "B :=  2", "C  := 3"), {"ASSIGN-SPACE": [1, 2, 3]}),
+    (("*text", "*  text", "*\ttext"), {"COMMENT-FORMAT": [1, 2, 3]}),
+    (("* A:=B,c", "Text := 'A:=B,c'", 'Text := "x,y:=0"', r"Text := 'It\'s,a:=b'",
+      "A := rad(90)", "threshold (Image, Region, 0, 100)", "A := [1, 2,]"), {}),
+])
+def test_r02_locations(
+    v6_file: Path, capsys: pytest.CaptureFixture[str],
+    lines: tuple[str, ...], expected: dict[str, list[int]],
+) -> None:
+    v6_file.write_bytes(source_lines(*lines))
+    code, output, _ = call(["style", "scan", str(v6_file)], capsys)
+    report = json.loads(output)
+    assert code == int(bool(expected)) and report["scan_verdict"] == ("FAIL" if expected else "PASS")
+    actual: dict[str, list[int]] = {}
+    for check in report["checks"]:
+        assert check["hard"] and check["severity"] == "hard" and check["verdict"] == "FAIL"
+        assert check["source"] == "halcon-mcp/r02.json" and check["message"]
+        assert check["location"] == f"main.hdev:main:{check['body_line']}"
+        actual.setdefault(check["rule_id"].removeprefix("R02-"), []).append(check["body_line"])
+    assert actual == expected
+
+
+def test_r02_comment_nodes_and_missing_star(v6_file: Path) -> None:
+    root = ET.fromstring(source_lines("", "   ", "*", "*   ", "*text", "* 正常注释"))
+    v6_file.write_bytes(ET.tostring(root, encoding="utf-8"))
+    report = scan(v6_file)
+    proc = report["enforced_files"][0]["procedures"][0]
+    for counts in (proc, proc["typography"]):
+        assert [counts[k] for k in ("comment_lines", "blank_lines", "comments", "statement_lines")] == [6, 4, 2, 0]
+    assert [(c["rule_id"], c["body_line"]) for c in report["checks"]] == [("R02-COMMENT-FORMAT", 5)]
+    root.findall("procedure/body/c")[4].text = "正文"
+    v6_file.write_bytes(ET.tostring(root, encoding="utf-8"))
+    assert scan(v6_file)["checks"][0]["rule_id"] == "R02-COMMENT-FORMAT"
+
+
+@pytest.mark.parametrize(("count", "separator", "expected"), [
+    (9, None, []), (10, None, ["R02-LAYOUT", "R02-COMMENT"]),
+    (11, None, ["R02-LAYOUT", "R02-COMMENT"]), (10, "", ["R02-COMMENT"]),
+    (10, "*", ["R02-COMMENT"]), (10, "* 处理第二组", []),
+    (20, "* 处理第二组", ["R02-LAYOUT", "R02-LAYOUT"]),
+])
+def test_review_only(
+    v6_file: Path, capsys: pytest.CaptureFixture[str],
+    count: int, separator: str | None, expected: list[str],
+) -> None:
+    lines = ["Value := 1"] * count
+    if separator is not None:
+        lines.insert(count // 2, separator)
+    v6_file.write_bytes(source_lines(*lines))
+    code, output, _ = call(["style", "scan", str(v6_file)], capsys)
+    report = json.loads(output)
+    assert code == 0 and report["scan_verdict"] == "PASS"
+    assert [check["rule_id"] for check in report["checks"]] == expected
+    for check in report["checks"]:
+        assert not check["hard"] and check["severity"] == "advisory" and check["verdict"] == "REVIEW"
+        assert check["body_line"] <= check["end_body_line"]
+    if count == 20:
+        assert [(c["body_line"], c["end_body_line"]) for c in report["checks"]] == [(1, 10), (12, 21)]
+
+
+def test_sample_statistics_bounded_and_private(v6_file: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    lines = ["call" + " " * n + "('SECRET_BODY_MARKER', A)" for n in range(12)]
+    v6_file.write_bytes(source_lines(*lines, "Value:=1", "Value := [1,2, 3]"))
+    args = ["style", "scan", str(v6_file)]
+    for option in ("--compact", "--no-compact"):
+        code, output, _ = call([*args, option, "--samples"], capsys)
+        assert code == 0 and "SECRET_BODY_MARKER" not in output
+        report = json.loads(output)
+        proc = report["enforced_files"][0]["procedures"][0]
+        assert ("variables" in proc) is (option == "--no-compact")
+        metric = proc["typography"]["call"]
+        assert metric["total"] == 12 and metric["passed"] is None
+        assert len(metric["distribution"]) == 10 and metric["other"] == 2
+        assert sum(metric["distribution"].values()) + metric["other"] == metric["total"]
+        assert proc["typography"]["assign"]["distribution"] == {"0,0": 1, "1,1": 1}
+        assert proc["typography"]["comma"]["distribution"] == {"0,1": 13, "0,0": 1}
+    code, output, _ = call([*args, "--format", "table"], capsys)
+    assert code == 1 and "R02-CALL-SPACE" in output and "SECRET_BODY_MARKER" not in output
+    assert {"comments", "blank_lines", "comment_lines", "statement_lines", "typography"} <= set(
+        output.splitlines()[0].split("\t"))
+    code, output, _ = call([*args, "--format", "csv", "--no-compact"], capsys)
+    assert code == 1 and "SECRET_BODY_MARKER" not in output
+    row, = csv.DictReader(io.StringIO(output))
+    assert row["schema_version"] == "3" and row["scan_verdict"] == "FAIL" and row["procedure"] == "main"
+    assert json.loads(row["r02"])["version"] == "6"
+    assert json.loads(row["checks"])[0]["location"] == "main.hdev:main:1"
+    typography = json.loads(row["typography"])
+    for key in ("call", "comma", "assign"):
+        assert typography[key]["passed"] == {"call": 1, "comma": 13, "assign": 1}[key]
+
+
+def test_samples_keep_other_checks_and_coverage(v6_file: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    v6_file.write_bytes(source_lines("A:=1"))
+    (v6_file.parent / "bad.hdev").write_bytes(b"bad")
+    (v6_file.parent / "probe_tmp.hdev").write_bytes(source("ignored"))
+    args = ["style", "scan", str(v6_file.parent), "--samples"]
+    code, output, _ = call(args, capsys)
+    assert code == 2 and json.loads(output)["scan_verdict"] == "UNVERIFIED"
+    v6_file.write_bytes(source_lines(
+        "for I := 0 to 1 by 1", "dev_display(Image)", "endfor",
+        "try", "catch (Error)", "Status := 0", "endtry",
+        "tuple_find (Values, Target, Indices)", "MatchCount := |Indices|",
+        "assert (1 = 1)", "open_file ('result', 'output', Handle)",
+    ))
+    code, output, _ = call([*args, "--forbid-operator", "dev_display"], capsys)
+    report = json.loads(output)
+    assert code == 1 and report["scan_verdict"] == "FAIL"
+    assert report["totals"] == {"files": 3, "ok": 1, "skipped": 1, "exempt": 1, "error": 1, "procedures": 1}
+    assert {c["rule_id"]: c["severity"] for c in report["checks"]} == {
+        "R-OP": "hard", "E01": "advisory", "E02": "hard", "R07.2": "hard", "R09-TUPLE-FIND": "hard",
+    }
+    # R06 retains loop evidence for manual review, including a top-level loop.
+    proc = report["enforced_files"][1]["procedures"][0]
+    assert proc["for_count"] == proc["max_for_depth"] == 1
+    assert proc["typography"]["call"]["distribution"]["0"] == 1
+
+
+def test_ambiguous_depth_and_independent_checks(v6_file: Path) -> None:
+    v6_file.write_bytes(source_lines("if (Ready)", "Value := 1", "endfor", "After := 2"))
+    report = scan(v6_file)
+    assert report["scan_verdict"] == "PASS" and report["checks"]
+    assert all(c["rule_id"] == "R02-INDENT" and not c["hard"] and c["body_line"] <= 3
+               for c in report["checks"])
+    v6_file.write_bytes(source_lines("if (Ready)", "  Value:=1"))
+    report = scan(v6_file)
+    assert {c["rule_id"] for c in report["checks"] if c["hard"]} == {"R02-INDENT", "R02-ASSIGN-SPACE"}
+    v6_file.write_bytes(source_lines(
+        "if (Ready)", "    while (More)", "    endfor", "    Value := 1", "endif",
+        "if (Next)", "Value := 1", "endif",
+    ))
+    assert [(c["body_line"], c["verdict"]) for c in scan(v6_file)["checks"]] == [
+        (1, "REVIEW"), (7, "FAIL"),
+    ]
+
+
+def test_old_default_applies_only_its_original_format_section(
+    tmp_path: Path, style_library: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    profile = make_profile(style_library, "old")
+    old_format = """## 2. 代码格式
+
+- 使用 4 个空格缩进。
+- 算子名称与左括号之间保留一个空格。
+- 算子参数之间使用逗号和空格分隔。
+- 不同算法阶段之间使用空行分隔。
+- 使用 `*` 编写简洁的注释，说明算法目的和关键处理逻辑，注释使用语言由当前系统语言决定。
+
+**R02** — `scope: project-specific` / `severity: hard`
+
+- 适用对象：最终文件新增或修改的正文。
+- 满足条件：缩进为每级 4 空格，算子与左括号间一个空格，逗号后一个空格，算法阶段间空行；注释表达目的。
+- 反例：同一嵌套层级混用 Tab 与空格；`threshold(Image,Region,0,100)`。
+- 所需证据：正文行及格式审查记录。
+- PASS·FAIL·UNVERIFIED：全部符合为 PASS；任一格式违例为 FAIL；正文不可读取为 UNVERIFIED。
+
+## 3. 算法实现
+"""
+    document = profile / "HALCON_CODING_STANDARDS.md"
+    document.write_bytes(old_format.encode())
+    hashes = json.loads((profile / "metadata.json").read_bytes())["files"]
+    hashes[document.name] = hashlib.sha256(document.read_bytes()).hexdigest()
+    set_metadata(profile, files=hashes, name="default", version="5")
+    assert call(["style", "use", "old", "--dest", str(tmp_path)], capsys)[0] == 0
+    file = tmp_path / "main.hdev"
+    file.write_bytes(source_lines("if(Ready)", "  A:=[1,2]", "endif", "*text", "threshold(Image,R,0,1)"))
+    report = scan(file)
+    assert report["r02"]["version"] == "5"
+    assert {(c["rule_id"], c["body_line"]) for c in report["checks"] if c["hard"]} == {
+        ("R02-INDENT", 2), ("R02-CALL-SPACE", 5), ("R02-COMMA-SPACE", 5),
+    }
+    assert report["r02"]["rules"]["assign_before"]["reason"] == "undeclared"
+    assert not (tmp_path / "halcon-mcp/r02.json").exists()
+
+
+def test_missing_policy_and_damaged_metadata_are_distinct(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    file = tmp_path / "main.hdev"
+    file.write_bytes(source_lines("if (Ready)", "  A := 1", "endif"))
+    report = scan(file)
+    assert report["r02"]["rules"]["indent_width"]["status"] == "REVIEW"
+    assert [(c["body_line"], c["verdict"]) for c in report["checks"]] == [(2, "REVIEW")]
+    shutil.copytree(DEFAULT, tmp_path / "halcon-mcp")
+    (tmp_path / "halcon-mcp/metadata.json").unlink()
+    code, _, error = call(["style", "scan", str(file)], capsys)
+    assert code == 3 and "missing_file" in error
+
+
+def test_partial_parameters_template_does_not_imply_inheritance(
+    tmp_path: Path, style_library: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    profile = make_profile(style_library, "personal")
+    set_metadata(profile, template_source="default@6")
+    confirm(profile, call_space=0, assign_before=0, assign_after=0, layout_threshold=2)
+    assert call(["style", "use", "personal", "--dest", str(tmp_path)], capsys)[0] == 0
+    file = tmp_path / "main.hdev"
+    file.write_bytes(source_lines("if(Ready)", "  A:=1", "endif"))
+    report = scan(file)
+    assert report["scan_verdict"] == "PASS"
+    assert report["r02"]["rules"]["indent_width"]["reason"] == "undeclared"
+    assert {c["rule_id"] for c in report["checks"]} == {"R02-INDENT", "R02-LAYOUT"}
+    typography = report["enforced_files"][0]["procedures"][0]["typography"]
+    assert typography["indent"]["passed"] is None
+    assert typography["call"]["passed"] == typography["assign"]["passed"] == 1
+    file.write_bytes(source_lines("if (Ready)", "  A := 1", "endif"))
+    assert {c["rule_id"] for c in scan(file)["checks"] if c["hard"]} == {"R02-CALL-SPACE", "R02-ASSIGN-SPACE"}
+
+
+def test_conflicting_inherited_parameters_remain_advisory(
+    tmp_path: Path, style_library: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    confirm(make_profile(style_library, "two"), indent_width=2)
+    set_metadata(make_profile(style_library, "child"), inherits=["default", "two"])
+    assert call(["style", "use", "child", "--dest", str(tmp_path)], capsys)[0] == 0
+    file = tmp_path / "main.hdev"
+    file.write_bytes(source_lines("if (Ready)", "  Value := 0", "endif"))
+    report = scan(file)
+    assert report["scan_verdict"] == "PASS"
+    rule = report["r02"]["rules"]["indent_width"]
+    assert rule["reason"] == "conflict" and rule["value"] is None
+    assert {candidate["value"] for candidate in rule["candidates"]} == {2, 4}
+    assert report["checks"][0]["verdict"] == "REVIEW"
+    assert report["r02"]["rules"]["call_space"]["value"] == 1
+
+
+@pytest.mark.parametrize("parameters", [
+    {"indent_width": True}, {"allow_tabs": 0}, {"comma_before": -1},
+    {"layout_threshold": 0}, {"call_space": "1"}, {"unknown": 2},
+])
+def test_invalid_declared_parameters_are_damaged_assets(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], parameters: dict[str, object],
+) -> None:
+    profile = make_profile(tmp_path, "halcon-mcp")
+    confirm(profile, **parameters)
+    code, _, error = call(["style", "scan", str(tmp_path), "--samples"], capsys)
+    assert code == 3 and "invalid_format" in error and "r02.json" in error
+
+
+def test_rule_hash_errors_cannot_fall_back_to_review(v6_file: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    v6_file.write_bytes(source_lines("Value := 1"))
+    asset = v6_file.parent / "halcon-mcp/r02.json"
+    asset.write_bytes(asset.read_bytes() + b" ")
+    for mode in ([], ["--samples"]):
+        code, _, error = call(["style", "scan", str(v6_file), *mode], capsys)
+        assert code == 3 and "SHA-256" in error
+    asset.unlink()
+    code, _, error = call(["style", "scan", str(v6_file)], capsys)
+    assert code == 3 and "missing_file" in error
+
+
+def test_all_default_template_examples(v6_file: Path) -> None:
+    template = (DEFAULT / "templates_and_checklist.md").read_text(encoding="utf-8")
+    examples = re.findall(r"```hdevelop\n(.*?)\n```", template, flags=re.S)
+    assert len(examples) >= 7 and "MinArea := 100" in examples[0]
+    for index, example in enumerate(examples):
+        v6_file.write_bytes(source_lines(*example.splitlines()))
+        report = scan(v6_file)
+        assert report["scan_verdict"] == "PASS", (index, report["checks"])
+        if not index:
+            assert not report["checks"]
+
+
+@pytest.mark.skipif(not os.getenv("HALCON_MCP_RUNTIME_PYTHON"), reason="UNVERIFIED: 未指定真实 Runtime")
+def test_real_v6_template(v6_file: Path, tmp_path: Path) -> None:
+    from halcon_mcp.runtime.controller import RuntimeController, RuntimeWorkerConfig
+    from halcon_mcp.runtime.tools import (
+        RuntimeToolContext,
+        edit_hdevelop_code,
+        read_hdevelop_code,
+        run_hdevelop,
+        validate_hdevelop,
+    )
+
+    config = RuntimeWorkerConfig(
+        python=Path(os.environ["HALCON_MCP_RUNTIME_PYTHON"]), home=tmp_path, allowed_roots=(tmp_path,),
+    )
+    controller = RuntimeController(config)
+    ctx = RuntimeToolContext(controller, config.resolved_runs_dir(), home=tmp_path, allowed_roots=(tmp_path,))
+    template = (DEFAULT / "templates_and_checklist.md").read_text(encoding="utf-8")
+    example = template.split("```hdevelop\n", 1)[1].split("\n```", 1)[0]
+    try:
+        for size, expected in [(10, [[1], [15], [35]]), (4, [[0], [], []])]:
+            path = str(v6_file.with_name(f"rectangle_{size}.hdev"))
+            code = f"gen_rectangle1 (Region, 10, 30, {10 + size}, {30 + size})\n\n{example}"
+            preview = edit_hdevelop_code(ctx, path, mode="create", code=code, dry_run=True)
+            assert preview["ok"] and preview["preview"]["code"] == code
+            commit = edit_hdevelop_code(ctx, path, mode="create", code=code, dry_run=False)
+            sha = preview["predicted_sha256"]
+            assert commit["ok"] and commit["file_sha256"] == sha and commit["validation"]["status"] == "PASS"
+            read = read_hdevelop_code(ctx, path, "main", expected_sha256=sha, format="json")
+            assert read["ok"] and not read["incomplete_semantic_view"]
+            assert [line["text"] for line in read["lines"]] == code.splitlines()
+            parsed = validate_hdevelop(ctx, path, "main", validation_level="body", expected_sha256=sha)
+            assert parsed["ok"] and parsed["body_verified"] and parsed["script_sha256"] == sha
+            report = scan(Path(path))
+            assert report["enforced_files"][0]["sha256"] == sha and not report["checks"]
+            outputs = ["Number", "Row", "Column"]
+            result = run_hdevelop(ctx, path, outputs=outputs, capture_policy="none")
+            assert result["ok"] and result["executed_script_sha256"] == sha, result
+            actual = [result["variables"][key]["items"] for key in outputs]
+            assert actual == expected
+            print(result["halcon_version"], sha, actual)
+    finally:
+        controller.close()
