@@ -85,6 +85,16 @@ def _declared(project: Path, profile: Path, metadata: dict[str, Any]) -> dict[st
             for key, value in values.items()}
 
 
+def _identity_problem(snapshot: dict[str, Any]) -> str | None:
+    version = snapshot.get("version")
+    if not ((isinstance(version, str) and version.strip()) or (type(version) is int and version >= 0)):
+        return "missing_version"
+    name = snapshot.get("name")
+    if not isinstance(name, str) or not name.strip():
+        return "missing_name"
+    return None
+
+
 def resolve_rules(
     project: Path, metadata: dict[str, Any] | None, inherited: dict[str, dict[str, Any]],
     *, samples: bool,
@@ -105,6 +115,13 @@ def resolve_rules(
         atoms: dict[str, list[dict[str, Any]]] = {}
         for parent in snapshot.get("direct_inherits", snapshot.get("inherits", [])):
             if parent not in inherited:
+                # A standalone legacy declaration can lack a local snapshot.
+                # Do not infer that parent's values from another baseline.
+                missing = {"profile": parent, "version": None, "value": None,
+                           "source": f"halcon-mcp/inherited/{parent}/metadata.json",
+                           "reason": "missing_parent"}
+                for key in _RULES:
+                    atoms.setdefault(key, []).append(missing)
                 continue
             for key, candidates in visit(parent).items():
                 group = atoms.setdefault(key, [])
@@ -112,6 +129,12 @@ def resolve_rules(
         if snapshot:
             for key, entry in _declared(project, profile, snapshot).items():
                 atoms[key] = [entry]
+            # Keep ambiguous overrides visible instead of falling back to a
+            # parent's apparently definite rule through an unidentified link.
+            problem = _identity_problem(snapshot)
+            if problem:
+                for key, group in atoms.items():
+                    atoms[key] = [{**choice, "reason": problem} for choice in group]
         visiting.remove(slug)
         resolved[slug] = atoms
         return atoms
@@ -122,10 +145,10 @@ def resolve_rules(
     rules: dict[str, dict[str, Any]] = {}
     for key, (rule_id, scope) in _RULES.items():
         choices = active.get(key, [])
-        reason = None
+        reason = next((choice["reason"] for choice in choices if "reason" in choice), None)
         if not choices:
-            reason = "undeclared" if metadata else "no_profile"
-        elif len({(choice["value"], choice["legacy"]) for choice in choices}) > 1:
+            reason = (_identity_problem(info) or "undeclared") if metadata else "no_profile"
+        elif not reason and len({(choice["value"], choice["legacy"]) for choice in choices}) > 1:
             reason = "conflict"
         if reason:
             atom = {**identity, "source": "halcon-mcp/metadata.json" if metadata else None,

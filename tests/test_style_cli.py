@@ -869,6 +869,211 @@ def test_missing_policy_and_damaged_metadata_are_distinct(
     assert code == 3 and "missing_file" in error
 
 
+@pytest.mark.parametrize("following", [
+    ["    Result := 1"],
+    ["    Result := 1", "    * 保留说明", "    Next := 2", "    Extra := 3"],
+    ["    if (More)", "        Result := 1", "    endif", "    Result := 2"],
+])
+def test_mismatched_end_keeps_outer_depth_uncertain(
+    v6_file: Path, capsys: pytest.CaptureFixture[str], following: list[str],
+) -> None:
+    args = ["style", "scan", str(v6_file)]
+    v6_file.write_bytes(source_lines("if (Ready)", *following, "endif"))
+    code, output, _ = call(args, capsys)
+    assert code == 0 and json.loads(output)["checks"] == []
+    v6_file.write_bytes(source_lines("if (Ready)", "    endfor", *following, "endif"))
+    code, output, _ = call(args, capsys)
+    report = json.loads(output)
+    assert code == 0 and report["scan_verdict"] == "PASS"
+    assert [(c["rule_id"], c["verdict"]) for c in report["checks"]] == [("R02-INDENT", "REVIEW")]
+    assert report["enforced_files"][0]["procedures"][0]["typography"]["indent"]["evaluated"] == 0
+
+
+@pytest.mark.parametrize("options", [[], ["--samples"]])
+def test_inherited_profile_requires_root_metadata(
+    tmp_path: Path, style_library: Path, capsys: pytest.CaptureFixture[str], options: list[str],
+) -> None:
+    set_metadata(make_profile(style_library, "child"), inherits=["default"])
+    assert call(["style", "use", "child", "--dest", str(tmp_path)], capsys)[0] == 0
+    profile = tmp_path / "halcon-mcp"
+    assert not (profile / "r02.json").exists() and (profile / "inherited/default/r02.json").exists()
+    file = tmp_path / "main.hdev"
+    file.write_bytes(source_lines("if (Ready)", "  Value := 1", "endif"))
+    args = ["style", "scan", str(file)]
+    code, output, _ = call(args, capsys)
+    assert code == 1 and json.loads(output)["checks"][0]["source"] == "halcon-mcp/inherited/default/r02.json"
+    (profile / "metadata.json").unlink()
+    code, output, error = call([*args, *options], capsys)
+    assert code == 3 and not output and "missing_file" in error and "metadata.json" in error
+
+
+@pytest.mark.parametrize("version", [None, "", "   ", False, {}])
+def test_missing_rule_version_cannot_enable_hard_checks(
+    tmp_path: Path, style_library: Path, capsys: pytest.CaptureFixture[str], version: object,
+) -> None:
+    child = make_profile(style_library, "child")
+    set_metadata(child, inherits=["default"], version=version)
+    confirm(child, indent_width=4)
+    if version is None:
+        path = child / "metadata.json"
+        metadata = json.loads(path.read_bytes())
+        del metadata["version"]
+        path.write_text(json.dumps(metadata), encoding="utf-8")
+    assert call(["style", "use", "child", "--dest", str(tmp_path)], capsys)[0] == 0
+    file = tmp_path / "main.hdev"
+    file.write_bytes(source_lines("if (Ready)", "  Value := 1", "endif"))
+    code, output, _ = call(["style", "scan", str(file)], capsys)
+    report = json.loads(output)
+    rule = report["r02"]["rules"]["indent_width"]
+    assert code == 0 and report["scan_verdict"] == "PASS"
+    assert rule["reason"] == "missing_version" and rule["value"] is None and not rule["hard"]
+    assert [c["body_line"] for c in report["checks"] if c["rule_id"] == "R02-INDENT"] == [2]
+    assert all(c["verdict"] == "REVIEW" for c in report["checks"])
+    assert report["enforced_files"][0]["procedures"][0]["typography"]["indent"]["passed"] is None
+
+
+def test_unresolved_old_parent_and_missing_composed_snapshot(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], style_library: Path,
+) -> None:
+    # A standalone legacy declaration has no project snapshot to inspect.
+    profile = make_profile(tmp_path, "halcon-mcp")
+    set_metadata(profile, inherits=["default"])
+    file = tmp_path / "main.hdev"
+    file.write_bytes(source_lines("if (Ready)", "  Value := 1", "endif"))
+    report = scan(file)
+    assert report["scan_verdict"] == "PASS"
+    assert report["r02"]["rules"]["indent_width"]["reason"] == "missing_parent"
+    # A composed profile promises the inherited snapshot. Even a regenerated
+    # files manifest must not conceal a lost dependency.
+    set_metadata(make_profile(style_library, "child"), inherits=["default"])
+    assert call(["style", "use", "child", "--dest", str(tmp_path), "--force"], capsys)[0] == 0
+    (profile / "inherited/default").rename(tmp_path / "detached")
+    files = json.loads((profile / "metadata.json").read_bytes())["files"]
+    set_metadata(profile, files={k: v for k, v in files.items() if not k.startswith("inherited/default/")})
+    for options in ([], ["--samples"]):
+        code, _, error = call(["style", "scan", str(file), *options], capsys)
+        assert code == 3 and "missing_file" in error
+
+
+@pytest.mark.parametrize("options", [[], ["--samples"]])
+def test_nested_projects_resolve_policy_per_file(
+    tmp_path: Path, style_library: Path, capsys: pytest.CaptureFixture[str], options: list[str],
+) -> None:
+    root = tmp_path / "outer"
+    child = root / "inner"
+    personal = make_profile(style_library, "two")
+    confirm(personal, indent_width=2)
+    set_metadata(personal, forbidden_operators=["dev_display"])
+    for name, dest in (("default", root), ("two", child)):
+        assert call(["style", "use", name, "--dest", str(dest)], capsys)[0] == 0
+    (root / "main.hdev").write_bytes(source_lines("Value := 1"))
+    file = child / "src/main.hdev"
+    file.parent.mkdir()
+    file.write_bytes(source_lines("if (Ready)", "  Value := 1", "endif"))
+    file_digest = hashlib.sha256(file.read_bytes()).hexdigest()
+    for entry in (root, child, file.parent, file):
+        code, output, _ = call(["style", "scan", str(entry), *options], capsys)
+        report = json.loads(output)
+        assert code == 0 and report["scan_verdict"] == "PASS"
+        nested = next(e for e in report["enforced_files"] if e["sha256"] == file_digest)
+        policy = nested.get("r02", report["r02"])
+        assert policy["profile"] == "two" and policy["rules"]["indent_width"]["value"] == 2
+        assert nested.get("policy_source", report["policy_source"])["path"] == str(child / "halcon-mcp/metadata.json")
+        assert nested["procedures"][0]["typography"]["indent"]["passed"] == (None if options else 3)
+    code, output, _ = call(["style", "scan", str(root), "--format", "csv", *options], capsys)
+    assert code == 0
+    rows = {row["relative_path"]: json.loads(row["r02"])["profile"] for row in csv.DictReader(io.StringIO(output))}
+    assert rows == {"main.hdev": "default", "inner/src/main.hdev": "two"}
+    code, output, _ = call(["style", "scan", str(root), "--format", "table", *options], capsys)
+    nested_line = next(line for line in output.splitlines() if line.startswith("r02[inner/src/main.hdev]="))
+    assert code == 0 and json.loads(nested_line.split("=", 1)[1])["profile"] == "two"
+    file.write_bytes(source_lines("dev_display (Image)"))
+    for entry in (root, child, file):
+        code, output, _ = call(["style", "scan", str(entry), *options], capsys)
+        assert code == 1 and json.loads(output)["checks"][0]["rule_id"] == "R-OP"
+    (child / "halcon-mcp/r02.json").write_bytes(b"damaged")
+    for entry in (root, child, file):
+        code, _, error = call(["style", "scan", str(entry), *options], capsys)
+        assert code == 3 and "SHA-256" in error
+
+
+@pytest.mark.parametrize("options", [[], ["--samples"]])
+def test_subdirectory_inheritance_stops_at_project_boundary(
+    tmp_path: Path, style_library: Path, capsys: pytest.CaptureFixture[str], options: list[str],
+) -> None:
+    child = tmp_path / "child"
+    child.mkdir()
+    file = child / "main.hdev"
+    file.write_bytes(source_lines("if (Ready)", "  Value := 1", "endif"))
+    personal = make_profile(style_library, "two")
+    confirm(personal, indent_width=2)
+    assert call(["style", "use", "two", "--dest", str(tmp_path)], capsys)[0] == 0
+
+    def verify(profile: str | None, expected: int) -> None:
+        for entry in (tmp_path, child, file):
+            code, output, _ = call(["style", "scan", str(entry), *options], capsys)
+            report = json.loads(output)
+            item, = report["enforced_files"]
+            rule = item.get("r02", report["r02"])["rules"]["indent_width"]
+            assert rule["profile"] == profile and code == expected
+            assert rule["hard"] == (not options and profile is not None)
+            assert [c["body_line"] for c in report["checks"] if c["severity"] == "hard"] == (
+                [2] if expected else [])
+
+    verify("two", 0)
+    # A prose-only child profile has no machine-confirmed rules. It must
+    # neither inherit the enclosing project implicitly nor be rewritten.
+    document = child / "halcon-mcp/HALCON_CODING_STANDARDS.md"
+    document.parent.mkdir()
+    document.write_text("# 项目规范", encoding="utf-8")
+    verify(None, 0)
+    assert list(document.parent.iterdir()) == [document]
+    document.unlink()
+    document.parent.rmdir()
+    (child / ".git").mkdir()
+    verify(None, 0)
+    assert call(["style", "use", "default", "--dest", str(child)], capsys)[0] == 0
+    verify("default", 0 if options else 1)
+
+
+def test_undeclared_parent_rule_cannot_activate_a_bundled_template(
+    tmp_path: Path, style_library: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    parent = make_profile(style_library, "parent")
+    set_metadata(parent, template_source="default@6")
+    confirm(parent, call_space=1)
+    set_metadata(make_profile(style_library, "child"), inherits=["parent"])
+    assert call(["style", "use", "child", "--dest", str(tmp_path)], capsys)[0] == 0
+    file = tmp_path / "main.hdev"
+    file.write_bytes(source_lines("if (Ready)", "  Value := 1", "endif"))
+    code, output, _ = call(["style", "scan", str(file)], capsys)
+    report = json.loads(output)
+    rules = report["r02"]["rules"]
+    assert code == 0 and rules["indent_width"]["reason"] == "undeclared"
+    assert rules["call_space"]["profile"] == "parent" and rules["call_space"]["hard"]
+    assert [(c["body_line"], c["verdict"]) for c in report["checks"]
+            if c["rule_id"] == "R02-INDENT"] == [(2, "REVIEW")]
+
+
+def test_unversioned_parent_does_not_displace_confirmed_child(
+    tmp_path: Path, style_library: Path, capsys: pytest.CaptureFixture[str],
+) -> None:
+    parent = make_profile(style_library, "parent")
+    confirm(parent, indent_width=4, call_space=0)
+    set_metadata(parent, version=None)
+    child = make_profile(style_library, "child")
+    confirm(child, indent_width=2)
+    set_metadata(child, inherits=["parent"])
+    assert call(["style", "use", "child", "--dest", str(tmp_path)], capsys)[0] == 0
+    file = tmp_path / "main.hdev"
+    file.write_bytes(source_lines("if (Ready)", "    Value := 1", "endif"))
+    report = scan(file)
+    rules = report["r02"]["rules"]
+    assert rules["call_space"]["reason"] == "missing_version"
+    assert rules["indent_width"]["value"] == 2 and rules["indent_width"]["hard"]
+    assert [(c["rule_id"], c["body_line"]) for c in report["checks"] if c["hard"]] == [("R02-INDENT", 2)]
+
+
 def test_partial_parameters_template_does_not_imply_inheritance(
     tmp_path: Path, style_library: Path, capsys: pytest.CaptureFixture[str],
 ) -> None:

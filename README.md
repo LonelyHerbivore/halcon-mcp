@@ -378,7 +378,9 @@ halcon-mcp runtime sweep / compare / golden / evidence status|list|clean
 
 ### Reading a schema 3 style scan
 
-`style scan` reads the nearest verified project `halcon-mcp/metadata.json` up to the Git root. The optional `r02.json` is covered by `metadata.json.files` (SHA-256). For example, `{"schema_version":1,"confirmed":{"indent_width":2}}` confirms two spaces per level. Each project setting overrides explicitly inherited snapshots. Copying a template alone enables no rules. Inspect `r02.rules` for missing, ambiguous or conflicting settings. Unresolved settings require review. Damaged assets return exit code 3.
+`style scan` looks up the nearest project for each file, stopping at the Git root or a project with only a prose standard. Top-level `r02`, `policy_source` and `forbidden_operators` describe the scan entry point. When a file belongs to another project, use the corresponding fields on its `enforced_files[]` entry. This also applies to `--samples`.
+
+`halcon-mcp/metadata.json` lists SHA-256 hashes in `files`, including the optional `r02.json`. For example, `{"schema_version":1,"confirmed":{"indent_width":2}}` confirms two spaces per level. Each project setting overrides explicitly inherited snapshots. Copying a template alone enables no rules. Inspect `r02.rules` for missing versions, unresolved legacy inheritance, undeclared values or conflicts. These need review. Damaged assets, including a missing manifest or required snapshot in a composed project, return exit code 3.
 
 With default v6, tabs in indentation, incorrect four-space nesting, misaligned branches or closing lines, and definite violations of call, comma, assignment or comment spacing fail the scan (exit 1). Ten consecutive statements prompt a layout review. Ten or more statements without a substantive comment prompt a comment review. These `REVIEW` findings leave the exit code unchanged. A skipped required file or an empty scope yields `UNVERIFIED` (2) unless a hard failure takes priority.
 

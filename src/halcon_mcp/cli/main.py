@@ -2388,7 +2388,7 @@ def cmd_style(args: argparse.Namespace) -> int:
                             "procedure": proc.get("name"),
                             "schema_version": report["schema_version"],
                             "scan_verdict": report["scan_verdict"],
-                            "r02": report["r02"],
+                            "r02": item.get("r02", report["r02"]),
                             "checks": checks.get(proc.get("name"), []),
                         }
                         cells = [
@@ -2408,6 +2408,10 @@ def cmd_style(args: argparse.Namespace) -> int:
                         f"scan_verdict={report['scan_verdict']}"
                     )
                     print("r02=" + json.dumps(report["r02"], ensure_ascii=False, separators=(",", ":")))
+                    for item in entries:
+                        if "r02" in item:
+                            print(f"r02[{item['relative_path']}]="
+                                  + json.dumps(item["r02"], ensure_ascii=False, separators=(",", ":")))
                     for check in report["checks"]:
                         print(f"{check['severity']}\t{check['rule_id']}\t{check['location']}\t{check['message']}")
             if report["scan_verdict"] == "FAIL":

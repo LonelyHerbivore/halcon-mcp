@@ -55,30 +55,38 @@ def _levels(statements: list[str]) -> list[int | None]:
     levels: list[int | None] = []
     stack: list[tuple[str, int, int]] = []
     depth = 0
-    # A malformed inner branch can also obscure the outer pairing. Resume at
-    # the next top-level boundary instead of treating following bodies as flat.
-    uncertain = 0
+    # While recovering, only an actual matching end can close a pending block.
+    # An unrelated endfor inside an if says nothing about the following depth.
+    pending: list[str] = []
     for index, text in enumerate(statements):
         word = re.match(r"\w+", text)
         head = word[0] if word else ""
         level = depth
-        if uncertain:
-            uncertain += int(head in _OPEN) - int(head in _OPEN.values())
+        boundary = head in _BRANCH or head in _OPEN.values()
+        if pending or (boundary and not (
+            stack and (_BRANCH.get(head) == stack[-1][0] or _OPEN[stack[-1][0]] == head)
+        )):
+            if not pending:
+                start = stack[0][1] if stack else index
+                levels[start:] = [None] * (index - start)
+                pending = [_OPEN[opener] for opener, _, _ in stack]
+                if not pending and head in _BRANCH:
+                    pending.append(_OPEN[_BRANCH[head]])
+                stack.clear()
+                depth = 0
+            if head in _OPEN:
+                pending.append(_OPEN[head])
+            elif head in _OPEN.values() and head in pending:
+                # A matching outer end also bounds any broken inner blocks.
+                while pending:
+                    if pending.pop() == head:
+                        break
             levels.append(None)
             continue
         if head in _OPEN:
             stack.append((head, index, depth))
             depth += 1
-        elif head in _BRANCH or head in _OPEN.values():
-            if not stack or not (
-                _BRANCH.get(head) == stack[-1][0] or _OPEN[stack[-1][0]] == head
-            ):
-                start = stack[0][1] if stack else index
-                levels[start:] = [None] * (index - start + 1)
-                uncertain = max(1, len(stack)) if head in _BRANCH else max(0, len(stack) - 1)
-                stack.clear()
-                depth = 0
-                continue
+        elif boundary:
             opener, _, level = stack[-1]
             if head in _BRANCH:
                 level += int(opener == "switch")

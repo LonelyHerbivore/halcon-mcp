@@ -11,6 +11,8 @@ import stat
 import tempfile
 from collections import Counter
 from collections.abc import Callable
+from dataclasses import dataclass
+from functools import cache
 from pathlib import Path, PureWindowsPath
 from typing import Any
 
@@ -446,6 +448,30 @@ def _scan_file(path: Path, relative_path: str, *, r02: dict[str, Any], limited: 
     return entry
 
 
+@dataclass(frozen=True)
+class _ScanPolicy:
+    root: Path
+    source: dict[str, str] | None
+    forbidden: set[str]
+    r02: dict[str, Any]
+
+
+def _project_policy(root: Path, forbidden: set[str], samples: bool) -> _ScanPolicy:
+    profile = root / "halcon-mcp"
+    metadata = _verify_profile(profile)
+    inherited = {}
+    # A composed project must supply every declared snapshot, even if a
+    # rewritten files manifest no longer lists a missing dependency.
+    if "composition" in metadata or "direct_inherits" in metadata or (profile / "inherited").exists():
+        for slug in metadata.get("inherits", []):
+            inherited[slug] = _verify_profile(profile / "inherited" / slug)
+    metadata_file = profile / "metadata.json"
+    source = {"path": str(metadata_file), "sha256": hashlib.sha256(metadata_file.read_bytes()).hexdigest()}
+    operators = forbidden.union(_operator_names(metadata.get("forbidden_operators", [])))
+    return _ScanPolicy(root, source, operators,
+                       style_rules.resolve_rules(profile, metadata, inherited, samples=samples))
+
+
 def scan(path: Path, *, max_files: int = 200, include_skipped_dirs: bool = False,
          compact: bool = True, forbidden_operators: list[str] | None = None,
          samples: bool = False) -> dict[str, Any]:
@@ -474,33 +500,33 @@ def scan(path: Path, *, max_files: int = 200, include_skipped_dirs: bool = False
     else:
         raise ValueError("扫描路径须为普通文件或目录")
     forbidden = set(_operator_names(forbidden_operators or []))
-    policy_source = None
-    metadata = None
-    inherited = {}
-    scope_root = base
-    for parent in (base, *base.parents):
-        metadata_file = parent / "halcon-mcp" / "metadata.json"
-        if metadata_file.exists() or (metadata_file.parent / style_rules.PARAMETERS).exists():
-            metadata = _verify_profile(metadata_file.parent)
-            for slug in metadata.get("inherits", []):
-                snapshot = metadata_file.parent / "inherited" / slug
-                if snapshot.exists():
-                    inherited[slug] = _verify_profile(snapshot)
-            forbidden.update(_operator_names(metadata.get("forbidden_operators", [])))
-            policy_source = {"path": str(metadata_file),
-                             "sha256": hashlib.sha256(metadata_file.read_bytes()).hexdigest()}
-            scope_root = parent
-            break
-        if (parent / ".git").exists():
-            scope_root = parent
-            break
-    r02 = style_rules.resolve_rules(scope_root / "halcon-mcp", metadata, inherited, samples=samples)
+
+    @cache
+    def policy_for(directory: Path) -> _ScanPolicy:
+        profile = directory / "halcon-mcp"
+        # The reserved inherited/ tree also identifies a composed profile
+        # whose root manifest was lost. Never fall through to an ancestor.
+        if any(os.path.lexists(profile / name) for name in (
+            "metadata.json", style_rules.PARAMETERS, "inherited",
+        )):
+            return _project_policy(directory, forbidden, samples)
+        if (directory / ".git").exists() or (profile / _MAIN_DOCUMENT).is_file():
+            scope = directory
+        elif directory.parent == directory:
+            scope = base
+        else:
+            return policy_for(directory.parent)
+        return _ScanPolicy(scope, None, forbidden,
+                           style_rules.resolve_rules(profile, None, {}, samples=samples))
+
+    entry_policy = policy_for(base)
     candidates = sorted(candidates, key=lambda item: item.relative_to(base).as_posix())
     file_reports: list[dict[str, Any]] = []
     exempt: list[dict[str, Any]] = []
     for candidate in candidates:
         relative = candidate.relative_to(base)
-        scope_dirs = (*candidate.relative_to(scope_root).parts[:-1], scope_root.name)
+        policy = policy_for(candidate.parent)
+        scope_dirs = (*candidate.relative_to(policy.root).parts[:-1], policy.root.name)
         reason = ("exempt_directory" if any(part.lower() in _EXEMPT_DIRS for part in scope_dirs)
                   else "exempt_prefix" if candidate.stem.lower().startswith(("probe_", "diag_", "test_"))
                   else None)
@@ -508,7 +534,10 @@ def scan(path: Path, *, max_files: int = 200, include_skipped_dirs: bool = False
             exempt.append({"relative_path": relative.as_posix(), "reason": reason})
             continue
         entry = _scan_file(candidate, relative.as_posix(), limited=len(file_reports) >= max_files,
-                           compact=compact, forbidden=forbidden, r02=r02)
+                           compact=compact, forbidden=policy.forbidden, r02=policy.r02)
+        if policy is not entry_policy:
+            entry.update(policy_source=policy.source, r02=policy.r02,
+                         forbidden_operators=sorted(policy.forbidden))
         if entry["status"] == "exempt":
             exempt.append({"relative_path": entry["relative_path"], "reason": entry["reason"],
                            "sha256": entry["sha256"]})
@@ -521,7 +550,7 @@ def scan(path: Path, *, max_files: int = 200, include_skipped_dirs: bool = False
     checks = [check for item in file_reports for check in item["checks"]]
     hard_fail = any(check["severity"] == "hard" for check in checks)
     return {
-        "schema_version": 3, "root": str(root), "r02": r02,
+        "schema_version": 3, "root": str(root), "r02": entry_policy.r02,
         "totals": {
             "files": len(file_reports) + len(exempt),
             "ok": sum(item["status"] == "ok" for item in file_reports),
@@ -530,8 +559,8 @@ def scan(path: Path, *, max_files: int = 200, include_skipped_dirs: bool = False
             "procedures": sum(len(item["procedures"]) for item in file_reports),
         },
         "heuristic": True, "enforced_files": file_reports, "skipped_exempt": exempt,
-        "skipped": skipped, "checks": checks, "policy_source": policy_source,
-        "forbidden_operators": sorted(forbidden),
+        "skipped": skipped, "checks": checks, "policy_source": entry_policy.source,
+        "forbidden_operators": sorted(entry_policy.forbidden),
         "scan_verdict": "FAIL" if hard_fail else "UNVERIFIED" if skipped or not file_reports else "PASS",
         "compact": compact,
     }

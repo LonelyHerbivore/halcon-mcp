@@ -384,7 +384,9 @@ halcon-mcp runtime sweep / compare / golden / evidence status|list|clean
 
 ### 如何阅读 schema 3 风格报告
 
-`style scan` 从扫描入口向上查找到 Git 根为止，读取最近的项目 `halcon-mcp/metadata.json`，按 `files` 校验所有文件的 SHA-256。可选的 `r02.json` 也在校验范围内。例如 `{"schema_version":1,"confirmed":{"indent_width":2}}` 表示已确认每层缩进两空格。项目参数逐项优先于显式继承的快照。仅复制模板不会启用其中的规则。查看 `r02.rules` 即可了解未声明、冲突或无法解析的项及复核原因。资产损坏返回 3。
+`style scan` 从每个文件所在目录向上查找最近的项目规范，遇到 Git 根或只有自然语言规范的项目即停止。顶层 `r02`、`policy_source` 和 `forbidden_operators` 描述扫描入口。文件属于另一项目时，以对应 `enforced_files[]` 中的同名字段为准。`--samples` 也按此方式确定规则来源。
+
+扫描按 `halcon-mcp/metadata.json` 的 `files` 校验文件的 SHA-256，包括可选的 `r02.json`。例如 `{"schema_version":1,"confirmed":{"indent_width":2}}` 表示已确认每层缩进两空格。项目参数逐项优先于显式继承的快照。仅复制模板不会启用其中的规则。版本缺失、旧规范继承来源不明、未声明或有冲突的参数需要复核，原因见 `r02.rules`。资产损坏返回 3，包括组合项目丢失根清单或必需的继承快照。
 
 启用 default v6 后，缩进含 Tab、违反每层四空格、分支或结束行错位，以及可确定的调用、逗号、赋值和注释间距错误都会触发 FAIL（退出码 1）。连续 10 条语句提示复核分段，过程累计至少 10 条语句且无正文注释提示复核注释。此类 REVIEW 不改变退出码。无可检查文件或受约束文件未读时返回 UNVERIFIED（2），已有硬失败优先。
 
