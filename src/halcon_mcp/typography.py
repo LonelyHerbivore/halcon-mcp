@@ -50,38 +50,43 @@ class _Distribution:
                 "evaluated": self.evaluated, "passed": self.passed if self.evaluated else None}
 
 
-def _levels(statements: list[str]) -> list[int | None]:
-    """Defer depth checks until pairs are known. Discard ambiguous spans on mismatch."""
-    levels: list[int | None] = []
+@dataclass(frozen=True)
+class _Level:
+    # Under an unmatched outer block, a balanced inner block still provides
+    # a lower bound. Its body cannot be flush left at any possible depth.
+    depth: int
+    exact: bool
+
+
+_UNKNOWN = _Level(0, False)
+
+
+def _levels(statements: list[str]) -> list[_Level]:
+    """Only a closer matching the innermost open block can restore a known depth."""
+    levels: list[_Level] = []
     stack: list[tuple[str, int, int]] = []
     depth = 0
-    # While recovering, only an actual matching end can close a pending block.
-    # An unrelated endfor inside an if says nothing about the following depth.
+    # Keep unmatched enclosing blocks separate from new, locally paired ones.
     pending: list[str] = []
     for index, text in enumerate(statements):
         word = re.match(r"\w+", text)
         head = word[0] if word else ""
         level = depth
         boundary = head in _BRANCH or head in _OPEN.values()
-        if pending or (boundary and not (
+        if boundary and not (
             stack and (_BRANCH.get(head) == stack[-1][0] or _OPEN[stack[-1][0]] == head)
-        )):
-            if not pending:
-                start = stack[0][1] if stack else index
-                levels[start:] = [None] * (index - start)
-                pending = [_OPEN[opener] for opener, _, _ in stack]
-                if not pending and head in _BRANCH:
-                    pending.append(_OPEN[_BRANCH[head]])
+        ):
+            if stack:
+                start = stack[0][1]
+                levels[start:] = [_UNKNOWN] * (index - start)
+                pending.extend(_OPEN[opener] for opener, _, _ in stack)
                 stack.clear()
                 depth = 0
-            if head in _OPEN:
-                pending.append(_OPEN[head])
-            elif head in _OPEN.values() and head in pending:
-                # A matching outer end also bounds any broken inner blocks.
-                while pending:
-                    if pending.pop() == head:
-                        break
-            levels.append(None)
+            if pending and head == pending[-1]:
+                pending.pop()
+            elif not pending and head in _BRANCH:
+                pending.append(_OPEN[_BRANCH[head]])
+            levels.append(_UNKNOWN)
             continue
         if head in _OPEN:
             stack.append((head, index, depth))
@@ -94,10 +99,10 @@ def _levels(statements: list[str]) -> list[int | None]:
             else:
                 stack.pop()
                 depth = level
-        levels.append(level)
+        levels.append(_Level(level, not pending))
     if stack:
         start = stack[0][1]
-        levels[start:] = [None] * (len(levels) - start)
+        levels[start:] = [_UNKNOWN] * (len(levels) - start)
     return levels
 
 
@@ -143,7 +148,7 @@ def analyze(
             issue(key, line, f"{key} 无法判定（{rule['reason']}），请按项目规范复核", hard=False)
             undecided.add(rule["rule_id"])
 
-    def indent(raw: str, line: int, level: int | None) -> None:
+    def indent(raw: str, line: int, level: _Level) -> None:
         space = raw[:len(raw) - len(raw.lstrip())]
         width = values["indent_width"]
         actual = _gap(space)
@@ -159,20 +164,23 @@ def analyze(
             issue("indent_width", line, "缩进包含普通空格之外的空白字符")
             ok = False
         elif width is None:
-            if level or space:
+            if level.depth or space:
                 missing("indent_width", line)
         elif len(space) % width:
             issue("indent_width", line, f"应按每层 {width} 空格缩进，实际 {actual} 空格")
             ok = False
-        elif level is None:
-            if "level" not in undecided:
+        elif not level.exact:
+            if len(space) < level.depth * width:
+                issue("indent_width", line, f"已配对块内至少缩进 {level.depth * width} 空格，实际 {actual}")
+                ok = False
+            elif "level" not in undecided:
                 issue("indent_width", line, "无法确定块配对或续行层级，请复核缩进", hard=False)
                 undecided.add("level")
         else:
             undecided.discard("level")
-            ok = len(space) == level * width
+            ok = len(space) == level.depth * width
             if not ok:
-                issue("indent_width", line, f"第 {level} 层应缩进 {level * width} 空格，实际 {actual}")
+                issue("indent_width", line, f"第 {level.depth} 层应缩进 {level.depth * width} 空格，实际 {actual}")
         metrics["indent"].count(actual, ok)
 
     def spacing(metric: str, line: int, observations: dict[str, str], *, operator: bool = True) -> None:
@@ -250,7 +258,7 @@ def analyze(
             statement(text, line)
         for index, physical in enumerate(node.text.splitlines()):
             if physical.strip() and not (node.kind == "comment" and physical.strip() == "*"):
-                indent(physical, line, None if index else level)
+                indent(physical, line, _UNKNOWN if index else level)
     finish_run()
     threshold = values["comment_threshold"]
     if threshold and statements >= threshold and not comments:

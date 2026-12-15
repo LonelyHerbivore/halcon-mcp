@@ -384,7 +384,7 @@ halcon-mcp runtime sweep / compare / golden / evidence status|list|clean
 
 ### 如何阅读 schema 3 风格报告
 
-`style scan` 从每个文件所在目录向上查找最近的项目规范，遇到 Git 根或只有自然语言规范的项目即停止。顶层 `r02`、`policy_source` 和 `forbidden_operators` 描述扫描入口。文件属于另一项目时，以对应 `enforced_files[]` 中的同名字段为准。`--samples` 也按此方式确定规则来源。
+`style scan` 从每个文件所在目录向上查找最近的项目规范，遇到 Git 根或只有自然语言规范的项目即停止。顶层 `r02`、`policy_source` 和 `forbidden_operators` 描述扫描入口。文件属于另一项目时，以 `enforced_files[]` 或 `skipped_exempt[]` 对应条目的同名字段为准。`--samples` 也按此方式确定规则来源。
 
 扫描按 `halcon-mcp/metadata.json` 的 `files` 校验文件的 SHA-256，包括可选的 `r02.json`。例如 `{"schema_version":1,"confirmed":{"indent_width":2}}` 表示已确认每层缩进两空格。项目参数逐项优先于显式继承的快照。仅复制模板不会启用其中的规则。版本缺失、旧规范继承来源不明、未声明或有冲突的参数需要复核，原因见 `r02.rules`。资产损坏返回 3，包括组合项目丢失根清单或必需的继承快照。
 

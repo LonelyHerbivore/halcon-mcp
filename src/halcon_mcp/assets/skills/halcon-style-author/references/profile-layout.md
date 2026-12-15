@@ -57,7 +57,7 @@
 
 `inherits` 为 profile slug 列表，递归解析并检测循环；同名依赖去重。所有非 engineering profile 均隐式继承包内 engineering，本层由包资源提供，global 同名目录保持旁路。用户 profile 的 `inherited/` 目录保留给组合器。各依赖复制到 `inherited/<slug>/`，主文档追加链接；组合根 metadata 升为 schema 2，含完整 inherits、各来源 name/version/main_sha256 的 composition、合并后的 forbidden_operators 与全部目标文件哈希（含依赖 metadata）。多层规范共同适用，hard 冲突需先解决。
 
-`forbidden_operators` 是当前 profile 明确禁止的算子名列表，继承时取并集。`--forbid-operator <name>` 可重复追加。未配置时为空。`style scan` 从每个文件向上查找最近项目的 `halcon-mcp/metadata.json` 并校验 files，遇到 Git 根或仅有 `halcon-mcp/HALCON_CODING_STANDARDS.md` 的项目即停止。目录豁免以该边界为准。常规扫描和 `--samples` 均先读 `enforced_files[]` 条目的 `r02`、`policy_source` 和 `forbidden_operators`，缺少这些字段时使用扫描入口的顶层同名字段。CSV 每行的 `r02` 对应该文件，表格另列子项目文件的 `r02[相对路径]`。
+`forbidden_operators` 是当前 profile 明确禁止的算子名列表，继承时取并集。`--forbid-operator <name>` 可重复追加。未配置时为空。`style scan` 从每个文件向上查找最近项目的 `halcon-mcp/metadata.json` 并校验 files，遇到 Git 根或仅有 `halcon-mcp/HALCON_CODING_STANDARDS.md` 的项目即停止。目录豁免以该边界为准。常规扫描和 `--samples` 均先读 `enforced_files[]` 或 `skipped_exempt[]` 条目的 `r02`、`policy_source` 和 `forbidden_operators`，缺少这些字段时使用扫描入口的顶层同名字段。CSV 每行的 `r02` 对应该文件，表格另列子项目文件的 `r02[相对路径]`。
 
 E02 自动 hard 检查仅应用于显式 `assert (...)` 引用与同 Procedure 注释 `* @halcon:acceptance Check` 声明的验收变量；仅名称类似验收变量的候选给 advisory。扫描涵盖恒真赋值比较式及恒真/计数自洽 `if/elseif` 分支给验收标志赋值，支持常量赋值和计数算子的非负证据。提炼时核实声明所对应的实际验收用途，reviewer 仍覆盖未声明但实际用于验收的条件。
 
@@ -82,7 +82,7 @@ E02 自动 hard 检查仅应用于显式 `assert (...)` 引用与同 Procedure �
 
 省略未确认项。没有已确认参数时可省略整个文件和对应清单项。声明了文件却未通过哈希或结构校验、重复键、未知键、错误类型、超出取值范围均属资产损坏。default v6 要求全表参数一致。扫描仅使用已校验的项目副本，`r02.rules.<键>` 含 `rule_id/source/profile/version/scope/value/hard/reason`。项目自己的值优先，显式 `inherits` 指向的项目快照逐项补充。组合器将直接继承关系保存为 `direct_inherits`，并在 `inherits` 保留完整依赖列表。并列来源冲突时保留 `candidates`、`value=null` 和 `reason=conflict`。模板来源和示例没有判定权。
 
-没有项目规范（`no_profile`）、缺少声明（`undeclared`）、旧独立规范仅声明继承而没有本地快照（`missing_parent`），均复核对应项。来源须有非空名称和版本，版本接受非空字符串或非负整数。标识不完整的来源（`missing_name` 或 `missing_version`）只供复核，子规范明确覆盖的参数仍按自身声明判定。对 default v5 仅识别原版格式章节中明确的四空格缩进、语句首算子左括号间距与算子参数逗号后间距。一般自然语言不自动转为硬规则。组合项目丢失根清单或声明的快照属于资产损坏，常规扫描与 `--samples` 均返回 3。
+没有项目规范（`no_profile`）、缺少声明（`undeclared`）、旧独立规范仅声明继承而没有本地快照（`missing_parent`），均复核对应项。来源须有非空名称和版本，版本接受非空字符串或非负整数。标识不完整的来源（`missing_name` 或 `missing_version`）只供复核，子规范明确覆盖的参数仍按自身声明判定。对 default v5 仅识别原版格式章节中明确的四空格缩进、语句首算子左括号间距与算子参数逗号后间距。一般自然语言不自动转为硬规则。组合项目校验根清单、`inherits`、`composition` 和各级快照声明的依赖。丢失根清单、缺少直接或间接继承的快照、依赖清单不一致都属于资产损坏，常规扫描与 `--samples` 均返回 3。
 
 仅在提炼参考样本时运行 `halcon-mcp style scan "<path>" --samples --format json`。常规扫描为 `r02.mode=project`，显式取证为 `samples`。所有可读且未豁免的过程均参与，偏离规范的样本也保留。仍按 `skipped_exempt`、`skipped`、`--max-files` 核对覆盖。示例中一个三行块体的起止行顶格，中间一行两空格，`enforced_files[].procedures[].typography.indent` 为
 

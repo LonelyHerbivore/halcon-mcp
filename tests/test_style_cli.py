@@ -889,6 +889,66 @@ def test_mismatched_end_keeps_outer_depth_uncertain(
     assert report["enforced_files"][0]["procedures"][0]["typography"]["indent"]["evaluated"] == 0
 
 
+_BLOCKS = {
+    "if (Ready)": "endif", "while (More)": "endwhile", "for I := 0 to 2 by 1": "endfor",
+    "repeat": "until (Done)", "try": "endtry", "switch (Mode)": "endswitch",
+}
+
+
+@pytest.mark.parametrize(("outer", "inner"), [
+    (outer, inner) for outer in _BLOCKS for inner in _BLOCKS if outer != inner
+])
+def test_mismatched_outer_end_does_not_consume_inner_block(
+    v6_file: Path, capsys: pytest.CaptureFixture[str], outer: str, inner: str,
+) -> None:
+    openings = [outer, "    " + inner]
+    endings = ["    " + _BLOCKS[inner], _BLOCKS[outer]]
+    args = ["style", "scan", str(v6_file)]
+    for body in (["        Value := 1"], ["        Value := 1", "        * 说明", "        Next := 2"]):
+        v6_file.write_bytes(source_lines(*openings, *body, *endings))
+        code, output, _ = call(args, capsys)
+        assert code == 0 and not json.loads(output)["checks"]
+        broken = [*openings, "        " + _BLOCKS[outer], *body, *endings]
+        v6_file.write_bytes(source_lines(*broken))
+        code, output, _ = call(args, capsys)
+        report = json.loads(output)
+        assert code == 0 and report["scan_verdict"] == "PASS"
+        assert [(c["rule_id"], c["verdict"]) for c in report["checks"]] == [("R02-INDENT", "REVIEW")]
+    # After both real closing lines the absolute depth is again known.
+    v6_file.write_bytes(source_lines(*broken, "    After := 1"))
+    assert [(c["body_line"], c["verdict"]) for c in scan(v6_file)["checks"]] == [
+        (1, "REVIEW"), (len(broken) + 1, "FAIL"),
+    ]
+
+
+@pytest.mark.parametrize(("outer", "branch"), [
+    ("if (Ready)", "else"), ("if (Ready)", "elseif (Next)"), ("try", "catch (Error)"),
+    ("switch (Mode)", "case 1:"), ("switch (Mode)", "default:"),
+])
+def test_mismatched_branch_keeps_three_open_blocks(v6_file: Path, outer: str, branch: str) -> None:
+    v6_file.write_bytes(source_lines(
+        outer, "    while (More)", "        repeat", "            " + branch,
+        "            Value := Error", "            Next := 2", "        until (Done)",
+        "        After := 3", "    endwhile", _BLOCKS[outer],
+        "if (Flag)", "Flat := 1", "endif",
+    ))
+    checks = [c for c in scan(v6_file)["checks"] if c["rule_id"] == "R02-INDENT"]
+    assert [(c["body_line"], c["verdict"]) for c in checks] == [(1, "REVIEW"), (12, "FAIL")]
+
+
+def test_multiple_mismatches_preserve_pending_depth_and_local_evidence(v6_file: Path) -> None:
+    v6_file.write_bytes(source_lines(
+        "if (Ready)", "    while (More)", "        repeat", "            endwhile",
+        "            endif", "            Value := 1", "            Next := 2",
+        "            if (Flag)", "Flat := 1", "            endif", "        until (Done)",
+        "        Again := 3", "    endwhile", "    Result := 4", "endif", "    After := 5",
+    ))
+    checks = [c for c in scan(v6_file)["checks"] if c["rule_id"] == "R02-INDENT"]
+    # The paired inner if establishes a minimum depth even before recovery.
+    assert [(c["body_line"], c["verdict"]) for c in checks] == [(1, "REVIEW"), (9, "FAIL"), (16, "FAIL")]
+    assert "至少" in checks[1]["message"] and "第 0 层" in checks[2]["message"]
+
+
 @pytest.mark.parametrize("options", [[], ["--samples"]])
 def test_inherited_profile_requires_root_metadata(
     tmp_path: Path, style_library: Path, capsys: pytest.CaptureFixture[str], options: list[str],
@@ -953,6 +1013,82 @@ def test_unresolved_old_parent_and_missing_composed_snapshot(
     for options in ([], ["--samples"]):
         code, _, error = call(["style", "scan", str(file), *options], capsys)
         assert code == 3 and "missing_file" in error
+
+
+@pytest.mark.parametrize("options", [[], ["--samples"]])
+@pytest.mark.parametrize("keep_composition_entry", [True, False])
+def test_transitive_snapshot_missing_from_flattened_manifest(
+    tmp_path: Path, style_library: Path, capsys: pytest.CaptureFixture[str],
+    options: list[str], keep_composition_entry: bool,
+) -> None:
+    set_metadata(make_profile(style_library, "middle"), inherits=["default"])
+    set_metadata(make_profile(style_library, "child"), inherits=["middle"])
+    assert call(["style", "use", "child", "--dest", str(tmp_path)], capsys)[0] == 0
+    profile = tmp_path / "halcon-mcp"
+    file = tmp_path / "main.hdev"
+    file.write_bytes(source_lines("if (Ready)", "  Value := 1", "endif"))
+    args = ["style", "scan", str(file), *options]
+    code, output, _ = call(args, capsys)
+    assert code == (0 if options else 1)
+    assert json.loads(output)["r02"]["rules"]["indent_width"]["profile"] == "default"
+    (profile / "inherited/default").rename(tmp_path / "detached")
+    metadata = json.loads((profile / "metadata.json").read_bytes())
+    metadata["inherits"].remove("default")
+    if not keep_composition_entry:
+        metadata["composition"] = [c for c in metadata["composition"] if c["name"] != "default"]
+    metadata["files"] = {k: v for k, v in metadata["files"].items() if not k.startswith("inherited/default/")}
+    set_metadata(profile, **metadata)
+    code, output, error = call(args, capsys)
+    assert code == 3 and not output and "missing_file" in error and "default" in error
+
+
+@pytest.mark.parametrize("options", [[], ["--samples"]])
+def test_composition_must_list_declared_snapshots(
+    tmp_path: Path, style_library: Path, capsys: pytest.CaptureFixture[str], options: list[str],
+) -> None:
+    set_metadata(make_profile(style_library, "child"), inherits=["default"])
+    assert call(["style", "use", "child", "--dest", str(tmp_path)], capsys)[0] == 0
+    profile = tmp_path / "halcon-mcp"
+    composition = json.loads((profile / "metadata.json").read_bytes())["composition"]
+    set_metadata(profile, composition=[c for c in composition if c["name"] != "default"])
+    code, output, error = call(["style", "scan", str(tmp_path), *options], capsys)
+    assert code == 3 and not output and "invalid_format" in error and "composition" in error
+
+
+@pytest.mark.parametrize("options", [[], ["--samples"]])
+def test_nested_exempt_csv_keeps_file_policy(
+    tmp_path: Path, style_library: Path, capsys: pytest.CaptureFixture[str], options: list[str],
+) -> None:
+    root = tmp_path / "outer"
+    child = root / "inner"
+    confirm(make_profile(style_library, "two"), indent_width=2)
+    for name, dest in (("default", root), ("two", child)):
+        assert call(["style", "use", name, "--dest", str(dest)], capsys)[0] == 0
+    (root / "probe_outer.hdev").write_bytes(source_lines("Value := 1"))
+    (child / "probe").mkdir()
+    (child / "main.hdev").write_bytes(source_lines("Value := 1"))
+    (child / "probe/a.hdev").write_bytes(b"unread")
+    (child / "probe_b.hdev").write_bytes(b"unread")
+    (child / "marked.hdev").write_bytes(source_lines("* @halcon:probe", "Value := 1"))
+    (root / "independent/.git").mkdir(parents=True)
+    (root / "independent/test_example.hdev").write_bytes(b"unread")
+    args = ["style", "scan", str(root), *options]
+    code, output, _ = call([*args, "--format", "csv"], capsys)
+    rows = {r["relative_path"]: r for r in csv.DictReader(io.StringIO(output))}
+    assert code == 0 and len(rows) == 6
+    assert json.loads(rows["probe_outer.hdev"]["r02"])["profile"] == "default"
+    assert json.loads(rows["independent/test_example.hdev"]["r02"])["profile"] is None
+    expected = json.loads(rows["inner/main.hdev"]["r02"])
+    assert expected["profile"] == "two" and expected["mode"] == ("samples" if options else "project")
+    for name in ("inner/probe/a.hdev", "inner/probe_b.hdev", "inner/marked.hdev"):
+        assert rows[name]["status"] == "exempt" and json.loads(rows[name]["r02"]) == expected
+    code, output, _ = call(args, capsys)
+    report = json.loads(output)
+    assert code == 0 and report["totals"]["exempt"] == 5
+    for item in report["skipped_exempt"]:
+        if item["relative_path"].startswith("inner/"):
+            assert item["policy_source"] == report["enforced_files"][0]["policy_source"]
+            assert item["r02"] == expected
 
 
 @pytest.mark.parametrize("options", [[], ["--samples"]])

@@ -456,15 +456,47 @@ class _ScanPolicy:
     r02: dict[str, Any]
 
 
+def _project_snapshots(profile: Path, metadata: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    if "composition" not in metadata and "direct_inherits" not in metadata and not (profile / "inherited").exists():
+        return {}  # A standalone legacy declaration may lack local snapshots.
+
+    declared = set(metadata.get("inherits", []))
+    composed = declared
+    if "composition" in metadata:
+        parts = metadata["composition"]
+        if not isinstance(parts, list) or not parts or any(
+            not isinstance(part, dict) or not isinstance(part.get("name"), str) for part in parts
+        ):
+            raise ValueError("metadata.json composition 须为非空 profile 来源列表")
+        names = [_profile_slug(part["name"]) for part in parts]
+        if len(names) != len(set(names)):
+            raise ValueError("metadata.json composition 含重复来源")
+        # style use writes dependencies first and the selected profile last.
+        composed = set(names[:-1])
+
+    # Follow the snapshots' own declarations too. A rewritten root manifest
+    # must not turn a lost transitive dependency into a legacy missing_parent.
+    inherited: dict[str, dict[str, Any]] = {}
+    pending = sorted(declared | composed)
+    while pending:
+        slug = pending.pop()
+        if slug in inherited:
+            continue
+        snapshot = _verify_profile(profile / "inherited" / slug)
+        inherited[slug] = snapshot
+        pending.extend(snapshot.get("inherits", []))
+    if inherited.keys() != declared or declared != composed:
+        raise ValueError("metadata.json inherits、composition 与继承快照的依赖不一致")
+    return inherited
+
+
 def _project_policy(root: Path, forbidden: set[str], samples: bool) -> _ScanPolicy:
     profile = root / "halcon-mcp"
     metadata = _verify_profile(profile)
-    inherited = {}
-    # A composed project must supply every declared snapshot, even if a
-    # rewritten files manifest no longer lists a missing dependency.
-    if "composition" in metadata or "direct_inherits" in metadata or (profile / "inherited").exists():
-        for slug in metadata.get("inherits", []):
-            inherited[slug] = _verify_profile(profile / "inherited" / slug)
+    try:
+        inherited = _project_snapshots(profile, metadata)
+    except ValueError as exc:
+        raise ProfileError(exc, profile) from exc
     metadata_file = profile / "metadata.json"
     source = {"path": str(metadata_file), "sha256": hashlib.sha256(metadata_file.read_bytes()).hexdigest()}
     operators = forbidden.union(_operator_names(metadata.get("forbidden_operators", [])))
@@ -530,18 +562,20 @@ def scan(path: Path, *, max_files: int = 200, include_skipped_dirs: bool = False
         reason = ("exempt_directory" if any(part.lower() in _EXEMPT_DIRS for part in scope_dirs)
                   else "exempt_prefix" if candidate.stem.lower().startswith(("probe_", "diag_", "test_"))
                   else None)
+        overrides: dict[str, Any] = {}
+        if policy is not entry_policy:
+            overrides.update(policy_source=policy.source, r02=policy.r02,
+                             forbidden_operators=sorted(policy.forbidden))
         if reason:
-            exempt.append({"relative_path": relative.as_posix(), "reason": reason})
+            exempt.append({"relative_path": relative.as_posix(), "reason": reason, **overrides})
             continue
         entry = _scan_file(candidate, relative.as_posix(), limited=len(file_reports) >= max_files,
                            compact=compact, forbidden=policy.forbidden, r02=policy.r02)
-        if policy is not entry_policy:
-            entry.update(policy_source=policy.source, r02=policy.r02,
-                         forbidden_operators=sorted(policy.forbidden))
         if entry["status"] == "exempt":
             exempt.append({"relative_path": entry["relative_path"], "reason": entry["reason"],
-                           "sha256": entry["sha256"]})
+                           "sha256": entry["sha256"], **overrides})
         else:
+            entry.update(overrides)
             file_reports.append(entry)
     skipped = [
         {"relative_path": item["relative_path"], "reason": item["reason"]}
