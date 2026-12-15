@@ -112,6 +112,44 @@ def test_default_profile_sections_metadata_and_packaging() -> None:
     assert 'style scan "<项目根>" --format json' in bundled_files("skills/halcon-style-develop")["SKILL.md"].decode()
 
 
+def test_precompiled_skill_scripts_do_not_change_bundled_assets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    expected = bundled_files("skills/halcon-style-author")
+    root = tmp_path / "skills/halcon-style-author"
+    for name, raw in expected.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_bytes(raw)
+    cache = root / "scripts/__pycache__"
+    cache.mkdir()
+    (cache / "approved_examples.cpython-312.pyc").write_bytes(b"local bytecode")
+    (root / "scripts/approved_examples.pyc").write_bytes(b"local bytecode")
+    monkeypatch.setattr("halcon_mcp.assets.files", lambda _: tmp_path)
+    assert bundled_files("skills/halcon-style-author") == expected
+
+
+def test_manual_author_evidence_retention_and_develop_consumption() -> None:
+    files = bundled_files("skills/halcon-style-author")
+    skill = files["SKILL.md"].decode()
+    layout = files["references/profile-layout.md"].decode()
+    entry = skill.split("## 入口 1")[1].split("## 入口 2")[0]
+    for term in (
+        "--samples --format json", "原始 JSON", "typography", "read_hdevelop_code",
+        "expected_sha256", "排版与注释习惯", "调用", "逗号", "赋值间距", "阶段空行",
+        "注释语言、格式、密度、位置", "分母", "置信度", "不一致", "逐项选定", "五要素",
+        "未确认", "样本不足", "r02.json", "confirmed", "不自动继承 default R02",
+        "3–5 段", "5–20 行", "≤300 行", "逐段批准", "来源说明", "零段", "examples.md",
+        "不进入文件、索引、日志或回执", "template_source", "origin_sha256", "r02.mode=project",
+    ):
+        assert term in entry
+    assert "## 排版与注释（必填）" in layout and "## 个人示例（可选）" in layout
+    assert "scripts/approved_examples.py" in files and "../scripts/approved_examples.py" in layout
+    assert "获批数量" in skill and "全局和项目中实际生成文件" in layout
+    develop = bundled_files("skills/halcon-style-develop")["SKILL.md"].decode()
+    assert "已确认的个人规则优先于模板" in develop and "零段时无需该文件" in develop
+    assert "人工核对空行、注释语言、密度、位置和目的" in develop
+
+
 def test_hard_cards_engineering_baseline_and_skill_gate_contract() -> None:
     document = bundled_files("style/default")["HALCON_CODING_STANDARDS.md"].decode()
     cards = document.split("**R")[1:]
@@ -243,6 +281,12 @@ def test_skills_install_upgrade_owner_checksums_and_uninstall(
         assert Path(record["path"]) == skill_root / name
         assert record["sha256"] == lifecycle._asset_digest(bundled_files(f"skills/{name}"))
         assert record["sha256"] == lifecycle._asset_digest(lifecycle._directory_files(skill_root / name) or {})
+    author = bundled_files("skills/halcon-style-author")
+    for relative in ("references/profile-layout.md", "scripts/approved_examples.py"):
+        assert (skill_root / "halcon-style-author" / relative).read_bytes() == author[relative]
+        assert lifecycle._asset_digest(author) != lifecycle._asset_digest(
+            {key: raw for key, raw in author.items() if key != relative}
+        )
     default_path = user / ".halcon-mcp/style/default"
     default_record = owners["assets"]["default"]
     assert default_record["sha256"] == lifecycle._asset_digest(bundled_files("style/default"))

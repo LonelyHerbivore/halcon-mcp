@@ -10,6 +10,9 @@ def bundled_files(directory: str) -> dict[str, bytes]:
 
     def collect(root: Traversable, prefix: str = "") -> None:
         for item in sorted(root.iterdir(), key=lambda entry: entry.name):
+            # wheel 安装可能预编译技能脚本。与冻结包一致，仅分发源资产。
+            if item.name == "__pycache__" or item.name.endswith((".pyc", ".pyo")):
+                continue
             relative = prefix + item.name
             if item.is_dir():
                 collect(item, relative + "/")

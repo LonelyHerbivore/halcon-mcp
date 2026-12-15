@@ -13,6 +13,7 @@ disable-model-invocation: true
 ## 读取与实现
 
 1. 确认项目根，读取 `<项目根>/halcon-mcp/HALCON_CODING_STANDARDS.md`、`metadata.json` 及继承/拆分索引，校验全部 `files` SHA。项目规范不存在时，先运行 `halcon-mcp style use default --dest <项目根>` 使用已安装的默认规范（不生成、不改写规则），再读取校验；命令失败或用户指定了其他 profile 时，暂停并询问用户。项目风格事实源与内置 engineering E01–E03 共同生效；旧项目需通过 `style use` 组合基线（迁移见 author 的 profile-layout）。
+   - 个人规范先读“排版与注释”和验收卡，核对 `r02.json` 已确认参数及显式继承来源。已确认的个人规则优先于模板。未确认、样本不足或旧规范缺失的项不按 default 补齐。仅按索引读取获批的 `examples.md`，零段时无需该文件。模板和示例仅供参考。按阶段人工核对空行、注释语言、密度、位置和目的，记录正文坐标。
 2. 按“最终交付文件”的角色、glob 与豁免展开最终清单，直接使用已确认范围；报告新增、改名、缺失并由维护者确认差异。保存全部输入、输出契约和 hard 原子项清单，逐项标明适用性及所需证据。
 3. 按规范实现。已有文件先 `read_hdevelop_code`，按 Procedure 内的 `body_line` 与 `file_sha256` 定位。按需查官方签名和示例。R06 循环保留须有候选算子语义比较及差分实验，单句注释仅作线索。
    - 混排插入和替换均显式用 `kind="auto"` 按新文本逐行识别。省略 `kind` 时 `insert` 默认自动识别，`replace` 继承同类选区类型并拒绝混选。显式 `statement` 和 `comment` 仍严格检查新文本。

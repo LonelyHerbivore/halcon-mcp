@@ -388,6 +388,19 @@ For each Procedure, `comment_lines = blank_lines + comments`. A trimmed empty or
 
 Profile metadata stays at schema 2 and schema 1 remains readable. The installer records the global default's directory digest in `config/installer-agent-owners.json`, including the parameter file and template. Scanning and upgrading leave existing project copies intact. Explicitly applying `style use` with authorized `--force` retains a `.bak` copy.
 
+### Confirming a personal style
+
+Explicitly invoke `halcon-style-author` to compare `--samples` distributions with source readback. Review counts, denominators, confidence and conflicting styles for each layout and comment rule. Only confirmed scanner parameters enter `r02.json`. The profile records unresolved items separately. Copying the installed default template records `template_source` without inheriting its four-space indent. Review stage boundaries and comment purpose manually.
+
+You can approve the rules without saving any examples. Review each redacted snippet **and its source description** separately. Prefer 3–5 snippets of 5–20 lines each (300 lines total at most). Only approved snippets appear in the indexed, hashed `examples.md`. With zero approvals, the profile records the reason and omits that file. After applying, check the project scan against the confirmed parameters and the receipt against the actual files.
+
+For an isolated comparison in a source checkout, run the following in Bash with the project environment active. Use fresh directories. The fixture simulates confirmation for two-space indentation, spacing around assignments and after commas, a blank line between stages and a purpose comment before each stage. Both commands leave your personal library untouched.
+
+```bash
+PYTHONPATH=src python scripts/style_author_fixture.py --dest tmp/style-107
+HALCON_MCP_STYLE_HOME=tmp/style-107 PYTHONPATH=src python -m halcon_mcp.cli.main style use two-space --dest tmp/project-107 --json
+```
+
 ---
 
 ## Building the Windows Installer from Source

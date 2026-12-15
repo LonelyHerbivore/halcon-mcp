@@ -12,17 +12,23 @@ disable-model-invocation: true
 
 ## 入口 1：提炼并确认
 
-1. 对用户指定路径运行 `halcon-mcp style scan "<path>" --samples --format json`，保存原始 JSON、命令、退出码和输入文件 SHA。记录 checks 的规则来源/位置/置信度/级别、enforced_files、skipped_exempt 及全部覆盖缺口/跳过原因；退出码 1 为确定性 hard FAIL，2 为 UNVERIFIED，均保留可读证据。CLI 不可用时回退 Runtime `read_hdevelop_code`，记录实际覆盖及缺少扫描证据的原因。频次与启发式告警仅作证据，规则强度由用户确认。
-2. 用 `read_hdevelop_code` 读取 Procedure 清单及关键正文，检查 `incomplete_semantic_view`，以每个 Procedure 内从 1 起的 `body_line` 定位。分页携带 `file_sha256`，文件变化后重读。受保护或不支持的文件直接跳过，列出 `password_required`、`unsupported_protection_layout`、`parse_error`、`semantic_warnings` 等实际原因；本流程无需密码，不抄受保护原文、不记密码。
-3. 参照 [profile-layout.md](references/profile-layout.md) 起草 `HALCON_CODING_STANDARDS.md`。每条规则给出稳定编号、正交字段 `scope: universal | project-specific` 与 `severity: hard | advisory`、规则内容、脱敏文件/Procedure/body_line、频次及分母、置信度和理由。每条 hard 填满五要素验收卡：适用对象、满足条件、反例、所需证据、PASS·FAIL·UNVERIFIED 判定；拆成可判定原子项，模糊偏好作为 advisory。覆盖命名、结构、变量分组、单位、参数集中、原生批量能力、循环等价性、异常处理、显示/计算/保存分离；关联 style scan 原始证据、覆盖缺口与跳过原因。工程基线固定继承，用户风格单独提炼。
-4. 展示草稿，让用户逐条确认、修改或删除；只将逐条获得确认的规则纳入生效规范。存在待确认条款时停在草稿阶段。示例使用脱敏等价最小示例，保留来源坐标，清除客户名、绝对路径和凭据。
-5. 写入前检查全局 `<profile>/` 和项目 `halcon-mcp/` 是否存在；分别展示会覆盖的完整路径和文件清单并取得确认。已有目录通过备份保留原件。新 profile 必须包含并在主文档中索引 `templates_and_checklist.md`；无专用模板时，从已安装 default 复制当前版本的同名文件。确认后将完整 profile 写到全局库，并按参考文档生成 `metadata.json`；将模板纳入 `files`，以实际版本或该模板的 files SHA 记录 `template_source`（如 `default@6` 或 `default@<files SHA>`），校验全部文件的 SHA-256。
-6. 运行 `halcon-mcp style use <profile> --dest "<项目根>"` 组合内置 engineering、inherits 依赖及选中 profile；依赖位于 `inherited/<slug>/`，主文档自动追加索引。目标已存在时沿用本次明确覆盖授权，再使用 `--force`，报告 `.bak` 路径；需要新授权或备份冲突时再请用户处理。核对组合后的全部 files 哈希、composition 中各来源快照，报告 profile/version、global_sha256 与实际目标。
+仅在用户显式调用本技能并选择提炼，或明确要求提炼时进入。列出或切换现有规范直接走入口 2。开始前先核对工具输出是否会写入日志，不能避免时只处理用户提供的脱敏副本。
+
+1. **排版与注释习惯取证**。对指定路径运行 `halcon-mcp style scan "<path>" --samples --format json`。仅在内存中核对原始 JSON、命令、退出码、输入 SHA、schema 3 和 `r02.mode=samples`。按 `enforced_files[].procedures[].typography` 保留各写法的分布、other 和完整分母，包括偏离默认值的样本。核对 checks 的来源、位置、置信度、级别，单列 skipped_exempt、skipped 和覆盖缺口。退出码 1 核实 hard FAIL 或命令错误，2 记 UNVERIFIED，3 修复调用或资产后重试。CLI 不可用时用下一步回读并注明缺少统计证据。
+2. **独立回读**。用 `read_hdevelop_code` 读取 Procedure 清单与正文，以扫描 SHA 作为 `expected_sha256`，分页沿用 `file_sha256`。按过程内从 1 起的 `body_line` 核对相邻层缩进、调用、逗号和赋值间距。人工标出阶段边界，统计阶段空行频率与注释语言、格式、密度、位置。文件变化后重新扫描和回读。检查 `incomplete_semantic_view`，跳过受保护或不支持的文件，按实际记录 `password_required`、`unsupported_protection_layout`、`parse_error`、`semantic_warnings` 等原因，不取密码或受保护原文。
+3. **逐项提案**。按 [profile-layout.md](references/profile-layout.md) 在会话内起草 `HALCON_CODING_STANDARDS.md`，单列“排版与注释”。每个原子项给出编号、scope、severity、脱敏证据、各写法的出现数/分母、置信度及理由、确认状态与五要素验收卡。不一致时展示完整分布并请求用户逐项选定，禁止按多数或 default 猜测。另行提炼命名、结构、变量分组、单位、参数集中、原生批量能力、循环等价性、异常处理、显示/计算/保存分离。保留 engineering 基线。
+4. **分开确认**。让用户逐条确认、修改、删除或明确搁置。决定未完成时停在草稿。搁置项标“未确认”或“样本不足”，仅作缺口。只将已确认且可解释的参数写入 `r02.json` 的 `confirmed`，不自动继承 default R02。再独立询问是否允许留存示例。优先选 3–5 段，每段 5–20 行，总预算 ≤300 行。移除客户名、绝对路径、凭据和业务标识，把脱敏相对路径、Procedure、body_line、来源说明和正文一起逐段展示，逐段批准后才可保存。未获批内容不进入文件、索引、日志或回执。只留 0–5 段，零段记录原因，省略 `examples.md`、索引和对应哈希，继续应用已确认规则。
+5. **组装并校验**。分别核对全局 `<profile>/` 和项目 `halcon-mcp/`，展示目标路径与覆盖清单并取得授权，备份原件。按参考文档从干净目录组装，校验主文档索引、`origin_sha256` 及 `metadata.json.files`。无专用模板时，从已安装 default 复制 `templates_and_checklist.md`，记录实际 `template_source`（如 `default@6`）。已确认的个人规则优先于模板。用 `halcon-mcp style list --format json` 核实全局条目，校验失败立即停止。
+6. **应用并复核**。运行 `halcon-mcp style use <profile> --dest "<项目根>" --json`。仅在已明确授权覆盖时加 `--force`，保留并报告 `.bak`，备份冲突时停止。按下方完成核对回读项目规范，再用 `halcon-mcp style scan "<项目根>" --format json`（不加 `--samples`）核对文件覆盖、`r02.mode=project`、逐项参数、来源、版本、适用范围与实际检查结果。未覆盖或缺少可判定样本的项记 UNVERIFIED。阶段和注释用途人工复核。这里仅验证规则应用，不启动 develop。
 
 ## 入口 2：列出并选用
 
 1. 运行 `halcon-mcp style list --format json`，展示 name、version、source_summary、updated_at、path、builtin 和 inherits。engineering 始终显示为 builtin 基线，取自包内统一资源；用户风格目录尚未创建时也可选用该基线，或从入口 1 建立用户 profile。已安装 default 通过同一 CLI 使用。
 2. 等待用户选择 profile 和项目根，运行 `halcon-mcp style use <name> --dest "<项目根>"`。目标存在时展示准确覆盖清单并确认后才加 `--force`，保留并报告 CLI 的 `.bak` 备份，避免静默覆盖。
-3. 核对完整目录及 `files` 的 SHA-256，报告 `profile`、`version`、`global_sha256`。将这三项写入项目主文档头前，记录拷贝后主文档的哈希，并同步项目 `metadata.json` 的 `files`；全局 profile 保持原样，`origin_sha256` 保留供安装升级使用。
+3. 只执行下方的完成核对。尊重旧规范原有字段，不补提炼、不补示例、不自动扫描。
 
-完成时列出：生效规则、来源覆盖与跳过原因、全局及项目文件清单、profile 版本、SHA-256 和备份路径。其余项目规则保持原样。
+## 完成核对与回执
+
+回读组合后的主文档、索引和清单，核对 `composition`、`inherited/<slug>/` 与全部文件 SHA-256。按参考文档记录项目头并重算项目清单，保留全局原件。核对模板、个人参数、获批示例与全局副本逐字节一致。缺失、多出或哈希不符时停止并报告。
+
+汇报 profile、version、global_sha256、template_source、生效排版规则及未决项、覆盖与跳过原因、获批数量（零段附原因）、全局与项目实际文件及各自 SHA-256、目标与备份路径。只报告已授权的脱敏信息，区分应用、扫描和人工复核结果。

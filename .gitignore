@@ -68,6 +68,7 @@ tests/.tmp/
 !/tests/test_mixed_edit.py
 !/tests/test_style_cli.py
 !/tests/test_style_assets.py
+!/tests/test_style_author.py
 !/tests/test_runtime_input_discovery.py
 !/tests/test_t5_defaults_migration.py
 !/tests/fixtures/

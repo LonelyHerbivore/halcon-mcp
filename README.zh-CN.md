@@ -394,6 +394,19 @@ halcon-mcp runtime sweep / compare / golden / evidence status|list|clean
 
 项目 profile 元数据仍为 schema 2，兼容读取 schema 1。安装器在 `config/installer-agent-owners.json` 记录全局 default 的目录摘要，包含参数文件和模板。扫描和升级均保留既有项目副本。明确授权后用 `style use` 加 `--force` 更新，原目录保留为 `.bak`。
 
+### 确认个人风格
+
+显式调用 `halcon-style-author` 后，对照 `--samples` 分布和源码回读，逐项核对排版与注释习惯的出现数、分母、置信度和不同写法。仅将已确认的扫描参数写入 `r02.json`。未确认及样本不足项单列。复制已安装的默认模板会记录 `template_source`，不会继承模板的四空格缩进。阶段边界和注释用途由人工核对。
+
+可以只确认规则，不保留任何示例。每段脱敏正文及其来源说明都须单独批准。优先选 3–5 段，每段 5–20 行，总计不超过 300 行。仅获批片段进入 `examples.md`，并为文件建立索引和哈希。零段时记录原因，省略该文件。应用后用项目扫描核对已确认参数，按实际文件核对回执。
+
+在源码仓库激活项目环境后，可用 Bash 在新目录中生成并应用合成规范。合成用户确认每层两空格、赋值符两侧和逗号后各一空格、阶段之间至少一个空行、每阶段前用注释说明目的。两条命令均不使用个人风格库。
+
+```bash
+PYTHONPATH=src python scripts/style_author_fixture.py --dest tmp/style-107
+HALCON_MCP_STYLE_HOME=tmp/style-107 PYTHONPATH=src python -m halcon_mcp.cli.main style use two-space --dest tmp/project-107 --json
+```
+
 ---
 
 ## 从源码构建安装包
