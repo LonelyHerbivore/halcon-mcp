@@ -12,9 +12,10 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-# 3（T2）：算子同时保存兼容的原始正文与显式清洗/去重正文；旧库由构建器
-# 的 schema 检查拒绝并在 index update 时重建，避免复用旧脏文本。
+# 3（T2）：算子同时保存兼容的原始正文与显式清洗/去重正文；正文抽取逻辑
+# 单独版本化，构建器据此拒绝复用旧算子行并完整重抽。
 SCHEMA_VERSION = 3
+OPERATOR_CONTENT_REVISION = "operator-description-3"
 DB_FILENAME = "knowledge.db"
 
 SCHEMA_SQL = """

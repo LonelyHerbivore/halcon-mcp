@@ -23,7 +23,7 @@ from pathlib import Path
 
 from halcon_mcp.discovery import ResourceLayout
 from halcon_mcp.knowledge import publish
-from halcon_mcp.knowledge.schema import SCHEMA_VERSION, create_schema
+from halcon_mcp.knowledge.schema import OPERATOR_CONTENT_REVISION, SCHEMA_VERSION, create_schema
 from halcon_mcp.readers.hdevelop import HDevelopParseError, read_hdevelop
 from halcon_mcp.readers.operators import OperatorParseError, parse_operator_html
 from halcon_mcp.readers.procedures import (
@@ -36,8 +36,7 @@ _OP_HELP_REL = Path("doc") / "html" / "reference" / "operators"
 _EXAMPLE_INDEX_FILES = ("index_examples_en_US.xml",)
 _FILE_INDEX_FILES = ("index_examples_file_en_US.xml",)
 _MANUAL_INDEX_FILES = ("index_manuals_en_US.xml",)
-# 仅解析器语义变更时也强制重建，不能按源文件 SHA 复用旧正文。
-OPERATOR_CONTENT_REVISION = "operator-description-2"
+# 正文抽取语义变更时强制重建，不能按源文件 SHA 复用旧正文。
 
 
 class BuildError(Exception):
@@ -140,31 +139,31 @@ def _operator_keywords(name: str, one_liner: str, params: list[str]) -> str:
     return " ".join(tokens)
 
 
-def _previous_state(db_path: Path, layout: ResourceLayout) -> bool:
-    """旧库可增量的前提：schema 版本与 HALCON 版本都一致。
+def _previous_state(db_path: Path, layout: ResourceLayout) -> tuple[bool, bool]:
+    """返回旧库整体可复用状态与算子正文是否可复用。
 
-    schema 升级（M13 复查把 procedures 主键改掉并升到 2）后旧库一律全量重建，
-    不能沿用旧行：表结构不同，``INSERT ... SELECT *`` 会按列序错位复制。
+    schema 或 HALCON 版本变化时不能沿用旧行；算子正文 revision 单独控制算子
+    重抽，避免解析器升级时丢弃仍可复用的示例等数据。
     """
     import sqlite3 as _sqlite
 
     if not db_path.is_file():
-        return False
+        return False, False
     try:
         conn = _sqlite.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True)
     except _sqlite.Error:
-        return False
+        return False, False
     try:
         rows = dict(conn.execute("SELECT key, value FROM meta").fetchall())
     except _sqlite.Error:
-        return False
+        return False, False
     finally:
         conn.close()
-    return (
+    reusable = (
         rows.get("schema_version") == str(SCHEMA_VERSION)
         and rows.get("halcon_version") == str(layout.version)
-        and rows.get("operator_content_revision") == OPERATOR_CONTENT_REVISION
     )
+    return reusable, reusable and rows.get("operator_content_revision") == OPERATOR_CONTENT_REVISION
 
 
 def _reusable_source(conn: sqlite3.Connection, kind: str, path: Path, digest: str) -> int | None:
@@ -600,7 +599,9 @@ def build_index(
     previous_db: Path | None = None
     with contextlib.suppress(Exception):
         previous_db = publish.resolve_db_path(db_path)
-    previous = previous_db is not None and _previous_state(previous_db, layout)
+    previous, previous_operators = (
+        _previous_state(previous_db, layout) if previous_db is not None else (False, False)
+    )
     conn = sqlite3.connect(temp_path)
     conn.row_factory = sqlite3.Row
     try:
@@ -613,7 +614,7 @@ def build_index(
             # sources 必须先整体带过来：复用路径不会为未变化的文件重新登记，
             # 少了这一步，新库的 sources 只剩变化项，下一次增量就会退化成全量重解析。
             conn.execute("INSERT INTO sources SELECT * FROM old.sources")
-        _index_operators(conn, layout, stats, previous)
+        _index_operators(conn, layout, stats, previous_operators)
         # 增量复用不会走逐参数插入路径，统一按库内实际行数统计。
         stats.params = int(
             conn.execute("SELECT count(*) FROM operator_params").fetchone()[0]

@@ -24,7 +24,7 @@
 </p>
 
 <p>
-  <img src="https://img.shields.io/badge/version-0.5.0-blue?style=flat-square" alt="Version 0.5.0" />
+  <img src="https://img.shields.io/badge/version-0.6.0-blue?style=flat-square" alt="Version 0.6.0" />
   <img src="https://img.shields.io/badge/protocol-MCP-1f6feb?style=flat-square" alt="MCP" />
   <img src="https://img.shields.io/badge/HALCON-20.11%2B-2ea043?style=flat-square" alt="HALCON 20.11 and newer" />
   <img src="https://img.shields.io/badge/platform-Windows%20x64-0969da?style=flat-square" alt="Windows x64" />
@@ -138,12 +138,14 @@ Beyond running HALCON code, HALCON MCP includes a deterministic coding-style and
 | Tool | Purpose |
 | --- | --- |
 | `search_knowledge` | Unified FTS5 search across official operators, examples, and guides (use `kind="guide"` first for open-ended vision tasks) |
-| `get_operator` | Exact operator signature, parameter table, defaults, and help path; supports `batch` (up to 10) and `detail="compact"`, plus official procedure detection; single-operator `description_offset`/`description_limit` enables Unicode-aware deduplicated paging (limit 8000) |
+| `get_operator` | Exact operator signature, parameter table, defaults, and help path; `detail="full"` deduplicates `description` by default with total/truncation/normalization markers; `description_normalize=false` restores the legacy body for one compatibility cycle; supports `batch` (up to 10), `detail="compact"`, and Unicode-aware paging (limit 8000) |
 | `search_examples` | Find local official `.hdev` / `.hdvp` examples by keyword or operator name; every result summary verifies official operators from source when readable, marks unreadable sources `UNVERIFIED`, and uses `operators_total` for distinct names rather than call occurrences; operator filters also return `matched_procedures` |
-| `read_example` | Paginated read of an official example by indexed `example_id` (never accepts arbitrary disk paths); default `format="json"` keeps `lines[]`, while explicit `format="text"` returns compact `code` |
+| `read_example` | Paginated read of an official example by indexed `example_id` (never accepts arbitrary disk paths); default `format="text"` returns compact `code`, while `format="json"` preserves the legacy `lines[]` structure |
 | `get_guide_links` | Locate relevant chapters and pages in HALCON Solution Guides / User Guides (local path + official URL) |
 | `read_guide_section` | Extract text from an HTML section or PDF page on demand (reports when figures/formulas cannot be extracted) |
 | `halcon_usage_guide` | Built-in workflow guidance for agents (when to consult guides, batch lookups, safe HDevelop authoring) |
+
+Textual tool results use compact JSON, and `result` strings can be parsed with ordinary `json.loads`; `capture_view` retains its image content blocks. The knowledge index exposes `operator_migration.state="refresh_required"` until `index update` rebuilds operator descriptions from local HALCON help; otherwise it reports `current`.
 
 ### Runtime Server `halcon-runtime` (15 tools)
 
@@ -192,7 +194,7 @@ Static `read_image` files retain `source="static"`; files found in literal `list
 
 ### Option 1: Windows Installer (Recommended, no Python required)
 
-1. Run `HALCON-MCP-0.5.0-Setup.exe` as Administrator, pick a **single installation root** (all binaries, configs, indexes, logs, and the isolated runtime stay inside this folder), and point it to your local **HALCON 20.11+ installation directory**.
+1. Run `HALCON-MCP-0.6.0-Setup.exe` as Administrator, pick a **single installation root** (all binaries, configs, indexes, logs, and the isolated runtime stay inside this folder), and point it to your local **HALCON 20.11+ installation directory**.
    - If an earlier HALCON MCP installation is detected, the wizard lets you choose **"Uninstall existing version first, then install"** (stops running `halcon-mcp.exe` process trees and silently removes the previous version) or uncheck it for an in-place upgrade.
 2. The installer handles three steps automatically:
    - **Builds the knowledge index** from your local HALCON docs and examples (usually 20–40 seconds).
@@ -388,7 +390,7 @@ bash packaging/build_installer.sh --frozen-only # PyInstaller freeze only
 python -m halcon_mcp.packaging licenses
 python -m halcon_mcp.packaging manifest \
     --frozen build/pyinstaller/dist/halcon-mcp \
-    --installer dist/HALCON-MCP-0.5.0-Setup.exe \
+    --installer dist/HALCON-MCP-0.6.0-Setup.exe \
     --out dist/release-manifest.json
 ```
 
@@ -399,7 +401,7 @@ The build script only writes under `build/` and `dist/`; it never runs the insta
 <a id="limitations"></a>
 ## Honest Limitations & Current Boundaries
 
-Version `0.5.0` supports HALCON releases with official Python bindings (20.11 and newer); tested baseline: 24.11.1.0. A few things to know upfront before you rely on it:
+Version `0.6.0` supports HALCON releases with official Python bindings (20.11 and newer); tested baseline: 24.11.1.0. A few things to know upfront before you rely on it:
 
 - **Platform & version**: Windows x64 + HDevelop; Runtime supports releases with official Python bindings, from HALCON 20.11 onward. The tested baseline is 24.11.1.0; other releases follow the runtime identity checks and local documentation compatibility warnings.
 - **Bring your own HALCON**: neither this repository nor the installer ships MVTec documentation, examples, binaries, or licenses. `mvtec-halcon` is installed on your machine during bootstrap from PyPI or a local wheel.

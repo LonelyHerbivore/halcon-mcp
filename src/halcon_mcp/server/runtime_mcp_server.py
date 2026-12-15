@@ -164,6 +164,7 @@ def new_experiment_id() -> str:
 INSTRUCTIONS = (
     "本服务在本机真实执行当前 HALCON HDevelop 脚本（HDevEngine），执行前校验安装、Python binding 与 native 版本，并返回控制变量、"
     "错误位置与耗时。它是**可选**的执行服务，与只读知识 MCP 分开启动。\n"
+    "工具文本结果使用紧凑 JSON 编码，result 字符串仍可由普通 json.loads 还原；capture_view 保留图像内容块。\n"
     "**读取源码**：已保存 .hdev/.hdvp/.hdpl 优先用 read_hdevelop_code 获取纯代码、Procedure 清单"
     "和接口；按各 Procedure 内 1 起 body_line 定位。默认返回紧凑行文本（code 字段，每行 "
     "<body_line>:<l|c>|<text>，l=语句、c=注释、保留缩进），省略 limit 时自适应整段读取"

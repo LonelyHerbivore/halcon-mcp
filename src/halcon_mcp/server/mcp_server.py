@@ -33,7 +33,7 @@ INSTRUCTIONS = (
     + tools.SOLUTION_DISCOVERY_GUIDANCE
     + "编写 HALCON 代码前：用 get_operator 核对目标算子的当前签名；"
     "涉及多个算子时用 search_examples 找官方示例并用 read_example 读取。\n"
-    "所有结果都带 halcon_version 与来源路径，引用时请一并给出；已完成 Runtime bootstrap 时，"
+    "所有工具 result 均为紧凑 JSON 字符串，可由普通 json.loads 还原。结果带 halcon_version 与来源路径，引用时请一并给出；已完成 Runtime bootstrap 时，"
     "本地知识版本与 Runtime 不一致会附 knowledge_compatibility=UNVERIFIED 告警，不影响默认只读查询。"
     "设置 HALCON_MCP_STRICT_KNOWLEDGE_VERSION=1 可启用严格版本模式。\n"
     "查询失败会返回 status=unavailable 的结构化说明，不要据此臆测签名。\n"
@@ -146,10 +146,12 @@ def create_server(ctx: tools.ToolContext | None = None) -> MCPServer:
             "按精确算子名返回 本机 HALCON 的 HDevelop 签名、输入输出参数、"
             "默认值、关联算子和帮助文档来源。名称不存在时返回 status=unavailable，"
             "绝不猜测参数。需要核对多个算子时用 batch 一次查询（最多 10 个），"
+            "默认 full 正文已去重，仍保留兼容字段 description、总字符数、截断与规范化标记；"
+            "description_normalize=false 可在一个兼容周期内恢复旧正文与 4000 字符截断。"
             "detail=\"compact\" 保留签名、来源及适用的单位/坐标 attention。"
             "parameter 可按正式参数名或结果名（如 orientation）定向读取，先定位再截断。"
-            "单算子可用 description_offset/description_limit（按 Unicode 字符、上限 8000）"
-            "显式启用去重清洗与分页；分页参数不能与 batch 同传。"
+            "单算子可用 description_offset/description_limit（按 Unicode 字符、上限 8000）分页；"
+            "显式分页始终使用去重正文，分页参数不能与 batch 同传。"
         )
     )
     def get_operator(
@@ -159,6 +161,7 @@ def create_server(ctx: tools.ToolContext | None = None) -> MCPServer:
         parameter: str | None = None,
         description_offset: int | None = None,
         description_limit: int | None = None,
+        description_normalize: bool = True,
     ) -> str:
         return tools.dumps(
             tools.get_operator(
@@ -169,6 +172,7 @@ def create_server(ctx: tools.ToolContext | None = None) -> MCPServer:
                 parameter=parameter,
                 description_offset=description_offset,
                 description_limit=description_limit,
+                description_normalize=description_normalize,
             )
         )
 
@@ -197,14 +201,14 @@ def create_server(ctx: tools.ToolContext | None = None) -> MCPServer:
         description=(
             "按示例 ID 读取官方 .hdev/.hdvp 源码片段。只能使用索引中的 example_id，"
             "不接受文件路径。行号方案为 procedure_body_flattened，结果会明确标注。"
-            "默认 format=\"json\" 保留 lines[]；显式 format=\"text\" 返回紧凑 code 行文本。"
+            "默认 format=\"text\" 返回紧凑 code 行文本；format=\"json\" 完整保留旧 lines[] 结构。"
         )
     )
     def read_example(
         example_id: str,
         start_line: int = 1,
         max_lines: int = 200,
-        format: str = "json",
+        format: str = "text",
     ) -> str:
         return tools.dumps(
             tools.read_example(

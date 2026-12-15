@@ -125,7 +125,13 @@ def test_real_operator_parse_index_and_old_revision_rebuild(repo_tmp_path: Path)
     assert len(str(indexed["description"])) == 5358
     assert len(str(indexed["description_normalized"])) == 2622
     ctx = ToolContext(AppConfig(tmp_path, tmp_path, None, db), kb)
-    legacy = get_operator(ctx, "union_cocircular_contours_xld")
+    default = get_operator(ctx, "union_cocircular_contours_xld")
+    assert len(default["description"]) == 2622
+    assert default["description_total_chars"] == 2622
+    assert default["description_normalized"] is True
+    legacy = get_operator(
+        ctx, "union_cocircular_contours_xld", description_normalize=False
+    )
     assert len(legacy["description"]) == 4000
     assert legacy["description_total_chars"] == 5358
     assert "description_normalized" not in legacy
@@ -188,7 +194,9 @@ def test_operator_paging_is_unicode_and_batch_rejects_pages(tmp_path: Path) -> N
     assert first["description_returned_chars"] == 2
     assert get_operator(ctx, "union_cocircular_contours_xld", description_offset=99)["error"]["code"] == "invalid_argument"
     assert get_operator(ctx, batch=["union_cocircular_contours_xld"], description_limit=2)["error"]["code"] == "invalid_argument"
-    legacy = get_operator(ctx, "union_cocircular_contours_xld")
+    legacy = get_operator(
+        ctx, "union_cocircular_contours_xld", description_normalize=False
+    )
     assert legacy["description"] == operator["description"][:4000]
     assert "description_normalized" not in legacy
     assert get_operator(ctx, "union_cocircular_contours_xld", description_limit=8001)["error"]["code"] == "invalid_argument"

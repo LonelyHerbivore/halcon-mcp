@@ -24,7 +24,7 @@
 </p>
 
 <p>
-  <img src="https://img.shields.io/badge/version-0.5.0-blue?style=flat-square" alt="版本 0.5.0" />
+  <img src="https://img.shields.io/badge/version-0.6.0-blue?style=flat-square" alt="版本 0.6.0" />
   <img src="https://img.shields.io/badge/protocol-MCP-1f6feb?style=flat-square" alt="MCP" />
   <img src="https://img.shields.io/badge/HALCON-20.11%2B-2ea043?style=flat-square" alt="HALCON 20.11 及以上" />
   <img src="https://img.shields.io/badge/platform-Windows%20x64-0969da?style=flat-square" alt="Windows x64" />
@@ -138,12 +138,14 @@
 | 工具名 | 干什么用 |
 | --- | --- |
 | `search_knowledge` | 统一检索官方算子、范例和指南（做复杂视觉方案前可用 `kind="guide"` 先找官方思路） |
-| `get_operator` | 精确查询算子签名、参数表、默认值与帮助出处；支持 `batch`（最多 10 个）与 `detail="compact"`，也能识别官方 Procedure；单算子可用 `description_offset`/`description_limit`（Unicode 字符，最多 8000）显式去重分页 |
+| `get_operator` | 精确查询算子签名、参数表、默认值与帮助出处；`detail="full"` 默认对 `description` 去重并保留总长度/截断/规范化标记；`description_normalize=false` 在一个兼容周期内恢复旧正文；支持 `batch`（最多 10 个）、`detail="compact"` 与 Unicode 分页（最多 8000） |
 | `search_examples` | 按关键词或算子名检索本机官方 `.hdev` / `.hdvp` 范例；所有结果摘要均优先按源码回源确认官方算子，源码不可读时标记 `UNVERIFIED`；`operators_total` 是去重后的官方算子名称数而非调用次数；算子过滤另返回 `matched_procedures` |
-| `read_example` | 按索引里的 `example_id` 分页读取官方范例代码片段（不接受任意磁盘路径）；默认 `format="json"` 保留 `lines[]`，显式 `format="text"` 返回紧凑 `code` |
+| `read_example` | 按索引里的 `example_id` 分页读取官方范例代码片段（不接受任意磁盘路径）；默认 `format="text"` 返回紧凑 `code`，`format="json"` 保留旧 `lines[]` 结构 |
 | `get_guide_links` | 查找 HALCON 官方 Solution Guide / User Guide 的相关章节与页码（本地路径 + 官方链接） |
 | `read_guide_section` | 按需提取指南对应 HTML 章节或 PDF 页文本（图表/公式不可提取时会如实说明） |
 | `halcon_usage_guide` | 给 Agent 看的内置工作流说明（什么时候查指南、怎么批量核对算子、怎么安全写和跑 `.hdev`） |
+
+工具文本结果使用紧凑 JSON，`result` 字符串可由普通 `json.loads` 还原；`capture_view` 保留图像内容块。知识索引会提供 `operator_migration.state`：`refresh_required` 表示需通过 `index update` 从本机 HALCON 帮助页重建算子正文，完成后为 `current`。
 
 ### 执行与调试服务 `halcon-runtime`（15 个工具）
 
@@ -191,7 +193,7 @@
 
 ### 方式一：Windows 安装包（推荐，无需预装 Python）
 
-1. 以管理员权限运行 `HALCON-MCP-0.5.0-Setup.exe`，选择**安装根目录**（所有程序、配置、索引、日志和专用运行时都会收在这一个目录里，不往系统别处乱放文件），并指定本机 **HALCON 20.11 或更高版本安装目录**。
+1. 以管理员权限运行 `HALCON-MCP-0.6.0-Setup.exe`，选择**安装根目录**（所有程序、配置、索引、日志和专用运行时都会收在这一个目录里，不往系统别处乱放文件），并指定本机 **HALCON 20.11 或更高版本安装目录**。
    - 若检测到本机已安装旧版 HALCON MCP，向导会提示并允许勾选**「先卸载现有版本，再安装新版本」**（自动结束占用中的 `halcon-mcp.exe` 及其子进程并静默卸载旧版）；取消勾选则沿用原目录覆盖升级。
 2. 安装器会自动完成三件事：
    - **初始化知识索引**：扫描本机 HALCON 官方文档和范例并建立本地 FTS5 索引（通常需要 20–40 秒）。
@@ -398,7 +400,7 @@ bash packaging/build_installer.sh --frozen-only
 python -m halcon_mcp.packaging licenses
 python -m halcon_mcp.packaging manifest \
     --frozen build/pyinstaller/dist/halcon-mcp \
-    --installer dist/HALCON-MCP-0.5.0-Setup.exe \
+    --installer dist/HALCON-MCP-0.6.0-Setup.exe \
     --out dist/release-manifest.json
 ```
 
@@ -409,7 +411,7 @@ python -m halcon_mcp.packaging manifest \
 <a id="limitations"></a>
 ## 先把丑话说在前头（当前限制与未验证项）
 
-这个项目目前还在早期版本（`0.5.0`），有些边界和还没测透的地方直接写明白，省得你踩坑：
+这个项目目前还在早期版本（`0.6.0`），有些边界和还没测透的地方直接写明白，省得你踩坑：
 
 - **平台与版本**：Windows x64 + HDevelop；Runtime 支持具备官方 Python 绑定的 HALCON 版本（20.11 及以上），实测基线为 24.11.1.0。Runtime 会执行身份一致性校验；本机文档与 Runtime 版本不一致时默认告警，并将知识兼容性标记为 `UNVERIFIED`。
 - **不自带 HALCON**：本仓库和安装包都不包含 MVTec 官方文档、范例、HALCON 本体或授权许可；Runtime 依赖的 `mvtec-halcon` 绑定也是安装时在目标机按授权自行从 PyPI 或本地 wheel 安装。

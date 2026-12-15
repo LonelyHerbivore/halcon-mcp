@@ -75,7 +75,10 @@ USAGE_GUIDE: dict[str, dict[str, str]] = {
             "- read_guide_section：读取指南章节或 PDF 页文本；\n"
             "- halcon_usage_guide：本说明（topic=generating 提供纯 HDevelop 创建流程）。\n\n"
             "所有结果都带 halcon_version 与来源路径；查不到时返回 unavailable，"
-            "不要凭记忆补全签名。\n"
+            "不要凭记忆补全签名。工具 result 是紧凑 JSON 字符串，可用普通 json.loads 还原。\n"
+            "get_operator 默认返回去重 description，并保留总长度、截断和规范化标记；"
+            "description_normalize=false 在一个兼容周期内恢复旧正文。read_example 默认返回 text，"
+            "format=\"json\" 保留旧 lines[] 结构。\n"
             + SOLUTION_DISCOVERY_GUIDANCE
             + "**典型用法**：用 get_operator(batch=[...], detail=\"compact\") 一次核对本次"
             "真正要用的算子；需要参数细节时只对那一个算子查 detail=\"full\"。"
@@ -95,8 +98,9 @@ USAGE_GUIDE: dict[str, dict[str, str]] = {
             "   逐名称单查会把每次 3–7 KB 的 description/params 全部塞进上下文；"
             "compact 返回签名、来源及适用的单位/坐标 attention。\n"
             "   批量上限 10 个名称；需要参数细节时可用 parameter=\"orientation\" 等正式参数名或结果名"
-            "定向读取，先定位参数段再应用正文预算；其余细节使用 detail=\"full\"。"
-            "单算子正文过长时显式传 description_offset/description_limit（按 Unicode 字符，limit 上限 8000）"
+            "定向读取，先定位参数段再应用正文预算；detail=\"full\" 默认使用去重正文，"
+            "description_normalize=false 可在一个兼容周期内恢复旧正文。"
+            "单算子正文过长时传 description_offset/description_limit（按 Unicode 字符，limit 上限 8000）"
             "分页；不要把分页参数与 batch 同传。\n"
             "2. 名称查不到时看返回的 kind：kind=\"procedure\" 说明它是官方 procedure"
             "库成员（如 disp_message、dev_update_off），按 call_form 调用并 import 对应"
@@ -158,8 +162,8 @@ USAGE_GUIDE: dict[str, dict[str, str]] = {
             "read_example 的 line 编号方案是 **procedure_body_flattened**："
             "把文件内所有 procedure 的 body 行按文档顺序展平后从 1 开始编号。"
             "它不等于 HDevelop 显示的行号，也不等于文件物理行号；引用时请一并说明。\n"
-            "每次最多返回 500 行，超出的部分用 next_start_line 继续读取。默认 format=\"json\""
-            "保留 lines[]；需要低体积回执时显式传 format=\"text\"，code 每行是"
+            "每次最多返回 500 行，超出的部分用 next_start_line 继续读取。默认 format=\"text\""
+            "返回紧凑 code；format=\"json\" 保留旧 lines[] 结构。code 每行是"
             "<procedure-local body_line>:<l|c>|<text>，并保留 next_start_line。\n\n"
             "**展开的代码行 ≠ 磁盘上的原始 XML 文件。** read_example 返回的是从 "
             "<l> / <c> 节点里取出的纯文本行，可以直接阅读和引用，但不能把这段纯文本"
@@ -306,6 +310,11 @@ def _base(kb: KnowledgeBase | None, runtime_version: str | None = None) -> dict[
             "knowledge_available": True,
             "knowledge_compatibility": "UNVERIFIED",
         }
+        migration = getattr(kb, "operator_migration", None)
+        if migration is not None:
+            payload["operator_migration"] = migration
+            if migration.get("state") != "current":
+                payload["knowledge_migration"] = "REFRESH_REQUIRED"
         if runtime_version:
             compatibility = knowledge_compatibility(kb.halcon_version, runtime_version)
             payload["runtime_version"] = runtime_version
@@ -614,9 +623,12 @@ def _single_operator_payload(
     parameter: str | None = None,
     description_offset: int | None = None,
     description_limit: int | None = None,
+    description_normalize: bool = True,
 ) -> dict[str, Any]:
     payload = _base(ctx.kb, ctx.runtime_version)
     explicit_page = description_offset is not None or description_limit is not None
+    # 显式分页沿用 0.5.1 的规范化语义；False 仅恢复未分页的旧正文。
+    normalized_view = description_normalize or explicit_page
     normalized_description = operator.get("description_normalized") or operator.get("description") or ""
     if detail == "compact":
         payload.update(_compact_operator(normalized, operator))
@@ -627,15 +639,17 @@ def _single_operator_payload(
         if attention := _operator_attention(operator):
             payload["attention"] = attention
 
-    if explicit_page and parameter is None:
+    if normalized_view and parameter is None and (detail == "full" or explicit_page):
         payload["description"] = normalized_description
     if parameter is not None:
         source = dict(operator)
-        if explicit_page:
-            source["description"] = operator.get("description_normalized") or operator.get("description")
+        if normalized_view:
+            source["description"] = normalized_description
         payload.update(_parameter_filter(source, parameter), description_truncated=False, truncated=False)
 
-    if not explicit_page:
+    if "description" not in payload:
+        return payload
+    if not normalized_view:
         description = str(payload.get("description") or "")
         if parameter is None and len(description) > MAX_OPERATOR_DESCRIPTION_CHARS:
             payload["description"] = description[:MAX_OPERATOR_DESCRIPTION_CHARS]
@@ -679,7 +693,11 @@ def _single_operator_payload(
 
 
 def _batch_operator_payload(
-    ctx: ToolContext, names: list[str], detail: str, parameter: str | None = None,
+    ctx: ToolContext,
+    names: list[str],
+    detail: str,
+    parameter: str | None = None,
+    description_normalize: bool = True,
 ) -> dict[str, Any]:
     """批量查询：保持请求顺序与重复项，逐条给出可核验来源或未收录诊断。
 
@@ -712,7 +730,12 @@ def _batch_operator_payload(
         elif detail == "compact" and parameter is None:
             results.append(_compact_operator(text, operator))
         else:
-            results.append(_single_operator_payload(ctx, text, operator, detail, parameter))
+            results.append(
+                _single_operator_payload(
+                    ctx, text, operator, detail, parameter,
+                    description_normalize=description_normalize,
+                )
+            )
 
     payload = _base(ctx.kb, ctx.runtime_version)
     payload.update(
@@ -742,6 +765,7 @@ def get_operator(
     parameter: str | None = None,
     description_offset: int | None = None,
     description_limit: int | None = None,
+    description_normalize: bool = True,
 ) -> dict[str, Any]:
     """按精确名取算子签名，支持批量、精简模式和参数定向查询。
 
@@ -755,6 +779,8 @@ def get_operator(
     """
     if detail not in _OPERATOR_DETAILS:
         return _error("invalid_argument", "detail 必须是 full 或 compact")
+    if not isinstance(description_normalize, bool):
+        return _error("invalid_argument", "description_normalize 必须是布尔值")
     if parameter is not None:
         if not isinstance(parameter, str) or not parameter.strip() or len(parameter) > MAX_QUERY_CHARS:
             return _error("invalid_argument", "parameter 须为非空参数名或结果名，最多 200 字符")
@@ -791,7 +817,9 @@ def get_operator(
         version_error = _knowledge_version_error(ctx)
         if version_error is not None:
             return version_error
-        return _batch_operator_payload(ctx, names, detail, parameter)
+        return _batch_operator_payload(
+            ctx, names, detail, parameter, description_normalize=description_normalize
+        )
 
     normalized = (name or "").strip()
     if not normalized:
@@ -817,6 +845,7 @@ def get_operator(
         parameter,
         description_offset,
         description_limit,
+        description_normalize,
     )
 
 
@@ -1031,7 +1060,7 @@ def read_example(
     example_id: str,
     start_line: int | None = None,
     max_lines: int | None = None,
-    format: str = "json",
+    format: str = "text",
 ) -> dict[str, Any]:
     if format not in ("text", "json"):
         return _error("invalid_argument", "format 必须是 text 或 json")
@@ -1314,5 +1343,5 @@ def halcon_usage_guide(ctx: ToolContext, topic: str = "overview") -> dict[str, A
 
 
 def dumps(payload: dict[str, Any]) -> str:
-    """工具结果的统一序列化（UTF-8，不转义中文）。"""
-    return json.dumps(payload, ensure_ascii=False, indent=2)
+    """工具结果紧凑序列化为 JSON 文本（UTF-8，不转义中文）。"""
+    return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))

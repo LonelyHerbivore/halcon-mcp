@@ -1974,15 +1974,15 @@ class InspectRequest:
 
 
 def dumps(payload: Mapping[str, Any]) -> str:
-    """统一 JSON 序列化：UTF-8 中文不转义，NaN/Inf 已在 encode_scalar 处理。"""
-    return json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False)
+    """紧凑 JSON 序列化：UTF-8 中文不转义，NaN/Inf 已在 encode_scalar 处理。"""
+    return json.dumps(payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
 
 
 def payload_bytes(payload: Mapping[str, Any]) -> int:
     """结果 JSON 在线上真正占用的字节数（与 ``dumps_tool`` 同一口径）。
 
-    MCP 工具返回给 Agent 的是 ``dumps`` 生成的文本（``ensure_ascii=False`` +
-    ``indent=2``），因此预算必须按**这段文本的 UTF-8 字节数**判定：
+    MCP 工具返回给 Agent 的是 ``dumps`` 生成的紧凑文本，因此预算按**这段文本
+    的 UTF-8 字节数**判定：
     只数字符会把中文说明与缩进都算少，裁剪后仍可能超出 ``max_bytes``。
     """
     return len(dumps(payload).encode("utf-8"))
@@ -2200,9 +2200,9 @@ def fit_budget(payload: Mapping[str, Any], max_bytes: int) -> dict[str, Any]:
     2. 长字符串截成预览（``note`` 之类的说明可以短，不能把结果挤爆）；
     3. 仍超限则只保留标量骨架，并列出 ``dropped_for_budget``。
 
-    每一级都用与线上工具输出**完全一致**的序列化（``dumps``：``ensure_ascii=False``
-    + ``indent=2``）的 UTF-8 字节数判定（二分查找最大可行前缀），所以预算说明
-    本身占的字节、中文多字节与缩进都被算进去，不会出现「裁完仍超预算」。
+    每一级都用与线上工具输出**完全一致**的紧凑 ``dumps`` UTF-8 字节数判定
+    （二分查找最大可行前缀），所以预算说明本身占的字节与中文多字节都被算进去，
+    不会出现「裁完仍超预算」。
     绝不静默截断：任何一步生效都会在 ``budget.trimmed`` / ``trimmed_pages`` /
     ``dropped_for_budget`` 里留痕。
     """

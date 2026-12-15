@@ -2,6 +2,19 @@
 
 本项目更新记录使用中文。版本遵循语义化版本号；以下测试状态均以仓库内验收报告为依据。
 
+## [0.6.0] — 2026-12-15
+
+### 变更
+- 知识与 Runtime MCP 的 `result` 默认使用紧凑 JSON 字符串；普通 `json.loads` 仍可解析。
+- `get_operator` 默认返回去重后的 `description`，披露正文总长度、截断与规范化状态；`description_normalize=false` 在一个兼容周期内恢复旧正文与 4000 字符截断。显式分页继续使用去重正文与既有 Unicode 偏移契约。
+- `read_example` 默认返回紧凑 `text` 视图；`format="json"` 保留旧 `lines[]` 结构。
+- 知识索引算子正文 revision 升至 `operator-description-3`。旧索引在 `index update` /安装建索引时不复用旧算子行，完整重抽后原子发布；`operator_migration.state` 显示 `refresh_required` 或 `current`。
+- 版本更新至 `0.6.0`，知识工具和 Runtime 工具白名单及 `result: string` schema 保持不变；`halcon-style-develop` 仍仅用户显式调用。
+
+### 验证
+- 本版本 T5 的默认行为、旧索引刷新、工具白名单与版本一致性测试见 `tests/test_t5_defaults_migration.py`。
+- 本地 HALCON 01_L1 原始会话回放与真实 Setup.exe 安装未执行；未验证项按本次验收报告披露。
+
 ## [0.4.0] — 2026-12-08
 
 ### 变更

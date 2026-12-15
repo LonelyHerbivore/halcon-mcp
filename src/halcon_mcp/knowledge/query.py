@@ -16,7 +16,12 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
-from halcon_mcp.knowledge.schema import KnowledgeError, connect_readonly, validate_schema
+from halcon_mcp.knowledge.schema import (
+    OPERATOR_CONTENT_REVISION,
+    KnowledgeError,
+    connect_readonly,
+    validate_schema,
+)
 
 MAX_LIMIT = 30
 DEFAULT_LIMIT = 10
@@ -227,6 +232,15 @@ class KnowledgeBase:
     @property
     def built_at(self) -> str:
         return self._load_meta().get("built_at", "")
+
+    @property
+    def operator_migration(self) -> dict[str, str]:
+        revision = self._load_meta().get("operator_content_revision", "")
+        return {
+            "state": "current" if revision == OPERATOR_CONTENT_REVISION else "refresh_required",
+            "current_revision": revision or "missing",
+            "target_revision": OPERATOR_CONTENT_REVISION,
+        }
 
     def _rows(self, sql: str, params: tuple[object, ...] = ()) -> list[sqlite3.Row]:
         try:
